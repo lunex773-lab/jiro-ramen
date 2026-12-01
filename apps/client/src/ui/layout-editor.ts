@@ -10,7 +10,9 @@ import {
   FINE_ADJUST_MAX,
   footprint,
   stageOf,
+  storeDisplayName,
   validateLayout,
+  warehouseItems,
   type Equipment,
   type GameState,
   type LayoutCheck,
@@ -276,6 +278,11 @@ export class LayoutEditor {
     const sel = s.equipment.find((x) => x.id === this.selected);
     const check = result ?? validateLayout(s);
     const stored = s.equipment.filter((e) => !e.placed && (EQUIPMENT[e.type]?.w ?? 0) > 0);
+    const elsewhere = warehouseItems(s).filter((x) => x.storeId !== s.company?.activeStoreId);
+    const storeLabel = (id: string) => {
+      const entry = s.company?.stores.find((x) => x.id === id);
+      return entry ? `${storeDisplayName(s, entry)}の倉庫` : '倉庫';
+    };
     const def = sel ? EQUIPMENT[sel.type] : undefined;
     replace(
       this.side,
@@ -300,12 +307,30 @@ export class LayoutEditor {
         { class: 'row wrap' },
         h('button', { class: 'btn ghost', disabled: this.undo.length === 0, onclick: () => void this.undoLast() }, '↶ 取り消し'),
       ),
-      stored.length > 0
+      stored.length > 0 || elsewhere.length > 0
         ? h(
             'div',
-            { class: 'card' },
-            h('h4', null, '倉庫（未配置）'),
+            { class: 'card', 'data-editor-warehouse': '' },
+            h('h4', null, '会社の倉庫（全店で共有）'),
             stored.map((e) => h('button', { class: `mini ${this.selected === e.id ? 'on' : ''}`, onclick: () => { this.selected = e.id; this.renderSide(); } }, EQUIPMENT[e.type]?.name ?? e.type)),
+            // ほかの店の倉庫の設備: 押すとこの店へ移して置く（すぐ・送料なし。じろ8）
+            elsewhere.map(({ storeId, e }) =>
+              h(
+                'button',
+                {
+                  class: 'mini ghost',
+                  'data-editor-take': e.id,
+                  onclick: async () => {
+                    const r = await this.host.act({ type: 'takeFromWarehouse', equipmentId: e.id });
+                    if (!r.ok) toast(this.root, r.reason ?? '置けませんでした', 'warn', 3500);
+                    this.selected = e.id;
+                    this.renderSide();
+                    this.draw();
+                  },
+                },
+                `${EQUIPMENT[e.type]?.name ?? e.type}（${storeLabel(storeId)}）`,
+              ),
+            ),
           )
         : null,
       check.errors.length > 0 ? h('div', { class: 'card bad' }, h('h4', null, '配置できない理由'), check.errors.map((x) => h('div', null, `✕ ${x}`))) : null,

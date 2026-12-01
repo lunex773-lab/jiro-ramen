@@ -191,12 +191,13 @@ export function isUnlocked(s: GameState, unlock: string | undefined): boolean {
   return !unlock || s.career.unlocked.includes(unlock);
 }
 
-/** 設備を購入する。配置が必要な設備は倉庫（未配置）に入る */
+/** 設備を購入する。配置が必要な設備は会社の倉庫（今いる店の未配置）に入る。店に置ける数は placeEquipment で決める */
 export function buyEquipment(s: GameState, ctx: SimCtx, type: string): { ok: boolean; reason?: string; id?: string } {
   const def = EQUIPMENT[type];
   if (!def) return { ok: false, reason: '不明な設備です' };
   if (!isUnlocked(s, def.unlock)) return { ok: false, reason: 'まだ解放されていません' };
-  if (countOwned(s, type) >= def.maxCount) return { ok: false, reason: 'これ以上は購入できません' };
+  // 店に置ける数を決める（じろ8: 倉庫は会社で共有して数の上限なし。置かない設備だけ、今までどおり持てる数の上限）
+  if (def.w === 0 && countOwned(s, type) >= def.maxCount) return { ok: false, reason: 'これ以上は購入できません' };
   if (!cash(s, 'equipment', -def.price, `${def.name}を購入`)) return { ok: false, reason: '資金が足りません' };
   recordPL(s, 'capex', def.price);
   const e = makeEquipment(s, type, 0, 0, 0, false);
@@ -274,4 +275,51 @@ export function effectSum(s: GameState, key: 'comfort' | 'demand' | 'grimeReduct
 
 export function equipmentAccess(e: Equipment): Vec2 {
   return accessPoint(e);
+}
+
+// ───────────────────────── 会社の倉庫（じろ8） ─────────────────────────
+// 倉庫は会社で共有する（オーナーの判断: 倉庫に置ける数は制限しない。店に置ける同じ設備の数を制限する）。
+// 中身は各店の未配置の設備（店の中身に入っている）で、ほかの店の倉庫の設備は、置くとき・売るときにすぐ今いる店へ移す（送料なし）。
+
+/** 店に置ける同じ設備の数 */
+export function placeLimit(type: string): number {
+  return EQUIPMENT[type]?.maxCount ?? 0;
+}
+
+/** 今いる店に置いてある、その種類の設備の数 */
+export function countPlaced(s: GameState, type: string): number {
+  return s.equipment.filter((e) => e.placed && e.type === type).length;
+}
+
+/** 会社の倉庫の設備（今いる店とほかの店の未配置の設備） */
+export function warehouseItems(s: GameState): { storeId: string; e: Equipment }[] {
+  const out: { storeId: string; e: Equipment }[] = [];
+  const c = s.company;
+  const active = c?.activeStoreId ?? '';
+  for (const e of s.equipment) if (!e.placed && (EQUIPMENT[e.type]?.w ?? 0) > 0) out.push({ storeId: active, e });
+  for (const entry of c?.stores ?? []) {
+    if (entry.id === active || !entry.snapshot) continue;
+    for (const e of entry.snapshot.equipment) if (!e.placed && (EQUIPMENT[e.type]?.w ?? 0) > 0) out.push({ storeId: entry.id, e });
+  }
+  return out;
+}
+
+/**
+ * ほかの店の倉庫にある設備を、今いる店へ移す（すぐ・送料なし。開店前か閉店後）。もう今いる店にあれば何もしない。
+ * 移した（またはもとからある）設備を返す。見つからない・移せなければ null
+ */
+export function fetchFromWarehouse(s: GameState, equipmentId: string): Equipment | null {
+  const here = s.equipment.find((x) => x.id === equipmentId);
+  if (here) return here;
+  if (s.phase !== 'prep' && s.phase !== 'closed') return null;
+  for (const entry of s.company?.stores ?? []) {
+    if (entry.id === s.company.activeStoreId || !entry.snapshot) continue;
+    const e = entry.snapshot.equipment.find((x) => x.id === equipmentId && !x.placed);
+    if (!e) continue;
+    entry.snapshot.equipment = entry.snapshot.equipment.filter((x) => x.id !== equipmentId);
+    s.equipment.push(e);
+    s.layoutVersion += 1;
+    return e;
+  }
+  return null;
 }

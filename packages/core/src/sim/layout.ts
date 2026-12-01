@@ -8,7 +8,7 @@ import { buildNavGrid, cellBlocked, cellVisited, floodFill, isNarrowAt } from '.
 import type { Equipment, GameState, Rot, Vec2 } from '../types';
 import { dist } from '../util';
 import { cash, recordPL } from './economy';
-import { MAX_DEPENDENCY_DIST } from './equipment';
+import { countPlaced, fetchFromWarehouse, MAX_DEPENDENCY_DIST, placeLimit } from './equipment';
 import { fridgeCapacity } from './inventory';
 import { emit, notify, type SimCtx } from './notices';
 
@@ -136,10 +136,16 @@ export interface PlaceRequest {
 /** 配置を試す（検証に通らなければ元に戻す） */
 export function placeEquipment(s: GameState, ctx: SimCtx, req: PlaceRequest): LayoutCheck {
   if (!layoutEditable(s)) return { ok: false, errors: ['配置変更は閉店後か準備時間にだけできます'], warnings: [] };
-  const e = s.equipment.find((x) => x.id === req.equipmentId);
+  // ほかの店の倉庫にある設備は、先に今いる店へ移す（会社の倉庫は共有。じろ8）
+  const e = s.equipment.find((x) => x.id === req.equipmentId) ?? warehouseEquipment(s, req.equipmentId);
   if (!e) return { ok: false, errors: ['設備が見つかりません'], warnings: [] };
   const def = EQUIPMENT[e.type];
   if (!def || def.w === 0) return { ok: false, errors: ['配置する必要のない設備です'], warnings: [] };
+  // 店に置ける同じ設備の数（じろ8: 倉庫には何台でも置ける）
+  if (!e.placed && countPlaced(s, e.type) >= placeLimit(e.type)) {
+    return { ok: false, errors: [`この店に置ける${def.name}は${placeLimit(e.type)}台までです（倉庫には何台でも置けます）`], warnings: [] };
+  }
+  fetchFromWarehouse(s, e.id);
   if (![0, 1, 2, 3].includes(req.rot) || !Number.isInteger(req.gx) || !Number.isInteger(req.gz)) {
     return { ok: false, errors: ['配置の指定が不正です'], warnings: [] };
   }
@@ -183,6 +189,8 @@ export function autoPlace(s: GameState, ctx: SimCtx, id: string): boolean {
   if (!e) return false;
   const def = EQUIPMENT[e.type];
   if (!def || def.w === 0) return true;
+  // 店に置ける数を超えるなら倉庫のまま（じろ8）
+  if (!e.placed && countPlaced(s, e.type) >= placeLimit(e.type)) return false;
   const st = stageOf(s);
   const zone = def.zone === 'kitchen' ? st.kitchen : st.dining;
   for (const rot of [0, 2, 1, 3] as Rot[]) {
@@ -268,4 +276,14 @@ export function expand(s: GameState, ctx: SimCtx): { ok: boolean; reason?: strin
   notify(s, ctx, 'expand', 'good', `${st.name}への拡張工事を発注しました。工事のため${st.closureDays}日休業します`);
   emit(ctx, { type: 'expand', value: st.id });
   return { ok: true };
+}
+
+/** ほかの店の倉庫にある設備（読むだけ。置くときに fetchFromWarehouse で移す） */
+function warehouseEquipment(s: GameState, id: string): Equipment | undefined {
+  for (const entry of s.company?.stores ?? []) {
+    if (entry.id === s.company.activeStoreId || !entry.snapshot) continue;
+    const e = entry.snapshot.equipment.find((x) => x.id === id && !x.placed);
+    if (e) return e;
+  }
+  return undefined;
 }

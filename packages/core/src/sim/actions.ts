@@ -10,7 +10,7 @@ import { moveWithCollision, stageOf } from '../geometry';
 import type { CompanyPolicy, EmployeeRole, EventKind, FilmLevel, GameState, Id, Rot, ShiftDay, StorePolicy, Vec2, StoreHours } from '../types';
 import { dist, newId } from '../util';
 import { cash, recordPL } from './economy';
-import { buyEquipment, isUnlocked, requestRepair, sellEquipment } from './equipment';
+import { buyEquipment, countPlaced, fetchFromWarehouse, isUnlocked, placeLimit, requestRepair, sellEquipment } from './equipment';
 import { fire, hire, hireTemp, setPrepTarget, setPriority, setRole } from './employees';
 import { finalizeDay, nextDay, openShop, payArrears, takeLoan, declareBankruptcy, updateFinanceWarnings } from './day';
 import { cancelWork, dropHand, getActor, interact, type Args } from './interact';
@@ -92,6 +92,7 @@ export type Action =
   | { type: 'rename'; name: string }
   | { type: 'renameStore'; storeId: Id; name: string }
   | { type: 'closeStore'; storeId: Id; plan?: CloseStorePlan }
+  | { type: 'takeFromWarehouse'; equipmentId: Id }
   | { type: 'buildAmenity'; storeId: Id; amenityId: string }
   | { type: 'removeAmenity'; storeId: Id; amenityId: string }
   | { type: 'giveUp' }
@@ -250,7 +251,8 @@ function applyActionInner(s: GameState, actorId: Id, a: Action, ctx: SimCtx, now
       return { ok: true, data: r.id };
     }
     case 'sellEquipment': {
-      const e = s.equipment.find((x) => x.id === a.equipmentId);
+      // 会社の倉庫（ほかの店の未配置）の設備も売れる（じろ8）
+      const e = s.equipment.find((x) => x.id === a.equipmentId) ?? (typeof a.equipmentId === 'string' ? fetchFromWarehouse(s, a.equipmentId) : null);
       if (!e) return fail('設備が見つかりません');
       const r = sellEquipment(s, ctx, e);
       updateFinanceWarnings(s, ctx);
@@ -404,6 +406,18 @@ function applyActionInner(s: GameState, actorId: Id, a: Action, ctx: SimCtx, now
     case 'setStoreLocation': {
       const r = setStoreLocation(s, a.storeId, a.location);
       return r.ok ? { ok: true } : fail(r.reason ?? '場所を決められません');
+    }
+    case 'takeFromWarehouse': {
+      // 会社の倉庫の設備を今いる店へ移し、空いている場所に置く（置けなければ今いる店の倉庫のまま。じろ8）
+      if (typeof a.equipmentId !== 'string') return fail('不正な指定');
+      if (s.phase !== 'prep' && s.phase !== 'closed') return fail('開店前か閉店後にだけ出し入れできます');
+      const e = fetchFromWarehouse(s, a.equipmentId);
+      if (!e) return fail('倉庫に見つかりません');
+      if (e.placed) return { ok: true, data: { placed: true } };
+      const def = EQUIPMENT[e.type];
+      if (def && countPlaced(s, e.type) >= placeLimit(e.type)) return fail(`この店に置ける${def.name}は${placeLimit(e.type)}台までです（今いる店の倉庫に移しました）`);
+      const placed = autoPlace(s, ctx, e.id);
+      return placed ? { ok: true, data: { placed: true } } : fail('置ける場所がありません（今いる店の倉庫に移しました。レイアウト編集で置けます）');
     }
     case 'closeStore': {
       if (typeof a.storeId !== 'string') return fail('不正な指定');

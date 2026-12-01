@@ -1731,3 +1731,5 @@ details.help:not([open]) > .help-body { display: none; }
 .amenity-row .amenity-cost { color: var(--muted, #8a8f98); flex-basis: 100%; order: 3; }
 details.amenities { margin: 6px 0; }
 details.amenities > summary { cursor: pointer; padding: 5px 0; font-size: 14px; }
+/* 閉じているときの中身は確実に消す（新しいブラウザでは閉じた details の中身にも位置が付く） */
+details.amenities:not([open]) > :not(summary) { display: none; }

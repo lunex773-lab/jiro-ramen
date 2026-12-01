@@ -2,6 +2,9 @@
 
 import {
   cleanStoreName,
+  countPlaced,
+  placeLimit,
+  warehouseItems,
   tvTierLabel,
   locationInfo,
   locationLabel,
@@ -1593,6 +1596,7 @@ export class ManageMenu {
   // ───────────────── 設備 ─────────────────
   private equip(s: GameState): HTMLElement {
     const owned = s.equipment;
+    const stock = warehouseItems(s);
     const shop = Object.values(EQUIPMENT);
     const ownedCount = (id: string) => owned.filter((e) => e.type === id).length;
     const broken = owned.filter((e) => e.status === 'broken').length;
@@ -1668,19 +1672,79 @@ export class ManageMenu {
         shop.map((d) => {
           const unlocked = isUnlocked(s, d.unlock);
           const n = ownedCount(d.id);
+          // 置く設備は、店に置ける数（倉庫は会社で共有して何台でも。じろ8）。置かない設備は今までどおり持てる数
+          const placeable = d.w > 0;
+          const placedN = countPlaced(s, d.id);
+          const stored = stock.filter((x) => x.e.type === d.id).length;
+          const full = !placeable && n >= d.maxCount;
           return h(
             'div',
-            { class: `trow ${unlocked ? '' : 'locked'}` },
+            { class: `trow ${unlocked ? '' : 'locked'}`, 'data-shop-row': d.id },
             h('div', { class: 'tname' }, `${unlocked ? '' : '🔒 '}${d.name}`, h('small', null, `${d.description}${d.upkeep ? ` 維持費${yenStr(d.upkeep)}/日` : ''}`)),
-            h('div', { class: 'tsub' }, `所有 ${n}/${d.maxCount}`),
+            h('div', { class: 'tsub' }, placeable ? `この店 ${placedN}/${placeLimit(d.id)}台${stored > 0 ? `・倉庫 ${stored}台` : ''}` : `所有 ${n}/${d.maxCount}`),
             h(
               'button',
-              { class: 'mini', disabled: !unlocked || n >= d.maxCount, onclick: () => this.act({ type: 'buyEquipment', equipType: d.id, autoPlace: true }, `${d.name}を購入しました`) },
+              { class: 'mini', disabled: !unlocked || full, onclick: () => this.act({ type: 'buyEquipment', equipType: d.id, autoPlace: true }, placeable && placedN >= placeLimit(d.id) ? `${d.name}を購入しました（この店はいっぱいなので倉庫へ）` : `${d.name}を購入しました`) },
               unlocked ? yenStr(d.price) : UNLOCK_NAMES[d.unlock ?? ''] ? '未解放' : '未解放',
             ),
           );
         }),
       ),
+      this.warehouseCard(s, stock),
+    );
+  }
+
+  /** 会社の倉庫（全店で共有。じろ8）: 今いる店とほかの店の未配置の設備。今いる店へ出す・売る */
+  private warehouseCard(s: GameState, stock: ReturnType<typeof warehouseItems>): HTMLElement {
+    const editable = s.phase === 'prep' || s.phase === 'closed';
+    const storeName = (id: string) => {
+      const entry = s.company.stores.find((x) => x.id === id);
+      return entry ? storeDisplayName(s, entry) : '';
+    };
+    return h(
+      'section',
+      { class: 'card wide', 'data-warehouse': '' },
+      cardHead(
+        `会社の倉庫（${stock.length}台）`,
+        '倉庫は全店で共有です。何台でもしまえ、どの店へもすぐ（送料なし）出せます。店に置ける同じ設備の数には上限があります（設備を買う欄の「この店 ◯/◯台」）。開店前か閉店後に出し入れできます。',
+      ),
+      stock.length === 0 ? h('p', { class: 'note' }, '倉庫は空です（置いている設備は「店舗 → レイアウト編集」で倉庫へしまえます）') : null,
+      h(
+        'div',
+        { class: 'table' },
+        stock.map(({ storeId, e }) => {
+          const def = EQUIPMENT[e.type]!;
+          const here = storeId === s.company.activeStoreId;
+          const atLimit = countPlaced(s, e.type) >= placeLimit(e.type);
+          return h(
+            'div',
+            { class: 'trow', 'data-warehouse-item': e.id },
+            h('div', { class: 'tname' }, def.name, h('small', null, `状態 ${Math.round(e.condition)}%・${here ? 'この店の倉庫' : `${storeName(storeId)}の倉庫`}`)),
+            this.host.isHost && editable
+              ? h(
+                  'div',
+                  { class: 'tbtns' },
+                  h(
+                    'button',
+                    { class: 'mini', 'data-warehouse-take': e.id, disabled: atLimit, title: atLimit ? `この店に置ける${def.name}は${placeLimit(e.type)}台までです` : '', onclick: () => this.act({ type: 'takeFromWarehouse', equipmentId: e.id }, `${def.name}をこの店に置きました`) },
+                    atLimit ? `この店は${placeLimit(e.type)}台まで` : 'この店に置く',
+                  ),
+                  h(
+                    'button',
+                    {
+                      class: 'mini ghost',
+                      onclick: async () => {
+                        if (await confirmDialog(this.root, '設備の売却', `${def.name}を${yenStr(resaleValue(e))}で売却します。`, '売却する', true)) await this.act({ type: 'sellEquipment', equipmentId: e.id }, '売却しました');
+                      },
+                    },
+                    `売却 ${yenStr(resaleValue(e))}`,
+                  ),
+                )
+              : null,
+          );
+        }),
+      ),
+      !editable ? h('p', { class: 'note' }, '営業中は出し入れできません（開店前か閉店後に）') : null,
     );
   }
 
