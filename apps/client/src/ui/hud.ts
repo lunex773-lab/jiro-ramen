@@ -56,6 +56,8 @@ export interface HudCallbacks {
   onFire?(): void;
   /** 地下へのエレベーターに乗る（地下の計画 2026-12-01。乗れるかは画面が決める） */
   onElevator?(): void;
+  /** 閉店後に結果の画面を閉じて歩いているとき、結果の画面（日報と翌日の仕込みへ）をもう一度開く */
+  onResults?(): void;
 }
 
 export function clockText(s: GameState): string {
@@ -637,6 +639,9 @@ export class Hud {
             : '営業時間終了。並んでいるお客さんと店内のお客さんに提供を済ませましょう（外の行列は約45分で解散します）',
         ),
       );
+    } else if (s.phase === 'closed' && this.cb.onResults) {
+      // 閉店後に店の外を歩いている（共通市場で地下へ行くとき）: 日報と翌日の仕込みへ戻るボタン
+      replace(this.cta, h('button', { class: 'btn big primary', 'data-open-results': '', onclick: () => this.cb.onResults?.() }, '📋 日報・翌日の仕込みへ'));
     } else {
       replace(this.cta);
     }

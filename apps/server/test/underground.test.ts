@@ -98,10 +98,12 @@ describe('地下', () => {
       await sleep(50);
       if (i === 49) throw new Error('札が外れない');
     }
-    // 営業中の日があると入れない
+    // まだ始めていない次の日の条件は、地下に入ると取り消される（地上に戻ってからもう一度もらう）
     const again = await enter(a, m.marketId);
-    expect(again.status).toBe(409);
-    expect(JSON.stringify(again.body)).toContain('閉店後');
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    const s3 = await callJson(`/api/v1/market/${m.marketId}/day/start`, { token: a.token, body: { token: 'tok-ug-3', baseVersion: v.body.mine.progress.stateVersion } });
+    expect(s3.status).toBe(409);
+    expect(JSON.stringify(s3.body)).toContain('地下にいる間');
   });
 
   it('版の合わない端末は入れない', async () => {

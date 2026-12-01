@@ -31,6 +31,7 @@ import {
   runSync,
   startDay,
   syncPending,
+  ugEnter,
   validCheckpoint,
   type Action,
   type GameState,
@@ -193,6 +194,11 @@ function mockMarket(page: Page) {
           return send({ board, scope: url.searchParams.get('scope'), scopeKey: 'W2026-11-02', prevKey: 'W2026-10-26', metric, metricLabel: metric, perDay: board !== 'community', total: lines.length, rows: lines, mine: lines.filter((l) => l.mine) });
         }
         if (p === '/api/v1/rewards') return send({ rewards: [{ key: 'r1', title: '🥇 2026-11-02の週・コミュニティ 総合1位', createdAt: start }] });
+        // 地下（地下の計画 2026-12-01）
+        if (p === '/api/v1/market/mk1/underground/enter') {
+          const r = ugEnter(market!, 'u1', now());
+          return r.ok ? send({ ...r, token: 'ugtok', expiresAt: now() + 600_000 }) : send({ error: r.reason, code: 'underground_refused' }, 409);
+        }
         // 核ミサイル（じろ8）
         if (p === '/api/v1/market/mk1/missile') {
           const b = JSON.parse(req.postData() ?? '{}') as { targetCompanyId: string; targetStoreId: string };
@@ -687,4 +693,152 @@ test('共通市場: 核ミサイルの画面（じろ8）: ライバルの店を
   await expect(screen.locator('[data-strike-alerts]')).toContainText('核の亭が東京都に撃った核ミサイル');
   await expect(screen.locator('[data-missile-news]')).toContainText('核の亭');
   expect(me.state.money).toBe(1_000_000_000 - 500_000_000);
+});
+
+test('地下（地下の計画 2026-12-01）: その日を送ったあとエレベーターで地下へ降り、ほかの会社が見え、歩いて位置を送り、ジェスチャーをし、台の案内が出て、エレベーターで地上へ戻る', async ({ page }) => {
+  test.setTimeout(150_000);
+  const mock = mockMarket(page);
+  await mock.install();
+  const sent: { t: string; [k: string]: unknown }[] = [];
+  let left = false;
+  await page.routeWebSocket(/\/underground\/ws/, (ws) => {
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw)) as { t: string; [k: string]: unknown };
+      sent.push(m);
+      if (m.t === 'hello') {
+        ws.send(
+          JSON.stringify({
+            t: 'welcome',
+            you: 'u1',
+            name: '地下の亭',
+            spawn: { x: 0, z: -3.8, yaw: 0 },
+            members: [
+              { pid: 'u1', name: '地下の亭', x: 0, z: -3.8, yaw: 0, mv: false, g: null, gs: 0 },
+              { pid: 'u2', name: 'ライバル亭', x: 1.2, z: -1.5, yaw: Math.PI, mv: false, g: null, gs: 0 },
+            ],
+          }),
+        );
+        ws.send(JSON.stringify({ t: 'members', m: [{ pid: 'u2', name: 'ライバル亭', x: 1.2, z: -1.5, yaw: Math.PI, mv: false, g: 'wave', gs: 1 }] }));
+      }
+      if (m.t === 'leave') {
+        left = true;
+        ws.close();
+      }
+    });
+  });
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('地下の亭');
+  await lobby.locator('[data-create-market]').click();
+  const screen = page.locator('.screen.market');
+  await screen.locator('[data-market-play]').click();
+  await expect(page.locator('.hud-top')).toBeVisible();
+  type App = { host: { state: GameState; speed: number; tick(dt: number): void; act(a: Action): Promise<{ ok: boolean }> }; debugFace(id: string): boolean; ug: { pos: { x: number; z: number }; scene: { members: Map<string, unknown> } } | null; controls: { yaw: number; pitch: number } };
+  // 営業中はエレベーターに乗れない
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('elevator'))).toBe(true);
+  const ride = page.locator('.act[aria-label^="エレベーターに乗る"]');
+  await expect(ride).toBeVisible();
+  await ride.click();
+  await expect(page.locator('.toast').filter({ hasText: '閉店後' })).toBeVisible();
+  // 1日を早送りして送る
+  await page.evaluate(async () => {
+    const h = (window as unknown as { __jiro: App }).__jiro.host;
+    await h.act({ type: 'openShop' });
+    h.speed = 3;
+    for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
+  });
+  await expect.poll(() => mock.commits.length).toBe(1);
+  await expect(page.locator('[data-send-status]')).toHaveAttribute('data-send-status', 'done');
+  // 精算の画面を閉じて、エレベーターに乗る（前もってもらった次の日の条件は、地下に入るとき取り消される）
+  await expect.poll(() => playerCompany(mock.market!, 'u1')!.openDay?.gameDate ?? null).toBe(2);
+  await page.locator('[data-walk-out]').click();
+  await expect(page.locator('[data-open-results]')).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('elevator'))).toBe(true);
+  await expect(ride).toBeVisible();
+  await ride.click();
+  const ug = page.locator('[data-underground]');
+  await expect(ug).toBeVisible();
+  await expect(ug.locator('.ug-top')).toContainText('地下の亭');
+  await expect(ug.locator('.ug-count')).toHaveText('👥 2/16');
+  expect(playerCompany(mock.market!, 'u1')!.openDay).toBeNull();
+  expect(playerCompany(mock.market!, 'u1')!.underground).not.toBeNull();
+  // お店の画面（HUD）は隠れている
+  await expect(page.locator('.hud-top')).toBeHidden();
+  // ほかの会社が見える
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug?.scene.members.size ?? 0)).toBe(1);
+  await expect(ug.locator('.ug-fade')).toBeHidden();
+  await shot(page, '70-underground-arrive');
+  // 歩く（前へ）→ 位置を送る
+  await page.keyboard.down('w');
+  await page.waitForTimeout(700);
+  await page.keyboard.up('w');
+  await expect.poll(() => sent.filter((m) => m.t === 'pos').length).toBeGreaterThan(0);
+  const p = await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.pos);
+  expect(p.z).toBeGreaterThan(-3.6);
+  // ジェスチャー
+  await ug.locator('.ug-gest-btn').click();
+  await ug.locator('[data-ug-gesture="wave"]').click();
+  await expect.poll(() => sent.some((m) => m.t === 'gesture' && m.g === 'wave')).toBe(true);
+  // カジノのブラックジャックの台の前へ: 台の案内が出る
+  await page.evaluate(() => {
+    const a = (window as unknown as { __jiro: App }).__jiro;
+    a.ug!.pos = { x: 20.4, z: 5.2 };
+    a.controls.yaw = -Math.PI / 2;
+    a.controls.pitch = -0.35;
+  });
+  const card = ug.locator('.ug-card');
+  await expect(card).toBeVisible();
+  await expect(card).toContainText('ブラックジャック');
+  await expect(card).toContainText('最低賭け金');
+  await expect(card).toContainText('参加 0 / 4 人');
+  await shot(page, '71-underground-table');
+  // 画面の確認用（SHOTS_DIR のときだけ）: 地下のあちこちを見る
+  if (SHOTS) {
+    const views: [string, number, number, number, number][] = [
+      ['72-ug-hall', 0, 2.5, 0, 0.05],
+      ['73-ug-bar', -5.5, 6, Math.PI * 0.75, -0.05],
+      ['74-ug-casino', 15, 10, Math.PI / 2, -0.05],
+      ['75-ug-mahjong', -15, 10, -Math.PI / 2, -0.12],
+      ['76-ug-market', 0, 29.5, 0, 0],
+      ['77-ug-lounge', 4.2, 0, Math.PI * 0.8, -0.1],
+    ];
+    for (const [name, x, z, yaw, pitch] of views) {
+      await page.evaluate(
+        ([x, z, yaw, pitch]) => {
+          const a = (window as unknown as { __jiro: App }).__jiro;
+          a.ug!.pos = { x, z };
+          a.controls.yaw = yaw;
+          a.controls.pitch = pitch;
+        },
+        [x, z, yaw, pitch] as const,
+      );
+      await page.waitForTimeout(800);
+      await shot(page, name);
+    }
+  }
+  // エレベーターの前で「地上へ」
+  await page.evaluate(() => {
+    const a = (window as unknown as { __jiro: App }).__jiro;
+    a.ug!.pos = { x: 0, z: -4.1 };
+    a.controls.yaw = Math.PI;
+    a.controls.pitch = -0.1;
+  });
+  const up = ug.locator('.ug-act[aria-label="地上へ"]');
+  await expect(up).toBeVisible();
+  await up.click();
+  await expect.poll(() => left).toBe(true);
+  await expect(ug).toHaveCount(0);
+  await expect(page.locator('.hud-top')).toBeVisible();
+  // エレベーターの扉の前に戻っている
+  const me = await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.host.state.players[0]!.pos);
+  expect(me.x).toBeGreaterThan(15);
+  // 日報・翌日の仕込みへ
+  await page.locator('[data-open-results]').click();
+  await expect(page.getByRole('button', { name: '翌日の仕込みへ →' })).toBeVisible();
 });

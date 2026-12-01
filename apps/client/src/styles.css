@@ -1736,3 +1736,84 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 
 /* じろ8: 核ミサイルの閃光（画面全体を白く） */
 .strike-flash { position: absolute; inset: 0; background: #fffdf2; opacity: 0; pointer-events: none; z-index: 40; transition: opacity 0.05s linear; }
+
+/* ───────── 地下（地下の計画 2026-12-01） ───────── */
+/* 地下にいる間はお店の画面（HUD）を隠す（スティックとお知らせは残す） */
+.ui-layer.ug-mode > :not(.ug-ui):not(.joy):not(.toasts) { display: none !important; }
+.ug-ui { position: absolute; inset: 0; pointer-events: none; }
+.ug-top {
+  position: absolute;
+  top: calc(var(--sat) + 6px);
+  left: calc(var(--sal) + 8px);
+  right: calc(var(--sar) + 8px);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.ug-top > span {
+  background: rgba(10, 8, 6, 0.72);
+  border: 1px solid rgba(176, 141, 87, 0.45);
+  color: #f0dcc0;
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-weight: 800;
+  font-size: 14px;
+}
+.ug-top .ug-money { margin-left: auto; color: #ffe08a; }
+.ug-card {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 40px);
+  transform: translateX(-50%);
+  min-width: 220px;
+  max-width: min(360px, 80vw);
+  background: rgba(12, 9, 7, 0.88);
+  border: 1px solid rgba(176, 141, 87, 0.6);
+  border-radius: 12px;
+  padding: 10px 14px;
+  color: #f0e6d8;
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.6);
+}
+.ug-card-title { font-size: 15px; font-weight: 900; color: #ffd98a; }
+.ug-card-seats { font-weight: 800; margin: 2px 0 4px; }
+.ug-card-note { margin-top: 6px; color: #c9b59a; }
+.ug-actions {
+  position: absolute;
+  right: calc(var(--sar) + 12px);
+  bottom: calc(var(--sab) + 12px);
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: none;
+}
+.ug-actions button { pointer-events: auto; }
+.ug-actions .act.primary { background: #b08d57; border-color: #7a5f35; color: #120c06; }
+.ug-gestures {
+  position: absolute;
+  right: 0;
+  bottom: 76px;
+  display: grid;
+  grid-template-columns: repeat(3, 60px);
+  gap: 6px;
+  pointer-events: auto;
+}
+.ug-gestures[hidden] { display: none; }
+.ug-gesture {
+  height: 56px;
+  border-radius: 12px;
+  border: 1px solid rgba(176, 141, 87, 0.5);
+  background: rgba(14, 10, 8, 0.9);
+  color: #f0e6d8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.ug-fade { position: absolute; inset: 0; background: #000; pointer-events: none; }
+.ug-fade[hidden] { display: none; }
+/* .act の display:flex が hidden を上書きしないように */
+.ug-ui .act[hidden], .ug-ui .ug-card[hidden] { display: none; }

@@ -15,8 +15,16 @@ export function ugEnter(m: MarketState, ownerId: string, now: number): UgEnterRe
   const c = playerCompany(m, ownerId);
   if (!c) return { ok: false, reason: 'この市場に会社がありません' };
   if (c.status !== 'active') return { ok: false, reason: c.status === 'bankrupt' ? '破産した会社は地下に入れません' : '営業していない会社は地下に入れません' };
-  if (c.openDay) return { ok: false, reason: '地下へ行けるのは、その日の営業を送ったあと（閉店後）だけです' };
   if (syncPending(m, now)) return { ok: false, reason: '0時の計算中です。終わってからもう一度お試しください' };
+  if (c.openDay) {
+    // 端末は日を送ったあと、すぐ次の日の条件をもらっておく。まだ始めていない（途中のセーブがなく、状態の版も同じ）なら取り消す
+    // （地上に戻って次の日を始めるとき、もう一度もらう）。始めている日があるなら入れない
+    const o = c.openDay;
+    const started = o.baseVersion !== c.progress.stateVersion || (!!c.checkpoint && c.checkpoint.token === o.token);
+    if (started) return { ok: false, reason: '地下へ行けるのは、その日の営業を送ったあと（閉店後）だけです' };
+    c.openDay = null;
+    c.progress.synchronizationStatus = 'idle';
+  }
   c.underground = { until: now + UG_LEASE_MS };
   return { ok: true, companyId: c.id, companyName: c.name, money: c.state.money };
 }

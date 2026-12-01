@@ -9,6 +9,7 @@ import {
   incidentToday,
   policeCarDoor,
   policeCarSeat,
+  elevatorDoorPos,
   stageOf,
   CELL,
   locationProblem,
@@ -33,6 +34,7 @@ import { Sfx } from '../audio/sfx';
 import { World } from '../render/world';
 import { MISSILE_IMPACT_SEC } from '../render/missile-fx';
 import { alertDialog, choiceDialog, confirmDialog, h, replace, toast } from '../ui/dom';
+import { UndergroundMode } from '../underground/mode';
 import { Hud } from '../ui/hud';
 import { openStoreMap } from '../ui/store-map';
 import { LayoutEditor } from '../ui/layout-editor';
@@ -93,6 +95,9 @@ export class App {
   readonly sfx = new Sfx();
   settings: Settings = loadSettings();
   private world: World | null = null;
+  /** 地下にいる間の画面（地下の計画 2026-12-01） */
+  private ug: UndergroundMode | null = null;
+  private ugBusy = false;
   private controls: Controls | null = null;
   private hud: Hud | null = null;
   private manage: ManageMenu | null = null;
@@ -731,6 +736,7 @@ export class App {
       onHelp: () => this.showHelp(() => this.show(null)),
       onFire: () => this.fireWeapon(),
       onElevator: () => this.rideElevator(),
+      onResults: () => this.showResults(),
     });
     this.hud.attachHint(this.hintEl);
     this.tutorial = new TutorialPanel(this.uiLayer, host, {
@@ -755,13 +761,26 @@ export class App {
       onHelp: () => this.showHelp(() => this.show(null)),
     });
     const c = this.controls;
-    c.onPrimary = (down) => this.hud?.pressIndex(0, down);
-    c.onVerbKey = (i, down) => this.hud?.pressIndex(i, down);
+    c.onPrimary = (down) => (this.ug ? this.ug.primary(down) : this.hud?.pressIndex(0, down));
+    c.onVerbKey = (i, down) => {
+      if (!this.ug) this.hud?.pressIndex(i, down);
+    };
     c.onCancel = () => void host.act({ type: 'cancelWork' });
-    c.onFire = () => this.fireWeapon();
-    c.fireMode = () => host.state.players.find((p) => p.id === host.playerId)?.hand.kind === 'weapon';
-    c.onMenu = () => (this.manage?.isOpen ? this.closeManage() : this.openManage());
-    c.onPause = () => (this.manage?.isOpen ? this.closeManage() : this.openManage());
+    c.onFire = () => {
+      if (!this.ug) this.fireWeapon();
+    };
+    // 地下では武器を出せない（オーナーの判断）
+    c.fireMode = () => !this.ug && host.state.players.find((p) => p.id === host.playerId)?.hand.kind === 'weapon';
+    c.onMenu = () => {
+      if (this.ug) return;
+      if (this.manage?.isOpen) this.closeManage();
+      else this.openManage();
+    };
+    c.onPause = () => {
+      if (this.ug) return;
+      if (this.manage?.isOpen) this.closeManage();
+      else this.openManage();
+    };
     const me = host.state.players.find((p) => p.id === host.playerId);
     if (me) {
       this.localPos = { ...me.pos };
@@ -843,6 +862,8 @@ export class App {
     this.requestPrompt = null;
     this.lastAccidentId = null;
     this.setAccidentMode(false);
+    this.ug?.dispose();
+    this.ug = null;
     this.controls?.dispose();
     this.world?.dispose();
     this.host?.dispose();
@@ -977,7 +998,62 @@ export class App {
       toast(this.uiLayer, why, 'info', 3500);
       return;
     }
-    toast(this.uiLayer, '地下は準備中です', 'info', 3000);
+    void this.descend();
+  }
+
+  /** エレベーターで地下へ: 扉が開き、地下に入る許しをもらってから地下の画面へ */
+  private async descend(): Promise<void> {
+    const mp = this.marketPlay;
+    const world = this.world;
+    const c = this.controls;
+    if (!mp || !world || !c || this.ug || this.ugBusy) return;
+    this.ugBusy = true;
+    world.setElevatorOpen(true);
+    toast(this.uiLayer, '🛗 地下へ……', 'info', 1500);
+    try {
+      const wait = new Promise((r) => window.setTimeout(r, 900));
+      const r = await mp.api.undergroundEnter(mp.auth.token, mp.marketId);
+      // 前もってもらっておいた次の日の条件は、地下に入るときサーバーが取り消す（次の日を始めるとき、もう一度もらう）
+      mp.session.ticket = null;
+      await wait;
+      if (this.world !== world || this.ug) return;
+      this.controls?.releaseAll();
+      this.ug = new UndergroundMode({
+        root: this.uiLayer,
+        renderer: world.renderer,
+        controls: c,
+        url: mp.api.undergroundWsUrl(mp.marketId, r.token),
+        companyName: r.companyName,
+        money: r.money,
+        onExit: (reason) => this.ascend(reason),
+      });
+    } catch (e) {
+      toast(this.uiLayer, e instanceof Error ? e.message : '地下に入れませんでした', 'warn', 4000);
+      world.setElevatorOpen(false);
+    } finally {
+      this.ugBusy = false;
+    }
+  }
+
+  /** 地上へ戻る: エレベーターの扉の前に出て、扉が閉まる */
+  private ascend(reason: string | null): void {
+    const ug = this.ug;
+    if (!ug) return;
+    ug.dispose();
+    this.ug = null;
+    const host = this.host;
+    const world = this.world;
+    const c = this.controls;
+    if (host && world && c) {
+      const d = elevatorDoorPos(stageOf(host.state));
+      this.localPos = { x: d.x + 0.9, z: d.z };
+      c.yaw = Math.PI / 2;
+      c.pitch = 0;
+      host.move(this.localPos.x, this.localPos.z, c.yaw);
+      world.setElevatorOpen(true);
+      window.setTimeout(() => this.world?.setElevatorOpen(false), 1800);
+    }
+    if (reason) toast(this.uiLayer, reason, 'warn', 4500);
   }
 
   /** エレベーターに乗れない理由（乗れるなら null） */
@@ -1026,6 +1102,12 @@ export class App {
     const world = this.world;
     const c = this.controls;
     if (!host || !world || !c) return;
+    // 地下にいる間は地下を描く（お店は閉店後で止まっている）
+    if (this.ug) {
+      const ug = this.ug;
+      this.guard('underground', () => ug.frame(dt, t));
+      return;
+    }
     const s = host.state;
     // 確認の画面（撮影の許可・取材）を開いている間も、ひとりプレイでは時間を止める
     this.requestPrompt?.update(s);
@@ -1319,6 +1401,8 @@ export class App {
         },
         onManage: () => this.openManage(),
         saveTitleLabel: this.marketPlay ? '市場の画面へ' : undefined,
+        // 共通市場: 結果の画面を閉じて店の外を歩ける（閉店後に地下へのエレベーターへ。地下の計画 2026-12-01）
+        onWalk: this.marketPlay ? () => this.show(null) : undefined,
         onSaveTitle: () => {
           if (this.marketPlay) {
             void this.returnToTitle();

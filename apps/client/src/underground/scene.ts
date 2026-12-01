@@ -34,13 +34,13 @@ function woodFloorTex(): THREE.CanvasTexture {
       256,
       256,
       (c, w, h) => {
-        c.fillStyle = '#2a1c13';
+        c.fillStyle = '#3a271a';
         c.fillRect(0, 0, w, h);
         const rows = 8;
         for (let i = 0; i < rows; i++) {
           const y = (i * h) / rows;
           const off = (i % 2) * (w / 3);
-          c.fillStyle = i % 3 === 0 ? '#2f2016' : i % 3 === 1 ? '#261910' : '#2c1d14';
+          c.fillStyle = i % 3 === 0 ? '#45301f' : i % 3 === 1 ? '#382517' : '#3f2b1c';
           c.fillRect(0, y, w, h / rows - 2);
           c.fillStyle = 'rgba(0,0,0,0.55)';
           c.fillRect(0, y + h / rows - 2, w, 2);
@@ -74,7 +74,7 @@ function brickTex(): THREE.CanvasTexture {
         for (let y = 0, row = 0; y < h; y += bh, row++) {
           for (let x = -bw; x < w + bw; x += bw) {
             const ox = row % 2 ? bw / 2 : 0;
-            const r = 70 + ((x * 7 + y * 13) % 23);
+            const r = 96 + ((x * 7 + y * 13) % 26);
             c.fillStyle = `rgb(${r},${Math.round(r * 0.55)},${Math.round(r * 0.42)})`;
             c.fillRect(x + ox + 2, y + 2, bw - 4, bh - 4);
           }
@@ -175,8 +175,8 @@ const M = {
   brass: () => std('ugBrass', { color: '#b08d57', roughness: 0.3, metalness: 0.85 }),
   leather: () => std('ugLeather', { color: '#3a1f14', roughness: 0.55 }),
   leatherDark: () => std('ugLeatherDark', { color: '#1d1412', roughness: 0.5 }),
-  felt: () => std('ugFelt', { color: '#0f3b26', roughness: 0.95 }),
-  feltBlue: () => std('ugFeltBlue', { color: '#13304a', roughness: 0.95 }),
+  felt: () => std('ugFelt', { color: '#17603d', roughness: 0.95 }),
+  feltBlue: () => std('ugFeltBlue', { color: '#1d4a70', roughness: 0.95 }),
   black: () => std('ugBlack', { color: '#0a0a0a', roughness: 0.6 }),
   steel: () => std('ugSteel', { color: '#3a3b3d', roughness: 0.4, metalness: 0.7 }),
   glow: () => std('ugGlow', { color: '#ffcf8a', emissive: '#ffb45a', emissiveIntensity: 1.6, roughness: 0.6 }),
@@ -399,11 +399,8 @@ function buildTables(b: GeoBuilder): void {
       b.box(M.brass(), side ? 0.15 : 0.5, 0.04, side ? 0.5 : 0.15, { x: t.pos.x + dx * 0.85, y: 0.87, z: t.pos.z + dz * 0.85 });
     } else {
       // 楕円の台（ポーカー）
-      const g = new THREE.CylinderGeometry(0.5, 0.5, 0.06, 32);
       const rx = side ? t.d : t.w;
       const rz = side ? t.w : t.d;
-      const top = new THREE.Mesh(g);
-      void top;
       const sc = new THREE.Matrix4().makeScale(rx, 1, rz);
       const rail = new THREE.CylinderGeometry(0.5, 0.5, 0.1, 32).applyMatrix4(sc);
       const felt = new THREE.CylinderGeometry(0.46, 0.46, 0.02, 32).applyMatrix4(new THREE.Matrix4().makeScale(rx, 1, rz));
@@ -426,7 +423,6 @@ function buildMarket(b: GeoBuilder, group: THREE.Group): void {
   const cz = (c.z0 + c.z1) / 2;
   b.box(M.darkWood(), c.x1 - c.x0, 1.0, c.z1 - c.z0, { x: cx, y: 0.5, z: cz });
   b.box(M.counterTop(), c.x1 - c.x0 + 0.1, 0.05, c.z1 - c.z0 + 0.1, { x: cx, y: 1.02, z: cz });
-  b.box(M.glowRed(), c.x1 - c.x0, 0.02, 0.03, { x: cx, y: 0.06, z: c.z0 - 0.02 });
   // 両側の棚（木箱が積んである）
   for (const sx of [-1, 1]) {
     const x = sx * 6.6;
@@ -522,7 +518,7 @@ export class UgScene {
   constructor(private renderer: THREE.WebGLRenderer) {
     this.camera.rotation.order = 'YXZ';
     this.scene.background = new THREE.Color('#050404');
-    this.scene.fog = new THREE.Fog('#050404', 14, 42);
+    this.scene.fog = new THREE.Fog('#050404', 18, 52);
     const b = new GeoBuilder();
     buildShell(b);
     buildBar(b);
@@ -538,13 +534,16 @@ export class UgScene {
     this.scene.add(extra);
     this.scene.add(el.group);
     // 明かり: 暖色の環境光と、少しの点光源（バー・カジノ・麻雀・闇取引所）
-    this.scene.add(new THREE.HemisphereLight('#ffcf9a', '#1a0d08', 0.55));
-    this.scene.add(new THREE.AmbientLight('#ffe2c0', 0.18));
+    this.scene.add(new THREE.HemisphereLight('#ffd6a8', '#3a2418', 1.35));
+    this.scene.add(new THREE.AmbientLight('#ffe2c0', 0.35));
+    // 点光源は 6 個まで（iPhone の重さ）。暖色で、場所ごとに 1 つ
     for (const [x, y, z, color, intensity, dist] of [
-      [0, 3.2, 10, '#ffb866', 14, 16],
-      [23, 3.2, 10, '#ffc27a', 14, 18],
-      [-21, 3.0, 10, '#ffd49a', 10, 14],
-      [0, 2.8, 32, '#ff5a3a', 8, 12],
+      [0, 3.4, 10, '#ffb866', 30, 18],
+      [18.5, 3.0, 10, '#ffc27a', 22, 13],
+      [27.5, 3.0, 10, '#ffc27a', 22, 13],
+      [-21, 2.9, 10, '#ffd49a', 22, 13],
+      [0, 2.7, 32, '#ff8a5a', 28, 13],
+      [3, 2.6, -2.5, '#ffb070', 14, 10],
     ] as const) {
       const l = new THREE.PointLight(color, intensity, dist, 1.6);
       l.position.set(x, y, z);
