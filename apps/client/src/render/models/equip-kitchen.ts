@@ -345,7 +345,16 @@ export function buildSoupPot(c: EqCtx): void {
 
 // ───────────────────────── 煮込み鍋・野菜ゆで釜 ─────────────────────────
 
-export function buildBraisePot(c: EqCtx): void {
+/** 2倍速の設備の印（鍋の胴に赤い帯と圧力計） */
+function fastMark(b: GeoBuilder, y0: number, r: number, potH: number): void {
+  const band = new THREE.TorusGeometry(r + 0.004, 0.014, 6, 28);
+  band.rotateX(Math.PI / 2);
+  b.add(plastic('#c0392b', 0.45), band, { y: y0 + potH * 0.45 });
+  b.cyl(MAT.steelPolished(), 0.035, 0.035, 0.02, 14, { x: r * 0.55, y: y0 + potH + 0.05, z: r * 0.35 });
+  b.cyl(plastic('#f4f1e8', 0.4), 0.03, 0.03, 0.022, 14, { x: r * 0.55, y: y0 + potH + 0.051, z: r * 0.35 });
+}
+
+export function buildBraisePot(c: EqCtx, fast = false): void {
   const { W, D, H } = c;
   const hs = 0.45;
   const r = 0.3;
@@ -354,7 +363,8 @@ export function buildBraisePot(c: EqCtx): void {
   addStatic(c, c.type, (b) => {
     gasStand(b, W, D, hs, r * 0.7);
     potBody(b, 0, y0, 0, r, potH);
-    b.box(namePlate('煮込み鍋'), 0.16, 0.04, 0.004, { y: hs * 0.82, z: -D / 2 + 0.018 });
+    if (fast) fastMark(b, y0, r, potH);
+    b.box(namePlate(fast ? '高速煮込み鍋' : '煮込み鍋'), 0.16, 0.04, 0.004, { y: hs * 0.82, z: -D / 2 + 0.018 });
   });
   // 煮汁と豚（蓋を開けたときに見える）
   const liquid = new THREE.Mesh(disc(24), EQ_MAT.braise());
@@ -395,7 +405,7 @@ export function buildBraisePot(c: EqCtx): void {
   });
 }
 
-export function buildVegBoiler(c: EqCtx): void {
+export function buildVegBoiler(c: EqCtx, fast = false): void {
   const { W, D, H } = c;
   const hs = 0.45;
   const r = 0.31;
@@ -404,12 +414,13 @@ export function buildVegBoiler(c: EqCtx): void {
   addStatic(c, c.type, (b) => {
     gasStand(b, W, D, hs, r * 0.7);
     potBody(b, 0, y0, 0, r, potH);
+    if (fast) fastMark(b, y0, r, potH);
     // 大きなザル
     b.add(perforatedMat(), new THREE.SphereGeometry(r - 0.03, 20, 6, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), { y: y0 + potH - 0.02, sy: 0.75 });
     const rim = new THREE.TorusGeometry(r - 0.03, 0.007, 4, 24);
     rim.rotateX(Math.PI / 2);
     b.add(MAT.steelPolished(), rim, { y: y0 + potH - 0.02 });
-    b.box(namePlate('野菜ゆで釜'), 0.18, 0.04, 0.004, { y: hs * 0.82, z: -D / 2 + 0.018 });
+    b.box(namePlate(fast ? '高速野菜ゆで釜' : '野菜ゆで釜'), 0.18, 0.04, 0.004, { y: hs * 0.82, z: -D / 2 + 0.018 });
   });
   const waterY = y0 + potH * 0.72;
   const water = new THREE.Mesh(disc(24), EQ_MAT.boilWater());

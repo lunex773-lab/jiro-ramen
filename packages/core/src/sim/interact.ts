@@ -1273,7 +1273,8 @@ function prepVerb(r: PrepRecipe): VerbDef {
       const bad = needUsable(e, label);
       if (bad) return bad;
       if (r.kind === 'process' && e.process) {
-        const left = Math.ceil(e.process.duration - e.process.elapsed);
+        // 残りの時間は実際の秒（2倍速の設備は工程の時間が半分）
+        const left = Math.ceil((e.process.duration - e.process.elapsed) / Math.max(0.3, effectiveSpeed(e)));
         return no(label, `${PREP_RECIPES[e.process.recipeId]?.name ?? '工程'}の途中です（残り${left}秒）`);
       }
       if (r.kind === 'hold' && !handIsEmpty(a.hand)) return no(label, '手をあけてください');
@@ -1282,7 +1283,7 @@ function prepVerb(r: PrepRecipe): VerbDef {
       }
       if (r.soupL && e.soupL + r.soupL * mult > defOf(e).capacity + 1e-6) return no(label, '寸胴に入りきりません（スープを使ってから）');
       const time = r.kind === 'hold' ? prepTime(r, mult) / Math.max(0.3, effectiveSpeed(e)) : 1.2;
-      return ok(r.kind === 'process' ? `${label}・${Math.round(prepTime(r, mult))}秒` : label, time, 1);
+      return ok(r.kind === 'process' ? `${label}・${Math.round(prepTime(r, mult) / Math.max(0.3, effectiveSpeed(e)))}秒` : label, time, 1);
     },
     applyUnit: (s, a, t, args, ctx) => {
       const e = eq(t);

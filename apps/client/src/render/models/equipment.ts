@@ -44,6 +44,8 @@ const BUILDERS: Record<string, (c: EqCtx) => void> = {
   soup_pot_l: buildSoupPot,
   braise_pot: buildBraisePot,
   veg_boiler: buildVegBoiler,
+  braise_pot_fast: (c) => buildBraisePot(c, true),
+  veg_boiler_fast: (c) => buildVegBoiler(c, true),
   prep_table: buildPrepTable,
   prep_table_l: buildPrepTable,
   assembly: buildAssembly,

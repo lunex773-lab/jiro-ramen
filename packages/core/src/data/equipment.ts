@@ -107,6 +107,18 @@ export const EQUIPMENT: Record<string, EquipmentDef> = {
     price: 100_000, upkeep: 250, utilityPerUse: 8, wearPerUse: 0.18, failureBase: 0.002,
     repairCost: 7000, repairTime: 35, description: 'もやしとキャベツをまとめてゆでる。', color: '#99a1a8',
   },
+  // 2倍速の上位の設備（オーナーの依頼 2026-12-01「豚・野菜の2倍速の設備」。docs/JIRO8_PLAN.md）。
+  // 仕込みの工程（煮込み・背脂・ゆで）の時間が半分。値段は約2.5倍、維持費・光熱費も高め
+  braise_pot_fast: {
+    ...base, id: 'braise_pot_fast', name: '高速煮込み鍋（豚・背脂）', role: 'pot', zone: 'kitchen', w: 2, d: 2, h: 0.9,
+    price: 220_000, upkeep: 600, utilityPerUse: 16, speed: 2, wearPerUse: 0.18, failureBase: 0.002,
+    repairCost: 15_000, repairTime: 35, description: '圧力をかけて豚・背脂を2倍の速さで煮込む（工程の時間が半分）。', color: '#7d858c',
+  },
+  veg_boiler_fast: {
+    ...base, id: 'veg_boiler_fast', name: '高速野菜ゆで釜', role: 'veg', zone: 'kitchen', w: 2, d: 2, h: 0.9,
+    price: 250_000, upkeep: 650, utilityPerUse: 14, speed: 2, wearPerUse: 0.18, failureBase: 0.002,
+    repairCost: 15_000, repairTime: 35, description: '強い火力で、もやしとキャベツを2倍の速さでゆでる（工程の時間が半分）。', color: '#8a939b',
+  },
   prep_table: {
     ...base, id: 'prep_table', name: '仕込み台', role: 'prep', zone: 'kitchen', w: 3, d: 2, h: 0.85,
     price: 60_000, upkeep: 100, wearPerUse: 0.045, failureBase: 0,
