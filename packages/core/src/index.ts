@@ -72,4 +72,5 @@ export * from './market';
 export * from './credit';
 export * from './save';
 export * from './verify';
+export * from './contest';
 export * from './net';

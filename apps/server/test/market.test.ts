@@ -512,3 +512,46 @@ describe('共通市場: 大きな本文（gzip で圧縮して送る）', () => 
     expect((await view(a, m.marketId)).body.mine!.state.regulars.length).toBe(16000);
   });
 });
+
+describe('共通市場: 月間ラーメン大賞（じろ8）', () => {
+  it('出品の期間に出品し、投票の期間にほかの会社へ投票。翌月1日に発表して画面に出る', async () => {
+    const a = await newPlayer('大賞A');
+    const b = await newPlayer('大賞B');
+    const m = await create(a, '大賞亭');
+    const code = (await view(a, m.marketId)).body.code;
+    expect((await callJson('/api/v1/market/join', { token: b.token, body: { code, companyName: '二番亭' } })).status).toBe(200);
+    const contest = (p: TestPlayer, op: Record<string, unknown>) => callJson<{ ok: boolean; reason?: string }>(`/api/v1/market/${m.marketId}/contest`, { token: p.token, body: { op } });
+    const call = { yasai: 2, ninniku: 1, abura: 1, karame: 0, ichimi: 0 };
+    // 今月の5日（出品の期間）
+    const today = jstDateKey(Date.now());
+    const month = today.slice(0, 7);
+    await inMarket(m.marketId, (x) => {
+      x.skewMs = jstMidnight(`${month}-05`) + 10 * 3_600_000 - Date.now();
+    });
+    expect((await contest(a, { kind: 'enter', menuId: 'small', call, comment: '豚が自慢' })).body.ok).toBe(true);
+    expect((await contest(b, { kind: 'enter', menuId: 'small', call, comment: 'ヤサイの山' })).body.ok).toBe(true);
+    expect((await contest(a, { kind: 'vote', companyId: 'x' })).body.ok).toBe(false);
+    expect((await contest(a, { kind: 'nope' })).status).toBe(400);
+    const v1 = (await view(a, m.marketId)).body as unknown as { contest: { phase: string; entries: { companyName: string }[]; mine: { comment: string } | null } };
+    expect(v1.contest.phase).toBe('entry');
+    expect(v1.contest.entries.map((e) => e.companyName)).toEqual(expect.arrayContaining(['大賞亭', '二番亭']));
+    expect(v1.contest.mine?.comment).toBe('豚が自慢');
+    // 26日（投票の期間）: A は B に入れる。自分には入れられない
+    await inMarket(m.marketId, (x) => {
+      x.skewMs = jstMidnight(`${month}-26`) + 10 * 3_600_000 - Date.now();
+    });
+    const mineId = (await view(a, m.marketId)).body.mine!.companyId;
+    const otherId = (await view(b, m.marketId)).body.mine!.companyId;
+    expect((await contest(a, { kind: 'vote', companyId: mineId })).body.ok).toBe(false);
+    expect((await contest(a, { kind: 'vote', companyId: otherId })).body.ok).toBe(true);
+    // 翌月1日: 発表（B が大賞）
+    const [y, mo] = month.split('-').map(Number) as [number, number];
+    const next = mo === 12 ? `${y + 1}-01-01` : `${y}-${String(mo + 1).padStart(2, '0')}-01`;
+    await inMarket(m.marketId, (x) => {
+      x.skewMs = jstMidnight(next) + 10 * 3_600_000 - Date.now();
+    });
+    const vb = (await view(b, m.marketId)).body as unknown as { contest: { last: { winnerId: string } | null; awardNow: boolean } };
+    expect(vb.contest.last?.winnerId).toBe(otherId);
+    expect(vb.contest.awardNow).toBe(true);
+  });
+});

@@ -14,6 +14,7 @@ import { PROPERTIES, PROPERTY_CANDIDATES } from './data/properties';
 import { STAGES } from './data/stages';
 import { addDays, jstDateKey, jstMidnight, nextJstMidnight, type DateKey } from './jst';
 import { createGame } from './state';
+import { contestView, ensureContests, withAward, type ContestView, type RamenContest } from './contest';
 import type { GameState, Id, MarketScope, StoreEntry } from './types';
 import { hashString } from './util';
 import { lastCompanyDay, verifyCommit } from './verify';
@@ -270,6 +271,8 @@ export interface MarketState {
   creditDeliveries?: CreditDelivery[];
   /** 設定の変更の記録（新しいものが後ろ。最大50件。古い市場にはない） */
   settingsLog?: SettingsChange[];
+  /** 月間ラーメン大賞（じろ8。contest.ts。古い市場にはない） */
+  contests?: RamenContest[];
 }
 
 /** 市場の設定の変更の記録（いつ・誰が・何を） */
@@ -850,8 +853,10 @@ export function startDay(
   const day = c.progress.lastProcessedGameDate + 1;
   c.state.company.ownerStoreId = c.state.company.activeStoreId;
   recordLedger(m, c, day, true);
-  const demand = demandFor(m, c, day);
   const periodId = jstDateKey(now);
+  // 月間ラーメン大賞の会社は、その月の間 全店の来客 +5%（じろ8）
+  ensureContests(m, now);
+  const demand = withAward(m, c.id, demandFor(m, c, day), periodId);
   c.openDay = { token, gameDate: day, periodId, startedAt: now, baseVersion, demand };
   c.progress.synchronizationStatus = 'playing';
   // 競争期間が終わった市場は、0時の同期をしない（営業は続けられる。オーナーの判断 16）
@@ -1103,7 +1108,8 @@ function autoPlayDate(m: MarketState, day: number, group: MarketCompany[], perio
     demand = Object.fromEntries(group.map((c) => [c.id, demandFor(m, c, day)]));
     if (run) run.dayDemand = { day, demand };
   }
-  const demands = new Map(group.map((c) => [c.id, demand[c.id] ?? demandFor(m, c, day)]));
+  // 月間ラーメン大賞の会社は、その月の間 全店の来客 +5%（じろ8。同期する日付の月で決める）
+  const demands = new Map(group.map((c) => [c.id, withAward(m, c.id, demand[c.id] ?? demandFor(m, c, day), periodId)]));
   const todo = group.slice(0, Math.max(1, limit));
   for (const c of todo) {
     // 借入は、AI 企業はいつでも、プレイヤー企業は方針で許可したときだけ（仕様書 4.3: 重大な借入は許可されない限り自動でしない）
@@ -1831,6 +1837,8 @@ export interface MarketView {
   /** 0時の同期の記録（新しい順・最大30件。仕様書 8.4 の競争履歴） */
   syncLog: SyncRun[];
   pendingPeriods: DateKey[];
+  /** 月間ラーメン大賞（じろ8） */
+  contest?: ContestView;
 }
 
 export function marketView(m: MarketState, ownerId: string | null, now?: number): MarketView {
@@ -1901,6 +1909,7 @@ export function marketView(m: MarketState, ownerId: string | null, now?: number)
     lastSync: m.syncLog[m.syncLog.length - 1] ?? null,
     syncLog: m.syncLog.slice(-30).reverse(),
     pendingPeriods: [...m.pendingPeriods],
+    ...(now !== undefined ? { contest: contestView(m, ownerId, me?.id ?? null, now) } : {}),
   };
 }
 

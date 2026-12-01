@@ -52,6 +52,7 @@ import { codeBlock } from './room-code';
 import { cardHead, kpi, kpiRow, meterBar, yenSigned } from './kit';
 import { loanControl, loanSummary } from './loan';
 import { creditCard } from './market-credit';
+import { contestCard } from './market-contest';
 import { forecastLines } from './site-lines';
 import { storeDaysCard } from './store-days';
 import { amenitiesCard } from './amenities-card';
@@ -73,12 +74,13 @@ export type MarketScreenView = MarketView & {
 const PERIOD_LABEL = (d: number | null) => (d === null ? '無期限' : `${d}日`);
 
 /** 市場の画面の上の切り替え（じろ6: 改修設計書06。1枚の長いページをやめる） */
-type MarketSub = 'rank' | 'mine' | 'grow' | 'credit' | 'settings';
+type MarketSub = 'rank' | 'mine' | 'grow' | 'credit' | 'contest' | 'settings';
 const MARKET_TABS: [MarketSub, string][] = [
   ['rank', '📊 順位'],
   ['mine', '🏢 自社'],
   ['grow', '🗾 出店と採用'],
   ['credit', '🤝 貸し借り'],
+  ['contest', '🏆 大賞'],
   ['settings', '⚙ 設定'],
 ];
 
@@ -689,7 +691,9 @@ export class MarketScreen {
               : [h('section', { class: 'card wide' }, h('p', { class: 'note' }, 'この市場に企業がありません'))]
             : this.sub === 'credit'
               ? [bankrupt ? h('section', { class: 'card wide' }, h('p', { class: 'note' }, '企業間の貸し借りは、市場で営業している会社だけができます')) : creditCard(this.root, v, { op: (op, okMsg) => this.credit(op, okMsg) })]
-              : this.settingsCards(v);
+              : this.sub === 'contest'
+                ? [contestCard(v.contest, bankrupt ? null : (v.mine?.state ?? null), v.mine?.companyId ?? null, { enter: (menuId, call, comment) => this.contest({ kind: 'enter', menuId, call, comment }, '出品しました'), vote: (companyId) => this.contest({ kind: 'vote', companyId }, '投票しました') })]
+                : this.settingsCards(v);
     replace(this.body, h('div', { class: 'grid2', 'data-market-sub': this.sub }, content));
     this.body.scrollTop = scroll;
   }
@@ -850,6 +854,20 @@ export class MarketScreen {
   }
 
   /** 企業間の貸し借りの操作（同じ操作の ID は一度だけ） */
+  /** 月間ラーメン大賞の出品・投票（じろ8） */
+  private async contest(op: Parameters<Api['contestMarket']>[2], okMsg: string): Promise<void> {
+    await this.once(`contest:${JSON.stringify(op)}`, async () => {
+      try {
+        const r = await this.api.contestMarket(this.auth.token, this.marketId, op);
+        if (!r.ok) toast(this.root, r.reason ?? 'できませんでした', 'warn', 4000);
+        else toast(this.root, okMsg, 'good', 1800);
+      } catch (e) {
+        toast(this.root, `送れませんでした: ${errText(e)}（通信を確かめて、もう一度押してください）`, 'warn', 5000);
+      }
+      await this.refresh();
+    });
+  }
+
   private async credit(op: CreditOp, okMsg: string): Promise<void> {
     await this.once(`credit:${JSON.stringify(op)}`, async () => {
       try {

@@ -199,6 +199,11 @@ export class Api {
     return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/credit/inbox`, { token });
   }
 
+  /** 月間ラーメン大賞（じろ8）: 出品（メニューの設定）・投票 */
+  contestMarket(token: string, marketId: string, op: { kind: 'enter'; menuId: string; call: Record<string, number>; comment: string } | { kind: 'vote'; companyId: string }): Promise<{ ok: boolean; reason?: string }> {
+    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/contest`, { method: 'POST', token, body: JSON.stringify({ op }) });
+  }
+
   /** 届け物を入れた・断ったの返事 */
   creditAck(token: string, marketId: string, acks: { id: string; applied: boolean }[]): Promise<{ ok: boolean }> {
     return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/credit/ack`, { method: 'POST', token, body: JSON.stringify({ acks }) });

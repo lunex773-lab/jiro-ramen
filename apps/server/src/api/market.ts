@@ -588,3 +588,28 @@ export async function commitDayApi(req: Request, env: Env, ctx: ExecutionContext
   }
   return json(b);
 }
+
+/**
+ * 月間ラーメン大賞（じろ8）: POST /api/v1/market/:id/contest {op: {kind: 'enter', menuId, call, comment} | {kind: 'vote', companyId}}。
+ * 出品・投票の決まり（期間・1社1杯・1人1票・自分には入れられない）は Durable Object（core の contest.ts）が確かめる
+ */
+export async function contestMarketApi(req: Request, env: Env, player: AuthedPlayer, marketId: string): Promise<Response> {
+  if (!isUuid(marketId)) throw new HttpError(404, 'market_not_found', '市場が見つかりません');
+  const body = await readJson(req, MARKET_BODY_LIMIT);
+  const op = isObj(body) && isObj(body.op) ? body.op : null;
+  const ok =
+    op &&
+    ((op.kind === 'enter' && typeof op.menuId === 'string' && op.menuId.length <= 32 && isObj(op.call) && Object.keys(op.call).length <= 8 && (op.comment === undefined || (typeof op.comment === 'string' && op.comment.length <= 100))) ||
+      (op.kind === 'vote' && typeof op.companyId === 'string' && op.companyId.length <= 64));
+  if (!ok) throw new HttpError(400, 'bad_contest', 'ラーメン大賞の操作の形式が不正です');
+  await requireMember(env, marketId, player.id);
+  return json(
+    await readBody(
+      await stub(env, marketId).fetch('https://market/internal/contest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...identity(player) },
+        body: JSON.stringify({ op }),
+      }),
+    ),
+  );
+}

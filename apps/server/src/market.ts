@@ -14,6 +14,9 @@ import { DurableObject } from 'cloudflare:workers';
 import {
   checkpointProblem,
   checksum,
+  contestEnter,
+  contestVote,
+  ensureContests,
   commitDay,
   createMarket,
   exportCompany,
@@ -431,6 +434,8 @@ export class MarketRoom extends DurableObject<Env> {
     // 0時を過ぎて同期が残っていれば、先に進める（アラームが遅れても同じ結果）
     if (syncPending(this.market, now)) await this.advanceSync(now);
     const m = this.market;
+    // 月間ラーメン大賞の月の区切り（過ぎた月の発表・AI 企業の出品。じろ8）
+    if (ensureContests(m, now)) this.save();
     if (url.pathname === '/internal/join' && req.method === 'POST') {
       const body = (await req.json()) as { companyName?: unknown };
       const r = joinMarket(m, playerId, typeof body.companyName === 'string' ? body.companyName : '', now);
@@ -480,6 +485,22 @@ export class MarketRoom extends DurableObject<Env> {
       this.markAll();
       this.save();
       return json({ ok: true, name: m.name, settings: m.settings, changed: r.changed });
+    }
+    // 月間ラーメン大賞（じろ8）: 出品（会社の今の値段で）・投票（プレイヤー1人1票）
+    if (url.pathname === '/internal/contest' && req.method === 'POST') {
+      const body = safeJsonParse(await req.text());
+      if (!isObj(body) || !isObj(body.op)) return json({ error: 'bad_request', message: '形式が不正です' }, 400);
+      const op = body.op;
+      const c = playerCompany(m, playerId);
+      let r: { ok: true } | { ok: false; reason: string };
+      if (op.kind === 'enter') {
+        if (!c) return json({ error: 'not_member', message: 'この市場に会社がありません' }, 409);
+        r = contestEnter(m, c, { menuId: op.menuId, call: op.call, comment: op.comment }, now);
+      } else if (op.kind === 'vote') {
+        r = contestVote(m, playerId, c?.id ?? null, op.companyId, now);
+      } else return json({ error: 'bad_request', message: '形式が不正です' }, 400);
+      if (r.ok) this.save();
+      return json(r.ok ? { ok: true } : { ok: false, reason: r.reason });
     }
     if (url.pathname === '/internal/view' && req.method === 'GET') {
       return json(this.viewFor(playerId, now));

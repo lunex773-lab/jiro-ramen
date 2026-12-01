@@ -9,7 +9,10 @@ import {
   checkpointProblem,
   checksum,
   commitDay,
+  contestEnter,
+  contestVote,
   createMarket,
+  ensureContests,
   updateMarketSettings,
   finishSync,
   jstDateKey,
@@ -189,9 +192,17 @@ function mockMarket(page: Page) {
           return send({ board, scope: url.searchParams.get('scope'), scopeKey: 'W2026-11-02', prevKey: 'W2026-10-26', metric, metricLabel: metric, perDay: board !== 'community', total: lines.length, rows: lines, mine: lines.filter((l) => l.mine) });
         }
         if (p === '/api/v1/rewards') return send({ rewards: [{ key: 'r1', title: '🥇 2026-11-02の週・コミュニティ 総合1位', createdAt: start }] });
+        // 月間ラーメン大賞（じろ8）
+        if (p === '/api/v1/market/mk1/contest') {
+          const b = JSON.parse(req.postData() ?? '{}') as { op: { kind: string; menuId?: string; call?: unknown; comment?: string; companyId?: string } };
+          const c = playerCompany(market!, 'u1');
+          const r = b.op.kind === 'enter' && c ? contestEnter(market!, c, b.op, now()) : contestVote(market!, 'u1', c?.id ?? null, b.op.companyId, now());
+          return send(r.ok ? { ok: true } : { ok: false, reason: r.reason });
+        }
         if (p === '/api/v1/market/mk1') {
-          const v = marketView(market!, 'u1');
           const t = now();
+          ensureContests(market!, t);
+          const v = marketView(market!, 'u1', t);
           return send({
             ...v,
             clock: { serverNow: t, nextMidnight: nextJstMidnight(t), nextSyncAt: nextSyncAt(market!, t), syncPending: syncPending(market!, t) },
@@ -604,4 +615,37 @@ test('共通市場: 銀行の融資は額を選べる。企業間の貸し借り
   await expect(page.locator('.screen.market [data-my-status="retired"]')).toBeVisible();
   // 借りていた会社ではないので、貸したお金はそのまま（借り手が抜けたときは返せるだけ返して終わり）
   expect(mock.market!.credits![0]!.status).toBe('active');
+});
+
+test('共通市場: 月間ラーメン大賞に出品する（じろ8。AI 企業も出品している）', async ({ page }) => {
+  const mock = mockMarket(page);
+  await mock.install();
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('大賞亭');
+  await lobby.locator('[data-create-market]').click();
+  const screen = page.locator('.screen.market');
+  await screen.locator('[data-market-tab="contest"]').click();
+  const card = screen.locator('section.contest');
+  await expect(card).toBeVisible();
+  // 今日の日付で出品か投票の期間
+  const phase = await card.locator('[data-contest-phase]').getAttribute('data-contest-phase');
+  if (phase === 'entry') {
+    await expect(card.locator('[data-contest-entry]')).not.toHaveCount(0);
+    await card.locator('[data-contest-call="yasai"]').selectOption('2');
+    await card.locator('[data-contest-comment]').fill('豚の厚みが自慢');
+    await card.locator('[data-contest-enter]').click();
+    const mineEntry = card.locator('.contest-entry').filter({ hasText: '大賞亭' });
+    await expect(mineEntry).toContainText('豚の厚みが自慢');
+    await expect(mineEntry).toContainText('あなたの出品');
+    expect(mock.market!.contests?.at(-1)?.entries.find((e) => e.companyName === '大賞亭')?.call.yasai).toBe(2);
+  } else {
+    await expect(card).toContainText('投票の期間');
+  }
 });
