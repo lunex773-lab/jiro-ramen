@@ -99,25 +99,63 @@ export function streetRect(st: StageDef): Rect {
 /** 店の壁の厚み（client の描画と同じ） */
 export const STORE_WALL_T = 0.12;
 /**
- * 店の右の横の壁の外側の「ふかし壁」の厚み。横の壁ぜんぶを同じ見た目でこの厚みにして、その中に武器庫を隠す
- * （オーナーの指示: 武器庫をわかりにくく。前は物置だけが出っ張り、店の壁の厚みに入り込んで店の中から透けて見えた）
+ * 店の右の横の壁の外側の「ふかし壁」の厚み。横の壁ぜんぶを同じ見た目でこの厚みにする
+ * （じろ1 5.12 ではこの中に武器庫を隠していた。地下の計画 2026-12-01 で武器庫はエレベーターの横へ移り、ふかし壁は見た目だけ残す）
  */
 export const ARMORY_DEPTH = 0.5;
 
-/** 武器庫（店の右の横の壁の外のふかし壁の中の小さな物置。じろ1 5.12）の範囲 */
+/**
+ * 区画の建物の横の壁の、窓と勝手口の並び（画面の surroundings.ts の wallDecor と同じ割り付け）。
+ * 横の壁を長さ 3.2m 以上の区切りに等分し、奇数番目の区切りの 1 階の真ん中に勝手口がある。i 番目の区切りの真ん中の z を返す
+ */
+export function blockSideSlotZ(st: StageDef, i: number): number {
+  const z1 = blockRect(st).z1;
+  const n = Math.max(1, Math.floor(z1 / 3.2));
+  return (i + 0.5) * (z1 / n);
+}
+
+/** 地下へのエレベーターのかごの奥行き（店の右隣の建物の中へ） */
+export const ELEVATOR_DEPTH = 1.6;
+/** エレベーターの扉の開口の幅と高さ */
+export const ELEVATOR_DOOR_W = 1.1;
+export const ELEVATOR_DOOR_H = 2.1;
+
+/**
+ * 地下へのエレベーター（地下の計画 2026-12-01。オーナーの写真の白い点）: 店の右隣の建物の、右の通りに面した側面の
+ * 1 つ目の勝手口の場所。かごは建物の中（x0〜x1）、扉は x1 の面（右の通りを向く）
+ */
+export function elevatorRect(st: StageDef): Rect {
+  const x1 = blockRect(st).x1;
+  const zc = blockSideSlotZ(st, 1);
+  return { x0: x1 - ELEVATOR_DEPTH, z0: zc - 0.75, x1, z1: zc + 0.75 };
+}
+
+/** エレベーターの扉の前（右の通りの上。乗る操作をする位置） */
+export function elevatorDoorPos(st: StageDef): Vec2 {
+  const r = elevatorRect(st);
+  return { x: r.x1, z: (r.z0 + r.z1) / 2 };
+}
+
+/**
+ * 武器の保管庫（隠し扉の奥の小さな物置）の範囲。地下の計画 2026-12-01（オーナーの判断）でエレベーターの横に移した:
+ * 店の右隣の建物の右の通りに面した側面の、エレベーターの扉のすぐ奥側。扉は x1 の面（右の通りを向く。前と同じ向き）
+ */
 export function armoryRect(st: StageDef): Rect {
-  const x0 = st.w * CELL + STORE_WALL_T;
-  return { x0, z0: 0.6, x1: x0 + ARMORY_DEPTH, z1: 1.8 };
+  const e = elevatorRect(st);
+  const x1 = e.x1;
+  const zc = e.z1 + 0.7;
+  return { x0: x1 - ARMORY_DEPTH, z0: zc - 0.6, x1, z1: zc + 0.6 };
 }
 
-/** 隠し扉（ふかし壁の路地側の面の真ん中） */
+/** 隠し扉（保管庫の通り側の面の真ん中） */
 export function armoryDoorPos(st: StageDef): Vec2 {
-  return { x: armoryRect(st).x1, z: 1.2 };
+  const r = armoryRect(st);
+  return { x: r.x1, z: (r.z0 + r.z1) / 2 };
 }
 
-/** 隠し扉の前の路地（歩道から店の右の横の壁沿いに入れる） */
+/** 店と右隣の建物の間の路地（歩道から店の右の横の壁沿いに入れる。じろ1 5.12 の隠し扉の前。今は扉はない） */
 export function alleyRect(st: StageDef): Rect {
-  return { x0: armoryRect(st).x1, z0: -0.5, x1: st.w * CELL + 1.9, z1: 2.2 };
+  return { x0: st.w * CELL + STORE_WALL_T + ARMORY_DEPTH, z0: -0.5, x1: st.w * CELL + 1.9, z1: 2.2 };
 }
 
 /**

@@ -730,6 +730,7 @@ export class App {
       onOpenShop: () => void this.openShop(),
       onHelp: () => this.showHelp(() => this.show(null)),
       onFire: () => this.fireWeapon(),
+      onElevator: () => this.rideElevator(),
     });
     this.hud.attachHint(this.hintEl);
     this.tutorial = new TutorialPanel(this.uiLayer, host, {
@@ -964,6 +965,31 @@ export class App {
    * 手に持った武器を照準の先へ使う（撃つ・振る・投げる。FPS 式。オーナーの判断 2026-11-13）。
    * 今の位置を先に送ってから、向き（yaw）と上下（pitch）で使う。銃は撃つと反動で少し上を向く
    */
+  /**
+   * 地下へのエレベーター（地下の計画 2026-12-01。オーナーの判断）: 乗れるのは共通市場（オンライン市場）の会社で、
+   * その日の営業を送ったあと〜次の日を始める前だけ
+   */
+  private rideElevator(): void {
+    const host = this.host;
+    if (!host) return;
+    const why = this.elevatorProblem();
+    if (why) {
+      toast(this.uiLayer, why, 'info', 3500);
+      return;
+    }
+    toast(this.uiLayer, '地下は準備中です', 'info', 3000);
+  }
+
+  /** エレベーターに乗れない理由（乗れるなら null） */
+  private elevatorProblem(): string | null {
+    const host = this.host;
+    const mp = this.marketPlay;
+    if (!host || !mp || !(host instanceof MarketHost)) return '地下へ行けるのは共通市場（オンライン市場）のときだけです';
+    const s = host.state;
+    if (s.phase !== 'closed' || mp.session.committedDay !== s.day || mp.session.hasPending()) return '地下へ行けるのは、その日の営業を送ったあと（閉店後）だけです';
+    return null;
+  }
+
   private fireWeapon(): void {
     const host = this.host;
     const c = this.controls;

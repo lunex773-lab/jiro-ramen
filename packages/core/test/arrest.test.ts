@@ -7,6 +7,7 @@ import {
   applyAction,
   ARMORY_DOOR_ID,
   ARMORY_RACK_ID,
+  alleyRect,
   armoryDoorPos,
   arrestOf,
   BALANCE,
@@ -193,11 +194,13 @@ describe('襲うと等速に戻り、20秒後に警察が来て逮捕され、�
     expect(s.events?.log?.find((x) => x.id === inc.eventId)?.result).toContain('逮捕');
   });
 
-  it('厨房の奥にいても、横の路地にいても、警察官は歩いて来て逮捕する', () => {
-    for (const where of ['kitchen', 'alley'] as const) {
-      const { s, ctx } = armed('pistol', where === 'kitchen' ? 87 : 88);
+  it('厨房の奥にいても、横の路地にいても、右の通りの保管庫の前にいても、警察官は歩いて来て逮捕する', () => {
+    for (const where of ['kitchen', 'alley', 'storage'] as const) {
+      const { s, ctx } = armed('pistol', where === 'kitchen' ? 87 : where === 'alley' ? 88 : 89);
       const p = s.players[0]!;
-      p.pos = where === 'kitchen' ? { x: 6.5, z: 4.6 } : { x: armoryDoorPos(stageOf(s)).x + 0.6, z: 1.2 };
+      const al = alleyRect(stageOf(s));
+      const d = armoryDoorPos(stageOf(s));
+      p.pos = where === 'kitchen' ? { x: 6.5, z: 4.6 } : where === 'alley' ? { x: (al.x0 + al.x1) / 2, z: 1.2 } : { x: d.x + 0.6, z: d.z };
       expect(shootAt(s, ctx, 'ctest0').ok).toBe(true);
       run(s, ctx, 20.5);
       const a = arrestOf(s)!;

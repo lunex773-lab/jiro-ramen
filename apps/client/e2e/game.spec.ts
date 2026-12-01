@@ -94,6 +94,17 @@ test('設備を見ると操作ボタンが出て、丼を取って並べられ�
   await shot(page, '04-assembly');
 });
 
+test('地下へのエレベーター: 店の右隣の建物の側面にあり、ひとりプレイでは乗れない（共通市場だけ。地下の計画 2026-12-01）', async ({ page }) => {
+  await startNewGame(page);
+  expect(await page.evaluate(() => (window as unknown as { __jiro: Jiro }).__jiro.debugFace('elevator'))).toBe(true);
+  await expect(page.locator('.focus-label')).toContainText('エレベーター');
+  const ride = page.locator('.act[aria-label^="エレベーターに乗る"]');
+  await expect(ride).toBeVisible();
+  await shot(page, 'elevator');
+  await press(ride);
+  await expect(page.locator('.toast').filter({ hasText: '共通市場' })).toBeVisible();
+});
+
 test('隠し扉と武器庫: 店の外の横の壁を押すと開き、武器を持つと出る「撃つ」ボタンで照準の先の客を撃つと血を流して死に、ほかの客は逃げ、等速に戻り、警察が来て逮捕され、暗くなってその日の営業が終わる（じろ1 5.12・2026-11-11）', async ({ page }) => {
   // 警察が来るまで20秒・逮捕の流れ（歩いて来る〜暗くなる）があるので長め
   test.setTimeout(180_000);

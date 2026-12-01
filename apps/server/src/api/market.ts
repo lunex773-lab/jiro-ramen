@@ -6,10 +6,11 @@
 
 import { BALANCE, locationInfo, locationLabel, locationProblem } from '@jiro/core';
 import { audit } from '../audit';
-import type { AuthedPlayer } from '../auth';
+import { signJoinToken, verifyJoinToken, type AuthedPlayer } from '../auth';
 import type { Env } from '../env';
 import { HttpError, json, readJson, readStateBody, STATE_BODY_LIMITS } from '../http';
 import { MARKET_IDENTITY } from '../market';
+import { UG_IDENTITY } from '../underground';
 import { parseAction } from '../protocol';
 import { cleanName, isObj, isUuid, log, normalizeRoomCode, randomRoomCode } from '../util';
 
@@ -642,4 +643,37 @@ export async function missileMarketApi(req: Request, env: Env, ctx: ExecutionCon
   );
   if (r.ok === true) ctx.waitUntil(audit(env.DB, { kind: 'market_missile', playerId: player.id, detail: { marketId, targetCompanyId: body.targetCompanyId, prefName: r.prefName ?? null } }));
   return json(r);
+}
+
+/**
+ * 地下（地下の計画 2026-12-01）に入る: POST /api/v1/market/:id/underground/enter → {token, companyId, companyName, money}。
+ * 入れるか（共通市場の会社・営業中の日がない）は市場の DO が決め、「地下にいる」札を付ける。トークンで地下の WebSocket につなぐ
+ */
+export async function undergroundEnterApi(env: Env, ctx: ExecutionContext, player: AuthedPlayer, marketId: string): Promise<Response> {
+  if (!isUuid(marketId)) throw new HttpError(404, 'market_not_found', '市場が見つかりません');
+  await requireMember(env, marketId, player.id);
+  const res = await stub(env, marketId).fetch('https://market/internal/underground/enter', { method: 'POST', headers: identity(player) });
+  const b = await readBody(res);
+  if (!res.ok || b.ok !== true) throw new HttpError(409, 'underground_refused', typeof b.message === 'string' ? b.message : '地下に入れません');
+  const companyId = String(b.companyId);
+  const companyName = String(b.companyName);
+  const { token, exp } = await signJoinToken(env, { roomId: `ug:${marketId}:${companyId}`, playerId: player.id, name: companyName, host: false });
+  ctx.waitUntil(audit(env.DB, { kind: 'underground_enter', playerId: player.id, detail: { marketId, companyId } }));
+  return json({ ok: true, token, expiresAt: exp * 1000, companyId, companyName, money: b.money });
+}
+
+/** 地下の WebSocket: GET /api/v1/market/:id/underground/ws?token=…（トークンは undergroundEnterApi が出したもの） */
+export async function undergroundConnect(req: Request, env: Env, marketId: string): Promise<Response> {
+  if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') throw new HttpError(426, 'upgrade_required', 'WebSocket で接続してください');
+  if (!isUuid(marketId)) throw new HttpError(404, 'market_not_found', '市場が見つかりません');
+  const p = await verifyJoinToken(env, new URL(req.url).searchParams.get('token'));
+  const prefix = `ug:${marketId}:`;
+  if (!p || !p.roomId.startsWith(prefix)) throw new HttpError(401, 'unauthorized', '地下のトークンが無効か期限切れです。もう一度エレベーターに乗ってください');
+  const headers = new Headers();
+  for (const [k, v] of req.headers) if (!k.toLowerCase().startsWith('x-jiro-')) headers.set(k, v);
+  headers.set(UG_IDENTITY.playerId, p.playerId);
+  headers.set(UG_IDENTITY.name, encodeURIComponent(p.name));
+  headers.set(UG_IDENTITY.marketId, marketId);
+  headers.set(UG_IDENTITY.companyId, p.roomId.slice(prefix.length));
+  return env.UNDERGROUND.get(env.UNDERGROUND.idFromName(marketId)).fetch('https://underground/ws', { method: 'GET', headers });
 }

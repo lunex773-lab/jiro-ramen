@@ -54,6 +54,8 @@ export interface HudCallbacks {
   onHelp(): void;
   /** 手に持った武器を照準の先へ使う（FPS 式。オーナーの判断 2026-11-13） */
   onFire?(): void;
+  /** 地下へのエレベーターに乗る（地下の計画 2026-12-01。乗れるかは画面が決める） */
+  onElevator?(): void;
 }
 
 export function clockText(s: GameState): string {
@@ -515,6 +517,10 @@ export class Hud {
       if (v.verb === 'armory_look') {
         const me = this.me();
         if (me) openArmoryPanel(this.root, this.host, me.id);
+        return;
+      }
+      if (v.verb === 'elevator') {
+        this.cb.onElevator?.();
         return;
       }
       this.holding = v.verb;

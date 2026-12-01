@@ -1260,6 +1260,12 @@ export class World {
     this.renderer.render(this.scene, this.camera);
   }
 
+  /** 地下へのエレベーターの扉（地下の計画 2026-12-01） */
+  setElevatorOpen(open: boolean): void {
+    this.armoryFx.elevatorOpen = open;
+  }
+
+
   /** UFO（降りる・浮かぶ・飛び立つ。sim の状態の時間で動かす） */
   private syncUfo(s: GameState, t: number): void {
     const u = s.events?.chaos?.ufo ?? null;

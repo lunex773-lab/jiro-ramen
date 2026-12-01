@@ -55,6 +55,7 @@ const FACES: Record<string, [icon: string, short: string]> = {
   // 隠し扉と武器庫（じろ1 5.12）
   armory_door: ['🚪', '押す'],
   armory_look: ['🗄️', '棚を見る'],
+  elevator: ['🛗', '乗る'],
   'weapon:katana': ['🗡️', '日本刀'],
   'weapon:knife': ['🔪', '包丁'],
   'weapon:bat': ['🏏', 'バット'],

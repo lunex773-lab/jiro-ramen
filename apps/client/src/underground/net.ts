@@ -1,0 +1,103 @@
+// 地下（地下の計画 2026-12-01）の通信: 地下の Durable Object との WebSocket。
+// 位置は動いているときだけ 4Hz で送る。切れたら知らせる（地下ではつなぎ直さず、地上に戻す）
+
+import { UG_POS_INTERVAL, UG_PROTOCOL, type UgClientMsg, type UgGesture, type UgServerMsg } from '@jiro/core';
+
+export interface UgHandlers {
+  onMessage(m: UgServerMsg): void;
+  /** 切れた（自分で出たときも）。bye を受けていればその理由 */
+  onClosed(reason: string | null): void;
+}
+
+export class UgConnection {
+  private ws: WebSocket | null = null;
+  private posAcc = 0;
+  private lastSent: { x: number; z: number; yaw: number; mv: boolean } | null = null;
+  private byeText: string | null = null;
+  private done = false;
+
+  constructor(
+    private url: string,
+    private h: UgHandlers,
+  ) {}
+
+  open(): void {
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(this.url);
+    } catch {
+      this.finish('地下につながりませんでした');
+      return;
+    }
+    this.ws = ws;
+    ws.addEventListener('open', () => this.send({ t: 'hello', v: UG_PROTOCOL }));
+    ws.addEventListener('message', (ev) => {
+      let m: UgServerMsg;
+      try {
+        m = JSON.parse(String(ev.data)) as UgServerMsg;
+      } catch {
+        return;
+      }
+      if (m.t === 'bye') this.byeText = m.message;
+      this.h.onMessage(m);
+    });
+    ws.addEventListener('close', () => this.finish(this.byeText));
+    ws.addEventListener('error', () => {
+      // close が続いて来る
+    });
+  }
+
+  private finish(reason: string | null): void {
+    if (this.done) return;
+    this.done = true;
+    this.h.onClosed(reason);
+  }
+
+  private send(m: UgClientMsg): void {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
+  }
+
+  /** 毎フレーム呼ぶ。動いているときだけ 4Hz で位置を送る（止まったら 1 回だけ送る） */
+  updatePos(dt: number, x: number, z: number, yaw: number, moving: boolean): void {
+    this.posAcc += dt;
+    if (this.posAcc < UG_POS_INTERVAL) return;
+    const l = this.lastSent;
+    const changed = !l || Math.abs(l.x - x) > 0.01 || Math.abs(l.z - z) > 0.01 || Math.abs(l.yaw - yaw) > 0.05 || l.mv !== moving;
+    if (!changed) return;
+    this.posAcc = 0;
+    const p = { x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100, yaw: Math.round(yaw * 100) / 100, mv: moving };
+    this.lastSent = p;
+    this.send({ t: 'pos', ...p });
+  }
+
+  /** サーバーに戻された位置を、次に送るときの基準にする */
+  corrected(x: number, z: number): void {
+    this.lastSent = { x, z, yaw: this.lastSent?.yaw ?? 0, mv: false };
+  }
+
+  gesture(g: UgGesture): void {
+    this.send({ t: 'gesture', g });
+  }
+
+  leave(): void {
+    this.send({ t: 'leave' });
+    const ws = this.ws;
+    // 送り終えてから閉じる
+    setTimeout(() => {
+      try {
+        ws?.close(1000, 'leave');
+      } catch {
+        // もう閉じている
+      }
+    }, 150);
+  }
+
+  close(): void {
+    this.done = true;
+    try {
+      this.ws?.close(1000, 'close');
+    } catch {
+      // もう閉じている
+    }
+  }
+}

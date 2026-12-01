@@ -41,6 +41,9 @@ import {
   runSync,
   startDay,
   syncPending,
+  ugEnter,
+  ugLeave,
+  ugRenew,
   updateMarketSettings,
   validCheckpoint,
   validateState,
@@ -513,6 +516,31 @@ export class MarketRoom extends DurableObject<Env> {
       } else return json({ error: 'bad_request', message: '形式が不正です' }, 400);
       if (r.ok) this.save();
       return json(r.ok ? { ok: true } : { ok: false, reason: r.reason });
+    }
+    // 地下（地下の計画 2026-12-01）: 入る（札を付ける）・札を延ばす・出る（札を外す）。札の期限の中は次の日を始められない
+    if (url.pathname === '/internal/underground/enter' && req.method === 'POST') {
+      const r = ugEnter(m, playerId, now);
+      if (!r.ok) return json({ error: 'underground_refused', message: r.reason }, 409);
+      this.dirtyCompanies.add(r.companyId);
+      this.save();
+      return json(r);
+    }
+    if (url.pathname === '/internal/underground/renew' && req.method === 'POST') {
+      const body = safeJsonParse(await req.text());
+      const ids = isObj(body) && Array.isArray(body.companyIds) ? body.companyIds.filter((x): x is string => typeof x === 'string').slice(0, 32) : [];
+      ugRenew(m, ids, now);
+      for (const id of ids) this.dirtyCompanies.add(id);
+      this.save();
+      return json({ ok: true });
+    }
+    if (url.pathname === '/internal/underground/leave' && req.method === 'POST') {
+      const body = safeJsonParse(await req.text());
+      if (isObj(body) && typeof body.companyId === 'string') {
+        ugLeave(m, body.companyId);
+        this.dirtyCompanies.add(body.companyId);
+        this.save();
+      }
+      return json({ ok: true });
     }
     if (url.pathname === '/internal/view' && req.method === 'GET') {
       return json(this.viewFor(playerId, now));

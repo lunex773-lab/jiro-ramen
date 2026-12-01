@@ -1,0 +1,275 @@
+// 地下（地下の計画 2026-12-01。docs/UNDERGROUND_PLAN.md）の地図: 床・障害物・施設・ゲーム台・NPC の場所。
+// クライアントの描画と移動、サーバーの移動の確かめで共通に使う（単位は m。y は上）。
+//
+// 中央の地下バーから東・西・北へ通路が伸びる（オーナーの設計書 4-2）:
+//   南: エレベーターと入口のロビー（エレベーターの扉は +z を向く）。ロビーの東に休憩・交流スペース
+//   中央: 地下バー（島形のカウンターの中にバーテンダー）
+//   東: カジノ（ブラックジャック 2 台・テキサスホールデム 3 台）
+//   西: 麻雀（東風戦の卓・半荘戦の卓）
+//   北の端: 闇取引所（商人）
+// 西の通路の南・北と、ホールの北東・北西は空けてあり、施設を足せる
+
+import type { Vec2 } from '../types';
+
+export interface UgRect {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+}
+
+export type UgArea = 'lobby' | 'lounge' | 'hall' | 'casino' | 'mahjong' | 'market' | 'corridor';
+
+/** 歩ける床（部屋と通路）。重なっていてよい（つながっている所は重ねる） */
+export interface UgFloor extends UgRect {
+  id: string;
+  area: UgArea;
+  /** 天井の高さ（描画用） */
+  h: number;
+}
+
+export type UgGame = 'blackjack' | 'holdem' | 'mahjong';
+
+export interface UgTableDef {
+  id: string;
+  game: UgGame;
+  /** 台の名前（画面に出す） */
+  name: string;
+  /** 台の中心と向き（yaw: 席の側から見て、ディーラーの方向。0 は +z） */
+  pos: Vec2;
+  yaw: number;
+  /** 台の大きさ（ぶつかる箱。描画もこの大きさ） */
+  w: number;
+  d: number;
+  /** 席（4 つ。プレイヤーが座る所）と、ディーラーの立つ所（麻雀はなし） */
+  seats: Vec2[];
+  dealer: Vec2 | null;
+  /** ブラックジャック: 最低賭け金 */
+  minBet?: number;
+  /** テキサスホールデム: ブラインド */
+  blinds?: [number, number];
+  /** 麻雀: 東風戦か半荘戦 */
+  length?: 'tonpu' | 'hanchan';
+}
+
+export interface UgNpcDef {
+  id: string;
+  role: 'bartender' | 'merchant' | 'dealer';
+  name: string;
+  pos: Vec2;
+  yaw: number;
+  /** ディーラーなら受け持つ台 */
+  tableId?: string;
+}
+
+const yawTo = (from: Vec2, to: Vec2) => Math.atan2(to.x - from.x, to.z - from.z);
+
+/** 台の向き（yaw）に合わせて、台の中心からの相対位置を回す（a: 左右、b: 前後。+b はディーラーの方） */
+function local(pos: Vec2, yaw: number, a: number, b: number): Vec2 {
+  const fx = Math.sin(yaw);
+  const fz = Math.cos(yaw);
+  return { x: pos.x + fx * b - fz * a, z: pos.z + fz * b + fx * a };
+}
+
+function bjTable(id: string, name: string, pos: Vec2, yaw: number, minBet: number): UgTableDef {
+  // 半円の台: 平らな側にディーラー、丸い側に 4 席
+  const seats = [-1.2, -0.42, 0.42, 1.2].map((a, i) => local(pos, yaw, a, -0.95 - (i === 0 || i === 3 ? -0.25 : 0)));
+  return { id, game: 'blackjack', name, pos, yaw, w: 2.4, d: 1.25, seats, dealer: local(pos, yaw, 0, 0.95), minBet };
+}
+
+function pokerTable(id: string, name: string, pos: Vec2, yaw: number, blinds: [number, number]): UgTableDef {
+  // 楕円の台: 長い辺の片側にディーラー、ほかの 3 辺に 4 席
+  const seats = [local(pos, yaw, -1.6, 0.1), local(pos, yaw, -0.55, -1.05), local(pos, yaw, 0.55, -1.05), local(pos, yaw, 1.6, 0.1)];
+  return { id, game: 'holdem', name, pos, yaw, w: 2.6, d: 1.4, seats, dealer: local(pos, yaw, 0, 1.05), blinds };
+}
+
+function mahjongTable(id: string, name: string, pos: Vec2, length: 'tonpu' | 'hanchan'): UgTableDef {
+  // 正方形の全自動卓。東南西北の 4 席（席の順は反時計回り）
+  const seats = [local(pos, 0, 0, -0.95), local(pos, 0, 0.95, 0), local(pos, 0, 0, 0.95), local(pos, 0, -0.95, 0)];
+  return { id, game: 'mahjong', name, pos, yaw: 0, w: 1.05, d: 1.05, seats, dealer: null, length };
+}
+
+/** 地下の地図（1 つだけ。どの市場の地下も同じ形） */
+export const UG_MAP = (() => {
+  const floors: UgFloor[] = [
+    { id: 'lobby', area: 'lobby', x0: -2.5, z0: -5, x1: 2.5, z1: 0.5, h: 3.2 },
+    { id: 'lounge', area: 'lounge', x0: 3.5, z0: -6, x1: 10, z1: 0.5, h: 3.2 },
+    { id: 'hall', area: 'hall', x0: -10, z0: 0, x1: 10, z1: 20, h: 4.6 },
+    { id: 'corrEast', area: 'corridor', x0: 9.5, z0: 8, x1: 14.5, z1: 12, h: 3.2 },
+    { id: 'casino', area: 'casino', x0: 14, z0: 1, x1: 32, z1: 19, h: 4.2 },
+    { id: 'corrWest', area: 'corridor', x0: -14.5, z0: 8, x1: -9.5, z1: 12, h: 3.2 },
+    { id: 'mahjong', area: 'mahjong', x0: -28, z0: 3, x1: -14, z1: 17, h: 3.6 },
+    { id: 'corrNorth', area: 'corridor', x0: -2, z0: 19.5, x1: 2, z1: 28.5, h: 3.2 },
+    { id: 'market', area: 'market', x0: -7, z0: 28, x1: 7, z1: 36, h: 3.4 },
+  ];
+  const elevator = {
+    /** かご（ロビーの南の壁の向こう） */
+    car: { x0: -0.75, z0: -6.6, x1: 0.75, z1: -5 } as UgRect,
+    /** 扉の前（乗る操作をする所） */
+    door: { x: 0, z: -5 } as Vec2,
+    /** 降りたところ（ここに出る） */
+    spawn: { x: 0, z: -3.8 } as Vec2,
+    yaw: 0,
+  };
+  const bar = {
+    /** 島形のカウンター（この中にバーテンダー。プレイヤーは入れない） */
+    counter: { x0: -3.2, z0: 7.4, x1: 3.2, z1: 12.6 } as UgRect,
+    center: { x: 0, z: 10 } as Vec2,
+  };
+  const market = {
+    counter: { x0: -3, z0: 32.6, x1: 3, z1: 33.6 } as UgRect,
+    merchant: { x: 0, z: 34.6 } as Vec2,
+  };
+  const tables: UgTableDef[] = [
+    bjTable('bj1', 'ブラックジャック 1', { x: 18.6, z: 5.2 }, -Math.PI / 2, 1000),
+    bjTable('bj2', 'ブラックジャック 2', { x: 18.6, z: 14.8 }, -Math.PI / 2, 1000),
+    pokerTable('pk1', 'ホールデム ¥1,000/2,000', { x: 27.4, z: 4.4 }, Math.PI / 2, [1000, 2000]),
+    pokerTable('pk2', 'ホールデム ¥10,000/20,000', { x: 27.4, z: 10 }, Math.PI / 2, [10_000, 20_000]),
+    pokerTable('pk3', 'ホールデム ¥100,000/200,000', { x: 27.4, z: 15.6 }, Math.PI / 2, [100_000, 200_000]),
+    mahjongTable('mj1', '麻雀 東風戦', { x: -24, z: 10 }, 'tonpu'),
+    mahjongTable('mj2', '麻雀 半荘戦', { x: -18, z: 10 }, 'hanchan'),
+  ];
+  const npcs: UgNpcDef[] = [
+    { id: 'bartender', role: 'bartender', name: 'バーテンダー', pos: { x: 0, z: 10 }, yaw: Math.PI },
+    { id: 'merchant', role: 'merchant', name: '商人', pos: market.merchant, yaw: Math.PI },
+    ...tables
+      .filter((t) => t.dealer)
+      .map((t): UgNpcDef => ({ id: `dealer:${t.id}`, role: 'dealer', name: 'ディーラー', pos: t.dealer!, yaw: yawTo(t.dealer!, t.pos), tableId: t.id })),
+  ];
+  // ぶつかる物: カウンター・台・柱・休憩所のソファ・闇取引所の棚
+  const obstacles: UgRect[] = [
+    bar.counter,
+    market.counter,
+    ...tables.map((t) => tableRect(t)),
+    // ホールの柱
+    ...[
+      [-6.5, 4],
+      [6.5, 4],
+      [-6.5, 16],
+      [6.5, 16],
+    ].map(([x, z]) => ({ x0: x! - 0.35, z0: z! - 0.35, x1: x! + 0.35, z1: z! + 0.35 })),
+    // 休憩所のソファ（L 字）と低いテーブル
+    { x0: 4, z0: -5.6, x1: 9.6, z1: -4.7 },
+    { x0: 8.7, z0: -5.6, x1: 9.6, z1: -1.2 },
+    { x0: 5.6, z0: -3.9, x1: 7.6, z1: -2.6 },
+    // 闇取引所の両側の棚
+    { x0: -7, z0: 29, x1: -6.2, z1: 35 },
+    { x0: 6.2, z0: 29, x1: 7, z1: 35 },
+  ];
+  return { floors, elevator, bar, market, tables, npcs, obstacles };
+})();
+
+/** 台のぶつかる箱（台の向きに合わせる。向きは 90° 単位） */
+export function tableRect(t: Pick<UgTableDef, 'pos' | 'yaw' | 'w' | 'd'>): UgRect {
+  const side = Math.abs(Math.sin(t.yaw)) > 0.5;
+  const hw = (side ? t.d : t.w) / 2;
+  const hd = (side ? t.w : t.d) / 2;
+  return { x0: t.pos.x - hw, z0: t.pos.z - hd, x1: t.pos.x + hw, z1: t.pos.z + hd };
+}
+
+export function ugTable(id: string): UgTableDef | undefined {
+  return UG_MAP.tables.find((t) => t.id === id);
+}
+
+const inside = (p: Vec2, r: UgRect, pad = 0) => p.x > r.x0 - pad && p.x < r.x1 + pad && p.z > r.z0 - pad && p.z < r.z1 + pad;
+
+/** 床の上か（どれかの床の中） */
+export function ugOnFloor(p: Vec2): boolean {
+  return UG_MAP.floors.some((f) => p.x >= f.x0 && p.x <= f.x1 && p.z >= f.z0 && p.z <= f.z1);
+}
+
+/** どの場所か（床が重なる所は先に書いた方） */
+export function ugAreaAt(p: Vec2): UgArea | null {
+  return UG_MAP.floors.find((f) => p.x >= f.x0 && p.x <= f.x1 && p.z >= f.z0 && p.z <= f.z1)?.area ?? null;
+}
+
+/**
+ * 半径 radius の人が立てるか: 体の周りの 8 点と中心がすべて床の上で、ぶつかる物に重ならない
+ * （床をつないだ所でも引っかからないように、床ごとに縮めずに床全体で確かめる）
+ */
+export function ugWalkable(p: Vec2, radius: number): boolean {
+  if (!ugOnFloor(p)) return false;
+  for (const [dx, dz] of [
+    [radius, 0],
+    [-radius, 0],
+    [0, radius],
+    [0, -radius],
+    [radius * 0.71, radius * 0.71],
+    [-radius * 0.71, radius * 0.71],
+    [radius * 0.71, -radius * 0.71],
+    [-radius * 0.71, -radius * 0.71],
+  ]) {
+    if (!ugOnFloor({ x: p.x + dx!, z: p.z + dz! })) return false;
+  }
+  return !UG_MAP.obstacles.some((o) => inside(p, o, radius));
+}
+
+/** ぶつかりを考えて動く（軸ごとに試して壁沿いに滑る。大きく動くときは細かく刻む） */
+export function ugMove(from: Vec2, dx: number, dz: number, radius: number): Vec2 {
+  const len = Math.hypot(dx, dz);
+  const steps = Math.max(1, Math.ceil(len / 0.1));
+  let p = { x: from.x, z: from.z };
+  for (let i = 0; i < steps; i++) {
+    const tx = { x: p.x + dx / steps, z: p.z };
+    if (ugWalkable(tx, radius)) p = tx;
+    const tz = { x: p.x, z: p.z + dz / steps };
+    if (ugWalkable(tz, radius)) p = tz;
+  }
+  return p;
+}
+
+/** 壁（床の縁のうち、外が床でない所）。描画用。n は床の内側を向く向き */
+export interface UgWall {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+  nx: number;
+  nz: number;
+  /** 天井の高さ（その床の） */
+  h: number;
+}
+
+/** 床の縁から壁を作る（0.1m 刻みで外側が床かどうかを見て、続いている所を 1 枚の壁にまとめる） */
+export function ugWalls(): UgWall[] {
+  const out: UgWall[] = [];
+  const STEP = 0.1;
+  for (const f of UG_MAP.floors) {
+    const edges: { a: Vec2; b: Vec2; out: Vec2 }[] = [
+      { a: { x: f.x0, z: f.z0 }, b: { x: f.x1, z: f.z0 }, out: { x: 0, z: -1 } },
+      { a: { x: f.x0, z: f.z1 }, b: { x: f.x1, z: f.z1 }, out: { x: 0, z: 1 } },
+      { a: { x: f.x0, z: f.z0 }, b: { x: f.x0, z: f.z1 }, out: { x: -1, z: 0 } },
+      { a: { x: f.x1, z: f.z0 }, b: { x: f.x1, z: f.z1 }, out: { x: 1, z: 0 } },
+    ];
+    for (const e of edges) {
+      const len = Math.hypot(e.b.x - e.a.x, e.b.z - e.a.z);
+      const n = Math.round(len / STEP);
+      let run: number | null = null;
+      const flush = (end: number) => {
+        if (run === null) return;
+        const t0 = run / n;
+        const t1 = end / n;
+        out.push({
+          x0: e.a.x + (e.b.x - e.a.x) * t0,
+          z0: e.a.z + (e.b.z - e.a.z) * t0,
+          x1: e.a.x + (e.b.x - e.a.x) * t1,
+          z1: e.a.z + (e.b.z - e.a.z) * t1,
+          nx: -e.out.x,
+          nz: -e.out.z,
+          h: f.h,
+        });
+        run = null;
+      };
+      for (let i = 0; i < n; i++) {
+        const t = (i + 0.5) / n;
+        const p = { x: e.a.x + (e.b.x - e.a.x) * t + e.out.x * 0.05, z: e.a.z + (e.b.z - e.a.z) * t + e.out.z * 0.05 };
+        // 外側が床でなく、内側（床の中）は床 → 壁
+        const wall = !ugOnFloor(p);
+        if (wall && run === null) run = i;
+        if (!wall) flush(i);
+      }
+      flush(n);
+    }
+  }
+  return out;
+}

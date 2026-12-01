@@ -8,9 +8,9 @@ import type { EquipmentRole } from '../data/equipment';
 import { CALLS, DEFAULT_CALL, MENU, callToSpoken } from '../data/menu';
 import { NOODLE_SOURCES, INGREDIENTS } from '../data/ingredients';
 import { PREP_RECIPES, type PrepRecipe } from '../data/prep';
-import { accessPoint, armoryDoorPos, equipmentCenter, seatKitchenPoint, seatPos, stageOf } from '../geometry';
+import { accessPoint, armoryDoorPos, elevatorDoorPos, equipmentCenter, seatKitchenPoint, seatPos, stageOf } from '../geometry';
 import { WEAPONS, WEAPON_IDS } from '../data/weapons';
-import { ammoOf, ARMORY_DOOR_ID, ARMORY_RACK_ID, armoryDoorProblem, armoryOf, buyAmmo, buyWeapon, incidentToday, returnWeapon, takeWeapon, toggleArmoryDoor, weaponOwned } from './armory';
+import { ammoOf, ARMORY_DOOR_ID, ARMORY_RACK_ID, ELEVATOR_ID, armoryDoorProblem, armoryOf, buyAmmo, buyWeapon, incidentToday, returnWeapon, takeWeapon, toggleArmoryDoor, weaponOwned } from './armory';
 import type {
   Bowl,
   Customer,
@@ -85,6 +85,7 @@ export function resolveTarget(s: GameState, id: Id): Target | null {
   const c = s.customers.find((x) => x.id === id && x.state !== 'left');
   if (c) return { kind: 'customer', id, c };
   if (id === ARMORY_DOOR_ID || id === ARMORY_RACK_ID) return { kind: 'fixture', id, pos: armoryDoorPos(stageOf(s)) };
+  if (id === ELEVATOR_ID) return { kind: 'fixture', id, pos: elevatorDoorPos(stageOf(s)) };
   const st = s.employees.find((x) => x.id === id && x.presentToday);
   if (st) return { kind: 'staff', id, e: st };
   return null;
@@ -1059,7 +1060,16 @@ const VERBS: VerbDef[] = [
     applyUnit: (s, a, t, _args, ctx) => warnSmoker(s, ctx, (t as { c: Customer }).c, a),
   },
 
-  // ── 隠し扉と武器庫（じろ1 5.12） ──
+  // ── 地下へのエレベーター（地下の計画 2026-12-01）。乗れるか（共通市場・閉店後）と地下への移動は画面が決める。状態は変えない ──
+  {
+    id: 'elevator',
+    match: (t) => t.kind === 'fixture' && t.id === ELEVATOR_ID,
+    phases: ALL_PHASES,
+    skill: 'general',
+    plan: (s) => (s.tutorial ? no('エレベーターに乗る', '動いていません') : ok('エレベーターに乗る', 0, 1)),
+    applyUnit: () => undefined,
+  },
+  // ── 隠し扉と武器庫（じろ1 5.12。地下の計画 2026-12-01 でエレベーターの横へ移した） ──
   {
     id: 'armory_door',
     match: (t) => t.kind === 'fixture' && t.id === ARMORY_DOOR_ID,

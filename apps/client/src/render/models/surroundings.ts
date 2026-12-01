@@ -327,20 +327,22 @@ export function buildBlockAround(b: GeoBuilder, kind: Surroundings, r: () => num
   b.box(asphalt, Rr - L, 0.05, 4.5, { x: (L + Rr) / 2, y: -0.179, z: Z + 2.25, uv: 2.0 });
   // 区画の建物の横・裏の壁: 窓・裏口・配管・室外機の跡（区画の建物の箱は shop.ts）
   const winMat = M.window();
-  const wallDecor = (x: number, z: number, along: 'x' | 'z', len: number, nx: number, nz: number) => {
+  // skipDoor: 勝手口を描かない区切り（右の通りの側面の1つ目は地下へのエレベーター。core の blockSideSlotZ・elevatorRect と同じ割り付け）
+  const wallDecor = (x: number, z: number, along: 'x' | 'z', len: number, nx: number, nz: number, skipDoor = -1) => {
     const n = Math.max(1, Math.floor(len / 3.2));
     for (let i = 0; i < n; i++) {
       const t = -len / 2 + (i + 0.5) * (len / n);
       const px = along === 'x' ? x + t : x + nx * 0.03;
       const pz = along === 'z' ? z + t : z + nz * 0.03;
       for (let k = 0; k < Math.max(1, Math.floor((nbH - 1) / 3)); k++) {
+        if (k === 0 && i === skipDoor) continue;
         b.box(k === 0 && i % 2 === 1 ? P.door() : winMat, along === 'x' ? 1.1 : 0.05, k === 0 && i % 2 === 1 ? 2.0 : 1.0, along === 'z' ? 1.1 : 0.05, { x: px, y: k === 0 && i % 2 === 1 ? 1.0 : 1.9 + k * 3, z: pz });
       }
       if (i % 3 === 0) b.cyl(P.pipe(), 0.05, 0.05, nbH, 8, { x: px + (along === 'x' ? 0.8 : nx * 0.08), y: 0, z: pz + (along === 'z' ? 0.8 : nz * 0.08) });
     }
   };
   wallDecor(x0, z1 / 2, 'z', z1, -1, 0);
-  wallDecor(x1, z1 / 2, 'z', z1, 1, 0);
+  wallDecor(x1, z1 / 2, 'z', z1, 1, 0, 1);
   wallDecor((x0 + x1) / 2, z1, 'x', x1 - x0, 0, 1);
   // 都会・駅前: 横の壁に縦長の光る看板（文字なし）
   if (kind === 'metro' || kind === 'station') {

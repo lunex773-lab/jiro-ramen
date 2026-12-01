@@ -2,7 +2,7 @@
 // StageDef（CELL=0.5m）から作る。店内 x∈[0,w*CELL], z∈[0,d*CELL]、z=0 が正面の壁（通り側）、z<0 が歩道。
 
 import * as THREE from 'three';
-import { ARMORY_DEPTH, BLOCK_WALK, blockRect, CELL, MENU, MENU_IDS, outdoorBays, type StageDef, type Surroundings } from '@jiro/core';
+import { ARMORY_DEPTH, armoryRect, BLOCK_WALK, blockRect, CELL, ELEVATOR_DEPTH, ELEVATOR_DOOR_H, elevatorRect, MENU, MENU_IDS, outdoorBays, type StageDef, type Surroundings } from '@jiro/core';
 import { cached, GeoBuilder, makeRng, rr, type Disposable } from './common';
 import { MAT, plastic, glow } from './materials';
 import { canvasTexture, JP_FONT } from './textures';
@@ -60,6 +60,11 @@ const SM = {
     ),
   building: (i: number) => std('bld' + i, { color: ['#8a8076', '#6e6a66', '#9a8e7e', '#5e6064'][i % 4]!, roughness: 0.9 }),
 };
+
+/** 区画の建物の素材（保管庫の隠し扉を建物と同じ色にするため。weapons.ts） */
+export function buildingMat(i: number): THREE.Material {
+  return SM.building(i);
+}
 
 // ───────────────────────── 看板・のれん・ポスター ─────────────────────────
 
@@ -438,7 +443,24 @@ export function createShopShell(stage: StageDef, shopName: string, surroundings:
   // 右の隣の店は、店との間に路地をあける（店の右の横の壁の外に物置と隠し扉がある。じろ1 5.12）
   const alleyX = W + 1.9;
   b.box(SM.shutter(), blk.x1 - alleyX, 2.4, 0.06, { x: (alleyX + blk.x1) / 2, y: 1.2, z: -WALL_T - 0.05, uv: 1.0 });
-  b.box(SM.building(1), blk.x1 - alleyX, nbH, blk.z1, { x: (alleyX + blk.x1) / 2, y: nbH / 2, z: blk.z1 / 2 });
+  // 右の通りに面した側面に、地下へのエレベーターのかごと武器の保管庫の所をあける（地下の計画 2026-12-01。中身は weapons.ts の createArmory）
+  {
+    const el = elevatorRect(stage);
+    const ar = armoryRect(stage);
+    const xi = blk.x1 - ELEVATOR_DEPTH - 0.05;
+    const bld = SM.building(1);
+    const slab = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => {
+      if (x1 - x0 < 1e-3 || y1 - y0 < 1e-3 || z1 - z0 < 1e-3) return;
+      b.box(bld, x1 - x0, y1 - y0, z1 - z0, { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2 });
+    };
+    slab(alleyX, xi, 0, nbH, 0, blk.z1);
+    slab(xi, blk.x1, 0, nbH, 0, el.z0);
+    slab(xi, blk.x1, 0, nbH, el.z1, ar.z0);
+    slab(xi, blk.x1, 0, nbH, ar.z1, blk.z1);
+    slab(xi, blk.x1, ELEVATOR_DOOR_H + 0.22, nbH, el.z0, el.z1);
+    slab(xi, ar.x0, 0, nbH, ar.z0, ar.z1);
+    slab(ar.x0, blk.x1, 2.0, nbH, ar.z0, ar.z1);
+  }
   // 店の裏の建物（店の奥の壁から裏通りまで）と、路地の奥の塀の向こう
   const rearZ0 = D + WALL_T;
   b.box(SM.building(2), alleyX + WALL_T, Math.max(3.2, nbH * 0.8), blk.z1 - rearZ0, { x: (alleyX - WALL_T) / 2, y: Math.max(3.2, nbH * 0.8) / 2, z: (rearZ0 + blk.z1) / 2 });

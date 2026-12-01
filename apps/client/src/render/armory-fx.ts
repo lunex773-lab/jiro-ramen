@@ -32,6 +32,9 @@ export class ArmoryFx {
   private sparkMat = new THREE.MeshBasicMaterial({ color: '#ffd27a' });
   private blastMat = new THREE.MeshBasicMaterial({ color: '#ff8a2a', transparent: true, opacity: 0.85 });
 
+  /** 地下へのエレベーターの扉を開けておく（乗り降りの演出の間。地下の計画 2026-12-01） */
+  elevatorOpen = false;
+
   constructor(private scene: THREE.Scene) {}
 
   update(s: GameState, dt: number, t: number): void {
@@ -44,6 +47,7 @@ export class ArmoryFx {
       this.scene.add(this.model.group);
     }
     this.model.setOpen(!!s.armory?.doorOpen, dt);
+    this.model.setElevatorOpen(this.elevatorOpen, dt);
     // 投げた爆弾
     const seen = new Set<string>();
     for (const b of s.armory?.bombs ?? []) {

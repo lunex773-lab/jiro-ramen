@@ -19,7 +19,7 @@ export type { HeldKind };
  * dance = 横に弾む踊り（座っていれば上半身で）、imitate = つられて少し踊る、nose = 鼻をほじる、
  * surprise / laugh / scared / film / annoyed / tell = まわりの客の反応、fly = 空を飛ぶ（体を前に倒す）
  */
-export type CharacterAct = 'dance' | 'imitate' | 'nose' | 'surprise' | 'laugh' | 'scared' | 'film' | 'annoyed' | 'tell' | 'fly' | 'argue';
+export type CharacterAct = 'dance' | 'imitate' | 'nose' | 'surprise' | 'laugh' | 'scared' | 'film' | 'annoyed' | 'tell' | 'fly' | 'argue' | 'bow' | 'wave' | 'clap' | 'nod' | 'shake';
 
 /**
  * 武器を使う動き（オーナーの指示 2026-11-13）: swing = バット・鉄パイプ・日本刀を振る、stab = 包丁で刺す、
@@ -60,7 +60,7 @@ export interface CharacterOpts {
   seed: number;
   color?: string;
   /** 見た目の指定（珍しい客）。なければ seed から決まる */
-  look?: 'blonde_woman' | 'boyfriend' | 'police' | 'alien' | 'bear' | null;
+  look?: 'blonde_woman' | 'boyfriend' | 'police' | 'alien' | 'bear' | 'bartender' | 'merchant' | null;
 }
 // 従業員（kind 'employee'）の制服・小物は seed から staffLook で決まる（経営メニューの説明と同じ）
 
@@ -319,6 +319,34 @@ function chooseLook(o: CharacterOpts): Look {
       look.hair = 'cap';
       look.capColor = '#18223a';
       look.glasses = false;
+      look.backpack = null;
+      look.longSleeve = true;
+    } else if (o.look === 'bartender') {
+      // 地下のバーテンダー・ディーラー（地下の計画 2026-12-01）: 黒のベスト、白いシャツ、深い赤の蝶ネクタイ、なでつけた髪
+      look.outfit = 'suit';
+      look.top = '#141414';
+      look.top2 = '#f2efe8';
+      look.tie = '#5a0f14';
+      look.pants = '#121212';
+      look.shoes = '#0c0c0c';
+      look.hair = female ? 'bob' : 'side';
+      look.hairColor = '#1a1410';
+      look.glasses = false;
+      look.backpack = null;
+      look.longSleeve = true;
+    } else if (o.look === 'merchant') {
+      // 闇取引所の商人: 暗い色のコートと帽子、丸い眼鏡
+      look.body = { s: rr(r, 0.98, 1.04), w: rr(r, 1.05, 1.2), female: false };
+      look.outfit = 'jacket';
+      look.top = '#2a2420';
+      look.top2 = '#3c1414';
+      look.pants = '#1c1a18';
+      look.shoes = '#120f0c';
+      look.hair = 'cap';
+      look.capColor = '#16120f';
+      look.glasses = true;
+      look.glassesColor = '#8a6a2a';
+      look.beard = 'mustache';
       look.backpack = null;
       look.longSleeve = true;
     } else if (o.look === 'boyfriend') {
@@ -1295,6 +1323,43 @@ export function createCharacter(opts: CharacterOpts): CharacterModel {
         setRot(target, B.foreL, -1.2, 0, 0);
         break;
       }
+      // 地下のジェスチャー（地下の計画 2026-12-01）
+      case 'bow': {
+        // おじぎ（ゆっくり下げて戻す）
+        const k = Math.sin(Math.min(1, (t % 2.2) / 1.1) * Math.PI) * 0.6 + Math.max(0, Math.sin(((t % 2.2) / 2.2) * Math.PI)) * 0.15;
+        setRot(target, B.spine, 0.7 * Math.min(1, k), 0, 0);
+        setRot(target, B.head, 0.15, 0, 0);
+        setRot(target, B.armL, 0.05, 0, 0.08);
+        setRot(target, B.armR, 0.05, 0, -0.08);
+        break;
+      }
+      case 'wave': {
+        // 右手を挙げて左右に振る
+        const w = Math.sin(t * 9 + sd) * 0.35;
+        setRot(target, B.armR, -2.5, 0, -0.35 + w * 0.3);
+        setRot(target, B.foreR, -0.5, 0, w);
+        setRot(target, B.head, -0.04, -0.1, 0);
+        break;
+      }
+      case 'clap': {
+        // 胸の前で手をたたく
+        const c = Math.abs(Math.sin(t * 8 + sd));
+        setRot(target, B.armL, -1.05, 0, -0.55 + c * 0.35);
+        setRot(target, B.foreL, -1.25, 0, 0);
+        setRot(target, B.armR, -1.05, 0, 0.55 - c * 0.35);
+        setRot(target, B.foreR, -1.25, 0, 0);
+        break;
+      }
+      case 'nod':
+        // うなずく（肯定）
+        setRot(target, B.head, 0.12 + Math.max(0, Math.sin(t * 8 + sd)) * 0.35, 0, 0);
+        break;
+      case 'shake':
+        // 首を振る（拒否）。片手も小さく振る
+        setRot(target, B.head, 0.02, Math.sin(t * 9 + sd) * 0.55, 0);
+        setRot(target, B.armR, -1.0, 0, 0.3);
+        setRot(target, B.foreR, -1.4, 0, Math.sin(t * 9 + sd) * 0.3);
+        break;
       case 'tell':
         // 手を挙げて店員を呼ぶ
         setRot(target, B.armR, -2.75, 0, -0.15);

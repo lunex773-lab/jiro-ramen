@@ -1,0 +1,390 @@
+// 地下（地下の計画 2026-12-01。docs/UNDERGROUND_PLAN.md）の Durable Object。市場ごとに 1 つ（idFromName(marketId)）。
+//
+// ■ 役目（この段）: 最大 16 人の入室・位置とジェスチャーの同期・地上へ戻る
+//   - 端末は動いているときだけ 4Hz で位置を送る。ここで床の上か・速すぎないかを確かめ、だめなら戻す（correct）
+//   - 変わった人だけを 4Hz でまとめて配る（誰もいなければループを止め、休止できる）
+//   - 入っている会社の「地下にいる」札（次の日を始められない）を市場の DO で延ばし続け、出たら外す
+// ■ WebSocket は Hibernation API。休止から戻ったら、接続の添え書き（attachment）から人を作り直す
+
+import { DurableObject } from 'cloudflare:workers';
+import {
+  BALANCE,
+  UG_CLOSE,
+  UG_GESTURES,
+  UG_MAP,
+  UG_MAX_MEMBERS,
+  UG_POS_INTERVAL,
+  UG_PROTOCOL,
+  UG_RENEW_MS,
+  ugWalkable,
+  type UgByeCode,
+  type UgClientMsg,
+  type UgGesture,
+  type UgMemberView,
+  type UgServerMsg,
+} from '@jiro/core';
+import type { Env } from './env';
+import { MARKET_IDENTITY } from './market';
+import { TokenBucket } from './ratelimit';
+import { isObj, log, safeJsonParse } from './util';
+
+/** Worker が確かめた身元を渡すヘッダー（クライアントが付けたものは Worker で消す） */
+export const UG_IDENTITY = {
+  playerId: 'X-Jiro-Player-Id',
+  name: 'X-Jiro-Player-Name',
+  marketId: 'X-Jiro-Market-Id',
+  companyId: 'X-Jiro-Company-Id',
+} as const;
+
+const MAX_MSG = 1024;
+/** 接続ごとのメッセージの上限（位置 4Hz とジェスチャー・操作に十分） */
+const MSG_RATE = 12;
+const MSG_BURST = 30;
+/** hello を送らない接続を切るまで */
+const HELLO_TIMEOUT_MS = 15_000;
+
+interface Attachment {
+  pid: string;
+  name: string;
+  marketId: string;
+  companyId: string;
+  hello: boolean;
+  at: number;
+  /** 最後に受け付けた位置（休止から戻ったときに使う） */
+  x: number;
+  z: number;
+  yaw: number;
+}
+
+interface Member extends UgMemberView {
+  companyId: string;
+  /** 最後に位置を受け付けた時刻 */
+  posAt: number;
+  /** ジェスチャーの終わり（ms。0 は終わりなし） */
+  gUntil: number;
+  /** 配っていない変化がある */
+  dirty: boolean;
+}
+
+export class UndergroundRoom extends DurableObject<Env> {
+  private members = new Map<string, Member>();
+  private buckets = new WeakMap<WebSocket, TokenBucket>();
+  private loop: ReturnType<typeof setInterval> | null = null;
+  private lastRenew = 0;
+  private gestureSeq = 0;
+  private marketId: string | null = null;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    // 休止から戻ったとき: 挨拶の済んだ接続から人を作り直す
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = this.att(ws);
+      if (!a?.hello) continue;
+      this.marketId = a.marketId;
+      this.members.set(a.pid, this.newMember(a));
+    }
+    if (this.members.size > 0) this.startLoop();
+  }
+
+  override async fetch(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    if (url.pathname === '/ws') return this.accept(req);
+    if (url.pathname === '/internal/count' && req.method === 'GET') return Response.json({ count: this.members.size });
+    return new Response('not found', { status: 404 });
+  }
+
+  private accept(req: Request): Response {
+    if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response('websocket required', { status: 426 });
+    const pid = req.headers.get(UG_IDENTITY.playerId);
+    const nameRaw = req.headers.get(UG_IDENTITY.name);
+    const marketId = req.headers.get(UG_IDENTITY.marketId);
+    const companyId = req.headers.get(UG_IDENTITY.companyId);
+    if (!pid || !nameRaw || !marketId || !companyId) return new Response('bad identity', { status: 400 });
+    let name = pid;
+    try {
+      name = decodeURIComponent(nameRaw);
+    } catch {
+      // そのまま pid
+    }
+    this.marketId = marketId;
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1];
+    this.ctx.acceptWebSocket(server, [pid]);
+    const s = UG_MAP.elevator.spawn;
+    const a: Attachment = { pid, name, marketId, companyId, hello: false, at: Date.now(), x: s.x, z: s.z, yaw: UG_MAP.elevator.yaw };
+    server.serializeAttachment(a);
+    void this.ctx.storage.setAlarm(Date.now() + HELLO_TIMEOUT_MS + 500);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  // ───────────────────────── WebSocket ─────────────────────────
+
+  override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    const a = this.att(ws);
+    if (!a) return;
+    if (typeof message !== 'string' || message.length > MAX_MSG) {
+      this.close(ws, 1009, 'bad message');
+      return;
+    }
+    let b = this.buckets.get(ws);
+    if (!b) {
+      b = new TokenBucket(MSG_BURST, MSG_RATE);
+      this.buckets.set(ws, b);
+    }
+    if (!b.take()) {
+      this.bye(ws, 'closed', '送信が多すぎます', UG_CLOSE.rateLimited);
+      return;
+    }
+    const msg = parseUgMsg(safeJsonParse(message));
+    if (!msg) return;
+    if (msg.t === 'hello') {
+      await this.hello(ws, a, msg.v);
+      return;
+    }
+    if (!a.hello) return;
+    const me = this.members.get(a.pid);
+    if (!me) return;
+    const now = Date.now();
+    switch (msg.t) {
+      case 'pos': {
+        // 通信の揺れで位置がまとめて届くこともあるので、送る間隔（0.25 秒）より短くは見ない
+        const dt = Math.min(1, Math.max(UG_POS_INTERVAL, (now - me.posAt) / 1000));
+        const maxD = BALANCE.player.walkSpeed * BALANCE.player.speedTolerance * dt + 0.2;
+        const p = { x: msg.x, z: msg.z };
+        if (Math.hypot(p.x - me.x, p.z - me.z) > maxD || !ugWalkable(p, BALANCE.player.radius * 0.9)) {
+          this.send(ws, { t: 'correct', x: me.x, z: me.z });
+          me.posAt = now;
+          return;
+        }
+        me.x = p.x;
+        me.z = p.z;
+        me.yaw = msg.yaw;
+        me.mv = msg.mv;
+        me.posAt = now;
+        // 動いたら座るのをやめる
+        if (msg.mv && me.g === 'sit') me.g = null;
+        me.dirty = true;
+        a.x = p.x;
+        a.z = p.z;
+        a.yaw = msg.yaw;
+        ws.serializeAttachment(a);
+        return;
+      }
+      case 'gesture': {
+        me.g = msg.g;
+        me.gs = ++this.gestureSeq;
+        const sec = UG_GESTURES[msg.g].sec;
+        me.gUntil = sec > 0 ? now + sec * 1000 : 0;
+        me.dirty = true;
+        return;
+      }
+      case 'leave':
+        this.bye(ws, 'left', '地上へ戻りました', UG_CLOSE.left);
+        return;
+    }
+  }
+
+  override async webSocketClose(ws: WebSocket): Promise<void> {
+    await this.drop(ws);
+  }
+
+  override async webSocketError(ws: WebSocket): Promise<void> {
+    await this.drop(ws);
+  }
+
+  override async alarm(): Promise<void> {
+    // hello を送らない接続を切る
+    const now = Date.now();
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = this.att(ws);
+      if (a && !a.hello && now - a.at > HELLO_TIMEOUT_MS) this.close(ws, 4010, 'hello timeout');
+    }
+  }
+
+  // ───────────────────────── 入る・出る ─────────────────────────
+
+  private async hello(ws: WebSocket, a: Attachment, v: number): Promise<void> {
+    if (a.hello) return;
+    if (v !== UG_PROTOCOL) {
+      this.bye(ws, 'version', 'アプリを最新にしてください（地下の通信の版が合いません）', UG_CLOSE.version);
+      return;
+    }
+    // 同じ人の前の接続は閉じる（入り直し）
+    for (const other of this.ctx.getWebSockets(a.pid)) {
+      if (other !== ws) this.bye(other, 'replaced', 'ほかの画面で地下に入りました', UG_CLOSE.replaced);
+    }
+    if (!this.members.has(a.pid) && this.members.size >= UG_MAX_MEMBERS) {
+      this.bye(ws, 'full', `地下は満員です（${UG_MAX_MEMBERS}人まで）`, UG_CLOSE.full);
+      await this.leaveMarket(a.companyId);
+      return;
+    }
+    a.hello = true;
+    // 降りた所（ほかの人と重ならないように少しずらす）
+    const s = UG_MAP.elevator.spawn;
+    const k = this.members.size;
+    a.x = s.x + ((k % 3) - 1) * 0.6;
+    a.z = s.z + Math.floor(k / 3) * 0.1;
+    a.yaw = UG_MAP.elevator.yaw;
+    ws.serializeAttachment(a);
+    const m = this.newMember(a);
+    this.members.set(a.pid, m);
+    this.send(ws, { t: 'welcome', you: a.pid, name: a.name, members: [...this.members.values()].map(view), spawn: { x: a.x, z: a.z, yaw: a.yaw } });
+    this.startLoop();
+  }
+
+  private newMember(a: Attachment): Member {
+    return { pid: a.pid, name: a.name, x: a.x, z: a.z, yaw: a.yaw, mv: false, g: null, gs: 0, companyId: a.companyId, posAt: Date.now(), gUntil: 0, dirty: true };
+  }
+
+  private async drop(ws: WebSocket): Promise<void> {
+    const a = this.att(ws);
+    if (!a) return;
+    // 入り直した人の古い接続なら、人はそのまま
+    const others = this.ctx.getWebSockets(a.pid).filter((x) => x !== ws && this.att(x)?.hello);
+    if (others.length > 0) return;
+    if (this.members.delete(a.pid)) {
+      this.broadcast({ t: 'part', pid: a.pid });
+      await this.leaveMarket(a.companyId);
+    }
+    if (this.members.size === 0) this.stopLoop();
+  }
+
+  private bye(ws: WebSocket, code: UgByeCode, message: string, closeCode: number): void {
+    this.send(ws, { t: 'bye', code, message });
+    this.close(ws, closeCode, code);
+  }
+
+  private close(ws: WebSocket, code: number, reason: string): void {
+    try {
+      ws.close(code, reason);
+    } catch {
+      // もう閉じている
+    }
+    void this.drop(ws);
+  }
+
+  // ───────────────────────── 配る ─────────────────────────
+
+  private startLoop(): void {
+    if (this.loop) return;
+    this.loop = setInterval(() => this.tick(), UG_POS_INTERVAL * 1000);
+  }
+
+  private stopLoop(): void {
+    if (this.loop) clearInterval(this.loop);
+    this.loop = null;
+  }
+
+  private tick(): void {
+    const now = Date.now();
+    const changed: UgMemberView[] = [];
+    for (const m of this.members.values()) {
+      if (m.g && m.gUntil > 0 && now >= m.gUntil) {
+        m.g = null;
+        m.dirty = true;
+      }
+      // しばらく位置が届かない人は止まっている
+      if (m.mv && now - m.posAt > 1000) {
+        m.mv = false;
+        m.dirty = true;
+      }
+      if (m.dirty) {
+        m.dirty = false;
+        changed.push(view(m));
+      }
+    }
+    if (changed.length) this.broadcast({ t: 'members', m: changed });
+    if (now - this.lastRenew >= UG_RENEW_MS) {
+      this.lastRenew = now;
+      void this.renewMarket();
+    }
+  }
+
+  private broadcast(msg: UgServerMsg): void {
+    const text = JSON.stringify(msg);
+    for (const ws of this.ctx.getWebSockets()) {
+      if (!this.att(ws)?.hello) continue;
+      try {
+        ws.send(text);
+      } catch {
+        // 切れている（close で片付く）
+      }
+    }
+  }
+
+  private send(ws: WebSocket, msg: UgServerMsg): void {
+    try {
+      ws.send(JSON.stringify(msg));
+    } catch {
+      // 切れている
+    }
+  }
+
+  private att(ws: WebSocket): Attachment | null {
+    try {
+      return ws.deserializeAttachment() as Attachment | null;
+    } catch {
+      return null;
+    }
+  }
+
+  // ───────────────────────── 市場の DO ─────────────────────────
+
+  private market() {
+    return this.marketId ? this.env.MARKETS.get(this.env.MARKETS.idFromName(this.marketId)) : null;
+  }
+
+  private async renewMarket(): Promise<void> {
+    const st = this.market();
+    if (!st || this.members.size === 0) return;
+    try {
+      await st.fetch('https://market/internal/underground/renew', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [MARKET_IDENTITY.playerId]: 'underground' },
+        body: JSON.stringify({ companyIds: [...this.members.values()].map((m) => m.companyId) }),
+      });
+    } catch (e) {
+      log('warn', 'ug_renew_failed', { error: String(e) });
+    }
+  }
+
+  private async leaveMarket(companyId: string): Promise<void> {
+    const st = this.market();
+    if (!st) return;
+    try {
+      await st.fetch('https://market/internal/underground/leave', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [MARKET_IDENTITY.playerId]: 'underground' },
+        body: JSON.stringify({ companyId }),
+      });
+    } catch (e) {
+      log('warn', 'ug_leave_failed', { error: String(e) });
+    }
+  }
+}
+
+function view(m: Member): UgMemberView {
+  return { pid: m.pid, name: m.name, x: round2(m.x), z: round2(m.z), yaw: round2(m.yaw), mv: m.mv, g: m.g, gs: m.gs };
+}
+
+const round2 = (v: number) => Math.round(v * 100) / 100;
+
+const isNum = (v: unknown, lim: number): v is number => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= lim;
+
+/** 端末からのメッセージの形を確かめる（だめなら null） */
+export function parseUgMsg(v: unknown): UgClientMsg | null {
+  if (!isObj(v) || typeof v.t !== 'string') return null;
+  switch (v.t) {
+    case 'hello':
+      return isNum(v.v, 1000) ? { t: 'hello', v: v.v } : null;
+    case 'pos':
+      return isNum(v.x, 200) && isNum(v.z, 200) && isNum(v.yaw, 100) && typeof v.mv === 'boolean' ? { t: 'pos', x: v.x, z: v.z, yaw: v.yaw, mv: v.mv } : null;
+    case 'gesture':
+      return typeof v.g === 'string' && Object.prototype.hasOwnProperty.call(UG_GESTURES, v.g) ? { t: 'gesture', g: v.g as UgGesture } : null;
+    case 'leave':
+      return { t: 'leave' };
+    default:
+      return null;
+  }
+}

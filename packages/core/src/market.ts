@@ -128,6 +128,8 @@ export interface MarketCompany {
   days: CompanyDayRecord[];
   /** 営業の途中のセーブ（じろ7 4。中身はサーバーの別の場所。前の版にはない） */
   checkpoint?: CheckpointMeta | null;
+  /** 地下にいる札（地下の計画 2026-12-01。期限の中は次の日を始められない。前の版にはない） */
+  underground?: { until: number } | null;
 }
 
 /**
@@ -811,7 +813,7 @@ export interface DayTicket {
   alerts?: StrikeAlert[];
 }
 
-export type StartDayCode = 'not_member' | 'inactive' | 'syncing' | 'sync_pending' | 'stale';
+export type StartDayCode = 'not_member' | 'inactive' | 'syncing' | 'sync_pending' | 'stale' | 'underground';
 
 export interface CommitResult {
   ok: boolean;
@@ -862,6 +864,8 @@ export function startDay(
       : { ok: false, code: 'sync_pending', reason: '0時を過ぎたので、計算が済むまで新しい日は始められません' };
   }
   if (baseVersion !== c.progress.stateVersion) return { ok: false, code: 'stale', reason: '会社の状態が新しくなっています。読み直してください' };
+  // 地下にいる間は次の日を始められない（地下の計画 2026-12-01。地下で動かすお金と営業中の状態が食い違わないように）
+  if (c.underground && c.underground.until > now) return { ok: false, code: 'underground', reason: '地下にいる間は次の日を始められません（エレベーターで地上に戻ってください）' };
   const day = c.progress.lastProcessedGameDate + 1;
   c.state.company.ownerStoreId = c.state.company.activeStoreId;
   recordLedger(m, c, day, true);

@@ -1,0 +1,65 @@
+// 地下（地下の計画 2026-12-01）の通信: 端末 ⇄ 地下の Durable Object（市場ごとに 1 つ）。
+// 位置は動いているときだけ 4Hz で送り、サーバーはまとめて 4Hz で配る（16 人でも通信を増やしすぎない）。
+// チャットはない（オーナーの判断）。ジェスチャーは基本の動きだけ。
+
+/** 地下の通信の版（合わない端末は入れない） */
+export const UG_PROTOCOL = 1;
+/** 地下に同時にいられる人数（オーナーの設計書 4-1） */
+export const UG_MAX_MEMBERS = 16;
+/** 位置を送る・配る間隔（秒） */
+export const UG_POS_INTERVAL = 0.25;
+/** 地下にいる会社の札の期限（地下の DO が延ばし続ける。落ちても、この時間で外れて次の日を始められる） */
+export const UG_LEASE_MS = 90_000;
+/** 札を延ばす間隔 */
+export const UG_RENEW_MS = 30_000;
+
+/** ジェスチャー（基本の動き。オーナーの設計書 5-2。種類と動きは後から足せる） */
+export type UgGesture = 'greet' | 'clap' | 'sit' | 'wave' | 'yes' | 'no';
+
+export const UG_GESTURES: Record<UgGesture, { label: string; emoji: string; sec: number }> = {
+  greet: { label: '挨拶', emoji: '🙇', sec: 2.2 },
+  wave: { label: '手を振る', emoji: '👋', sec: 2.4 },
+  clap: { label: '拍手', emoji: '👏', sec: 2.6 },
+  yes: { label: 'うなずく', emoji: '🙆', sec: 1.8 },
+  no: { label: '首を振る', emoji: '🙅', sec: 1.8 },
+  // 座るは動くまで続く
+  sit: { label: '座る', emoji: '🪑', sec: 0 },
+};
+
+export const UG_GESTURE_IDS = Object.keys(UG_GESTURES) as UgGesture[];
+
+/** 地下にいる人（画面に出す形） */
+export interface UgMemberView {
+  pid: string;
+  /** 会社の名前（頭の上に出す） */
+  name: string;
+  x: number;
+  z: number;
+  yaw: number;
+  /** 歩いている */
+  mv: boolean;
+  /** 今のジェスチャー（終わったら null） */
+  g: UgGesture | null;
+  /** ジェスチャーを始めた順の番号（同じジェスチャーをもう一度したとき、動きを最初からにする） */
+  gs: number;
+}
+
+export type UgClientMsg =
+  | { t: 'hello'; v: number }
+  | { t: 'pos'; x: number; z: number; yaw: number; mv: boolean }
+  | { t: 'gesture'; g: UgGesture }
+  | { t: 'leave' };
+
+export type UgServerMsg =
+  | { t: 'welcome'; you: string; name: string; members: UgMemberView[]; spawn: { x: number; z: number; yaw: number } }
+  | { t: 'members'; m: UgMemberView[] }
+  | { t: 'part'; pid: string }
+  /** 動いてはいけない所・速すぎる動きだった。この位置に戻す */
+  | { t: 'correct'; x: number; z: number }
+  /** 地下から出される（理由つき） */
+  | { t: 'bye'; code: UgByeCode; message: string };
+
+export type UgByeCode = 'full' | 'replaced' | 'version' | 'left' | 'closed';
+
+/** WebSocket の close コード（理由を端末が見分けられるように） */
+export const UG_CLOSE = { replaced: 4000, version: 4001, full: 4003, left: 1000, closed: 4004, rateLimited: 4008 } as const;

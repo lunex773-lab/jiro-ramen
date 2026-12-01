@@ -23,6 +23,8 @@ import { staffRoute } from './walk';
 
 export const ARMORY_DOOR_ID = 'armory_door';
 export const ARMORY_RACK_ID = 'armory_rack';
+/** 地下へのエレベーター（地下の計画 2026-12-01。武器の保管庫の隣） */
+export const ELEVATOR_ID = 'elevator';
 
 const A = () => BALANCE.armory;
 const GONE: Customer['state'][] = ['leaving', 'left', 'abandoned', 'dead'];

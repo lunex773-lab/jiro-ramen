@@ -267,6 +267,18 @@ export class Api {
     return this.req('/api/v1/rewards', { token });
   }
 
+  /** 地下に入る（地下の計画 2026-12-01。共通市場の会社・閉店後だけ。地下の WebSocket のトークンが返る） */
+  undergroundEnter(token: string, marketId: string): Promise<{ ok: boolean; token: string; companyId: string; companyName: string; money: number }> {
+    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/underground/enter`, { method: 'POST', token, body: '{}' });
+  }
+
+  undergroundWsUrl(marketId: string, ugToken: string): string {
+    const u = new URL(`${this.base}/api/v1/market/${encodeURIComponent(marketId)}/underground/ws`);
+    u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+    u.searchParams.set('token', ugToken);
+    return u.toString();
+  }
+
   wsUrl(roomId: string, joinToken: string): string {
     const u = new URL(`${this.base}/api/v1/room/${encodeURIComponent(roomId)}/ws`);
     u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';

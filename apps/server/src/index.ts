@@ -6,7 +6,7 @@ import { connectRoom, createSession, joinSession, leaveSession } from './api/ses
 import { rankingsApi, rewardsApi } from './api/ranking';
 import { grantEndedCommunities, grantGlobalRewards } from './rank-store';
 import { jstDateKey } from '@jiro/core';
-import { actMarketApi, checkpointApi, commitDayApi, contestMarketApi, missileMarketApi, createMarketApi, creditBoxApi, creditMarketApi, deleteMarketApi, joinMarketApi, listMarketsApi, publicCommunitiesApi, retireCompanyApi, startDayApi, updateMarketSettingsApi, viewMarketApi } from './api/market';
+import { actMarketApi, checkpointApi, commitDayApi, contestMarketApi, missileMarketApi, createMarketApi, creditBoxApi, creditMarketApi, deleteMarketApi, joinMarketApi, listMarketsApi, publicCommunitiesApi, retireCompanyApi, startDayApi, undergroundConnect, undergroundEnterApi, updateMarketSettingsApi, viewMarketApi } from './api/market';
 import { requirePlayer } from './auth';
 import type { Env } from './env';
 import { allowedOrigins, corsHeaders, errorResponse, HttpError, withCors } from './http';
@@ -16,6 +16,7 @@ import { log } from './util';
 
 export { GameRoom } from './room';
 export { MarketRoom } from './market';
+export { UndergroundRoom } from './underground';
 export type { Env } from './env';
 
 function clientIp(req: Request): string {
@@ -44,6 +45,12 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     limit(HTTP_LIMITS.auth, ip);
     return createAnonymous(req, env, ctx);
   }
+  // 地下の WebSocket（地下の計画 2026-12-01）。トークンは地下に入る API が出す
+  const ugWs = /^\/api\/v1\/market\/([^/]+)\/underground\/ws$/.exec(path);
+  if (ugWs && m === 'GET') {
+    limit(HTTP_LIMITS.ws, ip);
+    return undergroundConnect(req, env, decodeURIComponent(ugWs[1]!));
+  }
   const ws = /^\/api\/v1\/room\/([^/]+)\/ws$/.exec(path);
   if (ws && m === 'GET') {
     limit(HTTP_LIMITS.ws, ip);
@@ -58,6 +65,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   const marketCredit = /^\/api\/v1\/market\/([^/]+)\/credit$/.exec(path);
   // 月間ラーメン大賞（じろ8）
   const marketContest = /^\/api\/v1\/market\/([^/]+)\/contest$/.exec(path);
+  // 地下に入る（地下の計画 2026-12-01）
+  const marketUnderground = /^\/api\/v1\/market\/([^/]+)\/underground\/enter$/.exec(path);
   // 核ミサイル（じろ8）
   const marketMissile = /^\/api\/v1\/market\/([^/]+)\/missile$/.exec(path);
   // 企業間の貸し借りの届け物（営業中の端末がすぐ受け取る）
@@ -82,6 +91,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     marketCredit !== null ||
     marketContest !== null ||
     marketMissile !== null ||
+    marketUnderground !== null ||
     marketCreditBox !== null ||
     marketCheckpoint !== null ||
     rankingPath;
@@ -116,6 +126,10 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (marketCreditBox && ((marketCreditBox[2] === 'inbox' && m === 'GET') || (marketCreditBox[2] === 'ack' && m === 'POST'))) {
     limit(HTTP_LIMITS.session, player.id);
     return creditBoxApi(req, env, player, decodeURIComponent(marketCreditBox[1]!), marketCreditBox[2] as 'inbox' | 'ack');
+  }
+  if (marketUnderground && m === 'POST') {
+    limit(HTTP_LIMITS.session, player.id);
+    return undergroundEnterApi(env, ctx, player, decodeURIComponent(marketUnderground[1]!));
   }
   if (marketMissile && m === 'POST') {
     limit(HTTP_LIMITS.session, player.id);

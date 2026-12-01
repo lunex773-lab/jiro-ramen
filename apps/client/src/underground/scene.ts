@@ -1,0 +1,662 @@
+// 地下の 3D（地下の計画 2026-12-01。オーナーの設計書 3 章）: 大人向けの、ダークで落ち着いた高級な地下バー。
+// 基調色は黒とダークブラウン。床はダークウッドと石、壁はレンガとコンクリート、明かりは暖色の間接照明。
+// 形は core の UG_MAP（床・壁・台・NPC）から作る。描画はお店と同じ WebGLRenderer を使い、別の Scene に描く。
+// iPhone の重さを考え、点光源は少なくし、明かりは光る帯（間接照明）と環境光で表す
+
+import * as THREE from 'three';
+import {
+  UG_GESTURES,
+  UG_MAP,
+  ugWalls,
+  type UgFloor,
+  type UgGesture,
+  type UgMemberView,
+  type UgNpcDef,
+  type UgTableDef,
+  type Vec2,
+} from '@jiro/core';
+import { createCharacter, type CharacterAct, type CharacterModel } from '../render/models/character';
+import { cached, GeoBuilder, meshesFromMerged } from '../render/models/common';
+import { canvasTexture } from '../render/models/textures';
+import { createWeapon } from '../render/models/weapons';
+
+const HORIZONTAL_FOV = 100;
+const EYE = 1.58;
+
+function std(key: string, p: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
+  return cached('ugmat:' + key, () => new THREE.MeshStandardMaterial(p));
+}
+
+/** 木目の床（濃い茶の板張り） */
+function woodFloorTex(): THREE.CanvasTexture {
+  return cached('ugtex:wood', () =>
+    canvasTexture(
+      256,
+      256,
+      (c, w, h) => {
+        c.fillStyle = '#2a1c13';
+        c.fillRect(0, 0, w, h);
+        const rows = 8;
+        for (let i = 0; i < rows; i++) {
+          const y = (i * h) / rows;
+          const off = (i % 2) * (w / 3);
+          c.fillStyle = i % 3 === 0 ? '#2f2016' : i % 3 === 1 ? '#261910' : '#2c1d14';
+          c.fillRect(0, y, w, h / rows - 2);
+          c.fillStyle = 'rgba(0,0,0,0.55)';
+          c.fillRect(0, y + h / rows - 2, w, 2);
+          for (let x = off; x < w + w; x += w / 1.5) c.fillRect(x % w, y, 2, h / rows);
+          // 木目
+          c.strokeStyle = 'rgba(80,52,32,0.35)';
+          for (let k = 0; k < 3; k++) {
+            c.beginPath();
+            c.moveTo(0, y + 4 + k * 9);
+            c.bezierCurveTo(w * 0.3, y + 2 + k * 9, w * 0.6, y + 8 + k * 9, w, y + 5 + k * 9);
+            c.stroke();
+          }
+        }
+      },
+      { repeat: true },
+    ),
+  );
+}
+
+/** レンガ（暗い赤茶。目地は黒） */
+function brickTex(): THREE.CanvasTexture {
+  return cached('ugtex:brick', () =>
+    canvasTexture(
+      256,
+      256,
+      (c, w, h) => {
+        c.fillStyle = '#141010';
+        c.fillRect(0, 0, w, h);
+        const bh = 16;
+        const bw = 48;
+        for (let y = 0, row = 0; y < h; y += bh, row++) {
+          for (let x = -bw; x < w + bw; x += bw) {
+            const ox = row % 2 ? bw / 2 : 0;
+            const r = 70 + ((x * 7 + y * 13) % 23);
+            c.fillStyle = `rgb(${r},${Math.round(r * 0.55)},${Math.round(r * 0.42)})`;
+            c.fillRect(x + ox + 2, y + 2, bw - 4, bh - 4);
+          }
+        }
+      },
+      { repeat: true },
+    ),
+  );
+}
+
+/** コンクリート（打ちっぱなしの濃い灰色） */
+function concreteTex(): THREE.CanvasTexture {
+  return cached('ugtex:concrete', () =>
+    canvasTexture(
+      128,
+      128,
+      (c, w, h) => {
+        c.fillStyle = '#2b2a28';
+        c.fillRect(0, 0, w, h);
+        for (let i = 0; i < 500; i++) {
+          const v = 30 + ((i * 37) % 30);
+          c.fillStyle = `rgba(${v},${v},${v - 2},0.35)`;
+          c.fillRect((i * 53) % w, (i * 91) % h, 2, 2);
+        }
+        c.fillStyle = 'rgba(0,0,0,0.4)';
+        c.fillRect(0, h - 2, w, 2);
+        c.fillRect(w - 2, 0, 2, h);
+      },
+      { repeat: true },
+    ),
+  );
+}
+
+/** 敷石（黒い石） */
+function stoneTex(): THREE.CanvasTexture {
+  return cached('ugtex:stone', () =>
+    canvasTexture(
+      128,
+      128,
+      (c, w, h) => {
+        c.fillStyle = '#0e0e0f';
+        c.fillRect(0, 0, w, h);
+        for (const [x, y, ww, hh] of [
+          [2, 2, 60, 60],
+          [66, 2, 60, 60],
+          [2, 66, 60, 60],
+          [66, 66, 60, 60],
+        ]) {
+          c.fillStyle = '#232224';
+          c.fillRect(x!, y!, ww!, hh!);
+        }
+      },
+      { repeat: true },
+    ),
+  );
+}
+
+/** じゅうたん（カジノは深い赤、麻雀は深い緑） */
+function carpetTex(base: string, pattern: string): THREE.CanvasTexture {
+  return cached('ugtex:carpet' + base, () =>
+    canvasTexture(
+      128,
+      128,
+      (c, w, h) => {
+        c.fillStyle = base;
+        c.fillRect(0, 0, w, h);
+        c.strokeStyle = pattern;
+        c.lineWidth = 2;
+        for (let i = -w; i < w * 2; i += 32) {
+          c.beginPath();
+          c.moveTo(i, 0);
+          c.lineTo(i + h, h);
+          c.moveTo(i + h, 0);
+          c.lineTo(i, h);
+          c.stroke();
+        }
+      },
+      { repeat: true },
+    ),
+  );
+}
+
+const M = {
+  wood: () => {
+    const t = woodFloorTex();
+    return std('woodFloor', { map: t, roughness: 0.55, metalness: 0.05 });
+  },
+  brick: () => std('brick', { map: brickTex(), roughness: 0.92 }),
+  concrete: () => std('concrete', { map: concreteTex(), roughness: 0.95 }),
+  stone: () => std('stone', { map: stoneTex(), roughness: 0.4, metalness: 0.1 }),
+  carpetRed: () => std('carpetRed', { map: carpetTex('#3a0d10', 'rgba(140,96,40,0.25)'), roughness: 1 }),
+  carpetGreen: () => std('carpetGreen', { map: carpetTex('#0f241c', 'rgba(140,120,60,0.18)'), roughness: 1 }),
+  carpetDark: () => std('carpetDark', { map: carpetTex('#1a1412', 'rgba(110,80,40,0.2)'), roughness: 1 }),
+  ceiling: () => std('ugCeiling', { color: '#0b0a0a', roughness: 1 }),
+  wainscot: () => std('ugWainscot', { color: '#2a1a12', roughness: 0.5, metalness: 0.05 }),
+  darkWood: () => std('ugDarkWood', { color: '#24150d', roughness: 0.45, metalness: 0.05 }),
+  counterTop: () => std('ugCounterTop', { color: '#120b07', roughness: 0.25, metalness: 0.1 }),
+  brass: () => std('ugBrass', { color: '#b08d57', roughness: 0.3, metalness: 0.85 }),
+  leather: () => std('ugLeather', { color: '#3a1f14', roughness: 0.55 }),
+  leatherDark: () => std('ugLeatherDark', { color: '#1d1412', roughness: 0.5 }),
+  felt: () => std('ugFelt', { color: '#0f3b26', roughness: 0.95 }),
+  feltBlue: () => std('ugFeltBlue', { color: '#13304a', roughness: 0.95 }),
+  black: () => std('ugBlack', { color: '#0a0a0a', roughness: 0.6 }),
+  steel: () => std('ugSteel', { color: '#3a3b3d', roughness: 0.4, metalness: 0.7 }),
+  glow: () => std('ugGlow', { color: '#ffcf8a', emissive: '#ffb45a', emissiveIntensity: 1.6, roughness: 0.6 }),
+  glowSoft: () => std('ugGlowSoft', { color: '#5a3a1a', emissive: '#ff9a3c', emissiveIntensity: 0.9, roughness: 0.8 }),
+  glowRed: () => std('ugGlowRed', { color: '#3a0a0a', emissive: '#ff2a1a', emissiveIntensity: 1.1, roughness: 0.6 }),
+  bottle: (i: number) => std('ugBottle' + (i % 5), { color: ['#5a2a0a', '#1f4a2a', '#6a4a12', '#2a2a5a', '#7a1a1a'][i % 5]!, emissive: ['#3a1806', '#0e2a14', '#4a2a06', '#141a3a', '#4a0a0a'][i % 5]!, emissiveIntensity: 0.6, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.88 }),
+};
+
+function floorMat(f: UgFloor): THREE.Material {
+  switch (f.area) {
+    case 'hall':
+    case 'lobby':
+      return M.wood();
+    case 'casino':
+      return M.carpetRed();
+    case 'mahjong':
+      return M.carpetGreen();
+    case 'lounge':
+      return M.carpetDark();
+    default:
+      return M.stone();
+  }
+}
+
+/** 床の area の壁の素材（ホールとロビーはレンガ、ほかはコンクリート） */
+function wallMatAt(x: number, z: number): THREE.Material {
+  const f = UG_MAP.floors.find((q) => x >= q.x0 - 0.2 && x <= q.x1 + 0.2 && z >= q.z0 - 0.2 && z <= q.z1 + 0.2);
+  return f && (f.area === 'hall' || f.area === 'lobby' || f.area === 'lounge') ? M.brick() : M.concrete();
+}
+
+/** 部屋の形（床・天井・壁・間接照明の帯）を作る */
+function buildShell(b: GeoBuilder): void {
+  for (const f of UG_MAP.floors) {
+    const w = f.x1 - f.x0;
+    const d = f.z1 - f.z0;
+    b.box(floorMat(f), w, 0.04, d, { x: (f.x0 + f.x1) / 2, y: -0.02, z: (f.z0 + f.z1) / 2, uv: 1.6 });
+    b.box(M.ceiling(), w, 0.04, d, { x: (f.x0 + f.x1) / 2, y: f.h + 0.02, z: (f.z0 + f.z1) / 2 });
+  }
+  const T = 0.2;
+  for (const wl of ugWalls()) {
+    const len = Math.hypot(wl.x1 - wl.x0, wl.z1 - wl.z0);
+    if (len < 0.05) continue;
+    const alongX = Math.abs(wl.z1 - wl.z0) < 1e-6;
+    const cx = (wl.x0 + wl.x1) / 2 - wl.nx * (T / 2);
+    const cz = (wl.z0 + wl.z1) / 2 - wl.nz * (T / 2);
+    const mat = wallMatAt((wl.x0 + wl.x1) / 2 + wl.nx * 0.3, (wl.z0 + wl.z1) / 2 + wl.nz * 0.3);
+    b.box(mat, alongX ? len : T, wl.h, alongX ? T : len, { x: cx, y: wl.h / 2, z: cz, uv: 1.4 });
+    // 腰板（ダークウッド）と、天井の近くの間接照明の帯（上向きに光る細い棚）
+    const ix = (wl.x0 + wl.x1) / 2 + wl.nx * 0.03;
+    const iz = (wl.z0 + wl.z1) / 2 + wl.nz * 0.03;
+    b.box(M.wainscot(), alongX ? len : 0.04, 0.95, alongX ? 0.04 : len, { x: ix, y: 0.475, z: iz });
+    b.box(M.brass(), alongX ? len : 0.05, 0.02, alongX ? 0.05 : len, { x: ix + wl.nx * 0.01, y: 0.96, z: iz + wl.nz * 0.01 });
+    if (len > 0.6) {
+      const sx = (wl.x0 + wl.x1) / 2 + wl.nx * 0.09;
+      const sz = (wl.z0 + wl.z1) / 2 + wl.nz * 0.09;
+      b.box(M.darkWood(), alongX ? len : 0.16, 0.05, alongX ? 0.16 : len, { x: sx, y: wl.h - 0.42, z: sz });
+      b.box(M.glowSoft(), alongX ? len - 0.1 : 0.03, 0.02, alongX ? 0.03 : len - 0.1, { x: sx + wl.nx * 0.06, y: wl.h - 0.385, z: sz + wl.nz * 0.06 });
+    }
+  }
+}
+
+/** 中央の地下バー（島形のカウンター・奥の酒棚・スツール・ペンダントライト） */
+function buildBar(b: GeoBuilder): void {
+  const c = UG_MAP.bar.counter;
+  const H = 1.08;
+  const T = 0.55;
+  const cx = (c.x0 + c.x1) / 2;
+  const cz = (c.z0 + c.z1) / 2;
+  const w = c.x1 - c.x0;
+  const d = c.z1 - c.z0;
+  // 4 辺のカウンター（腰はダークウッド、天板は黒い石、縁は真ちゅう）
+  for (const [x, z, ww, dd] of [
+    [cx, c.z0 + T / 2, w, T],
+    [cx, c.z1 - T / 2, w, T],
+    [c.x0 + T / 2, cz, T, d - 2 * T],
+    [c.x1 - T / 2, cz, T, d - 2 * T],
+  ] as const) {
+    b.box(M.darkWood(), ww, H - 0.05, dd, { x, y: (H - 0.05) / 2, z });
+    b.box(M.counterTop(), ww + 0.12, 0.05, dd + 0.12, { x, y: H - 0.025, z });
+  }
+  b.box(M.brass(), w + 0.14, 0.04, 0.04, { x: cx, y: 0.18, z: c.z0 - 0.08 });
+  b.box(M.brass(), w + 0.14, 0.04, 0.04, { x: cx, y: 0.18, z: c.z1 + 0.08 });
+  b.box(M.brass(), 0.04, 0.04, d + 0.14, { x: c.x0 - 0.08, y: 0.18, z: cz });
+  b.box(M.brass(), 0.04, 0.04, d + 0.14, { x: c.x1 + 0.08, y: 0.18, z: cz });
+  // 中の酒棚（背の高い島。光る棚に瓶が並ぶ）
+  const sw = 1.6;
+  const sd = 2.2;
+  b.box(M.darkWood(), sw, 2.6, sd, { x: cx, y: 1.3, z: cz });
+  for (let k = 0; k < 3; k++) {
+    const y = 1.2 + k * 0.45;
+    for (const side of [-1, 1]) {
+      b.box(M.glow(), 0.03, 0.02, sd - 0.1, { x: cx + side * (sw / 2 + 0.02), y: y - 0.02, z: cz });
+      for (let i = 0; i < 8; i++) {
+        const z = cz - sd / 2 + 0.15 + (i * (sd - 0.3)) / 7;
+        b.cyl(M.bottle(i + k * 3 + (side > 0 ? 1 : 0)), 0.035, 0.04, 0.3, 8, { x: cx + side * (sw / 2 + 0.08), y: y + 0.15, z });
+      }
+    }
+    for (const side of [-1, 1]) {
+      b.box(M.glow(), sw - 0.1, 0.02, 0.03, { x: cx, y: y - 0.02, z: cz + side * (sd / 2 + 0.02) });
+      for (let i = 0; i < 6; i++) {
+        const x = cx - sw / 2 + 0.15 + (i * (sw - 0.3)) / 5;
+        b.cyl(M.bottle(i + k * 2 + (side > 0 ? 2 : 0)), 0.035, 0.04, 0.3, 8, { x, y: y + 0.15, z: cz + side * (sd / 2 + 0.08) });
+      }
+    }
+  }
+  // スツール（カウンターの外周）
+  const stool = (x: number, z: number) => {
+    b.cyl(M.steel(), 0.03, 0.03, 0.7, 8, { x, y: 0.35, z });
+    b.cyl(M.steel(), 0.2, 0.2, 0.02, 14, { x, y: 0.01, z });
+    b.cyl(M.leather(), 0.2, 0.18, 0.08, 14, { x, y: 0.74, z });
+  };
+  for (let i = 0; i < 6; i++) {
+    const x = c.x0 + 0.5 + (i * (w - 1)) / 5;
+    stool(x, c.z0 - 0.45);
+    stool(x, c.z1 + 0.45);
+  }
+  for (let i = 0; i < 4; i++) {
+    const z = c.z0 + 0.8 + (i * (d - 1.6)) / 3;
+    stool(c.x0 - 0.45, z);
+    stool(c.x1 + 0.45, z);
+  }
+  // ペンダントライト（カウンターの上に一列）
+  for (let i = 0; i < 5; i++) {
+    const x = c.x0 + 0.6 + (i * (w - 1.2)) / 4;
+    for (const z of [c.z0 + 0.25, c.z1 - 0.25]) {
+      b.cyl(M.black(), 0.006, 0.006, 1.4, 4, { x, y: 4.6 - 0.7, z });
+      b.cyl(M.brass(), 0.05, 0.16, 0.18, 14, { x, y: 4.6 - 1.45, z });
+      b.cyl(M.glow(), 0.13, 0.13, 0.01, 14, { x, y: 4.6 - 1.545, z });
+    }
+  }
+}
+
+/** ホールの柱（黒いコンクリートに真ちゅうの壁付け灯） */
+function buildPillars(b: GeoBuilder): void {
+  for (const o of UG_MAP.obstacles) {
+    const w = o.x1 - o.x0;
+    const d = o.z1 - o.z0;
+    if (Math.abs(w - 0.7) > 1e-3 || Math.abs(d - 0.7) > 1e-3) continue;
+    const x = (o.x0 + o.x1) / 2;
+    const z = (o.z0 + o.z1) / 2;
+    b.box(M.concrete(), w, 4.6, d, { x, y: 2.3, z, uv: 1.2 });
+    b.box(M.wainscot(), w + 0.04, 0.95, d + 0.04, { x, y: 0.475, z });
+    for (const [nx, nz] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const) {
+      b.box(M.brass(), nx ? 0.04 : 0.16, 0.3, nz ? 0.04 : 0.16, { x: x + nx * (w / 2 + 0.03), y: 2.1, z: z + nz * (d / 2 + 0.03) });
+      b.box(M.glow(), nx ? 0.03 : 0.12, 0.22, nz ? 0.03 : 0.12, { x: x + nx * (w / 2 + 0.06), y: 2.1, z: z + nz * (d / 2 + 0.06) });
+    }
+  }
+}
+
+/** 休憩・交流スペース（L 字の革のソファ・低いテーブル・フロアランプ） */
+function buildLounge(b: GeoBuilder): void {
+  const sofa = (x0: number, z0: number, x1: number, z1: number, backSide: 'z0' | 'x1') => {
+    const w = x1 - x0;
+    const d = z1 - z0;
+    b.box(M.leatherDark(), w, 0.42, d, { x: (x0 + x1) / 2, y: 0.21, z: (z0 + z1) / 2 });
+    if (backSide === 'z0') b.box(M.leatherDark(), w, 0.5, 0.22, { x: (x0 + x1) / 2, y: 0.67, z: z0 + 0.11 });
+    else b.box(M.leatherDark(), 0.22, 0.5, d, { x: x1 - 0.11, y: 0.67, z: (z0 + z1) / 2 });
+    b.box(M.leather(), backSide === 'z0' ? w - 0.1 : w - 0.3, 0.08, backSide === 'z0' ? d - 0.3 : d - 0.1, { x: (x0 + x1) / 2 - (backSide === 'x1' ? 0.1 : 0), y: 0.46, z: (z0 + z1) / 2 + (backSide === 'z0' ? 0.1 : 0) });
+  };
+  sofa(4, -5.6, 9.6, -4.7, 'z0');
+  sofa(8.7, -4.7, 9.6, -1.2, 'x1');
+  b.box(M.counterTop(), 2, 0.04, 1.3, { x: 6.6, y: 0.42, z: -3.25 });
+  b.box(M.darkWood(), 1.8, 0.38, 1.1, { x: 6.6, y: 0.2, z: -3.25 });
+  // グラスと灰皿
+  b.cyl(M.bottle(3), 0.03, 0.03, 0.1, 8, { x: 6.2, y: 0.49, z: -3.4 });
+  b.cyl(M.bottle(0), 0.03, 0.03, 0.1, 8, { x: 7.0, y: 0.49, z: -3.1 });
+  // フロアランプ
+  for (const [x, z] of [
+    [4.4, -4.2],
+    [9.2, -0.7],
+  ] as const) {
+    b.cyl(M.brass(), 0.015, 0.015, 1.5, 6, { x, y: 0.75, z });
+    b.cyl(M.glowSoft(), 0.12, 0.2, 0.3, 12, { x, y: 1.6, z });
+  }
+}
+
+/** 椅子（革張りの肘掛け椅子。卓に向く） */
+function chair(b: GeoBuilder, p: Vec2, faceTo: Vec2): void {
+  const yaw = Math.atan2(faceTo.x - p.x, faceTo.z - p.z);
+  const bx = -Math.sin(yaw);
+  const bz = -Math.cos(yaw);
+  b.box(M.leather(), 0.5, 0.45, 0.5, { x: p.x, y: 0.225, z: p.z, ry: yaw });
+  b.box(M.leather(), 0.5, 0.5, 0.1, { x: p.x + bx * 0.22, y: 0.7, z: p.z + bz * 0.22, ry: yaw });
+}
+
+/** カジノと麻雀の台 */
+function buildTables(b: GeoBuilder): void {
+  for (const t of UG_MAP.tables) {
+    if (t.game === 'mahjong') {
+      // 全自動卓（緑の羅紗・黒い縁・真ちゅうの角）
+      b.box(M.black(), t.w, 0.7, t.d, { x: t.pos.x, y: 0.35, z: t.pos.z });
+      b.box(M.felt(), t.w - 0.12, 0.02, t.d - 0.12, { x: t.pos.x, y: 0.71, z: t.pos.z });
+      b.box(M.black(), 0.32, 0.03, 0.32, { x: t.pos.x, y: 0.73, z: t.pos.z });
+      for (const s of t.seats) chair(b, s, t.pos);
+      // 卓の上の吊り灯（四角い傘）
+      b.cyl(M.black(), 0.006, 0.006, 1.6, 4, { x: t.pos.x, y: 3.6 - 0.8, z: t.pos.z });
+      b.box(M.darkWood(), 0.9, 0.12, 0.9, { x: t.pos.x, y: 3.6 - 1.66, z: t.pos.z });
+      b.box(M.glow(), 0.8, 0.01, 0.8, { x: t.pos.x, y: 3.6 - 1.725, z: t.pos.z });
+      continue;
+    }
+    const side = Math.abs(Math.sin(t.yaw)) > 0.5;
+    if (t.game === 'blackjack') {
+      // 半円の台（平らな側がディーラー）。脚は黒、縁は革、天板は緑の羅紗
+      const g = new THREE.CylinderGeometry(t.w / 2, t.w / 2, 0.06, 28, 1, false, 0, Math.PI);
+      const base = new THREE.CylinderGeometry(t.w / 2 - 0.05, t.w / 2 - 0.05, 0.08, 28, 1, false, 0, Math.PI);
+      const ry = t.yaw + Math.PI / 2;
+      // 半円の中心は台の中心より少しディーラー寄り
+      const dx = Math.sin(t.yaw) * (t.d / 2 - 0.05);
+      const dz = Math.cos(t.yaw) * (t.d / 2 - 0.05);
+      b.add(M.leather(), base, { x: t.pos.x + dx, y: 0.76, z: t.pos.z + dz, ry });
+      b.add(t.id === 'bj2' ? M.feltBlue() : M.felt(), g, { x: t.pos.x + dx, y: 0.82, z: t.pos.z + dz, ry });
+      b.box(M.black(), side ? 0.8 : 1.6, 0.72, side ? 1.6 : 0.8, { x: t.pos.x + dx * 0.3, y: 0.36, z: t.pos.z + dz * 0.3 });
+      // カードの靴（シュー）とチップの台
+      b.box(M.black(), 0.18, 0.1, 0.12, { x: t.pos.x + dx * 0.9 + (side ? 0 : 0.5), y: 0.9, z: t.pos.z + dz * 0.9 + (side ? 0.5 : 0) });
+      b.box(M.brass(), side ? 0.15 : 0.5, 0.04, side ? 0.5 : 0.15, { x: t.pos.x + dx * 0.85, y: 0.87, z: t.pos.z + dz * 0.85 });
+    } else {
+      // 楕円の台（ポーカー）
+      const g = new THREE.CylinderGeometry(0.5, 0.5, 0.06, 32);
+      const rx = side ? t.d : t.w;
+      const rz = side ? t.w : t.d;
+      const top = new THREE.Mesh(g);
+      void top;
+      const sc = new THREE.Matrix4().makeScale(rx, 1, rz);
+      const rail = new THREE.CylinderGeometry(0.5, 0.5, 0.1, 32).applyMatrix4(sc);
+      const felt = new THREE.CylinderGeometry(0.46, 0.46, 0.02, 32).applyMatrix4(new THREE.Matrix4().makeScale(rx, 1, rz));
+      b.add(M.leather(), rail, { x: t.pos.x, y: 0.78, z: t.pos.z });
+      b.add(M.felt(), felt, { x: t.pos.x, y: 0.835, z: t.pos.z });
+      b.box(M.black(), rx * 0.5, 0.74, rz * 0.5, { x: t.pos.x, y: 0.37, z: t.pos.z });
+    }
+    for (const s of t.seats) chair(b, s, t.pos);
+    // 台の上の吊り灯（細長い傘）
+    b.cyl(M.black(), 0.006, 0.006, 1.6, 4, { x: t.pos.x, y: 4.2 - 0.8, z: t.pos.z });
+    b.box(M.darkWood(), side ? 0.5 : 1.6, 0.12, side ? 1.6 : 0.5, { x: t.pos.x, y: 4.2 - 1.66, z: t.pos.z });
+    b.box(M.glow(), side ? 0.42 : 1.5, 0.01, side ? 1.5 : 0.42, { x: t.pos.x, y: 4.2 - 1.725, z: t.pos.z });
+  }
+}
+
+/** 闇取引所（カウンター・両側の棚・奥の壁の武器・赤い明かり） */
+function buildMarket(b: GeoBuilder, group: THREE.Group): void {
+  const c = UG_MAP.market.counter;
+  const cx = (c.x0 + c.x1) / 2;
+  const cz = (c.z0 + c.z1) / 2;
+  b.box(M.darkWood(), c.x1 - c.x0, 1.0, c.z1 - c.z0, { x: cx, y: 0.5, z: cz });
+  b.box(M.counterTop(), c.x1 - c.x0 + 0.1, 0.05, c.z1 - c.z0 + 0.1, { x: cx, y: 1.02, z: cz });
+  b.box(M.glowRed(), c.x1 - c.x0, 0.02, 0.03, { x: cx, y: 0.06, z: c.z0 - 0.02 });
+  // 両側の棚（木箱が積んである）
+  for (const sx of [-1, 1]) {
+    const x = sx * 6.6;
+    b.box(M.darkWood(), 0.8, 2.4, 6, { x, y: 1.2, z: 32 });
+    for (let i = 0; i < 6; i++) {
+      for (let k = 0; k < 3; k++) b.box(M.wainscot(), 0.6, 0.45, 0.8, { x: x - sx * 0.05, y: 0.3 + k * 0.75, z: 29.6 + i * 0.95 });
+    }
+  }
+  // 奥の壁の武器の板（暗い板に武器を掛ける）と赤い明かり
+  b.box(M.black(), 6, 2.2, 0.06, { x: 0, y: 1.6, z: 35.9 });
+  b.box(M.glowRed(), 6, 0.03, 0.04, { x: 0, y: 2.72, z: 35.85 });
+  const ids = ['katana', 'knife', 'bat', 'pipe', 'pistol', 'shotgun', 'bomb'];
+  ids.forEach((id, i) => {
+    const m = createWeapon(id);
+    m.position.set(-2.4 + i * 0.8, id === 'bomb' ? 1.0 : 1.7, 35.8);
+    m.rotation.order = 'YXZ';
+    m.rotation.set(id === 'bomb' ? 0 : Math.PI / 2, 0, 0);
+    group.add(m);
+  });
+  // 吊り灯（裸電球）
+  for (const x of [-2.5, 0, 2.5]) {
+    b.cyl(M.black(), 0.006, 0.006, 1.2, 4, { x, y: 3.4 - 0.6, z: 33.8 });
+    b.add(M.glow(), new THREE.SphereGeometry(0.07, 10, 8), { x, y: 3.4 - 1.25, z: 33.8 });
+  }
+}
+
+/** ロビーのエレベーター（南の壁。扉は +z を向く） */
+function buildElevator(b: GeoBuilder): { leafL: THREE.Group; leafR: THREE.Group } & { group: THREE.Group } {
+  const car = UG_MAP.elevator.car;
+  const zDoor = car.z1;
+  const W = 1.1;
+  const H = 2.1;
+  // 枠
+  b.box(M.brass(), 0.08, H + 0.08, 0.08, { x: -W / 2 - 0.04, y: (H + 0.08) / 2, z: zDoor + 0.02 });
+  b.box(M.brass(), 0.08, H + 0.08, 0.08, { x: W / 2 + 0.04, y: (H + 0.08) / 2, z: zDoor + 0.02 });
+  b.box(M.brass(), W + 0.16, 0.08, 0.08, { x: 0, y: H + 0.04, z: zDoor + 0.02 });
+  b.box(M.glowRed(), 0.3, 0.06, 0.02, { x: 0, y: H + 0.22, z: zDoor + 0.04 });
+  // 呼び出しボタン
+  b.box(M.brass(), 0.1, 0.22, 0.02, { x: W / 2 + 0.3, y: 1.15, z: zDoor + 0.02 });
+  b.cyl(M.glow(), 0.018, 0.018, 0.012, 12, { x: W / 2 + 0.3, y: 1.15, z: zDoor + 0.035, rx: Math.PI / 2 });
+  // かご（扉の開いた奥。地上と同じ内装）
+  const cw = car.x1 - car.x0;
+  const cd = car.z1 - car.z0;
+  b.box(M.darkWood(), cw, 0.03, cd, { x: 0, y: 0.015, z: (car.z0 + car.z1) / 2 });
+  b.box(M.leather(), cw, H + 0.2, 0.03, { x: 0, y: (H + 0.2) / 2, z: car.z0 });
+  for (const sx of [-1, 1]) b.box(M.leather(), 0.03, H + 0.2, cd, { x: (sx * cw) / 2, y: (H + 0.2) / 2, z: (car.z0 + car.z1) / 2 });
+  b.box(M.glow(), cw * 0.6, 0.01, cd * 0.6, { x: 0, y: H + 0.19, z: (car.z0 + car.z1) / 2 });
+  b.box(M.ceiling(), cw, 0.03, cd, { x: 0, y: H + 0.2, z: (car.z0 + car.z1) / 2 });
+  const group = new THREE.Group();
+  const leaf = (sx: number) => {
+    const g = new THREE.Group();
+    const lb = new GeoBuilder();
+    lb.box(M.steel(), W / 2, H, 0.04, { x: (sx * W) / 4, y: H / 2 });
+    g.add(meshesFromMerged(lb.merged()));
+    g.position.set(0, 0, zDoor - 0.03);
+    group.add(g);
+    return g;
+  };
+  return { leafL: leaf(-1), leafR: leaf(1), group };
+}
+
+interface CharEntry {
+  model: CharacterModel;
+  shown: THREE.Vector3;
+  target: THREE.Vector3;
+  yaw: number;
+  mv: boolean;
+  g: UgGesture | null;
+}
+
+const GESTURE_ACT: Record<UgGesture, CharacterAct | null> = { greet: 'bow', wave: 'wave', clap: 'clap', yes: 'nod', no: 'shake', sit: null };
+
+function hashId(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return Math.abs(h);
+}
+
+export class UgScene {
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(72, 1, 0.05, 80);
+  private members = new Map<string, CharEntry>();
+  private npcs: { def: UgNpcDef; model: CharacterModel }[] = [];
+  private leafL: THREE.Group;
+  private leafR: THREE.Group;
+  private slide = 0;
+  /** エレベーターの扉を開けておく（降りた直後・乗るとき） */
+  elevatorOpen = false;
+  private bob = 0;
+  private viewW = 0;
+  private viewH = 0;
+
+  constructor(private renderer: THREE.WebGLRenderer) {
+    this.camera.rotation.order = 'YXZ';
+    this.scene.background = new THREE.Color('#050404');
+    this.scene.fog = new THREE.Fog('#050404', 14, 42);
+    const b = new GeoBuilder();
+    buildShell(b);
+    buildBar(b);
+    buildPillars(b);
+    buildLounge(b);
+    buildTables(b);
+    const extra = new THREE.Group();
+    buildMarket(b, extra);
+    const el = buildElevator(b);
+    this.leafL = el.leafL;
+    this.leafR = el.leafR;
+    this.scene.add(meshesFromMerged(b.merged()));
+    this.scene.add(extra);
+    this.scene.add(el.group);
+    // 明かり: 暖色の環境光と、少しの点光源（バー・カジノ・麻雀・闇取引所）
+    this.scene.add(new THREE.HemisphereLight('#ffcf9a', '#1a0d08', 0.55));
+    this.scene.add(new THREE.AmbientLight('#ffe2c0', 0.18));
+    for (const [x, y, z, color, intensity, dist] of [
+      [0, 3.2, 10, '#ffb866', 14, 16],
+      [23, 3.2, 10, '#ffc27a', 14, 18],
+      [-21, 3.0, 10, '#ffd49a', 10, 14],
+      [0, 2.8, 32, '#ff5a3a', 8, 12],
+    ] as const) {
+      const l = new THREE.PointLight(color, intensity, dist, 1.6);
+      l.position.set(x, y, z);
+      this.scene.add(l);
+    }
+    // NPC（バーテンダー・ディーラー・商人）
+    for (const def of UG_MAP.npcs) {
+      const model = createCharacter({ kind: 'customer', seed: hashId(def.id), look: def.role === 'merchant' ? 'merchant' : 'bartender' });
+      model.setLabel(def.role === 'merchant' ? '商人' : def.role === 'bartender' ? 'バーテンダー' : null);
+      model.group.position.set(def.pos.x, 0, def.pos.z);
+      model.group.rotation.y = def.yaw;
+      this.scene.add(model.group);
+      this.npcs.push({ def, model });
+    }
+  }
+
+  /** 画面の大きさに合わせる（お店の画面と同じ画角の決め方） */
+  private fit(): void {
+    const el = this.renderer.domElement;
+    const w = el.clientWidth || window.innerWidth;
+    const h = el.clientHeight || window.innerHeight;
+    if (w === this.viewW && h === this.viewH) return;
+    this.viewW = w;
+    this.viewH = h;
+    this.camera.aspect = w / Math.max(1, h);
+    const halfH = Math.atan(Math.tan(THREE.MathUtils.degToRad(HORIZONTAL_FOV / 2)) / this.camera.aspect);
+    this.camera.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(halfH * 2), 55, 75);
+    this.camera.updateProjectionMatrix();
+  }
+
+  setCamera(x: number, z: number, yaw: number, pitch: number, moving: boolean, dt: number): void {
+    if (moving) this.bob += dt * 7;
+    const bobY = moving ? Math.sin(this.bob * 2) * 0.025 : 0;
+    this.camera.position.set(x, EYE + bobY, z);
+    this.camera.rotation.set(pitch, yaw + Math.PI, 0);
+  }
+
+  viewDir(): [number, number, number] {
+    const d = new THREE.Vector3();
+    this.camera.getWorldDirection(d);
+    return [d.x, d.y, d.z];
+  }
+
+  /** 地下にいるほかの人を合わせる（自分は描かない） */
+  syncMembers(list: Iterable<UgMemberView>, myId: string): void {
+    const seen = new Set<string>();
+    for (const m of list) {
+      if (m.pid === myId) continue;
+      seen.add(m.pid);
+      let c = this.members.get(m.pid);
+      if (!c) {
+        const model = createCharacter({ kind: 'player', seed: hashId(m.pid) });
+        model.setLabel(m.name);
+        this.scene.add(model.group);
+        c = { model, shown: new THREE.Vector3(m.x, 0, m.z), target: new THREE.Vector3(m.x, 0, m.z), yaw: m.yaw, mv: m.mv, g: m.g };
+        model.group.position.copy(c.shown);
+        this.members.set(m.pid, c);
+      }
+      c.target.set(m.x, 0, m.z);
+      c.yaw = m.yaw;
+      c.mv = m.mv;
+      if (c.g !== m.g) c.model.setAct(m.g ? GESTURE_ACT[m.g] : null);
+      c.g = m.g;
+    }
+    for (const [pid, c] of this.members) {
+      if (seen.has(pid)) continue;
+      this.scene.remove(c.model.group);
+      c.model.dispose();
+      this.members.delete(pid);
+    }
+  }
+
+  update(t: number, dt: number): void {
+    this.fit();
+    for (const c of this.members.values()) {
+      // 4Hz で届く位置の間をなめらかにつなぐ
+      c.shown.lerp(c.target, Math.min(1, dt * 8));
+      c.model.group.position.copy(c.shown);
+      const cur = c.model.group.rotation.y;
+      const d = Math.atan2(Math.sin(c.yaw - cur), Math.cos(c.yaw - cur));
+      c.model.group.rotation.y = cur + d * Math.min(1, dt * 10);
+      const walking = c.mv || c.shown.distanceTo(c.target) > 0.05;
+      c.model.update(c.g === 'sit' && !walking ? 'sit' : walking ? 'walk' : 'stand', t, dt);
+    }
+    for (const n of this.npcs) n.model.update(n.def.role === 'bartender' ? 'work' : 'stand', t, dt);
+    const target = this.elevatorOpen ? 0.53 : 0;
+    const dd = target - this.slide;
+    this.slide += Math.sign(dd) * Math.min(Math.abs(dd), dt * 0.7);
+    this.leafL.position.x = -this.slide;
+    this.leafR.position.x = this.slide;
+  }
+
+  render(): void {
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  dispose(): void {
+    for (const c of this.members.values()) c.model.dispose();
+    for (const n of this.npcs) n.model.dispose();
+    this.members.clear();
+    this.scene.clear();
+  }
+}
+
+/** 台の案内（近づいたときに出す。設計書 6-3） */
+export function tableInfo(t: UgTableDef): { title: string; lines: string[] } {
+  if (t.game === 'blackjack') return { title: t.name, lines: ['ディーラー: バーテンダー', `最低賭け金 ¥${(t.minBet ?? 0).toLocaleString('ja-JP')}（上限なし）`, '勝ちは賭け金の2倍、ブラックジャックは2.5倍を返す'] };
+  if (t.game === 'holdem') {
+    const [sb, bb] = t.blinds ?? [0, 0];
+    return { title: t.name, lines: [`ブラインド ¥${sb.toLocaleString('ja-JP')} / ¥${bb.toLocaleString('ja-JP')}（ポットリミット）`, `持ち込み ¥${(bb * 20).toLocaleString('ja-JP')} 以上（上限なし）`, '2人そろえば始まる'] };
+  }
+  return { title: t.name, lines: ['人間4人で打つ（赤ドラ・裏ドラあり）', '25,000点持ち・30,000点返し・ウマ10-20', '1,000点 = ¥1,000（参加に預かり金 ¥100,000）'] };
+}
+
+export { UG_GESTURES };

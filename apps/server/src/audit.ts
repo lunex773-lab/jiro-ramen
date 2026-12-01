@@ -28,6 +28,7 @@ export type AuditKind =
   /** 会社の引退（終わった市場・破産した会社） */
   | 'market_retire'
   | 'market_missile'
+  | 'underground_enter'
   | 'market_credit'
   /** 市場を消した（作った人。ほかの人の会社も消える） */
   | 'market_delete'

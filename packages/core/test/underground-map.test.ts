@@ -1,0 +1,76 @@
+// 地下の地図（地下の計画 2026-12-01）: エレベーターを降りた所から、すべての台・商人・バー・エレベーターへ歩いて行ける
+import { describe, expect, it } from 'vitest';
+import { BALANCE, UG_MAP, ugMove, ugWalkable, ugWalls, type Vec2 } from '../src';
+
+const R = BALANCE.player.radius;
+
+/** 0.2m の格子で、降りた所から歩いて行ける所 */
+function reachable(): Set<string> {
+  const key = (x: number, z: number) => `${x},${z}`;
+  const G = 0.2;
+  const start = UG_MAP.elevator.spawn;
+  const sx = Math.round(start.x / G);
+  const sz = Math.round(start.z / G);
+  const seen = new Set<string>([key(sx, sz)]);
+  const q: [number, number][] = [[sx, sz]];
+  while (q.length) {
+    const [x, z] = q.pop()!;
+    for (const [dx, dz] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]) {
+      const nx = x + dx!;
+      const nz = z + dz!;
+      const k = key(nx, nz);
+      if (seen.has(k)) continue;
+      if (!ugWalkable({ x: nx * G, z: nz * G }, R)) continue;
+      seen.add(k);
+      q.push([nx, nz]);
+    }
+  }
+  return seen;
+}
+
+function near(set: Set<string>, p: Vec2, within: number): boolean {
+  for (const k of set) {
+    const [x, z] = k.split(',').map(Number);
+    if (Math.hypot(x! * 0.2 - p.x, z! * 0.2 - p.z) <= within) return true;
+  }
+  return false;
+}
+
+describe('地下の地図', () => {
+  const set = reachable();
+  it('降りた所に立て、広い（大規模）', () => {
+    expect(ugWalkable(UG_MAP.elevator.spawn, R)).toBe(true);
+    // 歩ける所が 600㎡ 以上
+    expect(set.size * 0.04).toBeGreaterThan(600);
+  });
+  it('すべての台の席・商人のカウンター・バーのカウンター・エレベーターの扉へ歩いて近づける', () => {
+    for (const t of UG_MAP.tables) for (const s of t.seats) expect(near(set, s, 0.9), `${t.id}`).toBe(true);
+    expect(near(set, { x: 0, z: UG_MAP.market.counter.z0 }, 0.8)).toBe(true);
+    const c = UG_MAP.bar.counter;
+    for (const p of [
+      { x: c.x0, z: (c.z0 + c.z1) / 2 },
+      { x: c.x1, z: (c.z0 + c.z1) / 2 },
+      { x: 0, z: c.z0 },
+      { x: 0, z: c.z1 },
+    ])
+      expect(near(set, p, 0.7)).toBe(true);
+    expect(near(set, UG_MAP.elevator.door, 0.8)).toBe(true);
+  });
+  it('壁は抜けられない。通路のつなぎ目には壁がない', () => {
+    // ホールから東の通路へ歩いて入れる
+    const p = ugMove({ x: 8, z: 10 }, 5, 0, R);
+    expect(p.x).toBeGreaterThan(12.5);
+    // ホールの南の壁（ロビー以外）は抜けられない
+    const q = ugMove({ x: -6, z: 1 }, 0, -3, R);
+    expect(q.z).toBeGreaterThan(0);
+    const walls = ugWalls();
+    expect(walls.length).toBeGreaterThan(10);
+    // 東の通路の口（x=10, z 8〜12）に壁がない
+    expect(walls.some((w) => w.x0 === 10 && w.x1 === 10 && Math.max(w.z0, w.z1) > 8.2 && Math.min(w.z0, w.z1) < 11.8)).toBe(false);
+  });
+});

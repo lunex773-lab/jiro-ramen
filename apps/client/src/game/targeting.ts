@@ -6,6 +6,9 @@ import {
   ARMORY_DOOR_ID,
   ARMORY_RACK_ID,
   armoryRect,
+  ELEVATOR_DOOR_H,
+  ELEVATOR_ID,
+  elevatorRect,
   CELL,
   EQUIPMENT,
   equipmentRect,
@@ -70,6 +73,11 @@ export function interactableBoxes(s: GameState): Box[] {
   if (s.armory?.doorOpen) out.push({ id: ARMORY_DOOR_ID, min: [ar.x1, 0, ar.z0 + 0.12], max: [ar.x1 + 0.75, 2.0, ar.z0 + 0.3] });
   else out.push({ id: ARMORY_DOOR_ID, min: [ar.x1 - 0.1, 0, ar.z0 + 0.2], max: [ar.x1 + 0.05, 2.0, ar.z1 - 0.2] });
   if (s.armory?.doorOpen) out.push({ id: ARMORY_RACK_ID, min: [ar.x0, 0.3, ar.z0 + 0.25], max: [ar.x1 - 0.12, 1.8, ar.z1 - 0.25] });
+  // 地下へのエレベーター（扉と呼び出しボタンのあたり。地下の計画 2026-12-01）
+  if (!s.tutorial) {
+    const el = elevatorRect(st);
+    out.push({ id: ELEVATOR_ID, min: [el.x1 - 0.1, 0, el.z0 - 0.25], max: [el.x1 + 0.08, ELEVATOR_DOOR_H, el.z1 - 0.15] });
+  }
   return out;
 }
 
@@ -185,6 +193,7 @@ export function targetName(s: GameState, t: Target): string {
       return t.c.state === 'smoking' ? '店の前でタバコを吸っている客（禁煙）' : 'お客さん';
     case 'fixture':
       // 隠し扉は、開くまでただの外壁に見える
+      if (t.id === ELEVATOR_ID) return 'エレベーター';
       return t.id === ARMORY_RACK_ID ? '武器の棚' : s.armory?.doorOpen ? '隠し扉' : '外壁';
     case 'staff':
       return `店員（${t.e.profile.name}）`;
