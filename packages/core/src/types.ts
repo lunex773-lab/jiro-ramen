@@ -928,6 +928,12 @@ export type TxnType =
   | 'companyRepay'
   | 'companyCollect';
 
+/** 取引の台帳の1行: [入金の合計, 出金の合計（0以下）, 件数] */
+export type TxnLedgerRow = [number, number, number];
+
+/** 取引の種類ごとの台帳（GameState.ledger） */
+export type TxnLedger = Partial<Record<TxnType, TxnLedgerRow>>;
+
 /** 仕入れの記録（じろ2: 改修設計書02） */
 export interface PurchaseRecord {
   day: number;
@@ -1621,6 +1627,12 @@ export interface GameState {
   arrears: Arrear[];
   loans: Loan[];
   transactions: Txn[];
+  /**
+   * 取引の台帳: 取引の種類ごとの [入金の合計, 出金の合計（負）, 件数] の累計（economy.ts の cash が足す。捨てない）。
+   * 取引の一覧（transactions）は古い分・多すぎる分を捨てるので、共通市場のサーバーはこの台帳の差でお金を確かめる（verify.ts）。
+   * 古いセーブにはない（最初の取引で 0 から作る）
+   */
+  ledger?: TxnLedger;
   today: DayStats;
   history: DayReport[];
   cashAtDayStart: number;

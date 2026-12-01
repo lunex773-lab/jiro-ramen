@@ -8,6 +8,7 @@
 
 import { applyDeliveries, checksum, ensureStartingUnlocks, hasPrepSnapshot, takePrepSnapshot, type Action, type ActionResult, type CheckpointMeta, type CommitResult, type DayTicket, type DeliveryView, type GameState } from '@jiro/core';
 import { Api, ApiError, type Auth } from '../net/api';
+import { packJson, type PackedBody } from '../net/packed';
 import { LocalHost } from './host';
 
 /** 市場の営業では使えない操作（新しいキャリア・開発用のイベント・チュートリアル） */
@@ -65,11 +66,13 @@ export function errorCode(e: unknown): { code: string; message: string } {
   return { code: 'network', message: (e as Error)?.message ?? String(e) };
 }
 
-/** 端末に残す送信待ち（その日の条件の ID・営業日・送る本文） */
+/** 端末に残す送信待ち（その日の条件の ID・営業日・送る本文。enc が gzip なら body は圧縮した本文の base64） */
 interface PendingCommit {
   token: string;
   gameDate: number;
   body: string;
+  /** 本文の形（前の版の送信待ちにはない = JSON） */
+  enc?: PackedBody['enc'];
   savedAt: number;
 }
 
@@ -106,7 +109,7 @@ export class MarketSession {
       const v = localStorage.getItem(this.pendingKey);
       if (!v) return null;
       const p = JSON.parse(v) as PendingCommit;
-      return typeof p.token === 'string' && typeof p.body === 'string' ? p : null;
+      return typeof p.token === 'string' && typeof p.body === 'string' && (p.enc === undefined || p.enc === 'json' || p.enc === 'gzip') ? p : null;
     } catch {
       return null;
     }
@@ -176,11 +179,14 @@ export class MarketSession {
 
   /**
    * その日の結果を送る（営業の終わり・破産の日）。送る前に端末へ送信待ちとして残し、確定の返事が来たら消す（じろ7 5-5）。
-   * 通信できなければ送信待ちのまま（あとで flushPending で同じ本文を送り直す）
+   * 通信できなければ送信待ちのまま（あとで flushPending で同じ本文を送り直す）。本文は gzip で圧縮する（店が多い会社でも上限に収まる）
    */
   async commit(state: GameState): Promise<CommitOutcome> {
-    if (!this.ticket) return { ok: false, code: 'no_open_day', reason: '始めていない日です' };
-    const p: PendingCommit = { token: this.ticket.token, gameDate: this.ticket.gameDate, body: Api.commitBody(this.ticket.token, state), savedAt: Date.now() };
+    const t = this.ticket;
+    if (!t) return { ok: false, code: 'no_open_day', reason: '始めていない日です' };
+    // 状態はこの時点の文字列にしてから圧縮する（圧縮を待つ間に状態が変わっても、送るのはこの時点の日）
+    const packed = await packJson(Api.commitBody(t.token, state));
+    const p: PendingCommit = { token: t.token, gameDate: t.gameDate, body: packed.data, enc: packed.enc, savedAt: Date.now() };
     this.setPending(p);
     return this.send(p);
   }
@@ -194,7 +200,7 @@ export class MarketSession {
 
   private async send(p: PendingCommit): Promise<CommitOutcome> {
     try {
-      const r = await this.api.commitMarketDayText(this.auth.token, this.marketId, p.body);
+      const r = await this.api.commitMarketDayPacked(this.auth.token, this.marketId, { enc: p.enc ?? 'json', data: p.body });
       // 受け取った・受け取らなかった（確かめた結果・期限切れ）のどちらも、サーバーが答えたので送信待ちを消す
       this.setPending(null);
       if (r.ok && typeof r.stateVersion === 'number') {

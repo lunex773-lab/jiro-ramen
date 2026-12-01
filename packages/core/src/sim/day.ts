@@ -13,7 +13,7 @@ import { activeStore, recordCompanyDay } from './company';
 import { storeRentMult } from './location';
 import { payAds } from './ads';
 import { runAbsentStores } from './stores';
-import { cash, emptyDayStats, finalProfit, foldIntoLastReport, netSales, operatingProfit, recordPL, STAT_MONEY, totalDebt } from './economy';
+import { cash, emptyDayStats, finalProfit, foldIntoLastReport, netSales, operatingProfit, pushHistory, recordPL, STAT_MONEY, totalDebt } from './economy';
 import { finishRepair, resaleValue, runMaintenance, upkeepTotal, useEquipment } from './equipment';
 import { dropHand } from './interact';
 import { ensureStartingUnlocks, morningRollCall, refreshCandidates, releaseTemps, wagesDue } from './employees';
@@ -236,8 +236,7 @@ export function settleDay(s: GameState, ctx: SimCtx): DayReport {
     avgWait: s.today.served > 0 ? s.today.totalSeatWait / s.today.served : 0,
     demandWeight: Math.round(hoursDemandWeight(todayHours(s)) * 1000) / 1000,
   };
-  s.history.push(report);
-  if (s.history.length > 60) s.history.splice(0, s.history.length - 60);
+  pushHistory(s.history, report);
   s.career.daysPlayed += 1;
   s.career.bestDayServed = Math.max(s.career.bestDayServed, s.today.served);
   if (s.today.served > 0) s.career.bestDayProfit = Math.max(s.career.bestDayProfit, op);

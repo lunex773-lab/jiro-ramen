@@ -54,6 +54,7 @@ import {
 } from '@jiro/core';
 import type { Env } from './env';
 import { RidCache } from './checkpoint';
+import { HttpError, STATE_BODY_LIMITS, unpackStateBody } from './http';
 import { grantCommunityRewards, grantFinalRewards, rankStatements } from './rank-store';
 import { ensureSchema } from './schema';
 import { isObj, log, safeJsonParse } from './util';
@@ -95,6 +96,16 @@ export const MARKET_IDENTITY = { playerId: 'X-Jiro-Player-Id', name: 'X-Jiro-Pla
 
 function json(v: unknown, status = 200): Response {
   return new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
+}
+
+/** 日の確定・途中のセーブの本文を JSON の文字列にする（gzip なら圧縮を戻す）。読めなければエラーの応答 */
+async function bodyText(req: Request): Promise<string | Response> {
+  try {
+    return await unpackStateBody(req, STATE_BODY_LIMITS);
+  } catch (e) {
+    if (e instanceof HttpError) return json({ error: e.code, message: e.message }, e.status);
+    throw e;
+  }
 }
 
 /** 企業の状態を除いた市場（共通部分として保存する形） */
@@ -537,7 +548,9 @@ export class MarketRoom extends DurableObject<Env> {
     }
     if (url.pathname === '/internal/checkpoint') return this.checkpoint(req, m, playerId, now);
     if (url.pathname === '/internal/day/commit' && req.method === 'POST') {
-      const body = safeJsonParse(await req.text());
+      const text = await bodyText(req);
+      if (typeof text !== 'string') return text;
+      const body = safeJsonParse(text);
       if (!isObj(body) || typeof body.token !== 'string' || !isObj(body.state)) return json({ error: 'bad_request', message: '形式が不正です' }, 400);
       const c = playerCompany(m, playerId);
       const before = this.versions();
@@ -567,7 +580,9 @@ export class MarketRoom extends DurableObject<Env> {
       return json({ ok: true, meta: cp, stateText: text });
     }
     if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
-    const body = safeJsonParse(await req.text());
+    const text = await bodyText(req);
+    if (typeof text !== 'string') return text;
+    const body = safeJsonParse(text);
     if (
       !isObj(body) || !Number.isInteger(body.rev) || (body.rev as number) < 1 || !Number.isInteger(body.baseVersion) ||
       typeof body.token !== 'string' || typeof body.sum !== 'string' || typeof body.stateText !== 'string'

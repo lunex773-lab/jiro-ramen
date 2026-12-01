@@ -95,10 +95,20 @@ export async function readJson(req: Request, limit: number): Promise<unknown> {
 export async function readJsonText(req: Request, limit: number): Promise<string> {
   const ct = req.headers.get('Content-Type') ?? '';
   if (!/^application\/json\b/i.test(ct)) throw new HttpError(415, 'unsupported_media_type', 'Content-Type: application/json で送信してください');
+  return utf8(await readBytes(req, limit));
+}
+
+/** 本文を最大 limit バイトまで読む（超えたら 413） */
+async function readBytes(req: Request, limit: number): Promise<Uint8Array> {
   const cl = req.headers.get('Content-Length');
   if (cl !== null && Number(cl) > limit) throw new HttpError(413, 'payload_too_large', `本文が大きすぎます（上限 ${limit} バイト）`);
   if (!req.body) throw new HttpError(400, 'bad_request', '本文がありません');
-  const reader = req.body.getReader();
+  return readStream(req.body, limit, () => new HttpError(413, 'payload_too_large', `本文が大きすぎます（上限 ${limit} バイト）`));
+}
+
+/** ストリームを最大 limit バイトまで読んで1つにまとめる（超えたら tooLarge() を投げる） */
+async function readStream(stream: ReadableStream<Uint8Array>, limit: number, tooLarge: () => Error): Promise<Uint8Array> {
+  const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
@@ -107,7 +117,7 @@ export async function readJsonText(req: Request, limit: number): Promise<string>
     size += value.byteLength;
     if (size > limit) {
       await reader.cancel().catch(() => undefined);
-      throw new HttpError(413, 'payload_too_large', `本文が大きすぎます（上限 ${limit} バイト）`);
+      throw tooLarge();
     }
     chunks.push(value);
   }
@@ -117,9 +127,70 @@ export async function readJsonText(req: Request, limit: number): Promise<string>
     buf.set(c, off);
     off += c.byteLength;
   }
+  return buf;
+}
+
+function utf8(buf: Uint8Array): string {
   try {
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(buf);
   } catch {
     throw new HttpError(400, 'bad_request', 'UTF-8 として読めません');
   }
+}
+
+// ───────────────────────── 圧縮した本文（会社の状態） ─────────────────────────
+
+/**
+ * gzip で圧縮した JSON の Content-Type（共通市場の日の確定・途中のセーブ。端末が CompressionStream で圧縮して送る）。
+ * 会社の状態は店が多いと数 MB になり、そのままでは上限を超えて受け取れず、その日の営業がやり直しになっていた
+ */
+export const GZIP_JSON = 'application/x-jiro-json-gzip';
+
+/** 大きな本文の上限: json = 圧縮しない JSON、gzip = 圧縮した本文、expanded = 圧縮を戻したあとの JSON（バイト） */
+export interface StateBodyLimits {
+  json: number;
+  gzip: number;
+  expanded: number;
+}
+
+/**
+ * 日の確定・途中のセーブの本文の上限。圧縮しない JSON は圧縮できない古い端末のため。
+ * 戻したあとの上限は Durable Object のメモリ（128MB）に収まる大きさ（店が数百あっても届く）
+ */
+export const STATE_BODY_LIMITS: StateBodyLimits = { json: 8_000_000, gzip: 4_000_000, expanded: 16_000_000 };
+
+/** Worker が Durable Object へ渡す本文（解釈しない。Content-Type と中身のバイト） */
+export interface RawStateBody {
+  contentType: string;
+  bytes: Uint8Array;
+}
+
+/**
+ * 会社の状態などの大きな本文を、解釈せずにバイトのまま読む（JSON か、gzip で圧縮した JSON）。
+ * Worker の CPU を使わないよう、圧縮を戻すのは Durable Object（unpackStateBody）
+ */
+export async function readStateBody(req: Request, limits: StateBodyLimits): Promise<RawStateBody> {
+  const ct = req.headers.get('Content-Type') ?? '';
+  if (ct.toLowerCase().startsWith(GZIP_JSON)) return { contentType: GZIP_JSON, bytes: await readBytes(req, limits.gzip) };
+  if (!/^application\/json\b/i.test(ct)) throw new HttpError(415, 'unsupported_media_type', 'Content-Type: application/json で送信してください');
+  // 中身（UTF-8・JSON）は Durable Object が確かめる
+  return { contentType: 'application/json', bytes: await readBytes(req, limits.json) };
+}
+
+/**
+ * Durable Object で、Worker から渡された本文を JSON の文字列に戻す（gzip なら圧縮を戻す。戻した大きさは limits.expanded まで）。
+ * 形が不正なら HttpError（400・413）
+ */
+export async function unpackStateBody(req: Request, limits: StateBodyLimits): Promise<string> {
+  const ct = (req.headers.get('Content-Type') ?? '').toLowerCase();
+  if (!req.body) throw new HttpError(400, 'bad_request', '本文がありません');
+  if (!ct.startsWith(GZIP_JSON)) return utf8(await readStream(req.body, limits.json, () => new HttpError(413, 'payload_too_large', '本文が大きすぎます')));
+  let bytes: Uint8Array;
+  try {
+    bytes = await readStream(req.body.pipeThrough(new DecompressionStream('gzip')), limits.expanded, () => new HttpError(413, 'payload_too_large', `圧縮を戻した本文が大きすぎます（上限 ${limits.expanded} バイト）`));
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(400, 'bad_request', '圧縮された本文を戻せません');
+  }
+  return utf8(bytes);
 }

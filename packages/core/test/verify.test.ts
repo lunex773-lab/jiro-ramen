@@ -7,11 +7,20 @@ import { describe, expect, it } from 'vitest';
 import {
   applyAction,
   BALANCE,
+  cash,
+  emptyDayStats,
+  HISTORY_DETAIL_DAYS,
+  HISTORY_DETAIL_OPEN_DAYS,
+  HISTORY_KEEP,
   lastCompanyDay,
+  moneyFlows,
   nextDay,
+  pushHistory,
   step,
   storeReport,
+  TXN_KEEP_MAX,
   verifyCommit,
+  type DayReport,
   type GameState,
   type SimCtx,
 } from '../src';
@@ -184,5 +193,118 @@ describe('端末のデータの確かめ方: 手を加えたデータ', () => {
     const next = clone(s);
     next.day = 9;
     expect(verifyCommit(prev, next, { gameDate: 1, demand: {} }).reject.some((x) => x.includes('日付') || x.includes('日報'))).toBe(true);
+  });
+});
+
+describe('端末のデータの確かめ方: 店が多い・よく売れる会社（取引の台帳）', () => {
+  /** 1日をふつうに営業し、閉店後（evening）に操作を加えて、次の日の仕込みの状態で確かめる */
+  function busyDay(seed: number, evening: (s: GameState) => void, after?: (s: GameState, prev: GameState) => void) {
+    const { s, ctx } = setup(seed);
+    deviceDay(s, ctx);
+    const prev = clone(s);
+    const gameDate = lastCompanyDay(prev) + 1;
+    applyAction(s, 'p1', { type: 'openShop' }, ctx);
+    let guard = 0;
+    while (s.phase !== 'closed' && guard++ < 30000) step(s, 0.1, ctx);
+    evening(s);
+    expect(nextDay(s, ctx).ok).toBe(true);
+    after?.(s, prev);
+    return { prev, s, v: verifyCommit(prev, s, { gameDate, demand: {} }) };
+  }
+  /** 閉店後に小さな仕入れの支払いを n 回（1日の取引が多い会社の代わり） */
+  const manyPayments = (n: number) => (s: GameState) => {
+    for (let i = 0; i < n; i++) expect(cash(s, 'purchase', -10, `テストの仕入れ${i}`)).toBe(true);
+  };
+
+  it('1日の取引が一覧に残る数（400件）を超えても、お金の確かめは合う（前はその日の取引が一覧から消えて受け取れなかった）', { timeout: 60_000 }, () => {
+    const { prev, s, v } = busyDay(420, manyPayments(TXN_KEEP_MAX + 150));
+    // 一覧からはその日の取引も消えている（一覧だけで確かめると合わない）
+    const prevIds = new Set(prev.transactions.map((t) => t.id));
+    const listed = s.transactions.filter((t) => !prevIds.has(t.id)).reduce((a, t) => a + t.amount, 0);
+    expect(s.transactions.length).toBe(TXN_KEEP_MAX);
+    expect(prev.money + listed).not.toBe(s.money);
+    expect(v.reject).toEqual([]);
+    expect(v.flags).toEqual([]);
+    expect(moneyFlows(prev, s, [], []).mode).toBe('ledger');
+  });
+
+  it('台帳を足さない前の版の端末（台帳が前の日のまま）は、今までどおり取引の一覧で確かめる', { timeout: 60_000 }, () => {
+    const { v } = busyDay(421, () => undefined, (s, prev) => {
+      s.ledger = clone(prev.ledger!);
+    });
+    expect(v.reject).toEqual([]);
+  });
+
+  it('台帳に手を加えたお金（入金にならない種類の入金・戻した台帳）は受け取らない', { timeout: 60_000 }, () => {
+    // 一覧から消えた分に見せかけて、家賃の「入金」でお金を増やす
+    const forged = busyDay(422, manyPayments(TXN_KEEP_MAX + 10), (s) => {
+      s.money += 1_000_000;
+      s.ledger!.rent![0] += 1_000_000;
+      s.ledger!.rent![2] += 1;
+    });
+    expect(forged.v.reject.some((x) => x.includes('入金にならない'))).toBe(true);
+    // 出金の累計を前の日より少なくする（支払いを消す）
+    const back = busyDay(423, () => undefined, (s, prev) => {
+      s.ledger!.purchase![1] = prev.ledger!.purchase![1] + 5_000;
+    });
+    expect(back.v.reject.some((x) => x.includes('台帳が戻っている'))).toBe(true);
+    // 台帳と合わないお金
+    const off = busyDay(424, manyPayments(TXN_KEEP_MAX + 10), (s) => {
+      s.money += 777;
+    });
+    expect(off.v.reject.some((x) => x.includes('お金が取引の記録と合わない'))).toBe(true);
+  });
+
+  it('出店した日: 新しい店の最初の在庫は出店の支払いに入っているので、ほかの店の在庫が減らなくても受け取る', { timeout: 60_000 }, () => {
+    const { s, ctx } = setup(425);
+    s.money = 5_000_000;
+    s.career.unlocked.push('hiring');
+    s.career.stage = BALANCE.company.unlockStage;
+    s.reputation = 4.3;
+    const mgr = addBot(s, 'cook', 0.7, 9000);
+    applyAction(s, 'p1', { type: 'openShop' }, ctx);
+    let guard = 0;
+    while (s.phase !== 'closed' && guard++ < 30000) step(s, 0.1, ctx);
+    expect(applyAction(s, 'p1', { type: 'finalizeDay' }, ctx).ok).toBe(true);
+    // 営業の終わりで送った状態（閉店後・確定済み）から、閉店後に出店だけをした状態
+    const prev = clone(s);
+    const r = applyAction(s, 'p1', { type: 'openStore', propertyId: 'residential', managerId: mgr.id }, ctx);
+    expect(r.ok, r.reason).toBe(true);
+    const v = verifyCommit(prev, s, { gameDate: s.day, demand: {} });
+    expect(v.reject).toEqual([]);
+    // 出店の支払いを超える在庫は受け取らない
+    const st = s.company.stores.at(-1)!.snapshot!;
+    st.inventory.push({ ...st.inventory[0]!, qty: 1e7 });
+    expect(verifyCommit(prev, s, { gameDate: s.day, demand: {} }).reject.some((x) => x.includes('在庫'))).toBe(true);
+  });
+});
+
+describe('店の日報を小さく保つ', () => {
+  it('最近の日報以外は食材ごとの内訳を省き、数字は残す（発注・仕込みの目安に使う最近の営業日の内訳は残す）', () => {
+    const hist: DayReport[] = [];
+    for (let day = 1; day <= 70; day++) {
+      const r = { ...emptyDayStats(), day, served: day % 7 === 0 ? 0 : 50, sales: 50_000, operatingProfit: 1, cashStart: 0, cashEnd: 0, reputation: 3, reviews: 0, avgSatisfaction: 0, avgWait: 0 } as DayReport;
+      r.usedItems = { noodle: 100 };
+      r.stockoutItems = { buta: 2 };
+      r.wasteItems = { tare: 5 };
+      r.managerOrder = { spent: 1, packs: 1, skipped: 0, forecast: { day: day + 1, closed: false, customers: 1, bowls: 1, basis: 1 } };
+      pushHistory(hist, r);
+    }
+    expect(hist.length).toBe(HISTORY_KEEP);
+    const recent = hist.slice(-HISTORY_DETAIL_DAYS);
+    expect(recent.every((r) => r.usedItems?.noodle === 100 && r.stockoutItems?.buta === 2)).toBe(true);
+    const old = hist.slice(0, hist.length - HISTORY_DETAIL_DAYS);
+    expect(old.every((r) => r.usedItems === undefined && r.stockoutItems === undefined && Object.keys(r.wasteItems).length === 0 && !r.managerOrder?.forecast)).toBe(true);
+    expect(old.every((r) => r.sales === 50_000 && r.managerOrder?.spent === 1)).toBe(true);
+    // 休みが続いても、最近の営業日（1杯以上）の内訳は残す
+    const h2: DayReport[] = [];
+    for (let day = 1; day <= 40; day++) {
+      const r = { ...emptyDayStats(), day, served: day <= 20 ? 40 : 0, operatingProfit: 0, cashStart: 0, cashEnd: 0, reputation: 3, reviews: 0, avgSatisfaction: 0, avgWait: 0 } as DayReport;
+      r.usedItems = { noodle: day };
+      pushHistory(h2, r);
+    }
+    const opened = h2.filter((r) => r.served > 0 && r.usedItems);
+    expect(opened.length).toBe(HISTORY_DETAIL_OPEN_DAYS);
+    expect(opened.map((r) => r.day)).toEqual([11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
   });
 });

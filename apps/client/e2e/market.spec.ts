@@ -2,7 +2,8 @@
 // サーバーを偽物に差し替え、core の市場の規則（createMarket・marketView・startDay・commitDay・runSync）で答える。
 // 端末で1日を営業すると、営業の終わり（閉店して精算したとき）にその日を送り、サーバーの確かめ方（verify）を通って受け取られることまで確かめる（じろ7 5）。
 // 営業の途中のセーブ（じろ7 4）も、core の決まり（checkpointProblem・validCheckpoint）で答える。
-import { expect, test, type Page } from './fixtures';
+import { gunzipSync } from 'node:zlib';
+import { expect, test, type Page, type Request } from './fixtures';
 import {
   addDays,
   checkpointProblem,
@@ -68,6 +69,14 @@ const shot = async (page: Page, name: string) => {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${test.info().project.name}-${name}.png` });
 };
 
+/** 端末が送った本文（日の確定・途中のセーブは gzip で圧縮して送る。サーバーの GZIP_JSON と同じ Content-Type） */
+function bodyText(req: Request): string {
+  const buf = req.postDataBuffer();
+  if (!buf) return '{}';
+  const gz = (req.headers()['content-type'] ?? '').startsWith('application/x-jiro-json-gzip');
+  return gz ? gunzipSync(buf).toString('utf8') : buf.toString('utf8');
+}
+
 function mockMarket(page: Page) {
   let market: MarketState | null = null;
   const start = Date.now();
@@ -77,6 +86,8 @@ function mockMarket(page: Page) {
   /** 途中のセーブ（会社の id → 中身）と、受け取った版 */
   const cpTexts = new Map<string, string>();
   const checkpoints: number[] = [];
+  /** 日の確定・途中のセーブの本文の Content-Type（圧縮して送っているかを確かめる） */
+  const bodyTypes: string[] = [];
   /** 通信が切れたときの代わり（true の間、送信を届かなくする） */
   const net = { offline: false };
   let skew = 0;
@@ -88,6 +99,7 @@ function mockMarket(page: Page) {
     acts,
     commits,
     checkpoints,
+    bodyTypes,
     net,
     /** サーバーの時計を、次の JST の0時の31分後（営業中の日を待つ30分のあと）に進めて同期する（アラームの代わり） */
     midnight() {
@@ -146,7 +158,8 @@ function mockMarket(page: Page) {
         }
         if (p === '/api/v1/market/mk1/day/commit' && net.offline) return route.abort('internetdisconnected');
         if (p === '/api/v1/market/mk1/day/commit') {
-          const b = JSON.parse(req.postData() ?? '{}') as { token: string; state: GameState };
+          bodyTypes.push(req.headers()['content-type'] ?? '');
+          const b = JSON.parse(bodyText(req)) as { token: string; state: GameState };
           const r = commitDay(market!, 'u1', now(), b.token, b.state);
           commits.push(r);
           return send({ ...r, companyId: playerCompany(market!, 'u1')?.id ?? null });
@@ -158,7 +171,8 @@ function mockMarket(page: Page) {
             if (!c || !cp) return send({ ok: false, code: 'none' });
             return send({ ok: true, meta: cp, stateText: cpTexts.get(c.id) });
           }
-          const b = JSON.parse(req.postData() ?? '{}') as { rev: number; baseVersion: number; token: string; sum: string; stateText: string };
+          bodyTypes.push(req.headers()['content-type'] ?? '');
+          const b = JSON.parse(bodyText(req)) as { rev: number; baseVersion: number; token: string; sum: string; stateText: string };
           if (checksum(b.stateText) !== b.sum) return send({ error: 'corrupt', message: '中身が変わりました' }, 400);
           const st = JSON.parse(b.stateText) as GameState;
           const bad = checkpointProblem(c ?? null, b, st);
@@ -325,6 +339,9 @@ test('共通市場: 市場を作り、端末で1日を営業して送ると受�
   expect(mock.commits[0]!.reject ?? []).toEqual([]);
   expect(mock.commits[0]!.ok).toBe(true);
   expect(mock.commits[0]!.flags ?? []).toEqual([]);
+  // 日の確定は gzip で圧縮して送る（店が多い会社でも上限に収まる）
+  expect(mock.bodyTypes.length).toBeGreaterThan(0);
+  expect(mock.bodyTypes.every((t) => t.startsWith('application/x-jiro-json-gzip'))).toBe(true);
   const me = () => playerCompany(mock.market!, 'u1')!;
   expect(me().progress.lastProcessedGameDate).toBe(1);
   expect(me().progress.manualProgressDays).toBe(1);

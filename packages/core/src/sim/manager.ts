@@ -14,7 +14,7 @@ import { clamp } from '../util';
 import { companyPolicyOf, withStore } from './company';
 import { storeRentMult } from './location';
 import { expectedDailyArrivals, expectedTicket } from './customers';
-import { cash, emptyDayStats, finalProfit, netSales, operatingProfit } from './economy';
+import { cash, emptyDayStats, finalProfit, netSales, operatingProfit, pushHistory } from './economy';
 import { upkeepTotal } from './equipment';
 import { addLot, consume, expireLots, fridgeCapacity, packPriceOf, stockOf } from './inventory';
 import { makeCtx, type SimCtx } from './notices';
@@ -309,8 +309,7 @@ function runInStore(s: GameState, entry: StoreEntry, day: number, ctx: SimCtx, o
     managed: plan.open ? 'manager' : 'closed',
     demandWeight: Math.round(hoursDemandWeight(hours) * 1000) / 1000,
   };
-  s.history.push(report);
-  if (s.history.length > 60) s.history.splice(0, s.history.length - 60);
+  pushHistory(s.history, report);
   // 店長の毎週のシフト: 日曜の夜に、翌週のアルバイトのシフトを来客の見込みに合わせて組み直す（方針で「自分で組む」の店は組まない。
   // オーナーの指示 2026-11-11）。店主はこの店にいないので数えない
   if (weekdayOf(day) === 6 && entry.policy.shiftBy !== 'self' && entry.managerId && s.employees.some((e) => e.id === entry.managerId) && s.employees.some(isPartTime)) {

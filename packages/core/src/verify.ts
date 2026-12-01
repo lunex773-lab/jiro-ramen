@@ -18,7 +18,7 @@ import { expectedDailyArrivals, priceDemandFactor } from './sim/customers';
 import { fameDemandFactor } from './sim/fame';
 import { finalProfit, netSales, operatingProfit } from './sim/economy';
 import { repaymentCapacity } from './sim/day';
-import type { DayReport, Employee, GameState, StoreEntry, Txn } from './types';
+import type { DayReport, Employee, GameState, StoreEntry, Txn, TxnLedger, TxnLedgerRow } from './types';
 
 const V = () => BALANCE.market.verify;
 
@@ -83,6 +83,81 @@ const stockValue = (st: StoreView) => st.inventory.reduce((a, l) => a + l.qty * 
 /** 1杯の最高の値段（設定できる上限） */
 const MAX_PRICE = BALANCE.priceMax;
 
+/** 入金になってよい取引の種類（企業間の貸し借りの入金は、届けたものだけ別に確かめる） */
+const POSITIVE_TYPES: ReadonlySet<Txn['type']> = new Set<Txn['type']>(['sale', 'loan', 'equipmentSale']);
+
+/** 前の状態から次の状態までのお金の動き（取引の種類ごと） */
+export interface MoneyFlows {
+  /** ledger = 台帳の差（取引の一覧を捨てても合う）、list = 取引の一覧（台帳の前の版） */
+  mode: 'ledger' | 'list';
+  /** 種類ごとの [入金, 出金, 件数] の差 */
+  delta: TxnLedger;
+  /** すべての取引の金額の合計 */
+  total: number;
+  in(type: Txn['type']): number;
+  out(type: Txn['type']): number;
+  net(type: Txn['type']): number;
+  count(type: Txn['type']): number;
+}
+
+/**
+ * 前の状態から次の状態までのお金の動きを、取引の種類ごとに出す。
+ * 両方に台帳があり、台帳が一覧に見える新しい取引の数以上に進んでいれば台帳の差を使う（台帳を足さない前の版の端末は一覧で）。
+ * 台帳が戻っている・整数でないときは reject に理由を足す
+ */
+export function moneyFlows(prev: GameState, next: GameState, newTx: readonly Txn[], reject: string[]): MoneyFlows {
+  const delta: TxnLedger = {};
+  let mode: MoneyFlows['mode'] = 'list';
+  const pl = prev.ledger;
+  const nl = next.ledger;
+  if (isLedger(pl) && isLedger(nl)) {
+    const d: TxnLedger = {};
+    let n = 0;
+    let bad = false;
+    for (const type of new Set([...Object.keys(pl), ...Object.keys(nl)]) as Set<Txn['type']>) {
+      const a = pl[type] ?? [0, 0, 0];
+      const b = nl[type] ?? [0, 0, 0];
+      const row: TxnLedgerRow = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+      if (row[0] < 0 || row[1] > 0 || row[2] < 0 || !row.every(Number.isInteger)) bad = true;
+      if (row[0] !== 0 || row[1] !== 0 || row[2] !== 0) d[type] = row;
+      n += row[2];
+    }
+    if (bad) reject.push('取引の台帳が戻っている');
+    else if (n >= newTx.length) {
+      mode = 'ledger';
+      Object.assign(delta, d);
+    }
+  }
+  if (mode === 'list') {
+    for (const t of newTx) {
+      const row = (delta[t.type] ??= [0, 0, 0]);
+      if (t.amount >= 0) row[0] += t.amount;
+      else row[1] += t.amount;
+      row[2] += 1;
+    }
+  }
+  const get = (type: Txn['type']) => delta[type] ?? [0, 0, 0];
+  let total = 0;
+  for (const row of Object.values(delta)) total += row[0] + row[1];
+  return {
+    mode,
+    delta,
+    total,
+    in: (type) => get(type)[0],
+    out: (type) => get(type)[1],
+    net: (type) => get(type)[0] + get(type)[1],
+    count: (type) => get(type)[2],
+  };
+}
+
+function isLedger(v: unknown): v is TxnLedger {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  for (const row of Object.values(v as Record<string, unknown>)) {
+    if (!Array.isArray(row) || row.length !== 3 || !row.every((x) => typeof x === 'number' && Number.isFinite(x))) return false;
+  }
+  return true;
+}
+
 /**
  * 端末から届いた次の状態を確かめる。prev は書き換えない（読むだけ）
  */
@@ -121,16 +196,28 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
     const delivered = t.key ? ticket.credits?.find((x) => x.key === t.key) : undefined;
     if (t.amount > 0 && (t.type === 'companyLoan' || t.type === 'companyCollect')) {
       if (!delivered || delivered.amount !== t.amount) reject.push(`届けていない貸し借りの入金（${t.type}）`);
-    } else if (t.amount > 0 && !['sale', 'loan', 'equipmentSale'].includes(t.type)) reject.push(`入金にならない取引の種類（${t.type}）`);
+    } else if (t.amount > 0 && !POSITIVE_TYPES.has(t.type)) reject.push(`入金にならない取引の種類（${t.type}）`);
   }
-  const sum = newTx.reduce((a, t) => a + t.amount, 0);
+  // お金の動き: 台帳（種類ごとの累計）の差で確かめる。取引の一覧は1日の取引が多いと古い分から捨てるため、
+  // 店が多い・よく売れる会社では、その日の取引の一部が一覧から消えて「お金が合わない」と誤って受け取れなかった。
+  // 前の状態に台帳がない（台帳の前の版）・台帳を足さない前の版の端末から届いたときは、今までどおり一覧で確かめる
+  const flows = moneyFlows(prev, next, newTx, reject);
+  if (flows.mode === 'ledger') {
+    // 届けた貸し借りの入金の合計まで
+    const credited = flows.in('companyLoan') + flows.in('companyCollect');
+    const deliveredTotal = (ticket.credits ?? []).reduce((a, x) => a + Math.max(0, x.amount), 0);
+    if (credited > deliveredTotal + V().moneyEps) reject.push('届けていない貸し借りの入金がある');
+    for (const [type, row] of Object.entries(flows.delta)) {
+      if (row[0] > 0 && !POSITIVE_TYPES.has(type as Txn['type']) && type !== 'companyLoan' && type !== 'companyCollect') reject.push(`入金にならない取引の種類（${type}）`);
+    }
+  }
+  const sum = flows.total;
   if (next.money !== prev.money + sum) reject.push(`お金が取引の記録と合わない（${prev.money} + ${sum} ≠ ${next.money}）`);
-  const byType = (type: Txn['type']) => newTx.filter((t) => t.type === type);
   const newStores = [...nextStores].filter((id) => !prevStores.has(id)).length;
-  if (newStores > byType('store').length) reject.push('出店の取引がない店舗がある');
+  if (newStores > flows.count('store')) reject.push('出店の取引がない店舗がある');
   // 融資: 新しい融資は、融資の入金と同じ額
   const prevLoans = new Set(prev.loans.map((l) => l.id));
-  const loanIn = byType('loan').reduce((a, t) => a + t.amount, 0);
+  const loanIn = flows.in('loan');
   const newLoans = next.loans.filter((l) => !prevLoans.has(l.id));
   if (newLoans.reduce((a, l) => a + l.principal, 0) !== loanIn) reject.push('融資の記録と入金が合わない');
   for (const l of next.loans) {
@@ -153,7 +240,7 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
   // 未払金は増えてよい（払えなかった分）が、消えるなら支払いの取引がある
   const prevAr = prev.arrears.reduce((a, x) => a + x.amount, 0);
   const nextAr = next.arrears.reduce((a, x) => a + x.amount, 0);
-  const arPaid = -byType('arrearsPay').reduce((a, t) => a + t.amount, 0);
+  const arPaid = -flows.out('arrearsPay');
   if (nextAr < prevAr - arPaid - V().moneyEps) reject.push('未払金が支払いなしに減っている');
 
   const ps = storesOf(prev);
@@ -176,7 +263,7 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
       if (e.profile.wage < p.profile.wage && e.profile.employment === p.profile.employment) reject.push('従業員の日給が下がっている');
     }
   }
-  if (newEmp > byType('hire').length) reject.push('採用の取引がない従業員がいる');
+  if (newEmp > flows.count('hire')) reject.push('採用の取引がない従業員がいる');
   // 設備: 前からある店で増えたら、買った取引がある（新しい店の最初の設備は出店の初期費用に入っている）
   const prevEq = new Set<string>();
   for (const st of ps) for (const e of st.equipment) prevEq.add(e.id);
@@ -185,20 +272,24 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
     if (!prevStores.has(st.id)) continue;
     for (const e of st.equipment) if (!prevEq.has(e.id)) newEqPrice += EQUIPMENT[e.type]?.price ?? 0;
   }
-  const capex = -[...byType('equipment'), ...byType('expansion'), ...byType('store'), ...byType('relocation')].reduce((a, t) => a + t.amount, 0);
+  const capex = -(flows.net('equipment') + flows.net('expansion') + flows.net('store') + flows.net('relocation'));
   if (newEqPrice > capex * V().equipmentSlack + V().moneyEps) reject.push('買った記録のない設備がある');
   // 拡張の段階は1日に1つまで、工事の取引がある
   for (const st of ns) {
     const p = ps.find((x) => x.id === st.id);
     if (!p) continue;
-    if (st.stage > p.stage && (st.stage - p.stage > 1 || byType('expansion').length === 0)) reject.push('工事の記録のない拡張');
+    if (st.stage > p.stage && (st.stage - p.stage > 1 || flows.count('expansion') === 0)) reject.push('工事の記録のない拡張');
     if (Math.abs(st.reputation - p.reputation) > V().reputationPerDay) reject.push(`評判が1日で動ける幅を超えている（${p.reputation.toFixed(2)} → ${st.reputation.toFixed(2)}）`);
   }
   // 在庫: 前日の在庫と届く予定の荷物の価値＋仕入れの支払いを超えない
-  const purchased = -byType('purchase').reduce((a, t) => a + t.amount, 0);
+  // 新しい店の最初の在庫は出店の初期費用に入っている（仕入れの取引はない）ので、前からある店だけで比べ、
+  // 新しい店の在庫は出店の支払いまでとする（前は新しい店の在庫も数えたため、ほかの店の在庫が減らない日に出店すると受け取れなかった）
+  const purchased = -flows.net('purchase');
   const prevStock = ps.reduce((a, st) => a + stockValue(st), 0);
-  const nextStock = ns.reduce((a, st) => a + stockValue(st), 0);
+  const nextStock = ns.filter((st) => prevStores.has(st.id)).reduce((a, st) => a + stockValue(st), 0);
+  const newStoreStock = ns.filter((st) => !prevStores.has(st.id)).reduce((a, st) => a + stockValue(st), 0);
   if (nextStock > prevStock + purchased + V().stockEps) reject.push(`仕入れの記録より在庫が多い（¥${Math.round(nextStock - prevStock - purchased)}）`);
+  if (nextStock + newStoreStock > prevStock + purchased - flows.net('store') + V().stockEps) reject.push('仕入れと出店の支払いより在庫が多い');
 
   // 破産で終わった日
   if (next.phase === 'bankrupt') {
@@ -247,7 +338,8 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
   if (cr.netSales !== sumLines || cr.netSales !== sumReports) flags.push('会社の日報と店の日報の売上が合わない');
   if (cr.operatingProfit !== reports.reduce((a, x) => a + x.r.operatingProfit, 0)) flags.push('会社の日報と店の日報の営業利益が合わない');
   // 売上は売上の取引と同じ（日報の売上を水増しできない）
-  const saleTx = newTx.filter((t) => t.type === 'sale' && t.day === d).reduce((a, t) => a + t.amount, 0);
+  // 台帳: 前の状態のあとの売上はすべてその日（d）のもの（前の状態は前の日の確定のあと。閉店後は売上が立たない）
+  const saleTx = flows.mode === 'ledger' ? flows.net('sale') : newTx.filter((t) => t.type === 'sale' && t.day === d).reduce((a, t) => a + t.amount, 0);
   const salesInReports = reports.reduce((a, x) => a + x.r.sales, 0);
   if (Math.abs(saleTx - salesInReports) > V().moneyEps) flags.push(`日報の売上（¥${salesInReports}）が売上の取引（¥${saleTx}）と合わない`);
   // 上限: 席・客の見込み・値段

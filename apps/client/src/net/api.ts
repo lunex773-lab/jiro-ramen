@@ -1,6 +1,7 @@
 // バックエンド（Cloudflare Workers）の HTTP API クライアント（設計書 18.1）。
 
 import type { Action, ActionResult, CheckpointMeta, CommitResult, CreditOp, DayTicket, DeliveryView, GameState, SaveFile } from '@jiro/core';
+import { bodyOf, packJson, type PackedBody } from './packed';
 
 const URL_KEY = 'jiro.serverUrl';
 const AUTH_KEY = 'jiro.auth';
@@ -217,22 +218,25 @@ export class Api {
   }
 
   /** 1日の終わりの状態を送る（爆発事故の控えは送らない。サーバーが確かめて受け取る） */
-  commitMarketDay(token: string, marketId: string, dayToken: string, state: GameState): Promise<CommitResult & { companyId: string | null }> {
-    return this.commitMarketDayText(token, marketId, Api.commitBody(dayToken, state));
+  async commitMarketDay(token: string, marketId: string, dayToken: string, state: GameState): Promise<CommitResult & { companyId: string | null }> {
+    return this.commitMarketDayPacked(token, marketId, await packJson(Api.commitBody(dayToken, state)));
   }
 
-  /** 送る本文（送信待ちに残しておき、通信が戻ったら同じ本文を送り直す。じろ7 5-5） */
+  /** 送る本文の JSON（送信待ちに残しておき、通信が戻ったら同じ本文を送り直す。じろ7 5-5） */
   static commitBody(dayToken: string, state: GameState): string {
     return JSON.stringify({ token: dayToken, state }, (k, v: unknown) => (k === 'prepSnapshot' ? null : v));
   }
 
-  commitMarketDayText(token: string, marketId: string, body: string): Promise<CommitResult & { companyId: string | null }> {
-    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/day/commit`, { method: 'POST', token, body });
+  /** 日の確定の本文を送る（gzip で圧縮した本文か JSON） */
+  commitMarketDayPacked(token: string, marketId: string, p: PackedBody): Promise<CommitResult & { companyId: string | null }> {
+    const b = bodyOf(p);
+    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/day/commit`, { method: 'POST', token, body: b.body, headers: { 'content-type': b.contentType } });
   }
 
-  /** 営業の途中のセーブ（じろ7 4）。stateText のチェックサムを sum に入れる。サーバーが確かめてから保存した版を返す */
-  saveCheckpoint(token: string, marketId: string, cp: { rev: number; baseVersion: number; token: string; sum: string; stateText: string }): Promise<{ ok: boolean; rev: number; savedAt: number }> {
-    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/checkpoint`, { method: 'POST', token, body: JSON.stringify(cp) });
+  /** 営業の途中のセーブ（じろ7 4）。stateText のチェックサムを sum に入れる。サーバーが確かめてから保存した版を返す。本文は gzip で圧縮して送る */
+  async saveCheckpoint(token: string, marketId: string, cp: { rev: number; baseVersion: number; token: string; sum: string; stateText: string }): Promise<{ ok: boolean; rev: number; savedAt: number }> {
+    const b = bodyOf(await packJson(JSON.stringify(cp)));
+    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/checkpoint`, { method: 'POST', token, body: b.body, headers: { 'content-type': b.contentType } });
   }
 
   /** 続きから始められる途中のセーブ（なければ ok: false） */

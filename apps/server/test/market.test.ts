@@ -1,10 +1,10 @@
 // 共通市場（MarketRoom Durable Object と API。docs/MARKET_RANKING_PLAN.md）。
 import { addDays, applyAction, autoPlayDay, canonicalJson, checksum, jstDateKey, jstMidnight, makeCtx, step, type GameState } from '@jiro/core';
-import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
+import { runDurableObjectAlarm, runInDurableObject, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import type { MarketRoom } from '../src/market';
-import { callJson, newPlayer, settleMarketSync, type TestPlayer } from './helpers';
+import { BASE, callJson, freshIp, newPlayer, settleMarketSync, type TestPlayer } from './helpers';
 
 function stub(id: string) {
   return env.MARKETS.get(env.MARKETS.idFromName(id));
@@ -453,5 +453,62 @@ describe('共通市場のサーバー: 営業の終わりで送る・途中の�
     const st2 = await callJson<{ ticket: Ticket }>(`/api/v1/market/${m.marketId}/day/start`, { token: a.token, body: { token: newToken(), baseVersion: after.body.mine!.progress.stateVersion } });
     expect(st2.status).toBe(200);
     expect(st2.body.ticket.gameDate).toBe(st.body.ticket.gameDate + 1);
+  });
+});
+
+describe('共通市場: 大きな本文（gzip で圧縮して送る）', () => {
+  const GZ = 'application/x-jiro-json-gzip';
+  const gzip = async (text: string) => new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+  const send = async <T>(path: string, token: string, body: Uint8Array, ct = GZ) => {
+    const res = await SELF.fetch(`${BASE}${path}`, { method: 'POST', headers: { 'CF-Connecting-IP': freshIp(), Authorization: `Bearer ${token}`, 'Content-Type': ct }, body });
+    return { status: res.status, body: (await res.json()) as T };
+  };
+
+  it('日の確定・途中のセーブを gzip で受け取る（圧縮を戻して確かめる）。壊れた圧縮は断る', async () => {
+    const a = await newPlayer('圧縮');
+    const m = await create(a, '圧縮亭');
+    const v = await view(a, m.marketId);
+    const token = newToken();
+    const st = await callJson<{ ticket: Ticket }>(`/api/v1/market/${m.marketId}/day/start`, { token: a.token, body: { token, baseVersion: v.body.mine!.progress.stateVersion } });
+    expect(st.status).toBe(200);
+    const s = v.body.mine!.state;
+    // 途中のセーブ（gzip）→ 読むと同じ中身
+    const text = JSON.stringify(s);
+    const cp = await send<{ ok: boolean; rev: number }>(`/api/v1/market/${m.marketId}/checkpoint`, a.token, await gzip(JSON.stringify({ rev: 1, baseVersion: v.body.mine!.progress.stateVersion, token, sum: checksum(text), stateText: text })));
+    expect(cp.status, JSON.stringify(cp.body)).toBe(200);
+    expect(cp.body.rev).toBe(1);
+    const g = await callJson<{ ok: boolean; stateText: string }>(`/api/v1/market/${m.marketId}/checkpoint`, { token: a.token });
+    expect(g.body.stateText).toBe(text);
+    // 壊れた圧縮・圧縮していない中身を gzip と言って送る → 断る（400。その日は開いたまま）
+    const bad = await send<{ code?: string }>(`/api/v1/market/${m.marketId}/day/commit`, a.token, new TextEncoder().encode('{"token":"x"}'));
+    expect(bad.status).toBe(400);
+    // 日の確定（gzip）→ 受け取る
+    autoPlayDay(s, st.body.ticket.gameDate, st.body.ticket.demand, { allowLoan: false });
+    const c = await send<Commit>(`/api/v1/market/${m.marketId}/day/commit`, a.token, await gzip(JSON.stringify({ token, state: s })));
+    expect(c.status, JSON.stringify(c.body)).toBe(200);
+    expect(c.body.ok, JSON.stringify(c.body)).toBe(true);
+    expect(c.body.reject ?? []).toEqual([]);
+    expect((await view(a, m.marketId)).body.mine!.progress.manualProgressDays).toBe(1);
+  });
+
+  it('圧縮していない JSON の上限（2MB）を超える会社の状態も、圧縮すれば受け取る', async () => {
+    const a = await newPlayer('大会社');
+    const m = await create(a, '大会社亭');
+    const v = await view(a, m.marketId);
+    const token = newToken();
+    const st = await callJson<{ ticket: Ticket }>(`/api/v1/market/${m.marketId}/day/start`, { token: a.token, body: { token, baseVersion: v.body.mine!.progress.stateVersion } });
+    const s = v.body.mine!.state;
+    autoPlayDay(s, st.body.ticket.gameDate, st.body.ticket.demand, { allowLoan: false });
+    // 常連の記録で状態を大きくする（店が多い会社の日報の代わり。確かめには影響しない）
+    const r0 = s.regulars[0] ?? { id: 'r0', name: '常連さん', traits: {}, appearance: 1, visits: 1, favoriteMenu: 'small', favoriteCall: {}, satisfactionSum: 0.5, lastVisitDay: 0, loyalty: 0.5, rating: 0.5 };
+    s.regulars = Array.from({ length: 16000 }, (_, i) => ({ ...(r0 as GameState['regulars'][number]), id: `big${i}`, name: `大きな会社の常連さん${i}号` }));
+    const text = JSON.stringify({ token, state: s });
+    expect(new TextEncoder().encode(text).length).toBeGreaterThan(2_000_000);
+    const body = await gzip(text);
+    expect(body.length).toBeLessThan(text.length / 5);
+    const c = await send<Commit>(`/api/v1/market/${m.marketId}/day/commit`, a.token, body);
+    expect(c.status, JSON.stringify(c.body)).toBe(200);
+    expect(c.body.ok, JSON.stringify(c.body)).toBe(true);
+    expect((await view(a, m.marketId)).body.mine!.state.regulars.length).toBe(16000);
   });
 });

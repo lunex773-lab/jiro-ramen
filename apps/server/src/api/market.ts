@@ -2,19 +2,20 @@
 // 市場の中身は Durable Object（MarketRoom）が持ち、D1 には招待コード・参加・企業の記録・期間の集計を置く。
 // オーナーの判断: 招待コードで友達と入る。AI で埋めるかは作る人が決める（2〜25社。じろ2）。1人が持てる市場の企業は5社まで。
 // 手動の営業は端末で処理し、1日ごとにサーバーへ送る（Worker は本文を解釈せずに Durable Object へ渡す。CPU を使わない）。
+// 本文は gzip で圧縮して送られることがある（GZIP_JSON。圧縮を戻すのも Durable Object）。
 
 import { BALANCE, locationInfo, locationLabel, locationProblem } from '@jiro/core';
 import { audit } from '../audit';
 import type { AuthedPlayer } from '../auth';
 import type { Env } from '../env';
-import { HttpError, json, readJson, readJsonText } from '../http';
+import { HttpError, json, readJson, readStateBody, STATE_BODY_LIMITS } from '../http';
 import { MARKET_IDENTITY } from '../market';
 import { parseAction } from '../protocol';
 import { cleanName, isObj, isUuid, log, normalizeRoomCode, randomRoomCode } from '../util';
 
 export const MARKET_BODY_LIMIT = 4096;
-/** 日の確定の本文（会社の状態。店が多いと大きくなる）の上限 */
-export const COMMIT_BODY_LIMIT = 2_000_000;
+/** 日の確定の本文（会社の状態。店が多いと大きくなる）の上限（圧縮しない JSON。圧縮した本文は STATE_BODY_LIMITS） */
+export const COMMIT_BODY_LIMIT = STATE_BODY_LIMITS.json;
 /** 1人が作れる開いた市場の数 */
 const MAX_OPEN_MARKETS_PER_PLAYER = 5;
 /** 競争期間の候補（日。null = 無期限。仕様書 6.1） */
@@ -548,12 +549,13 @@ export async function checkpointApi(req: Request, env: Env, player: AuthedPlayer
   if (req.method === 'GET') {
     return forward(await stub(env, marketId).fetch('https://market/internal/checkpoint', { headers: identity(player) }));
   }
-  const text = await readJsonText(req, COMMIT_BODY_LIMIT);
+  // 本文（会社の状態。gzip で圧縮されていることがある）は解釈せずに Durable Object へ渡す
+  const raw = await readStateBody(req, STATE_BODY_LIMITS);
   return forward(
     await stub(env, marketId).fetch('https://market/internal/checkpoint', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...identity(player) },
-      body: text,
+      headers: { 'Content-Type': raw.contentType, ...identity(player) },
+      body: raw.bytes,
     }),
   );
 }
@@ -564,13 +566,13 @@ export async function checkpointApi(req: Request, env: Env, player: AuthedPlayer
  */
 export async function commitDayApi(req: Request, env: Env, ctx: ExecutionContext, player: AuthedPlayer, marketId: string): Promise<Response> {
   if (!isUuid(marketId)) throw new HttpError(404, 'market_not_found', '市場が見つかりません');
-  const text = await readJsonText(req, COMMIT_BODY_LIMIT);
+  const raw = await readStateBody(req, STATE_BODY_LIMITS);
   await requireMember(env, marketId, player.id);
   const b = await readBody(
     await stub(env, marketId).fetch('https://market/internal/day/commit', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...identity(player) },
-      body: text,
+      headers: { 'Content-Type': raw.contentType, ...identity(player) },
+      body: raw.bytes,
     }),
   );
   const detail = { marketId, companyId: b.companyId ?? null, gameDate: b.gameDate ?? null };

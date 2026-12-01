@@ -19,7 +19,7 @@ describe('爆発事故の間は倍速にしない（オーナーの指示: 発�
     const s = openDay2();
     const host = new LocalHost(s, s.players[0]!.id);
     host.speed = 3;
-    expect(host.speedLocked).toBe(false);
+    expect(host.speedLimit()).toBe(null);
     expect(applyAction(s, s.players[0]!.id, { type: 'debugEvent', kind: 'explosion' }, makeCtx()).ok).toBe(true);
     // 1/60 秒ずつ進める（画面の1フレーム）
     let real = 0;
@@ -29,7 +29,7 @@ describe('爆発事故の間は倍速にしない（オーナーの指示: 発�
     } while (s.events?.accident?.stage !== 'warning' && real < 30);
     expect(s.events?.accident?.stage).toBe('warning');
     expect(host.speed).toBe(1);
-    expect(host.speedLocked).toBe(true);
+    expect(host.speedLimit()?.hard).toBe(true);
     // 事故の間に倍速にしても、次のフレームで等速に戻る
     host.speed = 3;
     const startT = s.events!.accident!.t;
