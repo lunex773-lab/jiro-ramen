@@ -46,6 +46,17 @@ async function forward(res: Response): Promise<Response> {
   return json(await readBody(res));
 }
 
+/**
+ * 大きな応答（市場の画面・途中のセーブの読み込み）は、解釈せずにそのまま流す。
+ * 会社の状態が大きいと、Worker で JSON を読み直して書き直すだけで1MBあたり約8ミリ秒かかり、無料プランの CPU 時間の上限（10ミリ秒）を
+ * 超えて失敗していた（オーナーの報告 2026-12-01「データ量は減ったがバグが起こりがち」。途中のセーブが読めずに、その日をやり直していた）。
+ * 失敗の応答（小さい）は今までどおり読んで、画面に出す形に直す
+ */
+async function passThrough(res: Response): Promise<Response> {
+  if (!res.ok) return forward(res);
+  return new Response(res.body, { status: res.status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+}
+
 async function requireMember(env: Env, marketId: string, playerId: string): Promise<void> {
   const row = await env.DB.prepare('SELECT 1 AS ok FROM market_members WHERE market_id = ? AND player_id = ?').bind(marketId, playerId).first();
   if (!row) throw new HttpError(404, 'market_not_found', 'この市場に参加していません');
@@ -437,7 +448,7 @@ export async function listMarketsApi(env: Env, player: AuthedPlayer): Promise<Re
 export async function viewMarketApi(env: Env, player: AuthedPlayer, marketId: string): Promise<Response> {
   if (!isUuid(marketId)) throw new HttpError(404, 'market_not_found', '市場が見つかりません');
   await requireMember(env, marketId, player.id);
-  return forward(await stub(env, marketId).fetch('https://market/internal/view', { headers: identity(player) }));
+  return passThrough(await stub(env, marketId).fetch('https://market/internal/view', { headers: identity(player) }));
 }
 
 /** POST /api/v1/market/:id/act {cid, action} → 操作の結果（cid が同じなら二度適用しない） */
@@ -547,7 +558,7 @@ export async function checkpointApi(req: Request, env: Env, player: AuthedPlayer
   if (!isUuid(marketId)) throw new HttpError(404, 'market_not_found', '市場が見つかりません');
   await requireMember(env, marketId, player.id);
   if (req.method === 'GET') {
-    return forward(await stub(env, marketId).fetch('https://market/internal/checkpoint', { headers: identity(player) }));
+    return passThrough(await stub(env, marketId).fetch('https://market/internal/checkpoint', { headers: identity(player) }));
   }
   // 本文（会社の状態。gzip で圧縮されていることがある）は解釈せずに Durable Object へ渡す
   const raw = await readStateBody(req, STATE_BODY_LIMITS);

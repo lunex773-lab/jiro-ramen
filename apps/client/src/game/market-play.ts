@@ -140,7 +140,13 @@ export class MarketSession {
       sentPending = r as CommitResult;
     }
     for (let attempt = 0; attempt < 3; attempt++) {
-      const v = await this.api.viewMarket<MarketViewLite>(this.auth.token, this.marketId);
+      let v: MarketViewLite;
+      try {
+        v = await this.api.viewMarket<MarketViewLite>(this.auth.token, this.marketId);
+      } catch (e) {
+        const c = errorCode(e);
+        return { ok: false, code: c.code === 'network' ? 'network' : c.code, message: `市場を読み込めませんでした（${c.message}）。通信を確かめて、もう一度始めてください` };
+      }
       if (!v.mine) return { ok: false, code: 'not_member', message: 'この市場に企業がありません' };
       let state = v.mine.state;
       this.version = v.mine.progress.stateVersion;
@@ -152,11 +158,11 @@ export class MarketSession {
         const cp = v.mine.checkpoint;
         this.cpRev = cp?.rev ?? 0;
         if (cp && cp.token === r.ticket.token && cp.baseVersion === this.version) {
-          const loaded = await this.loadCheckpoint();
-          if (loaded) {
-            state = loaded.state;
-            resumed = loaded.meta;
-          }
+          // 続きのセーブがあるのに読めないときは、黙って最初からやり直さない（前は読めないと、その日の営業が消えていた）
+          const loaded = await this.loadCheckpoint(3);
+          if (!loaded) return { ok: false, code: 'checkpoint', message: '途中のセーブを読み込めませんでした（セーブはサーバーに残っています）。通信を確かめて、もう一度始めてください' };
+          state = loaded.state;
+          resumed = loaded.meta;
         }
         prepareState(state, r.ticket);
         return { ok: true, state, ticket: r.ticket, resumed, sentPending };
@@ -261,17 +267,21 @@ export class MarketSession {
     }
   }
 
-  /** 続きの途中のセーブを読む（チェックサムが合わなければ使わない） */
-  async loadCheckpoint(): Promise<{ state: GameState; meta: CheckpointMeta } | null> {
-    try {
-      const r = await this.api.loadCheckpoint(this.auth.token, this.marketId);
-      if (!r.ok || !r.meta || typeof r.stateText !== 'string') return null;
-      if (checksum(r.stateText) !== r.meta.sum) return null;
-      this.cpRev = r.meta.rev;
-      return { state: JSON.parse(r.stateText) as GameState, meta: r.meta };
-    } catch {
-      return null;
+  /** 続きの途中のセーブを読む（チェックサムが合わなければ使わない）。通信の失敗は attempts 回まで少し待って読み直す */
+  async loadCheckpoint(attempts = 1): Promise<{ state: GameState; meta: CheckpointMeta } | null> {
+    for (let i = 0; i < attempts; i++) {
+      if (i > 0) await new Promise((r) => setTimeout(r, 800 * i));
+      try {
+        const r = await this.api.loadCheckpoint(this.auth.token, this.marketId);
+        if (!r.ok || !r.meta || typeof r.stateText !== 'string') return null;
+        if (checksum(r.stateText) !== r.meta.sum) continue;
+        this.cpRev = r.meta.rev;
+        return { state: JSON.parse(r.stateText) as GameState, meta: r.meta };
+      } catch {
+        // 通信の失敗・サーバーの一時的な失敗: もう一度
+      }
     }
+    return null;
   }
 }
 

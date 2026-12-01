@@ -395,12 +395,27 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
   const awUp = (next.fame?.awareness ?? 0) - (prev.fame?.awareness ?? 0);
   if (next.company.activeStoreId === prev.company.activeStoreId && awUp > V().awarenessPerDay) flags.push(`知名度が1日で上がりすぎている（+${awUp.toFixed(1)}）`);
   const active = reports.find((x) => x.entry.id === next.company.activeStoreId && x.r.managed === undefined);
-  if (active) {
-    const bound = arrivalBound(morningOf(prev, d), next, ticket.demand[active.entry.id] ?? 1, active.r.ads ?? 0, d);
+  // 見込みは、その日にプレイヤーがいた店の前の日の中身で出す（前の日の閉店後に店を移った日は、前の状態ではしまってある店。
+  // 前は移る前の店の中身で出していたので、移った日の来客が上限を超えたことになり、順位から外れていた）
+  const pv = active ? storeAsActive(prev, active.entry.id) : null;
+  if (active && pv) {
+    const bound = arrivalBound(morningOf(pv, d), next, ticket.demand[active.entry.id] ?? 1, active.r.ads ?? 0, d);
     const came = active.r.customers + active.r.balked;
     if (came > bound) flags.push(`来客（${came}人）が見込みの上限（${Math.round(bound)}人）を超える`);
   }
   return res();
+}
+
+/**
+ * 前の状態を、その店にプレイヤーがいる形で見る（読むだけの浅い複製。店の中身を差し替える）。前の状態になかった店は null
+ */
+function storeAsActive(prev: GameState, storeId: string): GameState | null {
+  if (prev.company.activeStoreId === storeId) return prev;
+  const entry = prev.company.stores.find((x) => x.id === storeId);
+  const snap = entry?.snapshot;
+  if (!snap) return null;
+  const { stage, ...rest } = snap;
+  return { ...prev, ...rest, career: { ...prev.career, stage }, company: { ...prev.company, activeStoreId: storeId } } as GameState;
 }
 
 /**
