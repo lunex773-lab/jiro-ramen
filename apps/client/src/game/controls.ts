@@ -5,6 +5,11 @@
 import { h } from '../ui/dom';
 import { toView, viewSize } from './orientation';
 
+/** スティックの倒せる幅（px）・真ん中の効かない範囲（割合）・速さの曲線（1 = まっすぐ。大きいほど少し倒したときに遅い） */
+const STICK_MAX_PX = 70;
+const STICK_DEAD = 0.1;
+const STICK_CURVE = 1.4;
+
 export interface ControlSettings {
   lookSensitivity: number;
   invertY: boolean;
@@ -156,8 +161,8 @@ export class Controls {
       this.joyOrigin = p;
       this.joyVec = { x: 0, y: 0 };
       this.joyEl.style.display = 'block';
-      this.joyEl.style.left = `${p.x - 60}px`;
-      this.joyEl.style.top = `${p.y - 60}px`;
+      this.joyEl.style.left = `${p.x - 75}px`;
+      this.joyEl.style.top = `${p.y - 75}px`;
       this.knobEl.style.transform = 'translate(0px, 0px)';
     } else if (this.lookId === null) {
       this.lookId = t.identifier;
@@ -171,7 +176,8 @@ export class Controls {
       const dx = p.x - this.joyOrigin.x;
       const dy = p.y - this.joyOrigin.y;
       const len = Math.hypot(dx, dy);
-      const max = 55;
+      // スティックの倒せる幅（広いほど速さを細かく決められる。オーナーの指示 2026-12-01）
+      const max = STICK_MAX_PX;
       const k = len > max ? max / len : 1;
       this.joyVec = { x: (dx * k) / max, y: (dy * k) / max };
       this.knobEl.style.transform = `translate(${dx * k}px, ${dy * k}px)`;
@@ -228,11 +234,14 @@ export class Controls {
     if (this.keys.has('d') || this.keys.has('arrowright')) r += 1;
     if (this.keys.has('a') || this.keys.has('arrowleft')) r -= 1;
     if (this.joyId !== null) {
-      // 小さな入力は無視（デッドゾーン）
-      const jx = Math.abs(this.joyVec.x) < 0.12 ? 0 : this.joyVec.x;
-      const jy = Math.abs(this.joyVec.y) < 0.12 ? 0 : this.joyVec.y;
-      f += -jy;
-      r += jx;
+      // スティックの倒し具合で速さを決める（オーナーの指示 2026-12-01）: 真ん中の小さな入力は無視し（丸いデッドゾーン）、
+      // そこから端までを 0〜1 にして、少し倒すとゆっくり・いっぱいに倒すと最速（小さい範囲を細かく調節できるように曲線をかける）
+      const m = Math.hypot(this.joyVec.x, this.joyVec.y);
+      if (m > STICK_DEAD) {
+        const k = Math.pow(Math.min(1, (m - STICK_DEAD) / (1 - STICK_DEAD)), STICK_CURVE) / m;
+        f += -this.joyVec.y * k;
+        r += this.joyVec.x * k;
+      }
     }
     const len = Math.hypot(f, r);
     if (len > 1) {

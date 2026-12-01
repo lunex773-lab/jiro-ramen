@@ -571,8 +571,8 @@ input, select { font: inherit; }
 /* スティック */
 .joy {
   position: fixed;
-  width: 120px;
-  height: 120px;
+  width: 150px;
+  height: 150px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.12);
   border: 2px solid rgba(255, 255, 255, 0.25);
@@ -581,8 +581,8 @@ input, select { font: inherit; }
 }
 .joy-knob {
   position: absolute;
-  left: 35px;
-  top: 35px;
+  left: 50px;
+  top: 50px;
   width: 50px;
   height: 50px;
   border-radius: 50%;
