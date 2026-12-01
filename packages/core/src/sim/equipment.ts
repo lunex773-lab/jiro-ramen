@@ -92,7 +92,8 @@ export function useEquipment(s: GameState, ctx: SimCtx, e: Equipment, times = 1)
   e.uses += times;
   if (def.utilityPerUse > 0) recordPL(s, 'utilities', def.utilityPerUse * times);
   if (def.wearPerUse > 0) e.condition = clamp(e.condition - def.wearPerUse * BALANCE.equipment.wearMult * times, 0, 100);
-  if (e.status === 'repairing') return;
+  // 修理中・故障中は状態の段階を変えない（故障は修理するまで故障のまま。前は使うと状態から「劣化」などに勝手に戻っていた）
+  if (e.status === 'repairing' || e.status === 'broken') return;
   let st = statusFromCondition(e.condition);
   const safe = BALANCE.equipment.safeCondition;
   if (st !== 'broken' && def.failureBase > 0 && e.condition < safe) {
@@ -142,9 +143,10 @@ export function requestRepair(s: GameState, ctx: SimCtx, e: Equipment): { ok: bo
   const cost = e.status === 'broken' ? def.repairCost : Math.round(def.repairCost * 0.5);
   if (!spend(s, 'repair', 'repairs', cost, `${def.name}の修理`)) return { ok: false, reason: '資金が足りません' };
   e.status = 'repairing';
-  // 営業していない時間帯は翌営業開始までに直る
-  e.repairUntil = s.phase === 'closed' ? 0 : s.t + def.repairTime;
+  e.repairUntil = s.t + def.repairTime;
   emit(ctx, { type: 'repair', targetId: e.id, text: `${def.name}の修理を依頼した`, value: cost });
+  // 閉店後（営業していない時間）は、その場で直す（前は次の朝まで「修理中」のままで、直っていないように見えた）
+  if (s.phase === 'closed') finishRepair(s, ctx, e);
   return { ok: true };
 }
 
@@ -155,8 +157,12 @@ export function updateRepairs(s: GameState, ctx: SimCtx): void {
   }
 }
 
+/**
+ * 修理を終える: 状態を100%に戻す（オーナーの報告 2026-12-01「修理が反映されず、お金だけ取られる」。
+ * 前は状態を85%までしか戻さず、修理のボタンは95%まで出ていたので、85〜94%の設備は払っても何も変わらなかった）
+ */
 export function finishRepair(s: GameState, ctx: SimCtx, e: Equipment): void {
-  e.condition = Math.max(e.condition, 85);
+  e.condition = 100;
   e.status = statusFromCondition(e.condition);
   e.repairUntil = null;
   notify(s, ctx, `broken:${e.id}`, 'good', `${defOf(e).name}の修理が完了しました`);

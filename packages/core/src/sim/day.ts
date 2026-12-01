@@ -244,6 +244,8 @@ export function settleDay(s: GameState, ctx: SimCtx): DayReport {
   checkGoals(s, ctx);
   onDayEndEvents(s);
   s.phase = 'closed';
+  // 営業中に頼んで、閉店までに終わらなかった修理はここで終える（閉店後は修理中のまま残さない）
+  for (const e of s.equipment) if (e.status === 'repairing') finishRepair(s, ctx, e);
   s.customers = [];
   s.queue = [];
   s.insideQueue = [];

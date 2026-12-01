@@ -234,14 +234,21 @@ export class World {
   /** 昼夜（じろ7 1）: 空・星・月を描き、太陽（夜は月）・空の明かり・霧・夜の窓や看板の光を時刻に合わせる */
   private updateSky(s: GameState, t: number, dt: number): void {
     const L = this.sky.update(skyState(s), dt, t, this.camera, this.renderer.getPixelRatio());
-    this.hemi.color.copy(L.hemiSky);
-    this.hemi.groundColor.copy(L.hemiGround);
-    this.hemi.intensity = L.hemiIntensity;
-    this.sun.color.copy(L.sunColor);
-    this.sun.intensity = L.sunIntensity;
     const st = stageOf(s);
     const cx = (st.w * CELL) / 2;
     const cz = (st.d * CELL) / 2;
+    // 夜の店の中（オーナーの報告 2026-12-01「照明が入口付近のみで、夜になると暗い」）: 天井の照明は点光源を数個しか置けない
+    // （iPhone の重さ）ので、店の中にいる間は空の明かりの代わりに、天井の照明の色のやわらかい明かりで店全体を照らす。
+    // 入口の近くでは外の暗さへなめらかにつなぐ
+    const p = this.camera.position;
+    const margin = 0.8;
+    const inside = Math.max(0, Math.min(1, Math.min(p.x + margin, st.w * CELL + margin - p.x, p.z + margin * 0.5, st.d * CELL + margin - p.z) / (margin * 1.5)));
+    const fill = L.night * inside;
+    this.hemi.color.copy(L.hemiSky).lerp(NIGHT_FILL_SKY, fill);
+    this.hemi.groundColor.copy(L.hemiGround).lerp(NIGHT_FILL_GROUND, fill);
+    this.hemi.intensity = L.hemiIntensity + (Math.max(L.hemiIntensity, NIGHT_FILL_INTENSITY) - L.hemiIntensity) * fill;
+    this.sun.color.copy(L.sunColor);
+    this.sun.intensity = L.sunIntensity;
     this.sun.target.position.set(cx, 0, cz);
     this.sun.position.set(cx + L.lightDir.x * 20, L.lightDir.y * 20, cz + L.lightDir.z * 20);
     (this.scene.fog as THREE.Fog).color.copy(L.fog);
@@ -501,9 +508,12 @@ export class World {
     this.sky.setStreet(surr, -30, stage.w * CELL + 30);
     const spots = (this.shell as ShopShell & { lightSpots?: THREE.Vector3[] }).lightSpots ?? [];
     const maxLights = this.quality === 'low' ? 2 : 4;
-    const chosen = spots.length > 0 ? spots.filter((_, i) => i % Math.max(1, Math.ceil(spots.length / maxLights)) === 0).slice(0, maxLights) : [new THREE.Vector3((stage.w * CELL) / 2, 2.4, (stage.d * CELL) / 2)];
+    // 天井の照明の位置から、店全体（客席と厨房、左右）に散らばるように選ぶ（前は並びの順に間引いていたので、片側に寄ることがあった）
+    const chosen = spots.length > 0 ? spreadSpots(spots, maxLights) : [new THREE.Vector3((stage.w * CELL) / 2, 2.4, (stage.d * CELL) / 2)];
+    // 届く距離は店の大きさに合わせる（大きい店の奥まで届くように）
+    const reach = Math.max(9, Math.hypot(stage.w * CELL, stage.d * CELL) * 0.6);
     for (const p of chosen) {
-      const l = new THREE.PointLight('#ffe2b8', 6, 9, 1.6);
+      const l = new THREE.PointLight('#ffe2b8', 6, reach, 1.6);
       l.position.copy(p);
       this.scene.add(l);
       this.lights.push(l);
@@ -1368,4 +1378,33 @@ function handheldFilming(s: GameState, cu: Customer): boolean {
   if (cu.special?.kind !== 'youtuber' || !f || f.filming !== 'filming' || cu.state === 'eating') return false;
   const style = s.fame?.creators.find((c) => c.id === f.creatorId)?.style;
   return style === 'handheld' || style === 'live';
+}
+
+/** 夜の店の中のやわらかい明かり（天井の照明の色。じろ8 の夜の明るさの直し） */
+const NIGHT_FILL_SKY = new THREE.Color('#fff0dc');
+const NIGHT_FILL_GROUND = new THREE.Color('#7a6650');
+const NIGHT_FILL_INTENSITY = 0.95;
+
+/** 点の中から、互いにできるだけ離れた n 個を選ぶ（いちばん遠い点を順に足す） */
+function spreadSpots(spots: THREE.Vector3[], n: number): THREE.Vector3[] {
+  if (spots.length <= n) return [...spots];
+  const c = spots.reduce((a, p) => a.add(p), new THREE.Vector3()).multiplyScalar(1 / spots.length);
+  // 最初は真ん中にいちばん近い点
+  let first = spots[0]!;
+  for (const p of spots) if (p.distanceTo(c) < first.distanceTo(c)) first = p;
+  const out = [first];
+  while (out.length < n) {
+    let best = spots[0]!;
+    let bestD = -1;
+    for (const p of spots) {
+      if (out.includes(p)) continue;
+      const d = Math.min(...out.map((q) => p.distanceTo(q)));
+      if (d > bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    out.push(best);
+  }
+  return out;
 }
