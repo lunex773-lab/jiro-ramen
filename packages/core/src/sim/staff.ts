@@ -278,7 +278,8 @@ export function payDue(e: Employee, s: GameState): number {
     if (!a || a.day !== s.day) return e.presentToday ? fullTimeDayPay(e, s) : 0;
     // 休みの曜日（今日の予定がない日）は日給なし。工事の休業日は出勤するので払う。休みの日に呼び出したら払う
     // 工事・準備の休業日は給与なし（オーナーの指示 2026-11-12。前は社員の日給を払っていた）
-    if (a.status === 'closed') return 0;
+    // 核ミサイルの被害の休業日は、社員の日給を払う（オーナーの判断: 休業でも家賃・社員の給料はかかる。じろ8）
+    if (a.status === 'closed') return a.paidClosure && a.shift !== null ? fullTimeDayPay(e, s) : 0;
     if (!a.calledIn && a.shift === null) return 0;
     if (a.absent) return 0;
     // 予定を変えて一度も来なかった日（単日の予定を過ぎた時刻にずらしたなど）は払わない（じろ7）
@@ -558,6 +559,7 @@ export function rollCall(s: GameState, ctx: SimCtx): void {
   const st = stageOf(s);
   const A = ST.attendance;
   const construction = s.closedForConstruction > 0;
+  const strikeClosure = construction && !!s.company?.stores.find((x) => x.id === s.company.activeStoreId)?.strikeHit;
   // 仕込みから来る人は、歩道から順に歩いて来る（遠くから来る人ほど遅れて着く）
   let order = 0;
   for (const e of s.employees) {
@@ -598,7 +600,9 @@ export function rollCall(s: GameState, ctx: SimCtx): void {
     e.conduct = { nextCheck: ST.conduct.checkEvery * (0.5 + evRand(s)), until: -1, kind: null, lastAt: -1e9, today: 0, day: s.day };
     if (construction) {
       // 工事（拡張）・出店の準備の休業日: 社員もアルバイトも来ない。給与は払わない（オーナーの指示 2026-11-12）
+      // 核ミサイルの被害の復旧工事の休業日は、社員の日給だけ払う（じろ8）
       a.status = 'closed';
+      if (strikeClosure && !isPartTime(e)) a.paidClosure = true;
       e.presentToday = false;
       e.ai.state = 'off';
       continue;

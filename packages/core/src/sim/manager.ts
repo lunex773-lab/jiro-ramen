@@ -248,11 +248,14 @@ function runInStore(s: GameState, entry: StoreEntry, day: number, ctx: SimCtx, o
     t.wages = s.employees.reduce((a, e) => a + expectedPay(e, day, hours), 0) + temps * Math.round(tempHourly() * (openMinutesOf(hours) / 60 + BALANCE.staff.employment.prepPaidHours));
   } else {
     const construction = s.closedForConstruction > 0;
+    // 核ミサイルの被害の復旧工事は、休業でも社員の日給はかかる（じろ8）
+    const nuked = construction && !!entry.strikeHit;
     if (construction) s.closedForConstruction -= 1;
+    if (nuked && s.closedForConstruction === 0) delete entry.strikeHit;
     t.utilities = utilitiesBaseOf(hours, false);
     // 工事（拡張）・出店の準備の休業日は給与なし（オーナーの指示 2026-11-12）。
     // ほかの休み（店長がいない日など）は社員の日給はかかる（アルバイトは来ない。社員の休みの曜日・定休日はかからない）
-    t.wages = construction ? 0 : s.employees.reduce((a, e) => a + (e.profile.employment === 'full' ? expectedPay(e, day, hours) : 0), 0);
+    t.wages = construction && !nuked ? 0 : s.employees.reduce((a, e) => a + (e.profile.employment === 'full' ? expectedPay(e, day, hours) : 0), 0);
   }
   t.rent = Math.round(st.rent * storeRentMult(entry));
   t.upkeep = upkeepTotal(s);

@@ -146,6 +146,9 @@ export function strikeMorning(s: GameState, ctx: SimCtx): void {
   if (entry?.strikeHit?.pendingClose) {
     entry.strikeHit.pendingClose = false;
     s.closedForConstruction = Math.max(s.closedForConstruction, X().closeDays);
+  } else if (entry?.strikeHit && s.closedForConstruction <= 0) {
+    // 復旧工事が終わった
+    delete entry.strikeHit;
   }
   for (const e of s.company?.stores ?? []) {
     if (e.shelter?.status === 'active' && e.shelter.until < s.day) {

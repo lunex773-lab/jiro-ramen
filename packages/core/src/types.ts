@@ -271,6 +271,8 @@ export interface AttendanceRecord {
 
 /** その日の出勤の状況（毎朝の出勤確認で作る） */
 export interface Attendance {
+  /** 核ミサイルの被害の復旧工事の休業日（社員は日給を払う。じろ8） */
+  paidClosure?: boolean;
   day: number;
   /** その日の予定（休みは null）。予定を変えたら作り直す */
   shift: ShiftDay | null;

@@ -20,7 +20,7 @@ import {
   type GameState,
   type MarketState,
 } from '../src';
-import { clone } from './helpers';
+import { addBot, clone } from './helpers';
 
 const X = BALANCE.missile;
 const at = (day: string, h = 10) => jstMidnight(day) + h * 3_600_000;
@@ -173,12 +173,15 @@ describe('核ミサイル', () => {
     void a;
     for (let d = b.progress.lastProcessedGameDate + 1; d < day; d++) autoPlayDay(s, d, {}, { allowLoan: false });
     expect(s.company.stores[0]!.strikeHit).toBeUndefined();
-    // 着弾の日の朝に当たり、その日から休業（設備は壊れる）
+    // 着弾の日の朝に当たり、その日から休業（設備は壊れる）。休業でも社員の日給はかかる
+    const full = addBot(s, 'cook', 0.7, 9000);
+    full.profile.employment = 'full';
     const r = autoPlayDay(s, day, {}, { allowLoan: false, morning: (st) => void applyAutoStrike(m, b, st, day) });
     expect(r.bankrupt).toBe(false);
     expect(s.company.stores[0]!.strikeHit?.day).toBe(day);
     expect(s.strikesTaken?.length).toBe(1);
     expect(s.history.find((x) => x.day === day)?.served ?? 0).toBe(0);
     expect(s.closedForConstruction).toBeGreaterThan(0);
+    expect(s.history.find((x) => x.day === day)!.wages).toBeGreaterThan(0);
   });
 });
