@@ -922,6 +922,8 @@ export type TxnType =
   | 'weapon'
   /** 広告費（共通市場の仕様書 4.3。オーナーの判断 14） */
   | 'advertising'
+  /** 店の周りの集客施設（じろ8） */
+  | 'amenity'
   /** 企業間の貸し借り（共通市場。サーバーだけが動かす。じろ2: 改修設計書04）: 借りた・貸した・返した・返してもらった */
   | 'companyLoan'
   | 'companyLend'
@@ -1857,6 +1859,15 @@ export interface StoreEntry {
   hours?: StoreHours;
   /** 日ごとの店長代理の任命（じろ7 2-3。過ぎた日は消す） */
   deputies?: DeputyAppointment[];
+  /** 店の周りの集客施設（じろ8。data/amenities.ts。前のセーブの店にはない） */
+  amenities?: StoreAmenity[];
+}
+
+/** 店の周りに建てた集客施設（建てた次の営業日から効く） */
+export interface StoreAmenity {
+  /** data/amenities.ts の AmenityId */
+  id: string;
+  builtDay: number;
 }
 
 /** 会社の日報の、店ごとの行 */
@@ -1901,6 +1912,20 @@ export interface CompanyState {
    * ひとりの経営にはない（店の数で決まる）
    */
   marketRange?: { city: string; scope: MarketScope };
+  /** 閉めた店（じろ8「黒字化できない店舗を潰す」。直近だけ残す） */
+  closedStores?: ClosedStore[];
+}
+
+/** 閉めた店の記録 */
+export interface ClosedStore {
+  id: Id;
+  name: string;
+  propertyId: string;
+  location?: string;
+  openedDay: number;
+  closedDay: number;
+  /** 閉めた日の店の日報（会社の日報にまだ入っていなかった日。会社の日報を作るときに使う） */
+  lastReport?: DayReport;
 }
 
 /** オンライン市場の出店の範囲 */

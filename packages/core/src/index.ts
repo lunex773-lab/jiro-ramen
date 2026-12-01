@@ -21,6 +21,8 @@ export * from './data/properties';
 
 export * from './sim/notices';
 export * from './sim/economy';
+export * from './sim/amenities';
+export * from './data/amenities';
 export * from './sim/inventory';
 export * from './sim/store-manager';
 export * from './sim/shift-plan';

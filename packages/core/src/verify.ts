@@ -176,7 +176,9 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
   // 店舗: なくならない。増えたら出店の取引がある
   const prevStores = new Set(prev.company.stores.map((x) => x.id));
   const nextStores = new Set(next.company.stores.map((x) => x.id));
-  for (const id of prevStores) if (!nextStores.has(id)) reject.push(`店舗 ${id} がなくなっている`);
+  // 閉めた店（じろ8）は、閉めた記録があればなくなってよい
+  const closedNow = new Set((next.company.closedStores ?? []).filter((x) => x.closedDay >= prev.day && x.closedDay <= next.day).map((x) => x.id));
+  for (const id of prevStores) if (!nextStores.has(id) && !closedNow.has(id)) reject.push(`店舗 ${id} がなくなっている`);
   // 取引とお金
   const prevTx = new Set(prev.transactions.map((t) => t.id));
   const txIds = new Set<string>();
@@ -322,6 +324,12 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
     const r = storeReport(next, entry, d);
     if (r) reports.push({ entry, r });
   }
+  // その日に閉めた店の日報（会社の日報に入っている。じろ8）
+  for (const x of next.company.closedStores ?? []) {
+    if (x.closedDay !== d || x.lastReport?.day !== d) continue;
+    const entry = { id: x.id, name: x.name, propertyId: x.propertyId, openedDay: x.openedDay, managerId: null, policy: {}, snapshot: null } as unknown as StoreEntry;
+    reports.push({ entry, r: x.lastReport });
+  }
   // 日報の中の計算
   for (const { entry, r } of reports) {
     if (r.operatingProfit !== operatingProfit(r) || (r.netSales ?? netSales(r)) !== netSales(r) || (r.finalProfit ?? finalProfit(r)) !== finalProfit(r)) flags.push(`${entry.name}の日報の計算が合わない`);
@@ -344,7 +352,9 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
   if (Math.abs(saleTx - salesInReports) > V().moneyEps) flags.push(`日報の売上（¥${salesInReports}）が売上の取引（¥${saleTx}）と合わない`);
   // 上限: 席・客の見込み・値段
   for (const { entry, r } of reports) {
-    const st = ns.find((x) => x.id === entry.id)!;
+    const st = ns.find((x) => x.id === entry.id);
+    // その日に閉めた店は席の数がもうわからない（会社の日報の合計だけ確かめる）
+    if (!st) continue;
     // 1席の上限は11〜15時（4時間）の値。営業時間が長い店は時間に比例させる（じろ1 5.1）
     const hf = Math.max(1, openMinutesOf(entry.hours ?? DEFAULT_HOURS) / openMinutesOf(DEFAULT_HOURS));
     const seatsMax = Math.max(st.seatsInstalled, STAGES[st.stage]?.seats.length ?? 0) * V().servedPerSeat * hf + V().servedSlack;

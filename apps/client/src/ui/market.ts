@@ -54,6 +54,7 @@ import { loanControl, loanSummary } from './loan';
 import { creditCard } from './market-credit';
 import { forecastLines } from './site-lines';
 import { storeDaysCard } from './store-days';
+import { amenitiesCard } from './amenities-card';
 
 /** 市場の画面の上の数字のカード（値の要素に data 属性を付ける。E2E が読む） */
 function stat(label: string, attrs: Record<string, string>, value: string, tone = ''): HTMLElement {
@@ -1149,6 +1150,7 @@ export class MarketScreen {
       entry.propertyId !== 'home' ? this.renameRow('店名', entry.name, 'data-rename-store', entry.id, (v) => void this.act({ type: 'renameStore', storeId: entry.id, name: v }, `店名を「${v}」にしました`)) : null,
       h('div', { class: 'kv' }, h('span', null, '営業'), h('b', null, entry.snapshot && entry.snapshot.closedForConstruction > 0 ? '🛠 準備・工事中' : leadText)),
       h('div', { class: 'kv' }, h('span', null, '評判'), h('b', null, `${stars(st.reputation)} ${st.reputation.toFixed(2)}`)),
+      amenitiesCard(s, entry, { act: (a, m) => this.act(a, m), canEdit: true, root: this.root, compact: true }),
       h(
         'div',
         { class: 'kv' },

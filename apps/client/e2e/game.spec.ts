@@ -2053,3 +2053,26 @@ test('話題・伝説: 撮影の許可は5段で答えられ、知名度・評�
   await page.waitForTimeout(600);
   await shot(page, 'legend-shelf');
 });
+
+test('じろ8: 店舗のタブで店の周りの施設（駐車場など）を建て、次の営業日から効く', async ({ page }) => {
+  await startNewGame(page);
+  await page.evaluate(() => {
+    (window as unknown as { __jiro: { host: { state: { money: number } } } }).__jiro.host.state.money = 5_000_000;
+  });
+  await page.locator('.chip.menu').click();
+  await page.getByRole('button', { name: '店舗' }).click();
+  const card = page.locator('.manage section.amenities');
+  await expect(card).toContainText('店の周りの施設（0/6');
+  await card.locator('[data-amenity-build="parking"]').click();
+  await page.locator('.modal').getByRole('button', { name: '建てる' }).click();
+  await expect(card.locator('[data-amenity="parking"]')).toContainText('工事中（次の営業日から）');
+  await expect(card).toContainText('店の周りの施設（1/6');
+  const money = await page.evaluate(() => (window as unknown as { __jiro: { host: { state: { money: number } } } }).__jiro.host.state.money);
+  expect(money).toBe(2_000_000);
+  // 経営メニューを閉じると、店の外に見た目が出る
+  await page.locator('.manage').getByRole('button', { name: /閉じる/ }).first().click();
+  await expect.poll(() => page.evaluate(() => {
+    const w = (window as unknown as { __jiro: { world: { scene: { getObjectByName(n: string): unknown } } } }).__jiro.world;
+    return !!w?.scene.getObjectByName('amenities');
+  })).toBe(true);
+});

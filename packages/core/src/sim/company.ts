@@ -125,6 +125,12 @@ export function storeReport(s: GameState, entry: StoreEntry, day: number): DayRe
  */
 export function recordCompanyDay(s: GameState, day: number): CompanyDayReport {
   const c = ensureCompany(s);
+  // その日に閉めた店（閉める前の営業の日報があれば、その日の会社の日報に入れる。じろ8）
+  const closed = (c.closedStores ?? []).filter((x) => x.closedDay === day && x.lastReport?.day === day);
+  const closedLines = closed.map((x) => {
+    const r = x.lastReport!;
+    return { storeId: x.id, name: x.name, played: false, netSales: r.netSales ?? netSales(r), operatingProfit: r.operatingProfit, served: r.served, customers: r.customers, reputation: r.reputation };
+  });
   const lines = c.stores.map((entry) => {
     const r = storeReport(s, entry, day);
     return {
@@ -138,8 +144,10 @@ export function recordCompanyDay(s: GameState, day: number): CompanyDayReport {
       reputation: r?.reputation ?? (entry.snapshot?.reputation ?? s.reputation),
     };
   });
+  lines.push(...closedLines);
   let interest = 0;
   for (const entry of c.stores) interest += storeReport(s, entry, day)?.interest ?? 0;
+  for (const x of closed) interest += x.lastReport!.interest ?? 0;
   const report: CompanyDayReport = {
     day,
     stores: lines,

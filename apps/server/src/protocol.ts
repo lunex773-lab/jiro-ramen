@@ -15,6 +15,7 @@ export const ACTION_TYPES = [
   'sellEquipment', 'repair', 'maintenance', 'place', 'store', 'buySeat', 'seatOffset', 'buyBowls', 'hire', 'hireTemp',
   'fire', 'setRole', 'setPriority', 'setShift', 'setRestDays', 'setDateShift', 'appointDeputy', 'finalizeDay', 'setAutoOrderMode', 'setAutoOrderItem', 'promote', 'promoteLeader', 'setPrepTarget', 'setPrepPlan', 'setPrepSchedule', 'answerRequest', 'expand', 'setPrice', 'pauseMenu', 'takeLoan', 'payArrears', 'rename', 'renameStore', 'giveUp',
   'accidentReset', 'openStore', 'setStoreLocation', 'enterStore', 'assignManager', 'transferEmployee', 'setStorePolicy', 'setStoreHours', 'autoShifts', 'setCompanyPolicy',
+  'buildAmenity', 'removeAmenity', 'closeStore',
 ] as const satisfies readonly ActionType[];
 
 /**
@@ -82,6 +83,21 @@ function isArgs(v: unknown): boolean {
   const entries = Object.entries(v);
   if (entries.length > 12) return false;
   return entries.every(([k, x]) => isId(k) && k.length <= 32 && (isNum(x) || typeof x === 'boolean' || (typeof x === 'string' && x.length <= 64)));
+}
+
+/** 店を閉めるときの決め方（従業員ごとの行き先・設備・次に入る店。中身は core の closeStoreProblem で確かめる） */
+function isClosePlan(v: unknown): boolean {
+  if (v === undefined) return true;
+  if (!isObj(v)) return false;
+  for (const k of Object.keys(v)) if (!['staff', 'equipment', 'moveTo'].includes(k)) return false;
+  if (v.equipment !== undefined && v.equipment !== 'warehouse' && v.equipment !== 'sell') return false;
+  if (v.moveTo !== undefined && !isId(v.moveTo)) return false;
+  if (v.staff !== undefined) {
+    if (!isObj(v.staff)) return false;
+    const e = Object.entries(v.staff);
+    if (e.length > 60 || !e.every(([k, x]) => isId(k) && (x === 'fire' || isId(x)))) return false;
+  }
+  return true;
 }
 
 /** 店の方針（知っているキーだけ。値の範囲は core の setStorePolicy で確かめる） */
@@ -190,6 +206,9 @@ const RULES: Record<AcceptedActionType, FieldRules> = {
   payArrears: {},
   rename: { name: isStr(40) },
   renameStore: { storeId: isId, name: isStr(40) },
+  buildAmenity: { storeId: isId, amenityId: isId },
+  closeStore: { storeId: isId, plan: isClosePlan },
+  removeAmenity: { storeId: isId, amenityId: isId },
   giveUp: {},
   // 事故の ID（違えばサーバーは何もしない。同時に届いた2回目以降も何もしない）
   accidentReset: { accidentId: isId },

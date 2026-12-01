@@ -38,6 +38,7 @@ import { onChaosArrival } from './chaos';
 import { fameDemandFactor, onVisitSns } from './fame';
 import { activeStore } from './company';
 import { priceFeelOf, storeDemandMult, type PriceFeel } from './location';
+import { amenityDemandMult } from './amenities';
 
 // ───────────────────────── 生成 ─────────────────────────
 
@@ -261,7 +262,8 @@ export function arrivalRate(s: GameState, opts: { events?: boolean } = {}): numb
   const clock = clockMinuteAt(todayHours(s), s.openT);
   const priceF = priceDemandFactor(s);
   // 立地（駅前・住宅街・郊外）と場所（市区町村の人口）の倍率
-  const propF = s.company ? storeDemandMult(activeStore(s)) : 1;
+  // 店の周りの集客施設（駐車場など。じろ8）も入れる（建てた次の営業日から）
+  const propF = s.company ? storeDemandMult(activeStore(s)) * amenityDemandMult(activeStore(s), s.day) : 1;
   const demand = 1 + effectSum(s, 'demand');
   // 常連客は安定した需要を生む
   const regularF = 1 + Math.min(0.6, s.regulars.reduce((a, r) => a + r.loyalty, 0) * 0.03);

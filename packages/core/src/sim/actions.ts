@@ -28,6 +28,8 @@ import { appointDeputy } from './deputy';
 import { answerRequest } from './media';
 import { FILM_LEVELS } from '../data/fame';
 import { setCompanyPolicy } from './company';
+import { buildAmenity, removeAmenity } from './amenities';
+import { closeStore, type CloseStorePlan } from './stores';
 import { assignManager, enterStore, openStore, renameShop, renameStore, setStoreHours, setStoreLocation, setStorePolicy, transferEmployee } from './stores';
 
 export type Action =
@@ -89,6 +91,9 @@ export type Action =
   | { type: 'payArrears' }
   | { type: 'rename'; name: string }
   | { type: 'renameStore'; storeId: Id; name: string }
+  | { type: 'closeStore'; storeId: Id; plan?: CloseStorePlan }
+  | { type: 'buildAmenity'; storeId: Id; amenityId: string }
+  | { type: 'removeAmenity'; storeId: Id; amenityId: string }
   | { type: 'giveUp' }
   | { type: 'tutorial'; op: TutorialOp; stepId?: string }
   /** 爆発事故のあと、事故当日の仕込み開始時点に戻す（accidentId は事故の ID。違えば何もしない） */
@@ -399,6 +404,24 @@ function applyActionInner(s: GameState, actorId: Id, a: Action, ctx: SimCtx, now
     case 'setStoreLocation': {
       const r = setStoreLocation(s, a.storeId, a.location);
       return r.ok ? { ok: true } : fail(r.reason ?? '場所を決められません');
+    }
+    case 'closeStore': {
+      if (typeof a.storeId !== 'string') return fail('不正な指定');
+      const p = a.plan && typeof a.plan === 'object' ? a.plan : {};
+      const r = closeStore(s, ctx, a.storeId, {
+        ...(p.staff && typeof p.staff === 'object' ? { staff: p.staff } : {}),
+        equipment: p.equipment === 'sell' ? 'sell' : 'warehouse',
+        ...(typeof p.moveTo === 'string' ? { moveTo: p.moveTo } : {}),
+      });
+      updateFinanceWarnings(s, ctx);
+      return r.ok ? { ok: true } : fail(r.reason ?? '閉められません');
+    }
+    case 'buildAmenity':
+    case 'removeAmenity': {
+      if (typeof a.storeId !== 'string' || typeof a.amenityId !== 'string') return fail('不正な指定');
+      const r = a.type === 'buildAmenity' ? buildAmenity(s, ctx, a.storeId, a.amenityId) : removeAmenity(s, ctx, a.storeId, a.amenityId);
+      if (a.type === 'buildAmenity') updateFinanceWarnings(s, ctx);
+      return r.ok ? { ok: true } : fail(r.reason ?? '操作できません');
     }
     case 'renameStore': {
       const r = renameStore(s, a.storeId, a.name);

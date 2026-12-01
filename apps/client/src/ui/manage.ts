@@ -140,6 +140,7 @@ import { hoursDialog, hoursSummary } from './hours-dialog';
 import { loanControl, loanSummary } from './loan';
 import { forecastLines } from './site-lines';
 import { storeDaysCard } from './store-days';
+import { amenitiesCard } from './amenities-card';
 import { alertBox, cardHead, delta, flowBar, kpi, kpiRow, meterBar, profitBars, yenSigned } from './kit';
 import { debugEventsCard, debugEventsEnabled } from './debug-events';
 import { fameView } from './fame-view';
@@ -688,6 +689,7 @@ export class ManageMenu {
         row('状態', status),
         row('場所', entry.location ? locationLabel(entry.location) : '未設定（標準の数字）'),
         row('立地', `${prop.area}（来客 ×${storeDemandMult(entry).toFixed(2)}・家賃 ×${storeRentMult(entry).toFixed(2)}）`),
+        amenitiesCard(s, entry, { act: (a, m) => this.act(a, m), canEdit: this.host.isHost, root: this.root, compact: true }),
         !entry.location && this.host.isHost
           ? h('button', { class: 'btn ghost', 'data-set-location': entry.id, onclick: () => this.openLocationMap(entry.id) }, '🗾 この店の場所を決める（1回だけ）')
           : null,
@@ -2631,6 +2633,7 @@ export class ManageMenu {
           ? h('button', { class: 'btn primary', onclick: () => this.cb.onLayoutEditor() }, 'レイアウト編集を開く')
           : h('p', { class: 'note', 'data-layout-locked': '' }, '営業中はレイアウトを編集できません（閉店後か仕込みの時間に開けます）'),
       ),
+      amenitiesCard(s, activeStore(s), { act: (a, m) => this.act(a, m), canEdit: this.host.isHost, root: this.root }),
       h(
         'section',
         { class: 'card wide' },

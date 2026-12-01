@@ -1,6 +1,7 @@
 // 設備の状態・故障・修理・購入（設計書 10）。
 // 故障率はランダムだけでなく、状態（使い込み）と設備の質に依存させる。
 
+import { AMENITIES, type AmenityId } from '../data/amenities';
 import { EQUIPMENT, type EquipmentDef, type EquipmentRole } from '../data/equipment';
 import { BALANCE } from '../data/balance';
 import { accessPoint, equipmentCenter } from '../geometry';
@@ -255,7 +256,11 @@ export function distanceFactor(d: number): number {
 export const MAX_DEPENDENCY_DIST = 6;
 
 export function upkeepTotal(s: GameState): number {
-  return s.equipment.reduce((a, e) => a + (EQUIPMENT[e.type]?.upkeep ?? 0), 0);
+  // 店の周りの集客施設の維持費も入れる（じろ8。プレイヤーがいる店・店長の店の計算中はその店）
+  const entry = s.company?.stores.find((x) => x.id === s.company.activeStoreId);
+  let amen = 0;
+  for (const a of entry?.amenities ?? []) if (a.builtDay < s.day && Object.hasOwn(AMENITIES, a.id)) amen += AMENITIES[a.id as AmenityId].upkeep;
+  return s.equipment.reduce((a, e) => a + (EQUIPMENT[e.type]?.upkeep ?? 0), 0) + amen;
 }
 
 export function effectSum(s: GameState, key: 'comfort' | 'demand' | 'grimeReduction' | 'lostItemReduction' | 'service'): number {

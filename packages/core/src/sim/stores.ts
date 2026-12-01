@@ -4,14 +4,16 @@
 
 import { DEFAULT_HOURS, hoursProblem } from './hours';
 import { remapShiftsForHours, storeEmployees } from './shift-plan';
-import { keepTodayPlan, shiftFor } from './staff';
+import { dailyWageOf, keepTodayPlan, shiftFor } from './staff';
 import type { StoreHours } from '../types';
 import { BALANCE } from '../data/balance';
 import { INGREDIENTS } from '../data/ingredients';
 import { PROPERTIES, PROPERTY_CANDIDATES } from '../data/properties';
 import { STAGES } from '../data/stages';
 import { fillNewStore } from '../state';
-import type { DayReport, DayStats, Employee, GameState, Id, StoreEntry, StorePolicy } from '../types';
+import type { ClosedStore, DayReport, DayStats, Employee, GameState, Id, StoreEntry, StorePolicy } from '../types';
+import { EQUIPMENT } from '../data/equipment';
+import { resaleValue } from './equipment';
 import { clamp, newId } from '../util';
 import { activeStore, DEFAULT_POLICY, ensureCompany, putStore, storeReport, takeStore } from './company';
 import { cash, emptyDayStats, foldIntoLastReport, recordPL, STAT_MONEY } from './economy';
@@ -430,5 +432,157 @@ export function setStorePolicy(s: GameState, storeId: Id, p: Partial<StorePolicy
   if (next.orderBy !== undefined && next.orderBy !== 'manager' && next.orderBy !== 'self') return { ok: false, reason: '発注する人の指定が不正です' };
   if (next.shiftBy !== undefined && next.shiftBy !== 'manager' && next.shiftBy !== 'self') return { ok: false, reason: 'シフトを組む人の指定が不正です' };
   entry.policy = next;
+  return { ok: true };
+}
+
+// ───────────────────────── 店を閉める（じろ8） ─────────────────────────
+
+/**
+ * 店を閉めるときの決め方（オーナーの判断: 従業員は異動か解雇・設備は倉庫へか売る・在庫は捨てる）。
+ * staff: 従業員ごとの行き先（店の id か 'fire'。書いていない人は解雇）。equipment: warehouse = 会社の倉庫（今いる店の倉庫）へ、sell = 売る。
+ * moveTo: 今いる店を閉めるときに次に入る店
+ */
+export interface CloseStorePlan {
+  staff?: Record<Id, Id | 'fire'>;
+  equipment?: 'warehouse' | 'sell';
+  moveTo?: Id;
+}
+
+/** 閉める店の中身の見積もり（画面の確かめ用。読むだけ） */
+export interface CloseStoreEstimate {
+  /** 設備を売ったときの額 */
+  equipmentValue: number;
+  equipmentCount: number;
+  /** 捨てる在庫（届く予定の荷物も）の額 */
+  stockValue: number;
+  /** 従業員と、解雇したときの解雇手当 */
+  staff: { id: Id; name: string; full: boolean; severance: number }[];
+}
+
+export function closeStoreEstimate(s: GameState, storeId: Id): CloseStoreEstimate | null {
+  const entry = s.company?.stores.find((x) => x.id === storeId);
+  if (!entry) return null;
+  const active = entry.id === s.company.activeStoreId;
+  const src = active ? s : entry.snapshot;
+  if (!src) return null;
+  return {
+    equipmentValue: src.equipment.reduce((a, e) => a + resaleValue(e), 0),
+    equipmentCount: src.equipment.length,
+    stockValue: Math.round(src.inventory.reduce((a, l) => a + l.qty * l.unitCost, 0) + src.deliveries.reduce((a, d) => a + d.qty * d.unitCost, 0)),
+    staff: src.employees.filter((e) => !e.profile.temp).map((e) => ({ id: e.id, name: e.profile.name, full: e.profile.employment === 'full', severance: dailyWageOf(e) * BALANCE.severanceDays })),
+  };
+}
+
+/** 閉められない理由（閉められるなら null） */
+export function closeStoreProblem(s: GameState, storeId: Id, plan: CloseStorePlan = {}): string | null {
+  const c = s.company;
+  if (s.tutorial) return 'チュートリアル中は閉められません';
+  const entry = c?.stores.find((x) => x.id === storeId);
+  if (!entry) return '店が見つかりません';
+  if (c.stores.length < 2) return '最後の1店は閉められません';
+  const active = entry.id === c.activeStoreId;
+  if (active) {
+    if (s.phase !== 'closed') return '今いる店は閉店後にだけ閉められます';
+    if (!plan.moveTo || plan.moveTo === storeId) return '今いる店を閉めるときは、次に入る店を選んでください';
+    const p = enterStoreProblem(s, plan.moveTo);
+    if (p) return p;
+  } else if (s.phase !== 'closed' && s.phase !== 'prep') {
+    return '営業中は閉められません（閉店後か開店前に）';
+  }
+  for (const [id, to] of Object.entries(plan.staff ?? {})) {
+    if (to === 'fire') continue;
+    if (to === storeId || !c.stores.some((x) => x.id === to)) return '異動先の店が見つかりません';
+    void id;
+  }
+  return null;
+}
+
+/**
+ * 店を閉める（じろ8。オーナーの判断: 黒字化できない店を潰せる）。最後の1店は閉められない。
+ * 従業員は選んだ店へ異動するか解雇（解雇手当）。設備は会社の倉庫（今いる店の倉庫）へ移すか売る。在庫・届く予定の荷物は捨てる。
+ * 店の周りの施設は取り壊す（お金は戻らない）。今いる店を閉めるときは、先に選んだ店へ入る
+ */
+export function closeStore(s: GameState, ctx: SimCtx, storeId: Id, plan: CloseStorePlan = {}): { ok: boolean; reason?: string } {
+  const problem = closeStoreProblem(s, storeId, plan);
+  if (problem) return { ok: false, reason: problem };
+  const c = s.company;
+  if (storeId === c.activeStoreId) {
+    const r = enterStore(s, ctx, plan.moveTo!);
+    if (!r.ok) return r;
+  }
+  const entry = c.stores.find((x) => x.id === storeId)!;
+  const snap = entry.snapshot!;
+  const name = storeDisplayName(s, entry);
+  // その日の店の日報（会社の日報にまだ入っていなければ、その日の会社の日報に入れる）
+  const recorded = c.history.some((x) => x.day === s.day);
+  const todayReport = storeReport(s, entry, s.day);
+  // 従業員: 異動か解雇
+  let fired = 0;
+  for (const e of [...snap.employees]) {
+    if (e.profile.temp) continue;
+    const to = plan.staff?.[e.id] ?? 'fire';
+    const dest = to !== 'fire' ? c.stores.find((x) => x.id === to && x.id !== storeId) : undefined;
+    if (dest) {
+      snap.employees = snap.employees.filter((x) => x.id !== e.id);
+      detach(e);
+      remapShiftsForHours([e], entry.hours ?? DEFAULT_HOURS, dest.hours ?? DEFAULT_HOURS, s.day);
+      if (dest.id === c.activeStoreId) s.employees.push(e);
+      else dest.snapshot!.employees.push(e);
+      continue;
+    }
+    const fee = dailyWageOf(e) * BALANCE.severanceDays;
+    if (!cash(s, 'severance', -fee, `${e.profile.name}さんの解雇手当（${name}を閉めた）`, `sev:${e.id}`)) {
+      s.arrears.push({ id: newId(s, 'ar'), amount: fee, reason: `${e.profile.name}さんの解雇手当`, sinceDay: s.day, dueDay: s.day + BALANCE.arrearsGraceDays });
+    }
+    recordPL(s, 'hiring', fee);
+    fired += 1;
+  }
+  // 設備: 会社の倉庫（今いる店の倉庫）へ移すか、売る
+  let sold = 0;
+  for (const e of snap.equipment) {
+    if (plan.equipment === 'sell') {
+      const v = resaleValue(e);
+      cash(s, 'equipmentSale', v, `${EQUIPMENT[e.type]?.name ?? e.type}を売却（${name}を閉めた）`, `sell:${e.id}`);
+      sold += v;
+      continue;
+    }
+    e.placed = false;
+    e.slots = e.slots.map(() => null);
+    e.bowlSlots = e.bowlSlots.map(() => null);
+    e.washing = [];
+    e.washElapsed = 0;
+    e.process = null;
+    e.soupL = 0;
+    e.soupCost = 0;
+    e.fill = 0;
+    e.maintenanceBooked = false;
+    s.equipment.push(e);
+  }
+  if (plan.equipment !== 'sell' && snap.equipment.length > 0) s.layoutVersion += 1;
+  // 在庫・届く予定の荷物は捨てる（廃棄として今日の損益に入れる）
+  const stock = Math.round(snap.inventory.reduce((a, l) => a + l.qty * l.unitCost, 0) + snap.deliveries.reduce((a, d) => a + d.qty * d.unitCost, 0));
+  if (stock > 0) recordPL(s, 'waste', stock);
+  // 閉めた店の記録（会社の日報にまだ入っていない日の日報を残す）
+  const rec: ClosedStore = {
+    id: entry.id,
+    name: entry.name || name,
+    propertyId: entry.propertyId,
+    ...(entry.location ? { location: entry.location } : {}),
+    openedDay: entry.openedDay,
+    closedDay: s.day,
+    ...(todayReport && !recorded ? { lastReport: JSON.parse(JSON.stringify(todayReport)) as DayReport } : {}),
+  };
+  const closed = (c.closedStores ??= []);
+  closed.push(rec);
+  if (closed.length > 30) closed.splice(0, closed.length - 30);
+  c.stores = c.stores.filter((x) => x.id !== storeId);
+  if (c.ownerStoreId === storeId) c.ownerStoreId = c.activeStoreId;
+  const parts = [
+    fired > 0 ? `${fired}人を解雇` : null,
+    plan.equipment === 'sell' ? `設備を¥${sold.toLocaleString('ja-JP')}で売却` : snap.equipment.length > 0 ? `設備${snap.equipment.length}台を倉庫へ` : null,
+    stock > 0 ? `在庫¥${stock.toLocaleString('ja-JP')}分を廃棄` : null,
+  ].filter(Boolean);
+  notify(s, ctx, `store:close:${storeId}`, 'warn', `${name}を閉めました${parts.length > 0 ? `（${parts.join('・')}）` : ''}`);
+  emit(ctx, { type: 'storeClose', text: name });
   return { ok: true };
 }

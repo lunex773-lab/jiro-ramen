@@ -1723,3 +1723,11 @@ details.help:not([open]) > .help-body { display: none; }
 [data-fame] .legend.rank-legend { border-left-color: #f2c200; }
 [data-fame] .legend.rank-myth { border-left-color: #ff9be0; }
 [data-fame] .list .row { gap: 6px 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+
+/* じろ8: 店の周りの集客施設（ui/amenities-card.ts） */
+.amenity-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.amenity-row .amenity-name { flex: 1 1 9em; min-width: 0; }
+.amenity-row .amenity-eff { color: var(--good); font-weight: 600; }
+.amenity-row .amenity-cost { color: var(--muted, #8a8f98); flex-basis: 100%; order: 3; }
+details.amenities { margin: 6px 0; }
+details.amenities > summary { cursor: pointer; padding: 5px 0; font-size: 14px; }

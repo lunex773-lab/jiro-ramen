@@ -13,6 +13,7 @@ import { createAutographs } from './autograph';
 import { signSlots } from './sign-slots';
 import { lookSeedOf } from './staff-look';
 import { createUfo, type UfoModel } from './models/chaos-fx';
+import { createAmenities } from './models/amenities';
 
 import {
   activeStore,
@@ -105,6 +106,9 @@ export class World {
   /** YouTuber がカウンターに置いて撮っているスマホ */
   private filmPhones = new Map<string, THREE.Object3D>();
   private shellName = '';
+  /** 店の周りの集客施設（じろ8。今いる店に建ててある施設の見た目） */
+  private amenityGroup: THREE.Group | null = null;
+  private amenityKey = '';
   private lights: THREE.Light[] = [];
   private equip = new Map<string, { model: EquipmentModel; type: string; top?: number }>();
   private stools = new Map<string, THREE.Object3D>();
@@ -413,6 +417,25 @@ export class World {
       m.removeFromParent();
       this.filmPhones.delete(id);
     }
+  }
+
+  /** 今いる店に建ててある集客施設の見た目（建てる・取り壊す・店を移ると作り直す） */
+  private syncAmenities(s: GameState): void {
+    const entry = s.company ? activeStore(s) : null;
+    const ids = (entry?.amenities ?? []).map((a) => a.id).sort();
+    const st = STAGES[s.career.stage]!;
+    const key = `${entry?.id ?? ''}:${s.career.stage}:${ids.join(',')}`;
+    if (key === this.amenityKey) return;
+    this.amenityKey = key;
+    if (this.amenityGroup) {
+      this.scene.remove(this.amenityGroup);
+      this.amenityGroup.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+      this.amenityGroup = null;
+    }
+    if (ids.length === 0) return;
+    // 屋根は店の幅の行列の上まで
+    this.amenityGroup = createAmenities(ids, Math.max(3.6, st.w * CELL - 2.2));
+    this.scene.add(this.amenityGroup);
   }
 
   private syncShell(s: GameState): void {
@@ -1014,6 +1037,7 @@ export class World {
 
   update(s: GameState, myId: string, t: number, dt: number, smooth: boolean): void {
     this.syncShell(s);
+    this.syncAmenities(s);
     this.updateSky(s, t, dt);
     this.syncAutographs(s);
     this.syncFilmPhones(s);

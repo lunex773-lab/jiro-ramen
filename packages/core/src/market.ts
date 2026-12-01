@@ -1553,6 +1553,9 @@ export const MARKET_ACTIONS: ReadonlySet<Action['type']> = new Set<Action['type'
   'setAutoOrderItem',
   'rename',
   'renameStore',
+  'buildAmenity',
+  'removeAmenity',
+  'closeStore',
 ]);
 
 /** プレイヤー企業の操作を適用する（市場の規則の確認のあと、ひとりプレイと同じ core の操作で）。状態の版を上げる */
