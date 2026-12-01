@@ -400,6 +400,15 @@ export class Sfx {
         case 'bombBlast':
           this.explosion();
           break;
+        case 'missile':
+          // 核ミサイル（じろ8）: 空から落ちてくる音のあと、着弾の爆発
+          this.tone(1700, 3.8, 'sine', 0.05, -1400);
+          this.noise(3.8, 2400, 0.6, 0.03, 'bandpass');
+          setTimeout(() => {
+            this.explosion();
+            this.explosion();
+          }, 3900);
+          break;
         case 'hurt':
           if (this.throttle('hurt', 0.3)) this.tone(880, 0.35, 'sawtooth', 0.06, 500);
           break;

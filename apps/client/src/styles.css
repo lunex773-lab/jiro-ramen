@@ -1733,3 +1733,6 @@ details.amenities { margin: 6px 0; }
 details.amenities > summary { cursor: pointer; padding: 5px 0; font-size: 14px; }
 /* 閉じているときの中身は確実に消す（新しいブラウザでは閉じた details の中身にも位置が付く） */
 details.amenities:not([open]) > :not(summary) { display: none; }
+
+/* じろ8: 核ミサイルの閃光（画面全体を白く） */
+.strike-flash { position: absolute; inset: 0; background: #fffdf2; opacity: 0; pointer-events: none; z-index: 40; transition: opacity 0.05s linear; }

@@ -15,7 +15,7 @@ export const ACTION_TYPES = [
   'sellEquipment', 'repair', 'maintenance', 'place', 'store', 'buySeat', 'seatOffset', 'buyBowls', 'hire', 'hireTemp',
   'fire', 'setRole', 'setPriority', 'setShift', 'setRestDays', 'setDateShift', 'appointDeputy', 'finalizeDay', 'setAutoOrderMode', 'setAutoOrderItem', 'promote', 'promoteLeader', 'setPrepTarget', 'setPrepPlan', 'setPrepSchedule', 'answerRequest', 'expand', 'setPrice', 'pauseMenu', 'takeLoan', 'payArrears', 'rename', 'renameStore', 'giveUp',
   'accidentReset', 'openStore', 'setStoreLocation', 'enterStore', 'assignManager', 'transferEmployee', 'setStorePolicy', 'setStoreHours', 'autoShifts', 'setCompanyPolicy',
-  'buildAmenity', 'removeAmenity', 'closeStore', 'takeFromWarehouse',
+  'buildAmenity', 'removeAmenity', 'closeStore', 'takeFromWarehouse', 'buyShelter',
 ] as const satisfies readonly ActionType[];
 
 /**
@@ -209,6 +209,7 @@ const RULES: Record<AcceptedActionType, FieldRules> = {
   buildAmenity: { storeId: isId, amenityId: isId },
   closeStore: { storeId: isId, plan: isClosePlan },
   takeFromWarehouse: { equipmentId: isId },
+  buyShelter: { storeId: isId },
   removeAmenity: { storeId: isId, amenityId: isId },
   giveUp: {},
   // 事故の ID（違えばサーバーは何もしない。同時に届いた2回目以降も何もしない）

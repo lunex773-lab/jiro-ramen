@@ -10,6 +10,7 @@ import {
   policeCarDoor,
   policeCarSeat,
   stageOf,
+  CELL,
   locationProblem,
   setStoreLocation,
   equipmentCenter,
@@ -22,6 +23,7 @@ import {
   loadFromSlot,
   moveWithCollision,
   saveToSlot,
+  type AccidentState,
   type GameState,
   type SaveStore,
   overdueShortfall,
@@ -29,6 +31,7 @@ import {
 } from '@jiro/core';
 import { Sfx } from '../audio/sfx';
 import { World } from '../render/world';
+import { MISSILE_IMPACT_SEC } from '../render/missile-fx';
 import { alertDialog, choiceDialog, confirmDialog, h, replace, toast } from '../ui/dom';
 import { Hud } from '../ui/hud';
 import { openStoreMap } from '../ui/store-map';
@@ -407,8 +410,10 @@ export class App {
     if (r.resumed) {
       const at = new Date(r.resumed.savedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
       toast(this.uiLayer, `途中のセーブ（${at}に保存・${r.resumed.day}日目）から続けます`, 'good', 4000);
+      this.strikeAlertToast(r.state);
     } else if (r.state.phase === 'closed') toast(this.uiLayer, `${r.state.day}日目の営業データは確定済みです。閉店後の作業のあと、次の日へ進めます`, 'info', 4000);
     else toast(this.uiLayer, `${r.ticket.gameDate}日目の営業（営業が終わったらサーバーへ送ります）`, 'info', 3000);
+    if (!r.resumed) this.strikeAlertToast(r.state);
     // 途中のセーブ: 2分ごと（変わっていれば）。開店・次の日へ・画面を閉じるとき・手動でも保存する（じろ7 4-3）
     this.lastCloudVersion = r.resumed ? r.state.version : -1;
     if (this.cloudTimer !== null) clearInterval(this.cloudTimer);
@@ -573,7 +578,31 @@ export class App {
     const host = this.host;
     if (!mp || !host) return;
     if (mp.session.ticket) prepareState(host.state, mp.session.ticket);
+    this.strikeAlertToast(host.state);
     void this.cloudSave('event');
+  }
+
+  /** 核ミサイルの警報（じろ8）: 向かっている核ミサイルを、日の始めに知らせる */
+  private strikeAlertToast(s: GameState): void {
+    const alerts = s.strikeAlerts ?? [];
+    if (alerts.length === 0) return;
+    const a = alerts[0]!;
+    const when = a.daysLeft <= 0 ? '今日の営業中' : `あと${a.daysLeft}営業日（${a.day}日目）`;
+    toast(this.uiLayer, `☢ 核ミサイル警報: ${a.attackerName}が${a.prefName}に撃った核ミサイルが、${when}に${a.stores.join('・')}に着弾します。核シェルターで守れます`, 'danger', 9000);
+  }
+
+  private strikeFlashEl: HTMLElement | null = null;
+  /** 核ミサイルの閃光（画面全体を白く。0 で消す） */
+  private setStrikeFlash(v: number): void {
+    if (v <= 0) {
+      if (this.strikeFlashEl) this.strikeFlashEl.style.opacity = '0';
+      return;
+    }
+    if (!this.strikeFlashEl) {
+      this.strikeFlashEl = h('div', { class: 'strike-flash', 'data-layout-ignore': '' });
+      this.uiLayer.appendChild(this.strikeFlashEl);
+    }
+    this.strikeFlashEl.style.opacity = String(Math.min(1, v));
   }
 
   /** ランキングの画面（コミュニティ・全体。閉じると市場の画面へ） */
@@ -1041,10 +1070,16 @@ export class App {
     }
     // 横バウンスの客が店にいる間は、オリジナルのダンス曲を流す（じろ7 6-5）
     this.guard('dance', () => this.sfx.setDance(s.phase !== 'closed' && s.customers.some((x) => x.special?.kind === 'dancer' && x.state !== 'leaving' && x.state !== 'left' && x.state !== 'abandoned')));
-    world.setAccident(acc);
+    // 核ミサイル（じろ8）: 店に当たったあとは焼け跡の見た目（爆発事故と同じ）。着弾で画面が揺れ、白く光る
+    const strike = s.strikeFx && s.strikeFx.day === s.day ? s.strikeFx : null;
+    const se = strike ? s.t - strike.t0 : -1;
+    const wreck = !acc && strike && !strike.shelter && se >= MISSILE_IMPACT_SEC ? strikeWreck(s, strike.id, se) : null;
+    world.setAccident(acc ?? wreck);
+    const strikeShake = strike && se >= MISSILE_IMPACT_SEC && se < MISSILE_IMPACT_SEC + 3 ? (strike.shelter ? 0.08 : 0.3) * (1 - (se - MISSILE_IMPACT_SEC) / 3) : 0;
+    this.setStrikeFlash(strike && se >= MISSILE_IMPACT_SEC && se < MISSILE_IMPACT_SEC + 1.6 ? (1 - (se - MISSILE_IMPACT_SEC) / 1.6) * (strike.shelter ? 0.6 : 1) : 0);
     // 倒れている間は床から見上げる
     if (downedMe) world.setCameraFx(0, 0.32, 0.55);
-    else world.setCameraFx(av.shake, av.eyeY, av.roll);
+    else world.setCameraFx(Math.max(av.shake, strikeShake), av.eyeY, av.roll);
     world.setCamera(this.localPos.x, this.localPos.z, c.yaw, c.pitch, moving, dt);
     // 注視対象（自分の位置はローカル予測を使う）。1 秒に 10 回で足りる（HUD の更新も同じ間隔）
     this.focusAcc += dt;
@@ -1538,4 +1573,18 @@ export class App {
     if (r.ok) this.lastSavedVersion = this.host.state.version;
     if (!r.ok && reason === 'dayEnd') toast(this.uiLayer, `自動保存に失敗: ${r.error}`, 'danger', 5000);
   }
+}
+
+/** 核ミサイルが当たった店の焼け跡の見た目（爆発事故の焼け跡を使う。じろ8） */
+function strikeWreck(s: GameState, id: string, sinceStrike: number): AccidentState {
+  const st = stageOf(s);
+  return {
+    id,
+    day: s.day,
+    stage: 'destroyed',
+    t: 30 + sinceStrike,
+    sourceId: null,
+    pos: { x: (st.w * CELL) / 2, z: (st.d * CELL) / 2 },
+    burning: s.equipment.filter((e) => e.placed).map((e) => ({ id: e.id, at: 0 })),
+  };
 }

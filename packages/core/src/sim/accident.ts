@@ -322,6 +322,11 @@ export function resetAccident(s: GameState, actorId: Id, accidentId: unknown, ct
     nextId: Math.max(s.nextId, snap.state.nextId),
     rng: s.rng,
     paused: s.paused,
+    // 共通市場の核ミサイル（じろ8）: 当たった・これから当たる記録は戻さない（戻すとサーバーが日を受け取らない）
+    strikeOrder: s.strikeOrder ?? null,
+    strikesTaken: s.strikesTaken ?? [],
+    strikeAlerts: s.strikeAlerts ?? [],
+    strikeFx: s.strikeFx ?? null,
   };
   const kept = { rng: ev.rng, stats: ev.stats, resets: ev.resets + 1, log: ev.log, chaosRng: ev.chaos?.rng };
   if (acc.eventId) restoreEvent(s, acc.eventId, s.day, s.t);

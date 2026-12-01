@@ -278,6 +278,9 @@ export class MarketSession {
 /** サーバーの条件を、端末の状態に入れる（客の取り合いの倍率・爆発事故のリセット用の控え） */
 export function prepareState(s: GameState, t: DayTicket): void {
   s.marketDemand = { ...t.demand };
+  // 核ミサイル（じろ8）: その日に着弾する指示（もう当たっていれば入れない）と、向かっている知らせ
+  s.strikeOrder = t.strike && t.strike.gameDate === (s.phase === 'closed' ? s.day + 1 : s.day) && !(s.strikesTaken ?? []).includes(t.strike.id) ? t.strike : null;
+  s.strikeAlerts = t.alerts ?? [];
   s.tutorial = null;
   // 市場の会社には従業員のチュートリアルの案内を出さない（案内済みにしておく）
   s.career.staffTutorialOffered = true;

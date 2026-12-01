@@ -14,6 +14,7 @@ import { signSlots } from './sign-slots';
 import { lookSeedOf } from './staff-look';
 import { createUfo, type UfoModel } from './models/chaos-fx';
 import { createAmenities } from './models/amenities';
+import { MissileFx } from './missile-fx';
 
 import {
   activeStore,
@@ -24,6 +25,7 @@ import {
   equipmentCenter,
   seatCounterPoint,
   seatPos,
+  shelterState,
   skyState,
   stageOf,
   STAGES,
@@ -106,6 +108,8 @@ export class World {
   /** YouTuber がカウンターに置いて撮っているスマホ */
   private filmPhones = new Map<string, THREE.Object3D>();
   private shellName = '';
+  /** 核ミサイルの演出とシェルター（じろ8） */
+  private missileFx: MissileFx | null = null;
   /** 店の周りの集客施設（じろ8。今いる店に建ててある施設の見た目） */
   private amenityGroup: THREE.Group | null = null;
   private amenityKey = '';
@@ -417,6 +421,22 @@ export class World {
       m.removeFromParent();
       this.filmPhones.delete(id);
     }
+  }
+
+  /** 核ミサイルの演出と、起動中の核シェルター（今いる店。じろ8） */
+  private syncMissile(s: GameState): void {
+    const fx = s.strikeFx && s.strikeFx.day === s.day ? s.strikeFx : null;
+    const entry = s.company ? activeStore(s) : null;
+    const shelterUp = shelterState(entry, s.day) === 'active';
+    if (!fx && !shelterUp && !this.missileFx) return;
+    if (!this.missileFx) {
+      this.missileFx = new MissileFx();
+      this.scene.add(this.missileFx.group);
+    }
+    const st = STAGES[s.career.stage]!;
+    const w = st.w * CELL;
+    const d = st.d * CELL;
+    this.missileFx.update(fx ? s.t - fx.t0 : null, !!fx?.shelter, shelterUp, new THREE.Vector3(w / 2, 0, d / 2), Math.hypot(w, d) / 2 + 1.5);
   }
 
   /** 今いる店に建ててある集客施設の見た目（建てる・取り壊す・店を移ると作り直す） */
@@ -1038,6 +1058,7 @@ export class World {
   update(s: GameState, myId: string, t: number, dt: number, smooth: boolean): void {
     this.syncShell(s);
     this.syncAmenities(s);
+    this.syncMissile(s);
     this.updateSky(s, t, dt);
     this.syncAutographs(s);
     this.syncFilmPhones(s);

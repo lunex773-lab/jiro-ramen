@@ -2,6 +2,7 @@
 
 import {
   cleanStoreName,
+  shelterState,
   countPlaced,
   placeLimit,
   warehouseItems,
@@ -694,6 +695,7 @@ export class ManageMenu {
         row('場所', entry.location ? locationLabel(entry.location) : '未設定（標準の数字）'),
         row('立地', `${prop.area}（来客 ×${storeDemandMult(entry).toFixed(2)}・家賃 ×${storeRentMult(entry).toFixed(2)}）`),
         amenitiesCard(s, entry, { act: (a, m) => this.act(a, m), canEdit: this.host.isHost, root: this.root, compact: true }),
+        this.shelterRow(s, entry),
         !entry.location && this.host.isHost
           ? h('button', { class: 'btn ghost', 'data-set-location': entry.id, onclick: () => this.openLocationMap(entry.id) }, '🗾 この店の場所を決める（1回だけ）')
           : null,
@@ -1691,6 +1693,35 @@ export class ManageMenu {
         }),
       ),
       this.warehouseCard(s, stock),
+    );
+  }
+
+  /** 核シェルター（共通市場の会社だけ。じろ8） */
+  private shelterRow(s: GameState, entry: StoreEntry): HTMLElement | null {
+    if (!s.company.marketRange) return null;
+    const st = shelterState(entry, s.day);
+    const price = BALANCE.missile.shelterPrice;
+    const editable = this.host.isHost && (s.phase === 'prep' || s.phase === 'closed');
+    return h(
+      'div',
+      { class: 'kv', 'data-shelter': entry.id },
+      h('span', null, '🛡 核シェルター'),
+      st !== 'none'
+        ? h('b', null, st === 'ready' ? '備えあり（1発防ぐ）' : '起動中')
+        : editable
+          ? h(
+              'button',
+              {
+                class: 'mini',
+                'data-shelter-buy': entry.id,
+                disabled: s.money < price,
+                onclick: async () => {
+                  if (await confirmDialog(this.root, '核シェルター', `${storeDisplayName(s, entry)}に核シェルターを備えます（${yenStr(price)}）。核ミサイルを1発防ぎ、そのあと7日のあいだ起動したまま営業します。`, '備える')) await this.act({ type: 'buyShelter', storeId: entry.id }, '核シェルターを備えました');
+                },
+              },
+              `備える ${yenStr(price)}`,
+            )
+          : h('b', null, 'なし'),
     );
   }
 

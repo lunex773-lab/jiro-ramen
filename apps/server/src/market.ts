@@ -23,6 +23,7 @@ import {
   finishSync,
   importCompany,
   joinMarket,
+  launchMissile,
   jstDateKey,
   marketAction,
   marketCredit,
@@ -485,6 +486,17 @@ export class MarketRoom extends DurableObject<Env> {
       this.markAll();
       this.save();
       return json({ ok: true, name: m.name, settings: m.settings, changed: r.changed });
+    }
+    // 核ミサイル（じろ8）: 撃つ（撃った会社のお金・AI 企業のシェルターなど、いくつもの会社の状態が変わる）
+    if (url.pathname === '/internal/missile' && req.method === 'POST') {
+      if (this.syncBusy) return json({ error: 'market_syncing', message: '0時の計算中です。少しあとでもう一度お試しください' }, 409);
+      const body = safeJsonParse(await req.text());
+      if (!isObj(body) || typeof body.targetCompanyId !== 'string' || typeof body.targetStoreId !== 'string') return json({ error: 'bad_request', message: '形式が不正です' }, 400);
+      const r = launchMissile(m, playerId, body.targetCompanyId, body.targetStoreId, now);
+      if (!r.ok) return json({ ok: false, reason: r.reason });
+      this.markAll();
+      this.save();
+      return json({ ok: true, strikeId: r.strike.id, prefName: r.strike.prefName, targets: Object.keys(r.strike.schedule).length });
     }
     // 月間ラーメン大賞（じろ8）: 出品（会社の今の値段で）・投票（プレイヤー1人1票）
     if (url.pathname === '/internal/contest' && req.method === 'POST') {

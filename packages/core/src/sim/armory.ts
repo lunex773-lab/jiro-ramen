@@ -9,6 +9,7 @@
 //     画面が暗くなって、その日の営業は終わる（精算へ）
 import { BALANCE } from '../data/balance';
 import { WEAPONS, type WeaponDef } from '../data/weapons';
+import { strikeActive } from './missile';
 import { alleyRect, policeCarDoor, policeCarPos, policeCarSeat, policeDoorFront, policeSpawn, seatKitchenPoint, seatPos, stageOf, zoneAt } from '../geometry';
 import type { ArmoryState, ArrestState, Customer, GameState, IncidentState, Officer, Player, Employee, Seat, Vec2 } from '../types';
 import { dist, newId } from '../util';
@@ -380,7 +381,7 @@ function knockDownPlayer(s: GameState, ctx: SimCtx, p: Player): void {
 }
 
 /** 逃げる（注文は取り消し。食券は提供のときに払うので返金はない） */
-function flee(s: GameState, ctx: SimCtx, c: Customer): void {
+export function flee(s: GameState, ctx: SimCtx, c: Customer): void {
   if (GONE.includes(c.state)) return;
   const o = c.orderId ? s.orders.find((x) => x.id === c.orderId) : undefined;
   if (o && o.status === 'waiting') o.status = 'cancelled';
@@ -451,7 +452,7 @@ export function isArrested(s: GameState, id: string): boolean {
 
 /** 倍速にできないか（事故の間・人を襲った日の事件の間は等速。オーナーの指示 2026-11-11） */
 export function speedLocked(s: GameState): boolean {
-  return !!s.events?.accident || (incidentToday(s) !== null && s.phase !== 'closed');
+  return !!s.events?.accident || (incidentToday(s) !== null && s.phase !== 'closed') || strikeActive(s);
 }
 
 function officerSay(s: GameState, o: Officer | undefined, text: string, sec = 3): void {

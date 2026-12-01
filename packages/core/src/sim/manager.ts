@@ -130,7 +130,7 @@ function applyPolicyPrices(s: GameState, entry: StoreEntry): void {
 export function planManagerDay(s: GameState, entry: StoreEntry, opts: ManagerDayOptions = {}): ManagerDayPlan {
   const lead = storeLead(s, entry);
   const hours = entry.hours ?? DEFAULT_HOURS;
-  const closedReason = s.closedForConstruction > 0 ? '工事・準備のため休業' : isClosedDay(hours, s.day) ? '定休日' : !lead ? '店長（店長代理のシフトリーダー）がいないため休業' : null;
+  const closedReason = s.closedForConstruction > 0 ? (entry.strikeHit ? '核ミサイルの被害の復旧工事で休業' : '工事・準備のため休業') : isClosedDay(hours, s.day) ? '定休日' : !lead ? '店長（店長代理のシフトリーダー）がいないため休業' : null;
   const capacity = storeCapacity(s, lead, opts.temps ?? 0, hours);
   const ticket = expectedTicket(s) * M().ticketFactor;
   if (closedReason) return { open: false, closedReason, arrivals: 0, capacity, served: 0, ticket };

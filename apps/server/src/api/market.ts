@@ -613,3 +613,22 @@ export async function contestMarketApi(req: Request, env: Env, player: AuthedPla
     ),
   );
 }
+
+/** 核ミサイル（じろ8）: POST /api/v1/market/:id/missile {targetCompanyId, targetStoreId}。決まり（5億円・営業中は撃てない など）は Durable Object が確かめる */
+export async function missileMarketApi(req: Request, env: Env, ctx: ExecutionContext, player: AuthedPlayer, marketId: string): Promise<Response> {
+  if (!isUuid(marketId)) throw new HttpError(404, 'market_not_found', '市場が見つかりません');
+  const body = await readJson(req, MARKET_BODY_LIMIT);
+  if (!isObj(body) || typeof body.targetCompanyId !== 'string' || body.targetCompanyId.length > 64 || typeof body.targetStoreId !== 'string' || body.targetStoreId.length > 64) {
+    throw new HttpError(400, 'bad_missile', '核ミサイルの指定の形式が不正です');
+  }
+  await requireMember(env, marketId, player.id);
+  const r = await readBody(
+    await stub(env, marketId).fetch('https://market/internal/missile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...identity(player) },
+      body: JSON.stringify({ targetCompanyId: body.targetCompanyId, targetStoreId: body.targetStoreId }),
+    }),
+  );
+  if (r.ok === true) ctx.waitUntil(audit(env.DB, { kind: 'market_missile', playerId: player.id, detail: { marketId, targetCompanyId: body.targetCompanyId, prefName: r.prefName ?? null } }));
+  return json(r);
+}

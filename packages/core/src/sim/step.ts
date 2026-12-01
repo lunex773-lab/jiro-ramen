@@ -17,6 +17,7 @@ import { assignBowls, completeProcess, progressWork, roleOf } from './interact';
 import { receiveDeliveries, stockOf } from './inventory';
 import { managerExpressCheck } from './store-manager';
 import { incidentHoldsDay, incidentStopsArrivals, updateArmory } from './armory';
+import { strikeActive, updateStrike } from './missile';
 import { clearNotice, emit, notify, type SimCtx } from './notices';
 import { updateTutorial } from './tutorial';
 import { accidentHalted } from './events';
@@ -65,7 +66,7 @@ function stepOnce(s: GameState, dt: number, ctx: SimCtx): void {
   managerExpressCheck(s, dt, ctx);
 
   // 隠し扉の武器庫: 投げた爆弾の爆発・警察の到着と逮捕（暗くなったらその日の営業は終わる。じろ1 5.12・2026-11-11）
-  updateArmory(s, dt, ctx, () => {
+  const endDay = () => {
     if (s.phase === 'open') {
       startClosing(s, ctx);
       // 中休みのある日でも、その日の営業はここで終わり
@@ -74,9 +75,12 @@ function stepOnce(s: GameState, dt: number, ctx: SimCtx): void {
       s.phase = 'closing';
       s.breakPending = false;
     } else if (s.phase === 'closing') s.breakPending = false;
-  });
-  // 火事の間は新しいお客さんは来ない（店の中の人は騒ぐが残る）。客を襲った日も来ない
-  if (s.phase === 'open' && !s.events?.accident && !incidentStopsArrivals(s)) {
+  };
+  updateArmory(s, dt, ctx, endDay);
+  // 共通市場の核ミサイル（じろ8）: 決まった時刻に着弾し、店が吹き飛んだらその日の営業は終わる
+  updateStrike(s, ctx, endDay);
+  // 火事の間は新しいお客さんは来ない（店の中の人は騒ぐが残る）。客を襲った日も・核ミサイルの演出の間も来ない
+  if (s.phase === 'open' && !s.events?.accident && !incidentStopsArrivals(s) && !strikeActive(s)) {
     updateArrivals(s, dt, ctx);
     spawnLostItemOwners(s, ctx);
   }

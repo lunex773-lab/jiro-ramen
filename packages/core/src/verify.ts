@@ -18,7 +18,7 @@ import { expectedDailyArrivals, priceDemandFactor } from './sim/customers';
 import { fameDemandFactor } from './sim/fame';
 import { finalProfit, netSales, operatingProfit } from './sim/economy';
 import { repaymentCapacity } from './sim/day';
-import type { DayReport, Employee, GameState, StoreEntry, Txn, TxnLedger, TxnLedgerRow } from './types';
+import type { DayReport, Employee, GameState, StoreEntry, StrikeOrder, Txn, TxnLedger, TxnLedgerRow } from './types';
 
 const V = () => BALANCE.market.verify;
 
@@ -29,6 +29,8 @@ export interface VerifyTicket {
   demand: Record<string, number>;
   /** 営業中にサーバーが届けた企業間の貸し借りのお金（取引の key と金額。credit.ts） */
   credits?: { key: string; amount: number }[];
+  /** その日に着弾した核ミサイル（じろ8。端末が当てたか確かめる） */
+  strike?: StrikeOrder | null;
 }
 
 export interface VerifyResult {
@@ -217,6 +219,34 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
   if (next.money !== prev.money + sum) reject.push(`お金が取引の記録と合わない（${prev.money} + ${sum} ≠ ${next.money}）`);
   const newStores = [...nextStores].filter((id) => !prevStores.has(id)).length;
   if (newStores > flows.count('store')) reject.push('出店の取引がない店舗がある');
+  // 核シェルター（じろ8）: 新しく備えたシェルターは支払いがある。起動したシェルターはその日の核ミサイルで起動したもの
+  {
+    const price = BALANCE.missile.shelterPrice;
+    let bought = 0;
+    for (const e of next.company.stores) {
+      const p = prev.company.stores.find((x) => x.id === e.id);
+      if (e.shelter?.status === 'ready' && p?.shelter?.status !== 'ready') bought += 1;
+      if (e.shelter?.status === 'active' && !(p?.shelter?.status === 'active' && p.shelter.strikeId === e.shelter.strikeId)) {
+        if (!ticket.strike || e.shelter.strikeId !== ticket.strike.id) reject.push('核ミサイルを防いでいないシェルターが起動している');
+        // その日に買ってすぐ起動したシェルターも、支払いがある
+        else if (p?.shelter?.status !== 'ready') bought += 1;
+      }
+    }
+    if (bought * price > -flows.out('shelter') + V().moneyEps) reject.push('支払いのない核シェルターがある');
+  }
+  // その日の核ミサイル（じろ8）: 端末が当てたか（対象の店は、シェルターが守ったか、当たった記録がある）
+  if (ticket.strike) {
+    const sk = ticket.strike;
+    if (!(next.strikesTaken ?? []).includes(sk.id)) reject.push('核ミサイルの着弾が入っていない');
+    else {
+      for (const id of sk.stores) {
+        const e = next.company.stores.find((x) => x.id === id);
+        if (!e) continue;
+        const ok = (e.shelter?.status === 'active' && e.shelter.strikeId === sk.id) || e.strikeHit?.strikeId === sk.id;
+        if (!ok) reject.push('核ミサイルの着弾が店に入っていない');
+      }
+    }
+  }
   // 融資: 新しい融資は、融資の入金と同じ額
   const prevLoans = new Set(prev.loans.map((l) => l.id));
   const loanIn = flows.in('loan');

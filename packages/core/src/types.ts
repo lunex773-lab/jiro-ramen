@@ -924,6 +924,8 @@ export type TxnType =
   | 'advertising'
   /** 店の周りの集客施設（じろ8） */
   | 'amenity'
+  /** 核シェルター（じろ8。核ミサイルは 'weapon'） */
+  | 'shelter'
   /** 企業間の貸し借り（共通市場。サーバーだけが動かす。じろ2: 改修設計書04）: 借りた・貸した・返した・返してもらった */
   | 'companyLoan'
   | 'companyLend'
@@ -1696,6 +1698,14 @@ export interface GameState {
   armory?: ArmoryState;
   /** 客を襲った日の事件（警察が来てその日の営業が終わる。古いセーブにはない） */
   incident?: IncidentState | null;
+  /** 共通市場: 今日この会社に着弾する核ミサイル（日の条件でサーバーから届く。じろ8） */
+  strikeOrder?: StrikeOrder | null;
+  /** 共通市場: この会社に向かっている核ミサイルの知らせ（画面に出すだけ） */
+  strikeAlerts?: StrikeAlert[];
+  /** 核ミサイルの演出（今いる店に来たとき） */
+  strikeFx?: StrikeFx | null;
+  /** 受けた核ミサイルの id（サーバーが着弾を確かめる。直近だけ） */
+  strikesTaken?: string[];
   /** 厨房全体の汚れ 0..1 */
   kitchenGrime: number;
   lostItems: LostItem[];
@@ -1861,7 +1871,52 @@ export interface StoreEntry {
   deputies?: DeputyAppointment[];
   /** 店の周りの集客施設（じろ8。data/amenities.ts。前のセーブの店にはない） */
   amenities?: StoreAmenity[];
+  /** 核シェルター（じろ8） */
+  shelter?: StoreShelter;
+  /** 核ミサイルが当たった（復旧工事で休業。pendingClose: 今いる店で、次の日から休業を始める） */
+  strikeHit?: { strikeId: Id; day: number; pendingClose?: boolean };
 }
+
+/** 核ミサイルの着弾の指示（その会社のその営業日。at = 営業時間の中の割合） */
+export interface StrikeOrder {
+  id: Id;
+  gameDate: number;
+  at: number;
+  /** 対象の店（その都道府県にある店） */
+  stores: Id[];
+  attackerName: string;
+  prefName: string;
+}
+
+/** 向かっている核ミサイルの知らせ */
+export interface StrikeAlert {
+  id: Id;
+  attackerName: string;
+  prefName: string;
+  /** 着弾する営業日と、あと何営業日か */
+  day: number;
+  daysLeft: number;
+  /** 対象になっている自分の店の名前 */
+  stores: string[];
+}
+
+/** 核ミサイルの演出の状態（今いる店に来た日） */
+export interface StrikeFx {
+  id: Id;
+  day: number;
+  /** 知らせが出た時刻（s.t）。fxImpactSec 秒後に着弾 */
+  t0: number;
+  /** 今いる店がシェルターで守られたか */
+  shelter: boolean;
+  /** 着弾のあと（客が逃げた） */
+  impactDone?: boolean;
+  /** 営業を終える時刻（守られなかったとき） */
+  endAt: number | null;
+  attackerName: string;
+}
+
+/** 店の核シェルター（ready = 備えている、active = ミサイルを防いで起動中） */
+export type StoreShelter = { status: 'ready'; boughtDay: number } | { status: 'active'; until: number; strikeId: Id };
 
 /** 店の周りに建てた集客施設（建てた次の営業日から効く） */
 export interface StoreAmenity {

@@ -15,6 +15,8 @@ import { STAGES } from './data/stages';
 import { addDays, jstDateKey, jstMidnight, nextJstMidnight, type DateKey } from './jst';
 import { createGame } from './state';
 import { contestView, ensureContests, withAward, type ContestView, type RamenContest } from './contest';
+import { applyAutoStrike, markStrikesDone, strikeAlertsFor, strikeOrderFor, strikeView, type MissileStrike, type StrikeView } from './market-missile';
+import type { StrikeAlert, StrikeOrder } from './types';
 import type { GameState, Id, MarketScope, StoreEntry } from './types';
 import { hashString } from './util';
 import { lastCompanyDay, verifyCommit } from './verify';
@@ -70,6 +72,9 @@ export interface OpenDay {
   baseVersion: number;
   /** 店の id → 客の取り合いの倍率 */
   demand: Record<string, number>;
+  /** その日に着弾する核ミサイル（じろ8）と、向かっている核ミサイルの知らせ */
+  strike?: StrikeOrder | null;
+  alerts?: StrikeAlert[];
 }
 
 /** 確定した1日の記録（ランキングの集計のもと。サーバーが受け取った値・自動営業の値だけ） */
@@ -273,6 +278,9 @@ export interface MarketState {
   settingsLog?: SettingsChange[];
   /** 月間ラーメン大賞（じろ8。contest.ts。古い市場にはない） */
   contests?: RamenContest[];
+  /** 核ミサイル（じろ8。market-missile.ts） */
+  strikes?: MissileStrike[];
+  strikeSeq?: number;
 }
 
 /** 市場の設定の変更の記録（いつ・誰が・何を） */
@@ -586,7 +594,7 @@ export function settingsText(m: Pick<MarketState, 'name' | 'settings'>): Record<
   };
 }
 
-function log(m: MarketState, companyId: Id, text: string, day?: number): void {
+export function log(m: MarketState, companyId: Id, text: string, day?: number): void {
   const c = m.companies.find((x) => x.id === companyId);
   m.decisions.push({ day: day ?? (c ? c.progress.lastProcessedGameDate : m.commonMarketDate), companyId, text });
   if (m.decisions.length > 300) m.decisions.splice(0, m.decisions.length - 300);
@@ -797,6 +805,10 @@ export interface DayTicket {
   demand: Record<string, number>;
   /** 同じ日の続き（端末が送り直した・つながり直した） */
   resumed: boolean;
+  /** その日に着弾する核ミサイル（じろ8。端末が営業中の決まった時刻に当てる） */
+  strike?: StrikeOrder | null;
+  /** 向かっている核ミサイルの知らせ */
+  alerts?: StrikeAlert[];
 }
 
 export type StartDayCode = 'not_member' | 'inactive' | 'syncing' | 'sync_pending' | 'stale';
@@ -857,7 +869,7 @@ export function startDay(
   // 月間ラーメン大賞の会社は、その月の間 全店の来客 +5%（じろ8）
   ensureContests(m, now);
   const demand = withAward(m, c.id, demandFor(m, c, day), periodId);
-  c.openDay = { token, gameDate: day, periodId, startedAt: now, baseVersion, demand };
+  c.openDay = { token, gameDate: day, periodId, startedAt: now, baseVersion, demand, strike: strikeOrderFor(m, c, day), alerts: strikeAlertsFor(m, c) };
   c.progress.synchronizationStatus = 'playing';
   // 競争期間が終わった市場は、0時の同期をしない（営業は続けられる。オーナーの判断 16）
   if (!isEnded(m, now) && !m.pendingPeriods.includes(periodId)) {
@@ -868,12 +880,15 @@ export function startDay(
 }
 
 function ticketOf(c: MarketCompany, o: OpenDay, resumed: boolean): DayTicket {
-  return { token: o.token, companyId: c.id, gameDate: o.gameDate, periodId: o.periodId, startedAt: o.startedAt, baseVersion: o.baseVersion, demand: { ...o.demand }, resumed };
+  return { token: o.token, companyId: c.id, gameDate: o.gameDate, periodId: o.periodId, startedAt: o.startedAt, baseVersion: o.baseVersion, demand: { ...o.demand }, resumed, strike: o.strike ?? null, alerts: o.alerts ?? [] };
 }
 
 /** 端末の状態を、サーバーに置く形に整える（爆発事故の控えは端末で作り直すので置かない） */
 function sanitize(next: GameState, demand: Record<string, number>): GameState {
   next.prepSnapshot = null;
+  // 核ミサイルの指示と知らせは日の条件で届ける（置かない）
+  next.strikeOrder = null;
+  delete next.strikeAlerts;
   next.marketDemand = { ...demand };
   next.company.ownerStoreId = next.company.activeStoreId;
   return next;
@@ -940,7 +955,7 @@ export function commitDay(m: MarketState, ownerId: string, now: number, token: s
   }
   // 営業中に届けた企業間の貸し借りのお金（端末が入れた入金はこれと合えば受け取る）
   const credits = (m.creditDeliveries ?? []).filter((d) => d.companyId === c.id && d.status !== 'refused').map((d) => ({ key: d.id, amount: d.amount }));
-  const v = verifyCommit(c.state, next, { gameDate: o.gameDate, demand: o.demand, credits });
+  const v = verifyCommit(c.state, next, { gameDate: o.gameDate, demand: o.demand, credits, strike: o.strike ?? null });
   if (v.reject.length > 0) {
     c.openDay = null;
     c.progress.synchronizationStatus = 'idle';
@@ -976,6 +991,7 @@ export function commitDay(m: MarketState, ownerId: string, now: number, token: s
   }
   c.progress.lastProcessedGameDate = o.gameDate;
   c.progress.manualProgressDays += 1;
+  markStrikesDone(m, c, o.gameDate);
   c.progress.totalManualDays += 1;
   c.days.push(dayRecord(c.state, o.gameDate, o.periodId, 'manual', v.flags, valueStart));
   refreshMarketRange(m, c, o.gameDate);
@@ -1020,6 +1036,8 @@ export interface AutoDayOptions {
   allowLoan: boolean;
   /** 閉店後（次の日の朝の前）の経営の判断（AI 企業の判断・方針による拡張）。ひとりプレイの「閉店後に決める」と同じ時点 */
   evening?: (s: GameState) => void;
+  /** その日の朝（営業の計算の前）のこと（核ミサイルの着弾。じろ8） */
+  morning?: (s: GameState) => void;
 }
 
 /**
@@ -1045,6 +1063,8 @@ export function autoPlayDay(s: GameState, day: number, demand: Record<string, nu
   s.marketDemand = { ...demand };
   s.company.ownerStoreId = s.company.activeStoreId;
   s.day = day;
+  // その日の朝のこと（核ミサイルの着弾など。じろ8）
+  opts.morning?.(s);
   const active = activeStore(s);
   if (!storeReport(s, active, day)) {
     s.phase = 'closed';
@@ -1117,7 +1137,8 @@ function autoPlayDate(m: MarketState, day: number, group: MarketCompany[], perio
     // 閉店後の判断: AI 企業の判断、プレイヤー企業は方針で許可していれば本店の拡張（AI 企業と同じ条件）
     const evening = c.kind === 'ai' ? () => aiDecide(m, c, day) : pol.allowExpansion ? () => autoExpand(m, c, '自動経営の方針で') : undefined;
     const valueStart = enterpriseValue(c.state);
-    const r = autoPlayDay(c.state, day, demands.get(c.id)!, { allowLoan: c.kind === 'ai' || pol.allowLoan, evening });
+    const r = autoPlayDay(c.state, day, demands.get(c.id)!, { allowLoan: c.kind === 'ai' || pol.allowLoan, evening, morning: (s) => void applyAutoStrike(m, c, s, day) });
+    markStrikesDone(m, c, day);
     c.progress.stateVersion += 1;
     c.progress.processingVersion = B().autoSimVersion;
     if (r.loan) log(m, c.id, '支払いの期限を過ぎた未払金があり、緊急融資を受けました', day);
@@ -1562,6 +1583,7 @@ export const MARKET_ACTIONS: ReadonlySet<Action['type']> = new Set<Action['type'
   'buildAmenity',
   'removeAmenity',
   'closeStore',
+  'buyShelter',
 ]);
 
 /** プレイヤー企業の操作を適用する（市場の規則の確認のあと、ひとりプレイと同じ core の操作で）。状態の版を上げる */
@@ -1839,6 +1861,8 @@ export interface MarketView {
   pendingPeriods: DateKey[];
   /** 月間ラーメン大賞（じろ8） */
   contest?: ContestView;
+  /** 核ミサイル（じろ8） */
+  strikes?: StrikeView;
 }
 
 export function marketView(m: MarketState, ownerId: string | null, now?: number): MarketView {
@@ -1910,6 +1934,7 @@ export function marketView(m: MarketState, ownerId: string | null, now?: number)
     syncLog: m.syncLog.slice(-30).reverse(),
     pendingPeriods: [...m.pendingPeriods],
     ...(now !== undefined ? { contest: contestView(m, ownerId, me?.id ?? null, now) } : {}),
+    strikes: strikeView(m, ownerId),
   };
 }
 

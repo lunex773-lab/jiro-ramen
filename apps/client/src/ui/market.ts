@@ -53,6 +53,7 @@ import { cardHead, kpi, kpiRow, meterBar, yenSigned } from './kit';
 import { loanControl, loanSummary } from './loan';
 import { creditCard } from './market-credit';
 import { contestCard } from './market-contest';
+import { missileCards } from './market-missile';
 import { forecastLines } from './site-lines';
 import { storeDaysCard } from './store-days';
 import { amenitiesCard } from './amenities-card';
@@ -74,13 +75,14 @@ export type MarketScreenView = MarketView & {
 const PERIOD_LABEL = (d: number | null) => (d === null ? '無期限' : `${d}日`);
 
 /** 市場の画面の上の切り替え（じろ6: 改修設計書06。1枚の長いページをやめる） */
-type MarketSub = 'rank' | 'mine' | 'grow' | 'credit' | 'contest' | 'settings';
+type MarketSub = 'rank' | 'mine' | 'grow' | 'credit' | 'contest' | 'missile' | 'settings';
 const MARKET_TABS: [MarketSub, string][] = [
   ['rank', '📊 順位'],
   ['mine', '🏢 自社'],
   ['grow', '🗾 出店と採用'],
   ['credit', '🤝 貸し借り'],
   ['contest', '🏆 大賞'],
+  ['missile', '☢ 核'],
   ['settings', '⚙ 設定'],
 ];
 
@@ -693,7 +695,9 @@ export class MarketScreen {
               ? [bankrupt ? h('section', { class: 'card wide' }, h('p', { class: 'note' }, '企業間の貸し借りは、市場で営業している会社だけができます')) : creditCard(this.root, v, { op: (op, okMsg) => this.credit(op, okMsg) })]
               : this.sub === 'contest'
                 ? [contestCard(v.contest, bankrupt ? null : (v.mine?.state ?? null), v.mine?.companyId ?? null, { enter: (menuId, call, comment) => this.contest({ kind: 'enter', menuId, call, comment }, '出品しました'), vote: (companyId) => this.contest({ kind: 'vote', companyId }, '投票しました') })]
-                : this.settingsCards(v);
+                : this.sub === 'missile'
+                  ? missileCards(this.root, v.strikes, bankrupt ? null : (v.mine?.state ?? null), v.settings.cityCode ?? null, { launch: (companyId, storeId) => this.missile(companyId, storeId), shelter: (storeId) => this.act({ type: 'buyShelter', storeId }, '核シェルターを備えました') })
+                  : this.settingsCards(v);
     replace(this.body, h('div', { class: 'grid2', 'data-market-sub': this.sub }, content));
     this.body.scrollTop = scroll;
   }
@@ -854,6 +858,20 @@ export class MarketScreen {
   }
 
   /** 企業間の貸し借りの操作（同じ操作の ID は一度だけ） */
+  /** 核ミサイルを撃つ（じろ8） */
+  private async missile(companyId: string, storeId: string): Promise<void> {
+    await this.once(`missile:${storeId}`, async () => {
+      try {
+        const r = await this.api.missileMarket(this.auth.token, this.marketId, companyId, storeId);
+        if (!r.ok) toast(this.root, r.reason ?? '撃てませんでした', 'warn', 5000);
+        else toast(this.root, `☢ ${r.prefName ?? ''}に核ミサイルを撃ちました（${r.targets ?? 0}社が対象）`, 'warn', 5000);
+      } catch (e) {
+        toast(this.root, `送れませんでした: ${errText(e)}（通信を確かめて、もう一度押してください）`, 'warn', 5000);
+      }
+      await this.refresh();
+    });
+  }
+
   /** 月間ラーメン大賞の出品・投票（じろ8） */
   private async contest(op: Parameters<Api['contestMarket']>[2], okMsg: string): Promise<void> {
     await this.once(`contest:${JSON.stringify(op)}`, async () => {

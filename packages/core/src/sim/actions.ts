@@ -30,6 +30,7 @@ import { FILM_LEVELS } from '../data/fame';
 import { setCompanyPolicy } from './company';
 import { buildAmenity, removeAmenity } from './amenities';
 import { closeStore, type CloseStorePlan } from './stores';
+import { buyShelter } from './missile';
 import { assignManager, enterStore, openStore, renameShop, renameStore, setStoreHours, setStoreLocation, setStorePolicy, transferEmployee } from './stores';
 
 export type Action =
@@ -93,6 +94,7 @@ export type Action =
   | { type: 'renameStore'; storeId: Id; name: string }
   | { type: 'closeStore'; storeId: Id; plan?: CloseStorePlan }
   | { type: 'takeFromWarehouse'; equipmentId: Id }
+  | { type: 'buyShelter'; storeId: Id }
   | { type: 'buildAmenity'; storeId: Id; amenityId: string }
   | { type: 'removeAmenity'; storeId: Id; amenityId: string }
   | { type: 'giveUp' }
@@ -406,6 +408,12 @@ function applyActionInner(s: GameState, actorId: Id, a: Action, ctx: SimCtx, now
     case 'setStoreLocation': {
       const r = setStoreLocation(s, a.storeId, a.location);
       return r.ok ? { ok: true } : fail(r.reason ?? '場所を決められません');
+    }
+    case 'buyShelter': {
+      if (typeof a.storeId !== 'string') return fail('不正な指定');
+      const r = buyShelter(s, ctx, a.storeId);
+      updateFinanceWarnings(s, ctx);
+      return r.ok ? { ok: true } : fail(r.reason ?? '買えません');
     }
     case 'takeFromWarehouse': {
       // 会社の倉庫の設備を今いる店へ移し、空いている場所に置く（置けなければ今いる店の倉庫のまま。じろ8）

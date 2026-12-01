@@ -13,6 +13,7 @@ import { activeStore, recordCompanyDay } from './company';
 import { storeRentMult } from './location';
 import { payAds } from './ads';
 import { runAbsentStores } from './stores';
+import { applyPendingStrike, strikeMorning } from './missile';
 import { cash, emptyDayStats, finalProfit, foldIntoLastReport, netSales, operatingProfit, pushHistory, recordPL, STAT_MONEY, totalDebt } from './economy';
 import { finishRepair, resaleValue, runMaintenance, upkeepTotal, useEquipment } from './equipment';
 import { dropHand } from './interact';
@@ -449,6 +450,8 @@ export function nextDay(s: GameState, ctx: SimCtx): { ok: boolean; reason?: stri
  * プレイヤーがいない店のその日（店長の営業）と、会社の日報（店舗の合計）を作る
  */
 function closeOutDay(s: GameState, ctx: SimCtx): void {
+  // 共通市場: 今日の核ミサイルがまだ当たっていなければ、ここで当てる（開かなかった日など。じろ8）
+  applyPendingStrike(s, ctx);
   foldIntoLastReport(s);
   runAbsentStores(s, ctx, s.day);
   recordCompanyDay(s, s.day);
@@ -492,6 +495,8 @@ export function startNextDay(s: GameState, ctx: SimCtx, takeSnapshot = true): { 
   s.openT = 0;
   s.today = emptyDayStats();
   if (carry) for (const [k, v] of Object.entries(carry)) (s.today as unknown as Record<string, number>)[k] = v;
+  // 核ミサイルが当たった店の休業（復旧工事）を始め、起動の終わったシェルターを片付ける（じろ8）
+  strikeMorning(s, ctx);
   s.cashAtDayStart = cashStart;
   s.regularsVisitedToday = [];
   // 今日の営業時間（店の設定。変えた設定は次の営業日から。じろ1 5.1）
@@ -532,7 +537,8 @@ export function startNextDay(s: GameState, ctx: SimCtx, takeSnapshot = true): { 
   if (s.closedForConstruction > 0) {
     // 工事で休業: 営業せずに精算だけ行う
     s.closedForConstruction -= 1;
-    notify(s, ctx, 'construction', 'info', `工事のため休業日です（残り${s.closedForConstruction}日）`);
+    const nuked = s.company ? activeStore(s).strikeHit : undefined;
+    notify(s, ctx, 'construction', nuked ? 'warn' : 'info', `${nuked ? '核ミサイルの被害の復旧工事' : '工事'}のため休業日です（残り${s.closedForConstruction}日）`);
     s.phase = 'closing';
     settleDay(s, ctx);
     return { ok: true };

@@ -555,3 +555,32 @@ describe('共通市場: 月間ラーメン大賞（じろ8）', () => {
     expect(vb.contest.awardNow).toBe(true);
   });
 });
+
+describe('共通市場: 核ミサイル（じろ8）', () => {
+  it('ライバル企業の店を狙って撃つと、お金が減り、狙われた会社の画面に撃った会社の名前で警報が出る。お金が足りなければ撃てない', async () => {
+    const a = await newPlayer('撃つ人');
+    const b = await newPlayer('狙われる人');
+    const m = await create(a, '撃つ亭', { cityCode: '13101' });
+    const code = (await view(a, m.marketId)).body.code;
+    expect((await callJson('/api/v1/market/join', { token: b.token, body: { code, companyName: '狙われ亭' } })).status).toBe(200);
+    const vb = await view(b, m.marketId);
+    const targetCompany = vb.body.mine!.companyId;
+    const targetStore = vb.body.mine!.state.company.stores[0]!.id;
+    const fire = () => callJson<{ ok: boolean; reason?: string; prefName?: string }>(`/api/v1/market/${m.marketId}/missile`, { token: a.token, body: { targetCompanyId: targetCompany, targetStoreId: targetStore } });
+    const poor = await fire();
+    expect(poor.body.ok).toBe(false);
+    expect(poor.body.reason).toContain('資金');
+    await inMarket(m.marketId, (x) => {
+      const c = x.market!.companies.find((y) => y.kind === 'player' && y.ownerId === a.playerId)!;
+      c.state.money = 600_000_000;
+    });
+    const r = await fire();
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.ok, JSON.stringify(r.body)).toBe(true);
+    expect(r.body.prefName).toBe('東京都');
+    const after = (await view(b, m.marketId)).body as unknown as { strikes: { incoming: { attackerName: string }[] } };
+    expect(after.strikes.incoming[0]?.attackerName).toBe('撃つ亭');
+    expect((await view(a, m.marketId)).body.mine!.state.money).toBe(100_000_000);
+    expect((await callJson(`/api/v1/market/${m.marketId}/missile`, { token: a.token, body: { targetCompanyId: 1 } })).status).toBe(400);
+  });
+});

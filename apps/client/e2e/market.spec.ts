@@ -18,6 +18,7 @@ import {
   jstDateKey,
   joinMarket,
   jstMidnight,
+  launchMissile,
   marketAction,
   marketCredit,
   type CreditOp,
@@ -192,6 +193,12 @@ function mockMarket(page: Page) {
           return send({ board, scope: url.searchParams.get('scope'), scopeKey: 'W2026-11-02', prevKey: 'W2026-10-26', metric, metricLabel: metric, perDay: board !== 'community', total: lines.length, rows: lines, mine: lines.filter((l) => l.mine) });
         }
         if (p === '/api/v1/rewards') return send({ rewards: [{ key: 'r1', title: '🥇 2026-11-02の週・コミュニティ 総合1位', createdAt: start }] });
+        // 核ミサイル（じろ8）
+        if (p === '/api/v1/market/mk1/missile') {
+          const b = JSON.parse(req.postData() ?? '{}') as { targetCompanyId: string; targetStoreId: string };
+          const r = launchMissile(market!, 'u1', b.targetCompanyId, b.targetStoreId, now());
+          return send(r.ok ? { ok: true, prefName: r.strike.prefName, targets: Object.keys(r.strike.schedule).length } : { ok: false, reason: r.reason });
+        }
         // 月間ラーメン大賞（じろ8）
         if (p === '/api/v1/market/mk1/contest') {
           const b = JSON.parse(req.postData() ?? '{}') as { op: { kind: string; menuId?: string; call?: unknown; comment?: string; companyId?: string } };
@@ -648,4 +655,36 @@ test('共通市場: 月間ラーメン大賞に出品する（じろ8。AI 企�
   } else {
     await expect(card).toContainText('投票の期間');
   }
+});
+
+test('共通市場: 核ミサイルの画面（じろ8）: ライバルの店を選んで撃つと、警報と最近の発射に出る', async ({ page }) => {
+  const mock = mockMarket(page);
+  await mock.install();
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('核の亭');
+  await lobby.locator('[data-create-market]').click();
+  const screen = page.locator('.screen.market');
+  await expect(screen.locator('[data-market-tab="missile"]')).toBeVisible();
+  // 市場の街を東京の区にして、撃てるお金を持たせる
+  const me = mock.market!.companies.find((c) => c.kind === 'player')!;
+  mock.market!.settings.cityCode = '13101';
+  me.state.money = 1_000_000_000;
+  await screen.locator('[data-market-tab="missile"]').click();
+  await expect(screen.locator('[data-missile-targets] [data-missile-launch]')).not.toHaveCount(0);
+  await expect(screen.locator('[data-shelters] [data-shelter]')).toHaveCount(1);
+  await screen.locator('[data-missile-targets] [data-missile-launch]').first().click();
+  const dlg = page.locator('.modal');
+  await expect(dlg).toContainText('東京都の店すべてが対象');
+  await expect(dlg).toContainText('あなたの店');
+  await dlg.getByRole('button', { name: '撃つ' }).click();
+  await expect(screen.locator('[data-strike-alerts]')).toContainText('核の亭が東京都に撃った核ミサイル');
+  await expect(screen.locator('[data-missile-news]')).toContainText('核の亭');
+  expect(me.state.money).toBe(1_000_000_000 - 500_000_000);
 });
