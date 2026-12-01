@@ -2076,3 +2076,41 @@ test('じろ8: 店舗のタブで店の周りの施設（駐車場など）を�
     return !!w?.scene.getObjectByName('amenities');
   })).toBe(true);
 });
+
+test('じろ8: 会社のタブから店を閉める（従業員の行き先・設備の扱いを選ぶ）', async ({ page }) => {
+  await startNewGame(page);
+  type H = { host: { state: { money: number; phase: string; reputation: number; career: { stage: number; unlocked: string[] }; candidates: { id: string }[]; employees: { id: string }[]; company: { stores: { id: string }[] } }; act(a: unknown): Promise<{ ok: boolean; reason?: string }> } };
+  // 閉店後の状態で、社員を雇って2店目を出す
+  const opened = await page.evaluate(async () => {
+    const app = (window as unknown as { __jiro: H }).__jiro;
+    const s = app.host.state;
+    s.money = 9_000_000;
+    s.phase = 'closed';
+    s.reputation = 4.4;
+    s.career.stage = 1;
+    if (!s.career.unlocked.includes('hiring')) s.career.unlocked.push('hiring');
+    const c = s.candidates[0]!;
+    const h1 = await app.host.act({ type: 'hire', candidateId: c.id });
+    const e = s.employees.at(-1)!;
+    const p = await app.host.act({ type: 'promote', employeeId: e.id });
+    const o = await app.host.act({ type: 'openStore', propertyId: 'residential', managerId: e.id });
+    // 閉店後の結果の画面を出さないよう、開店前に戻す（ほかの店は開店前でも閉められる）
+    s.phase = 'prep';
+    return [h1.ok, p.ok, o.ok, o.reason ?? '', s.company.stores.length];
+  });
+  expect(opened).toEqual([true, true, true, '', 2]);
+  const branch = await page.evaluate(() => (window as unknown as { __jiro: H }).__jiro.host.state.company.stores[1]!.id);
+  await page.locator('.chip.menu').click();
+  await page.locator('.manage .tabs .tab[data-tab="company"]').click();
+  await page.locator(`[data-close-store-open="${branch}"]`).click();
+  const dlg = page.locator(`.modal.close-store[data-close-store="${branch}"]`);
+  await expect(dlg).toBeVisible();
+  await expect(dlg.locator('[data-close-staff]')).toHaveCount(1);
+  // 社員は今いる店（本店）へ異動するのが初めの選択
+  const home = await page.evaluate(() => (window as unknown as { __jiro: H }).__jiro.host.state.company.stores[0]!.id);
+  await expect(dlg.locator('[data-close-staff]')).toHaveValue(home);
+  await dlg.locator('[data-close-equipment]').selectOption('sell');
+  await dlg.locator('[data-close-ok]').click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: H }).__jiro.host.state.company.stores.length)).toBe(1);
+  await expect(page.locator(`[data-close-store-open]`)).toHaveCount(0);
+});

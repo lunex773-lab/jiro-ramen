@@ -55,6 +55,7 @@ import { creditCard } from './market-credit';
 import { forecastLines } from './site-lines';
 import { storeDaysCard } from './store-days';
 import { amenitiesCard } from './amenities-card';
+import { closeStoreDialog } from './close-store';
 
 /** 市場の画面の上の数字のカード（値の要素に data 属性を付ける。E2E が読む） */
 function stat(label: string, attrs: Record<string, string>, value: string, tone = ''): HTMLElement {
@@ -1237,6 +1238,21 @@ export class MarketScreen {
           ),
         ),
       ),
+      // 店を閉める（じろ8。最後の1店は閉められない）
+      others.length > 0
+        ? h(
+            'button',
+            {
+              class: 'btn ghost danger-text',
+              'data-close-store-open': entry.id,
+              onclick: async () => {
+                const plan = await closeStoreDialog(this.root, s, entry);
+                if (plan) await this.act({ type: 'closeStore', storeId: entry.id, plan }, `${storeDisplayName(s, entry)}を閉めました`);
+              },
+            },
+            '🏚 この店を閉める',
+          )
+        : null,
     );
   }
 

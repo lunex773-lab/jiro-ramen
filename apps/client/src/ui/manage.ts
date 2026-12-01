@@ -141,6 +141,7 @@ import { loanControl, loanSummary } from './loan';
 import { forecastLines } from './site-lines';
 import { storeDaysCard } from './store-days';
 import { amenitiesCard } from './amenities-card';
+import { closeStoreDialog } from './close-store';
 import { alertBox, cardHead, delta, flowBar, kpi, kpiRow, meterBar, profitBars, yenSigned } from './kit';
 import { debugEventsCard, debugEventsEnabled } from './debug-events';
 import { fameView } from './fame-view';
@@ -797,6 +798,21 @@ export class ManageMenu {
               'この店に入る（明日からここで営業）',
             ),
         problem && !active ? h('p', { class: 'note' }, problem) : null,
+        // 店を閉める（じろ8。黒字化できない店を潰せる。最後の1店は閉められない）
+        this.host.isHost && c.stores.length > 1
+          ? h(
+              'button',
+              {
+                class: 'btn ghost danger-text',
+                'data-close-store-open': entry.id,
+                onclick: async () => {
+                  const plan = await closeStoreDialog(this.root, s, entry);
+                  if (plan) await this.act({ type: 'closeStore', storeId: entry.id, plan }, `${name}を閉めました`);
+                },
+              },
+              '🏚 この店を閉める',
+            )
+          : null,
       );
     });
     // 出店
