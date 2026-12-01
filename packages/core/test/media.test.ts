@@ -9,6 +9,7 @@ import {
   buzzBoostFactor,
   buzzChance,
   ensureEvents,
+  ensureFame,
   eventDemandFactor,
   forceMedia,
   isHostOnly,
@@ -19,6 +20,9 @@ import {
   respondFilm,
   signsOf,
   seatPos,
+  terrestrialChance,
+  tvMults,
+  tvShowLabel,
   STAGES,
   step,
   type Customer,
@@ -238,10 +242,12 @@ describe('テレビ取材（12）', () => {
       s.day = saved;
       return f;
     };
+    // 局のランク（地上波・BS。じろ8）ごとの倍率が、放送の翌日から順に入る
+    const mults = tvMults(tv);
+    expect(tv.tier === 'terrestrial' || tv.tier === 'bs').toBe(true);
     expect(at(day)).toBe(1);
-    expect(at(day + 1)).toBeCloseTo(BALANCE.events.tv.nextDayMult);
-    expect(at(day + 2)).toBeCloseTo(BALANCE.events.tv.dayAfterMult);
-    expect(at(day + 3)).toBe(1);
+    mults.forEach((m, i) => expect(at(day + 1 + i)).toBeCloseTo(m));
+    expect(at(day + 1 + mults.length)).toBe(1);
     // サイン
     expect(signsOf(s).map((x) => x.celebId).sort()).toEqual([...tv.celebs].sort());
     // 翌日の実際の来店の倍率
@@ -251,7 +257,7 @@ describe('テレビ取材（12）', () => {
     s.phase = 'open';
     const withTv = arrivalRate(s);
     s.events!.effects = [];
-    expect(withTv / arrivalRate(s)).toBeCloseTo(BALANCE.events.tv.nextDayMult);
+    expect(withTv / arrivalRate(s)).toBeCloseTo(mults[0]!);
   });
 
   it('断る・出演者が食べずに帰ると、効果もサインもない', () => {
@@ -297,14 +303,15 @@ describe('テレビ取材（12）', () => {
     runDay(s, ctx);
     expect(nextDay(s, ctx).ok).toBe(true);
     applyAction(s, 'p1', { type: 'openShop' }, ctx);
-    runTv(first.celebs);
-    // 6日目の取材の翌々日（8日目）と、7日目の取材の翌日（8日目）が重なる: 掛け合わせず高いほう
+    const second = runTv(first.celebs);
+    // 6日目の取材の翌々日（8日目）と、7日目の取材の翌日（8日目）が重なる: 掛け合わせず高いほう（倍率は局のランクごと。じろ8）
+    const want = Math.max(tvMults(first)[1]!, tvMults(second)[0]!);
     const tvFx = ensureEvents(s).effects.filter((e) => e.source === 'tv');
     expect(tvFx.filter((e) => e.fromDay === 8)).toHaveLength(1);
-    expect(tvFx.find((e) => e.fromDay === 8)!.mult).toBeCloseTo(Math.max(BALANCE.events.tv.nextDayMult, BALANCE.events.tv.dayAfterMult));
+    expect(tvFx.find((e) => e.fromDay === 8)!.mult).toBeCloseTo(want);
     const saved = s.day;
     s.day = 8;
-    expect(eventDemandFactor(s)).toBeCloseTo(Math.max(BALANCE.events.tv.nextDayMult, BALANCE.events.tv.dayAfterMult));
+    expect(eventDemandFactor(s)).toBeCloseTo(want);
     s.day = saved;
     // 同じ出演者: サインは2枚のまま、回数が2
     expect(signsOf(s)).toHaveLength(2);
@@ -332,5 +339,47 @@ describe('テレビの出演者と番組の種類', () => {
     expect(new Set(CELEBRITIES.map((c) => c.name)).size).toBe(CELEBRITIES.length);
     for (const id of ['cel_menta', 'cel_mashiko', 'cel_abura', 'cel_karame', 'cel_ninniku', 'cel_tenchi', 'cel_wasshi', 'cel_chashu']) expect(CELEBRITIES.some((c) => c.id === id)).toBe(true);
     expect(TV_SHOWS.length).toBeGreaterThanOrEqual(10);
+  });
+});
+
+describe('テレビ取材の地上波・BS（じろ8）', () => {
+  it('評判・知名度が高いほど地上波が来やすい', () => {
+    const { s } = newGame(720);
+    s.reputation = 3;
+    ensureFame(s).awareness = 0;
+    const low = terrestrialChance(s);
+    s.reputation = 4.8;
+    ensureFame(s).awareness = 80;
+    const high = terrestrialChance(s);
+    expect(low).toBeLessThan(0.3);
+    expect(high).toBeGreaterThan(0.7);
+    expect(high).toBeLessThanOrEqual(BALANCE.events.tv.terrestrialChance.max);
+  });
+
+  it('地上波は大きく3日、BS は小さめで2日。番組名に局を出す。局のない前の版の取材は今までの値', () => {
+    const T = BALANCE.events.tv;
+    expect(tvMults({ tier: 'terrestrial' })).toHaveLength(3);
+    expect(tvMults({ tier: 'bs' })).toHaveLength(2);
+    expect(tvMults({ tier: 'terrestrial' })[0]!).toBeGreaterThan(T.nextDayMult);
+    expect(tvMults({ tier: 'bs' })[0]!).toBeLessThan(T.nextDayMult);
+    expect(tvMults({})).toEqual([T.nextDayMult, T.dayAfterMult]);
+    expect(tvShowLabel({ show: 'テスト番組', tier: 'bs' })).toBe('BS「テスト番組」');
+    expect(tvShowLabel({ show: 'テスト番組', tier: 'terrestrial' })).toBe('地上波「テスト番組」');
+  });
+
+  it('取材のたびに局が決まり、店の状態で地上波・BS の割合が変わる', () => {
+    let terrestrial = 0;
+    for (let i = 0; i < 40; i++) {
+      quiet();
+      const { s, ctx } = newGame(730 + i);
+      s.reputation = 4.9;
+      ensureFame(s).awareness = 90;
+      forceMedia(s, 'tv');
+      open(s, ctx);
+      run(s, ctx, 4);
+      const tv = ensureEvents(s).tv;
+      if (tv?.tier === 'terrestrial') terrestrial += 1;
+    }
+    expect(terrestrial).toBeGreaterThan(25);
   });
 });

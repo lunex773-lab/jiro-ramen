@@ -959,9 +959,18 @@ export const BALANCE = {
       arriveFrom: 0.15,
       arriveTo: 0.5,
       answerTimeout: 30,
-      /** 翌日・翌々日の来客の倍率（同じ日に重ねない。高いほうを使う） */
+      /** 翌日・翌々日の来客の倍率（同じ日に重ねない。高いほうを使う）。局のランクがない前の版の取材の値 */
       nextDayMult: 2.4,
       dayAfterMult: 1.7,
+      /**
+       * 局のランク（じろ8。オーナーの判断: 評判・知名度が高いほど地上波が来やすい）。地上波は大きく3日、BS は小さめで2日。
+       * 地上波の来やすさ = base + rep × (評判−3)/2 + awareness × 知名度/100（min〜max）
+       */
+      tiers: {
+        terrestrial: { label: '地上波', mults: [2.9, 2.0, 1.4] },
+        bs: { label: 'BS', mults: [1.8, 1.3] },
+      },
+      terrestrialChance: { base: 0.15, rep: 0.3, awareness: 0.4, min: 0.1, max: 0.85 },
       /** カメラマンが店内にいる間、座っている通常の客の居心地の低下（店が狭く混んでいるほど大きい。1人1回だけ） */
       crowdComfort: 0.12,
     },

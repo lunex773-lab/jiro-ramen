@@ -2,6 +2,7 @@
 
 import {
   cleanStoreName,
+  tvTierLabel,
   locationInfo,
   locationLabel,
   locationProblem,
@@ -2721,7 +2722,7 @@ export class ManageMenu {
               'div',
               null,
               h('p', { class: 'note' }, 'もらった順に店の壁（正面のガラスの上・右の壁）に飾っています。'),
-              signs.map((x) => h('div', { class: 'kv' }, h('span', null, `🖊️ ${x.name}`), h('b', null, `「${x.show}」${x.day}日目${x.visits > 1 ? `・${x.visits}回来店` : ''}`))),
+              signs.map((x) => h('div', { class: 'kv' }, h('span', null, `🖊️ ${x.name}`), h('b', null, `${tvTierLabel(x.tier)}「${x.show}」${x.day}日目${x.visits > 1 ? `・${x.visits}回来店` : ''}`))),
             ),
       ),
       h(

@@ -1422,10 +1422,15 @@ export interface BuzzBoost {
 }
 
 /** テレビ取材の来店 */
+/** テレビ取材の局のランク（じろ8: 地上波は来客の増え方が大きく長い、BS は小さめ） */
+export type TvTier = 'terrestrial' | 'bs';
+
 export interface TvVisit {
   id: Id;
   day: number;
   show: string;
+  /** 地上波か BS か（この版の前の取材にはない = 今までの効果） */
+  tier?: TvTier;
   /** 出演する芸能人（架空）の ID */
   celebs: string[];
   status: 'asking' | 'accepted' | 'declined' | 'done' | 'failed';
@@ -1440,6 +1445,8 @@ export interface CelebritySign {
   celebId: string;
   name: string;
   show: string;
+  /** 番組の局のランク（この版の前のサインにはない） */
+  tier?: TvTier;
   /** 初めてもらった日 */
   day: number;
   /** 取材に来た回数（同じ人のサインは1枚で、回数を数える） */

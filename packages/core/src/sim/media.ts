@@ -12,8 +12,8 @@ import { openDurationOf } from './hours';
 import { BALANCE } from '../data/balance';
 import { CELEBRITIES, TV_LINES, TV_SHOWS, YOUTUBER_LINES } from '../data/events';
 import { seatPos, stageOf } from '../geometry';
-import type { BuzzBoost, CelebritySign, Customer, Employee, FilmState, GameState, HostRequest, Id, Player, Seat, TvVisit, Vec2 } from '../types';
-import { clamp01, dist, newId } from '../util';
+import type { BuzzBoost, CelebritySign, Customer, Employee, FilmState, GameState, HostRequest, Id, Player, Seat, TvTier, TvVisit, Vec2 } from '../types';
+import { clamp01, dist, hashString, newId } from '../util';
 import { finalizeVisit, makeCustomer, sayEvent, startLeaving } from './customers';
 import { addDaily, cooledDown, ensureEvents, eventsAllowed, evRand, noteDraw, noteFire, takeForced } from './events';
 import { noteTrouble } from './manners';
@@ -305,6 +305,8 @@ function spawnCrew(s: GameState, ctx: SimCtx): void {
   const celebs: string[] = [];
   for (let i = 0; i < 2; i++) celebs.push(pool.splice(Math.floor(evRand(s) * pool.length) % pool.length, 1)[0]!.id);
   const tv: TvVisit = { id: newId(s, 'tv'), day: s.day, show: pickEv(s, TV_SHOWS), celebs, status: 'asking', requestId: null, memberIds: [], troubleId: newId(s, 'tr') };
+  // 地上波か BS か（評判・知名度が高いほど地上波。イベントの乱数は引かず、取材の id から決める）
+  tv.tier = (hashString(`${s.seed}:${tv.id}:tier`) % 10_000) / 10_000 < terrestrialChance(s) ? 'terrestrial' : 'bs';
   const gid = newId(s, 'g');
   const roles: ('tv_performer' | 'tv_camera' | 'tv_staff')[] = ['tv_performer', 'tv_performer', 'tv_camera', 'tv_camera', 'tv_staff', 'tv_staff', 'tv_staff', 'tv_staff'];
   roles.forEach((kind, i) => {
@@ -322,7 +324,7 @@ function spawnCrew(s: GameState, ctx: SimCtx): void {
     tv.memberIds.push(c.id);
   });
   ev.tv = tv;
-  tv.requestId = addRequest(s, ctx, 'tv', tv.id, `${TV_LINES.ask}（番組「${tv.show}」）`, T.answerTimeout).id;
+  tv.requestId = addRequest(s, ctx, 'tv', tv.id, `${TV_LINES.ask}（${tvShowLabel(tv)}）`, T.answerTimeout).id;
   emit(ctx, { type: 'tvArrive', targetId: tv.id });
 }
 
@@ -354,7 +356,7 @@ function decideTv(s: GameState, ctx: SimCtx, accept: boolean): void {
     s.queue.unshift(p.id);
   }
   s.today.customers += performers.length;
-  notify(s, ctx, 'tv', 'good', `テレビ取材を受けます（番組「${tv.show}」）。出演者2人にラーメンを出しましょう`);
+  notify(s, ctx, 'tv', 'good', `テレビ取材を受けます（${tvShowLabel(tv)}）。出演者2人にラーメンを出しましょう`);
   emit(ctx, { type: 'tvAccepted', targetId: tv.id });
 }
 
@@ -453,12 +455,36 @@ function finishTv(s: GameState, ctx: SimCtx, tv: TvVisit, ok: boolean): void {
   const got = collectSigns(s, tv);
   // 店の伝説（じろ7 Phase 7）: テレビ取材
   const names = tv.celebs.map((id) => CELEBRITIES.find((x) => x.id === id)?.name ?? id);
-  addLegend(s, ctx, 'tv', { title: `テレビ取材「${tv.show}」`, summary: `「${tv.show}」の取材で${names.join('さん・')}さんが来店し、ラーメンを食べた`, people: names, related: [tv.id], bonus: 0.05 });
-  notify(s, ctx, 'tv', 'good', `テレビ取材が終わりました。放送は明日。明日と明後日はお客さんが大幅に増えます（食材と人手の準備を）。${got}`);
+  addLegend(s, ctx, 'tv', { title: `テレビ取材 ${tvShowLabel(tv)}`, summary: `${tvShowLabel(tv)}の取材で${names.join('さん・')}さんが来店し、ラーメンを食べた`, people: names, related: [tv.id], bonus: 0.05 });
+  const days = tvMults(tv).length;
+  const more = tv.tier === 'bs' ? 'お客さんが増えます' : 'お客さんが大幅に増えます';
+  notify(s, ctx, 'tv', 'good', `テレビ取材が終わりました。${tvShowLabel(tv)}の放送は明日。明日から${days}日間は${more}（食材と人手の準備を）。${got}`);
   emit(ctx, { type: 'tvDone', targetId: tv.id });
 }
 
-/** 翌日・翌々日の来客の倍率（確定。同じ日に重ねない＝高いほうを使う） */
+/** 局のランクの名前（地上波・BS） */
+export function tvTierLabel(tier: TvTier | undefined): string {
+  return tier ? T.tiers[tier].label : '';
+}
+
+/** 番組の名前（局のランクつき。例: 地上波「突撃！となりの行列店」） */
+export function tvShowLabel(tv: Pick<TvVisit, 'show' | 'tier'>): string {
+  return `${tvTierLabel(tv.tier)}「${tv.show}」`;
+}
+
+/** 取材が地上波になる確率（評判・知名度が高いほど高い。じろ8） */
+export function terrestrialChance(s: GameState): number {
+  const c = T.terrestrialChance;
+  const p = c.base + c.rep * clamp01((s.reputation - 3) / 2) + c.awareness * clamp01((s.fame?.awareness ?? 0) / 100);
+  return Math.min(c.max, Math.max(c.min, p));
+}
+
+/** 放送の翌日から順の来客の倍率（局のランクがない前の版の取材は、翌日・翌々日の今までの値） */
+export function tvMults(tv: Pick<TvVisit, 'tier'>): readonly number[] {
+  return tv.tier ? T.tiers[tv.tier].mults : [T.nextDayMult, T.dayAfterMult];
+}
+
+/** 放送の翌日からの来客の倍率（確定。同じ日に重ねない＝高いほうを使う） */
 function addTvEffects(s: GameState, tv: TvVisit): void {
   const ev = ensureEvents(s);
   const add = (day: number, mult: number) => {
@@ -466,8 +492,7 @@ function addTvEffects(s: GameState, tv: TvVisit): void {
     if (same) same.mult = Math.max(same.mult, mult);
     else ev.effects.push({ id: newId(s, 'fx'), source: 'tv', mult, fromDay: day, untilDay: day });
   };
-  add(tv.day + 1, T.nextDayMult);
-  add(tv.day + 2, T.dayAfterMult);
+  tvMults(tv).forEach((m, i) => add(tv.day + 1 + i, m));
 }
 
 /** サインをもらう（同じ人は1枚で、来店の回数を数える） */
@@ -483,7 +508,7 @@ function collectSigns(s: GameState, tv: TvVisit): string {
       have.visits += 1;
       have.lastDay = s.day;
     } else {
-      const sign: CelebritySign = { celebId: id, name: cel.name, show: tv.show, day: s.day, visits: 1, lastDay: s.day };
+      const sign: CelebritySign = { celebId: id, name: cel.name, show: tv.show, ...(tv.tier ? { tier: tv.tier } : {}), day: s.day, visits: 1, lastDay: s.day };
       signs.push(sign);
       got.push(cel.name);
     }
@@ -512,7 +537,7 @@ export function onDayStartMedia(s: GameState, ctx: SimCtx): void {
   ev.requests = [];
   ev.tv = null;
   const tvToday = ev.effects.find((e) => e.source === 'tv' && e.fromDay === s.day);
-  if (tvToday) notify(s, ctx, 'tvAir', 'good', `テレビ放送の反響で、今日はお客さんが大幅に増えます（約${tvToday.mult.toFixed(1)}倍）`);
+  if (tvToday) notify(s, ctx, 'tvAir', 'good', `テレビ放送の反響で、今日はお客さんが${tvToday.mult >= 2 ? '大幅に' : ''}増えます（約${tvToday.mult.toFixed(1)}倍）`);
 }
 
 /** テスト用: 次の来店・開店で起こす */
