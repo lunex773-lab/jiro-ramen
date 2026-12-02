@@ -334,7 +334,8 @@ describe('地下', () => {
     // 親が 1 枚切る（操作はサーバーで確かめる。持っていない牌は切れない）
     const dealer = started.seats[started.dealer]!.pid;
     const wd = ws[ids.indexOf(dealer)]!;
-    const dv = (await wd.next('table', (x) => x.view.id === 'mj1' && x.view.phase === 'turn' && (x.view as MjView).drawn !== null, 8000)).view as MjView;
+    // 親が 2 人目（started を受けた端末）なら、その様子が親の番の様子
+    const dv = ids.indexOf(dealer) === 1 ? started : ((await wd.next('table', (x) => x.view.id === 'mj1' && x.view.phase === 'turn' && (x.view as MjView).drawn !== null, 8000)).view as MjView);
     const notMine = [...Array(136).keys()].find((k) => !dv.myHand!.includes(k) && k !== dv.drawn)!;
     wd.send({ t: 'table', rid: 'd0', table: 'mj1', op: { k: 'mj', action: { k: 'discard', tile: notMine } } });
     expect((await wd.next('res', (x) => x.rid === 'd0')).ok).toBe(false);
