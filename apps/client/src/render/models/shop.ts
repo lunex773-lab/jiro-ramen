@@ -7,6 +7,7 @@ import { cached, GeoBuilder, makeRng, rr, type Disposable } from './common';
 import { MAT, plastic, glow } from './materials';
 import { canvasTexture, JP_FONT } from './textures';
 import { buildBlockAround, buildSurroundings, neighborHeight } from './surroundings';
+import { buildSecuritiesFront } from './securities';
 
 export interface ShopShell extends Disposable {
   group: THREE.Group;
@@ -437,8 +438,8 @@ export function createShopShell(stage: StageDef, shopName: string, surroundings:
   for (let x = sx0 - 14; x < sx1 + 14; x += 3) b.box(SM.roadLine(), 1.5, 0.01, 0.12, { x, y: -0.145, z: -9 });
   // 隣の店（シャッター）。高さは地域で変わる（都会は高いビル、郊外・田舎は低い）
   const nbH = neighborHeight(surroundings);
-  // 区画の建物: 左の隣・右の隣（奥まで）・店の裏の建物。表の面はシャッター
-  b.box(SM.shutter(), -WALL_T - blk.x0, 2.4, 0.06, { x: (blk.x0 - WALL_T) / 2, y: 1.2, z: -WALL_T - 0.05, uv: 1.0 });
+  // 区画の建物: 左の隣・右の隣（奥まで）・店の裏の建物。左の隣の表はまんぷく証券（docs/STOCK_PLAN.md 12 章）、右の隣の表はシャッター
+  buildSecuritiesFront(b, stage, WALL_T, nbH);
   b.box(SM.building(0), -WALL_T - blk.x0, nbH, blk.z1, { x: (blk.x0 - WALL_T) / 2, y: nbH / 2, z: blk.z1 / 2 });
   // 右の隣の店は、店との間に路地をあける（店の右の横の壁の外に物置と隠し扉がある。じろ1 5.12）
   const alleyX = W + 1.9;

@@ -708,6 +708,8 @@ export class MarketRoom extends DurableObject<Env> {
     // 株式（docs/STOCK_PLAN.md）: 様子（証券の画面を開いたときだけ）と操作（要求 ID で一度だけ）
     if (url.pathname === '/internal/stocks' && req.method === 'GET') {
       const cid = url.searchParams.get('c');
+      // 全体と詳しい様子をまとめて（端末の読み直しを 1 回の通信にする）
+      if (cid && url.searchParams.get('all') === '1') return json({ ...stockView(m, playerId, now), detail: stockDetail(m, playerId, cid, now) });
       if (cid) {
         const d = stockDetail(m, playerId, cid, now);
         return d ? json(d) : json({ error: 'not_found', message: 'その銘柄はありません' }, 404);

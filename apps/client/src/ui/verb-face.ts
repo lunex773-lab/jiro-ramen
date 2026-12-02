@@ -56,6 +56,7 @@ const FACES: Record<string, [icon: string, short: string]> = {
   armory_door: ['🚪', '押す'],
   armory_look: ['🗄️', '棚を見る'],
   elevator: ['🛗', '乗る'],
+  securities: ['🏦', '証券'],
   'weapon:katana': ['🗡️', '日本刀'],
   'weapon:knife': ['🔪', '包丁'],
   'weapon:bat': ['🏏', 'バット'],

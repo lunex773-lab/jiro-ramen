@@ -74,6 +74,18 @@ import {
   UG_MAP,
   ugEnter,
   validCheckpoint,
+  ensureStocks,
+  nextAuctionAt,
+  parseStockOp,
+  placeStockOrder,
+  runAuction,
+  stockDetail,
+  stockOp,
+  stockView,
+  marketCreditAck,
+  marketCreditInbox,
+  type HolderId,
+  type StockOp,
   type Action,
   type GameState,
   type MarketState,
@@ -136,6 +148,9 @@ function mockMarket(page: Page) {
   const bodyTypes: string[] = [];
   /** 通信が切れたときの代わり（true の間、送信を届かなくする） */
   const net = { offline: false };
+  /** 株式: 受け取った操作と、証券の画面の読み込みの回数（通信を少なくしているかを確かめる） */
+  const stockOps: StockOp[] = [];
+  const stockGets: string[] = [];
   let skew = 0;
   const now = () => Date.now() + skew;
   return {
@@ -148,6 +163,14 @@ function mockMarket(page: Page) {
     checkpoints,
     bodyTypes,
     net,
+    stockOps,
+    stockGets,
+    /** サーバーの時計を次の株の成立の時刻（9・12・15・18・21 時）の少しあとに進めて、売買を成立させる（アラームの代わり。AI の投資家は動かさない） */
+    auction() {
+      const t = nextAuctionAt(now()) + 1000;
+      skew = t - Date.now();
+      return runAuction(market!, now(), { investors: false });
+    },
     /** サーバーの時計を、次の JST の0時の31分後（営業中の日を待つ30分のあと）に進めて同期する（アラームの代わり） */
     midnight() {
       const t = nextJstMidnight(now()) + 31 * 60_000;
@@ -247,6 +270,40 @@ function mockMarket(page: Page) {
           const r = launchMissile(market!, 'u1', b.pref, now());
           const me = playerCompany(market!, 'u1');
           return send(r.ok ? { ok: true, prefName: r.strike.prefName, targets: Object.keys(r.strike.schedule).length, missiles: me?.state.armory?.missiles ?? 0 } : { ok: false, reason: r.reason });
+        }
+        // 株式（docs/STOCK_PLAN.md）: 証券の画面（?c= は銘柄の詳しい様子）と操作（要求 ID で一度だけ）
+        if (p === '/api/v1/market/mk1/stocks') {
+          const t = now();
+          ensureStocks(market!, t);
+          if (req.method() === 'GET') {
+            const c = url.searchParams.get('c');
+            stockGets.push(c ?? '');
+            if (c && url.searchParams.get('all') === '1') return send({ ...stockView(market!, 'u1', t), detail: stockDetail(market!, 'u1', c, t) });
+            if (c) {
+              const d = stockDetail(market!, 'u1', c, t);
+              return d ? send(d) : send({ error: 'not_found', message: 'その銘柄はありません' }, 404);
+            }
+            return send(stockView(market!, 'u1', t));
+          }
+          const b = JSON.parse(req.postData() ?? '{}') as { rid: string; op: unknown };
+          const op = parseStockOp(b.op);
+          if (!op || typeof b.rid !== 'string') return send({ error: 'bad_request', message: '形式が不正です' }, 400);
+          if (cids.has(`stk:${b.rid}`)) return send({ ok: true, data: { text: '受け付け済み' } });
+          const r = stockOp(market!, 'u1', op, t, syncPending(market!, t));
+          if (r.ok) {
+            cids.add(`stk:${b.rid}`);
+            stockOps.push(op);
+          }
+          const res = r.ok ? { ok: true, data: { text: r.text } } : { ok: false, reason: r.reason };
+          // 端末で営業中なら、お金の預かり・返金の届け物をすぐ渡す（サーバーと同じ）
+          return send(playerCompany(market!, 'u1')?.openDay ? { ...res, inbox: marketCreditInbox(market!, 'u1') } : res);
+        }
+        // 届け物（営業中の会社のお金の出し入れ）: 受け取る・入れたか断ったかの返事
+        if (p === '/api/v1/market/mk1/credit/inbox') return send({ ok: true, inbox: marketCreditInbox(market!, 'u1') });
+        if (p === '/api/v1/market/mk1/credit/ack') {
+          const b = JSON.parse(req.postData() ?? '{}') as { acks: { id: string; applied: boolean }[] };
+          const r = marketCreditAck(market!, 'u1', b.acks, now());
+          return send(r.ok ? { ok: true } : { error: 'not_member', message: r.reason }, r.ok ? 200 : 409);
         }
         // 月間ラーメン大賞（じろ8）
         if (p === '/api/v1/market/mk1/contest') {
@@ -723,6 +780,152 @@ test('共通市場: 月間ラーメン大賞に出品する（じろ8。AI 企�
   } else {
     await expect(card).toContainText('投票の期間');
   }
+});
+
+test('株式（docs/STOCK_PLAN.md）: 証券タブで銘柄を見て買い注文を出し、成立すると持ち株になる。株式会社にして配当を決める', async ({ page }) => {
+  test.setTimeout(90_000);
+  const mock = mockMarket(page);
+  await mock.install();
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('株亭');
+  await lobby.locator('[data-create-market]').click();
+  const screen = page.locator('.screen.market');
+  await expect(screen.locator('[data-market-tab="stocks"]')).toBeVisible();
+  // 証券の画面を開くまでは、株式を読みに行かない（無料枠）
+  expect(mock.stockGets).toEqual([]);
+  await screen.locator('[data-market-tab="stocks"]').click();
+  const stk = screen.locator('[data-stocks]');
+  await expect(stk).toContainText('まんぷく証券');
+  // AI 企業はみな上場している（創業家 35%・投資家 65%）
+  const ais = mock.market!.companies.filter((c) => c.kind === 'ai' && c.status === 'active');
+  await expect(stk.locator('[data-stk-row]')).toHaveCount(ais.length);
+  await expect(stk.locator('[data-stk-countdown]')).toHaveText(/\d+:\d\d/);
+  await shot(page, '70-stocks-market');
+  // 開いたときの 1 回だけ読む（市場の画面の読み直しでは読まない）
+  expect(mock.stockGets).toEqual(['']);
+  // 銘柄を開く（詳しい様子は開いたときだけ）: 日足・板・株主・理論株価の内訳
+  const target = ais[0]!;
+  await stk.locator(`[data-stk-row="${target.id}"]`).click();
+  await expect(stk.locator('[data-stk-sub="stock"]')).toBeVisible();
+  await expect(stk.locator('canvas.stk-chart')).toBeVisible();
+  await expect(stk.locator('[data-stk-book]')).toBeVisible();
+  await expect(stk.locator('.stk-holders')).toContainText('創業家');
+  expect(mock.stockGets).toEqual(['', target.id]);
+  // 投資家の売りを出しておく（サーバーの代わりに core で）
+  const l = mock.market!.stocks!.listings[target.id]!;
+  const seller = (Object.keys(l.holdings) as HolderId[]).find((x) => x.startsWith('i:') && l.holdings[x]! >= 100)!;
+  expect(placeStockOrder(mock.market!, seller, { companyId: target.id, side: 'sell', limit: l.lastPrice, qty: 100, days: 1 }, mock.now()).ok).toBe(true);
+  // 買い注文（指値・今の値段・100株）。預けるお金（代金 ＋ 手数料）を出す
+  const order = stk.locator('[data-stk-order]');
+  await order.locator('[data-stk-side="buy"]').click();
+  await expect(order.locator('[data-stk-qty]')).toHaveValue('100');
+  await expect(order.locator('[data-stk-price-input]')).toHaveValue(String(l.lastPrice));
+  await expect(order).toContainText('預けるお金');
+  await shot(page, '71-stocks-stock');
+  const money0 = playerCompany(mock.market!, 'u1')!.state.money;
+  await order.locator('[data-stk-submit]').click();
+  await page.locator('.modal').getByRole('button', { name: '注文する' }).click();
+  await expect.poll(() => mock.stockOps.length).toBe(1);
+  expect(mock.stockOps[0]).toMatchObject({ kind: 'order', companyId: target.id, side: 'buy', limit: l.lastPrice, qty: 100, days: 1 });
+  const fee = Math.max(100, Math.ceil(l.lastPrice * 100 * 0.005));
+  expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(money0 - l.lastPrice * 100 - fee);
+  // 板に自分の買いが出る（だれの注文かは出さない）
+  await expect(stk.locator('[data-stk-book] .stk-book-row.bid')).toHaveCount(1);
+  // 成立の時刻が来る → 持ち株になる
+  const rep = mock.auction();
+  expect(rep?.prints.find((x) => x.companyId === target.id)?.qty).toBe(100);
+  await stk.locator('[data-stk-refresh]').click();
+  await stk.locator('[data-stk-tab="portfolio"]').click();
+  const holdings = stk.locator('[data-stk-holdings]');
+  await expect(holdings).toContainText(target.name);
+  await expect(holdings).toContainText('100株');
+  await expect(stk.locator('[data-stk-orders]')).toContainText('出している注文はありません');
+  await shot(page, '72-stocks-portfolio');
+  // 自社株: 企業価値が 1,000 万円に届かないうちは株式会社にできない
+  await stk.locator('[data-stk-tab="own"]').click();
+  await expect(stk.locator('[data-stk-incorporate-btn]')).toBeDisabled();
+  await expect(stk.locator('[data-stk-incorporate]')).toContainText('企業価値が ¥10,000,000 に届いていません');
+  // 企業価値を 1,000 万円以上にする（サーバーの代わりに core で）→ 株式会社にする
+  playerCompany(mock.market!, 'u1')!.state.money += 20_000_000;
+  await stk.locator('[data-stk-refresh]').click();
+  await expect(stk.locator('[data-stk-incorporate-btn]')).toBeEnabled();
+  await stk.locator('[data-stk-incorporate-btn]').click();
+  await page.locator('.modal').getByRole('button', { name: '株式会社にする' }).click();
+  const myId = playerCompany(mock.market!, 'u1')!.id;
+  await expect(stk.locator(`[data-stk-dividend="${myId}"]`)).toBeVisible();
+  expect(mock.market!.stocks!.listings[myId]!.holdings[`f:${myId}`]).toBe(10_000);
+  // 新株の希薄化の見込み（創業者 100% → 新株を出したあと）
+  await expect(stk.locator('[data-stk-dilution]')).toContainText('100.0% → 90.9%');
+  // 配当の割合を決める
+  await stk.locator('[data-stk-div="0.3"]').click();
+  await expect.poll(() => mock.market!.stocks!.listings[myId]!.dividendRate).toBe(0.3);
+  await expect(stk.locator('[data-stk-div="0.3"]')).toHaveClass(/on/);
+  await shot(page, '73-stocks-own');
+  // 経営権: 独立している
+  await stk.locator('[data-stk-tab="control"]').click();
+  await expect(stk.locator('[data-stk-status="ind"]')).toBeVisible();
+  await shot(page, '74-stocks-control');
+  // ほかの切り替えへ移ると、証券の画面は読み直しをやめる
+  const gets = mock.stockGets.length;
+  await screen.locator('[data-market-tab="rank"]').click();
+  await page.waitForTimeout(500);
+  expect(mock.stockGets.length).toBe(gets);
+});
+
+test('株式: 店の左隣の「まんぷく証券」に入ると証券の画面が開き、営業中でも注文の預かりが端末に入る。出ると店に戻る', async ({ page }) => {
+  const mock = mockMarket(page);
+  await mock.install();
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('証券通い亭');
+  await lobby.locator('[data-create-market]').click();
+  const screen = page.locator('.screen.market');
+  await screen.locator('[data-market-play]').click();
+  await expect(page.locator('.hud-top')).toBeVisible();
+  type App = { host: { state: GameState }; debugFace(id: string): boolean };
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('securities'))).toBe(true);
+  const enter = page.locator('.act[aria-label^="まんぷく証券に入る"]');
+  await expect(enter).toBeVisible();
+  await shot(page, '75-securities-door');
+  await enter.click();
+  const sec = page.locator('[data-stocks-screen]');
+  await expect(sec).toBeVisible();
+  await expect(sec.locator('[data-stocks]')).toContainText('まんぷく証券');
+  // お店の画面（HUD）は隠れる
+  await expect(page.locator('.hud-top')).toBeHidden();
+  await expect(sec.locator('[data-stk-row]')).not.toHaveCount(0);
+  // 営業中の会社の買い注文: お金は届け物で預かり、すぐ端末の状態に入る（送り直しは一度だけ）
+  const ai = mock.market!.companies.find((c) => c.kind === 'ai' && c.status === 'active')!;
+  const money0 = await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.host.state.money);
+  await sec.locator(`[data-stk-row="${ai.id}"]`).click();
+  await expect(sec.locator('[data-stk-order]')).toBeVisible();
+  await sec.locator('[data-stk-submit]').click();
+  await page.locator('.modal').getByRole('button', { name: '注文する' }).click();
+  await expect.poll(() => mock.stockOps.length).toBe(1);
+  await shot(page, '76-securities-screen');
+  // 端末が届け物を入れて返事をする → 注文が成立に出る（端末のお金が代金 ＋ 手数料だけ減る）
+  const myId = playerCompany(mock.market!, 'u1')!.id;
+  const order = () => mock.market!.stocks!.orders.find((o) => o.holder === `c:${myId}`);
+  await expect.poll(() => order()?.state).toBe('open');
+  const o = order()!;
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.host.state.money)).toBe(money0 - o.escrow);
+  // 出る → 店に戻る
+  await sec.locator('[data-stocks-close]').click();
+  await expect(sec).toHaveCount(0);
+  await expect(page.locator('.hud-top')).toBeVisible();
 });
 
 test('共通市場: 核ミサイルの知らせ（地下の計画 2026-12-01）: 「☢ 核」欄はなく、誰かが撃つと市場の画面の上に撃った会社と都道府県が出る。ほかの会社の出店場所は出さない', async ({ page }) => {

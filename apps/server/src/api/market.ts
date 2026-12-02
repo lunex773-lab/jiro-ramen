@@ -635,9 +635,11 @@ export async function stocksMarketApi(req: Request, env: Env, player: AuthedPlay
   await requireMember(env, marketId, player.id);
   if (req.method === 'GET') {
     // ?c=<会社> は銘柄の詳しい様子（板・約定・日足・内訳）
-    const c = new URL(req.url).searchParams.get('c');
+    // ?c=<会社>&all=1 は全体の様子と銘柄の詳しい様子をまとめて（1 回の通信で）
+    const sp = new URL(req.url).searchParams;
+    const c = sp.get('c');
     if (c !== null && (c.length === 0 || c.length > 64)) throw new HttpError(400, 'bad_stock', '銘柄の指定が不正です');
-    const q = c ? `?c=${encodeURIComponent(c)}` : '';
+    const q = c ? `?c=${encodeURIComponent(c)}${sp.get('all') === '1' ? '&all=1' : ''}` : '';
     return passThrough(await stub(env, marketId).fetch(`https://market/internal/stocks${q}`, { method: 'GET', headers: identity(player) }));
   }
   const body = await readJson(req, MARKET_BODY_LIMIT);

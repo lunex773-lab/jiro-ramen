@@ -211,12 +211,19 @@ export class Api {
   }
 
   /** 株式（docs/STOCK_PLAN.md）: 株式市場の様子（証券の画面を開いたときだけ） */
-  stocks<T>(token: string, marketId: string): Promise<T> {
-    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/stocks`, { token });
+  stocks<T>(token: string, marketId: string, withDetail?: string | null): Promise<T> {
+    // withDetail: その銘柄の詳しい様子（detail）も同じ通信で（無料枠の要求数を減らす）
+    const q = withDetail ? `?c=${encodeURIComponent(withDetail)}&all=1` : '';
+    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/stocks${q}`, { token });
   }
 
-  /** 株式の操作（要求 ID で一度だけ。送り直してよい） */
-  stockOp(token: string, marketId: string, rid: string, op: { kind: string } & Record<string, unknown>): Promise<{ ok: boolean; reason?: string; data?: Record<string, unknown> }> {
+  /** 1 つの銘柄の詳しい様子（板・約定・日足・内訳。銘柄を開いたときだけ） */
+  stockDetail<T>(token: string, marketId: string, companyId: string): Promise<T> {
+    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/stocks?c=${encodeURIComponent(companyId)}`, { token });
+  }
+
+  /** 株式の操作（要求 ID で一度だけ。送り直してよい）。端末で営業中なら、お金の預かり・返金の届け物（inbox）も返る */
+  stockOp(token: string, marketId: string, rid: string, op: { kind: string } & Record<string, unknown>): Promise<{ ok: boolean; reason?: string; data?: { text?: string }; inbox?: DeliveryView[] }> {
     return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/stocks`, { method: 'POST', token, body: JSON.stringify({ rid, op }) });
   }
 

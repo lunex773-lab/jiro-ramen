@@ -186,6 +186,12 @@ describe('株式: サーバー（段階 2）', () => {
     expect(d.body.candles).toHaveLength(1);
     const v = await callJson<StockView>(`/api/v1/market/${marketId}/stocks`, { token: a.token });
     expect(v.body.trades.filter((t) => t.side === 'buy').reduce((x, t) => x + t.qty, 0)).toBe(50);
+    // 全体と詳しい様子をまとめて 1 回で（端末の読み直し）
+    const both = await callJson<StockView & { detail: StockDetailView }>(`/api/v1/market/${marketId}/stocks?c=${target}&all=1`, { token: a.token });
+    expect(both.status).toBe(200);
+    expect(both.body.lines.length).toBe(v.body.lines.length);
+    expect(both.body.detail.line.id).toBe(target);
+    expect(both.body.detail.prints).toEqual(d.body.prints);
   });
 
   it('アラームが遅れても、要求のときに過ぎた成立を先に行う', async () => {

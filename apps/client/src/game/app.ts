@@ -53,6 +53,7 @@ import { loadSettings, saveSettings, slowConfigOf, type Settings } from './setti
 import { findFocus, interactableBoxes } from './targeting';
 import { openLobby } from '../ui/lobby';
 import { MarketScreen, openMarketLobby } from '../ui/market';
+import { openStockScreen } from '../ui/stocks';
 import { MarketHost, MarketSession, prepareState } from './market-play';
 import { RankingScreen } from '../ui/ranking';
 import type { Api, Auth } from '../net/api';
@@ -774,6 +775,7 @@ export class App {
       onHelp: () => this.showHelp(() => this.show(null)),
       onFire: () => this.fireWeapon(),
       onElevator: () => this.rideElevator(),
+      onSecurities: () => this.openSecurities(),
       onResults: () => this.showResults(),
       resultsLabel: () => (this.reportSeen ? '📋 営業報告へ' : '🔒 お店を閉める'),
       // 共通市場の会社だけ保管庫に出る（市場の営業はゲームを始めたあとにつなぐので、押したときに確かめる）
@@ -893,6 +895,7 @@ export class App {
     this.unsub = [];
     this.manage?.close();
     this.editor?.close();
+    this.closeSecurities?.();
     this.hud?.dispose();
     if (this.tutorial) this.stripObserver?.unobserve(this.tutorial.el);
     this.tutorial?.dispose();
@@ -1145,6 +1148,38 @@ export class App {
     if (reason) toast(this.uiLayer, reason, 'warn', 4500);
   }
 
+  /** まんぷく証券の画面を閉じる（開いている間だけ） */
+  private closeSecurities: (() => void) | null = null;
+
+  /**
+   * まんぷく証券（docs/STOCK_PLAN.md 12 章。店の左隣の建物）: 共通市場の会社だけ。証券の画面を開く（市場の画面の「証券」と同じ）。
+   * ひとりプレイの営業はメニューと同じく時間を止める。お金の預かり・返金の届け物はすぐ端末の状態に入れる
+   */
+  private openSecurities(): void {
+    const host = this.host;
+    const mp = this.marketPlay;
+    if (!host || !mp || !(host instanceof MarketHost)) {
+      toast(this.uiLayer, 'まんぷく証券は、共通市場（コミュニティ）の会社だけが使えます', 'info', 3500);
+      return;
+    }
+    if (this.closeSecurities) return;
+    this.controls?.releaseAll();
+    this.closeSecurities = openStockScreen(
+      {
+        root: this.uiLayer,
+        api: mp.api,
+        auth: mp.auth,
+        marketId: mp.marketId,
+        onInbox: (items) => {
+          if (this.marketPlay?.session === mp.session && this.host) void mp.session.syncCredits(this.host.state, items);
+        },
+      },
+      () => {
+        this.closeSecurities = null;
+      },
+    );
+  }
+
   /** エレベーターに乗れない理由（乗れるなら null） */
   private elevatorProblem(): string | null {
     const host = this.host;
@@ -1201,7 +1236,7 @@ export class App {
     const s = host.state;
     // 確認の画面（撮影の許可・取材）を開いている間も、ひとりプレイでは時間を止める
     this.requestPrompt?.update(s);
-    const blocking = !!this.screenEl || this.manage?.isOpen || !!this.editor || !!this.requestPrompt?.isOpen;
+    const blocking = !!this.screenEl || this.manage?.isOpen || !!this.editor || !!this.requestPrompt?.isOpen || !!this.closeSecurities;
     // 爆発事故: 気を失っている間は動けない。営業の画面は隠し、焼け跡を歩けるようにする
     const acc = s.events?.accident ?? null;
     const av = accidentView(acc);

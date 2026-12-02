@@ -153,6 +153,18 @@ export function armoryDoorPos(st: StageDef): Vec2 {
   return { x: r.x1, z: (r.z0 + r.z1) / 2 };
 }
 
+/** まんぷく証券（docs/STOCK_PLAN.md 12 章。オーナーの判断: 店の左隣の建物の表通り側）の入口の自動ドアの幅と高さ */
+export const SECURITIES_DOOR_W = 1.3;
+export const SECURITIES_DOOR_H = 2.2;
+
+/**
+ * まんぷく証券の入口（自動ドア）の真ん中。左隣の建物の表の面（表通りを向く）。
+ * 入口の左の自動販売機（集客施設。x −2.05〜−1.15）にかからない位置
+ */
+export function securitiesDoorPos(st: StageDef): Vec2 {
+  return { x: blockRect(st).x0 + 2.6, z: -STORE_WALL_T - 0.05 };
+}
+
 /** 店と右隣の建物の間の路地（歩道から店の右の横の壁沿いに入れる。じろ1 5.12 の隠し扉の前。今は扉はない） */
 export function alleyRect(st: StageDef): Rect {
   return { x0: st.w * CELL + STORE_WALL_T + ARMORY_DEPTH, z0: -0.5, x1: st.w * CELL + 1.9, z1: 2.2 };

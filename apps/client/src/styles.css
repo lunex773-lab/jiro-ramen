@@ -2378,3 +2378,141 @@ details.amenities:not([open]) > :not(summary) { display: none; }
   .slx-stop { height: clamp(28px, 9cqh, 44px); }
   .slx-machine { padding: 4px 8px 6px; gap: 3px; }
 }
+
+/* ───────── 証券（まんぷく証券。docs/STOCK_PLAN.md 12 章）─────────
+   値上がりは赤・値下がりは青（日本の証券会社の慣わし。この画面の中だけ）。数字は桁がそろう字形 */
+.stk { --up: #ff5d5d; --down: #4aa3ff; display: flex; flex-direction: column; gap: 8px; font-variant-numeric: tabular-nums; }
+.stk .up, .stk-up.stk-k-value .kpi-value, .stk-up.stk-k-sub .kpi-sub { color: var(--up); }
+.stk .down, .stk-down.stk-k-value .kpi-value, .stk-down.stk-k-sub .kpi-sub { color: var(--down); }
+.stk .flat { color: var(--muted); }
+.stk-up.stk-k-value { border-color: rgba(255, 93, 93, 0.45); }
+.stk-down.stk-k-value { border-color: rgba(74, 163, 255, 0.45); }
+.stk-head { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; padding: 8px 12px; border-radius: 12px; background: linear-gradient(115deg, #17283a 0%, #13202e 55%, #1a1613 100%); border: 1px solid rgba(93, 173, 226, 0.32); }
+.stk-brand { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.stk-logo { font-size: 20px; align-self: center; }
+.stk-brand b { font-size: 18px; letter-spacing: 0.08em; white-space: nowrap; }
+.stk-brand small { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.stk-clock { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-left: auto; }
+.stk-clock b { color: var(--text); font-size: 17px; min-width: 4.6em; text-align: right; }
+.stk-clock .btn { min-height: 40px; padding: 4px 12px; font-size: 13px; }
+.stk-closed { color: var(--warn); font-weight: 800; }
+.stk-tabs { position: sticky; top: 0; z-index: 2; display: flex; gap: 4px; padding: 4px 0; background: var(--ink); overflow-x: auto; }
+.stk-body .grid2 { align-items: start; }
+.stk-body .card { margin-bottom: 0; }
+.stk-kpis { grid-column: 1 / -1; margin-bottom: 0; }
+.stk-kpis .kpi-value { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stk-chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 8px; }
+.stk-chips .chip { min-height: 38px; }
+.stk-chips .chip:disabled { opacity: 0.5; cursor: default; }
+/* 銘柄の一覧 */
+.stk-rows { display: flex; flex-direction: column; }
+.stk-row { display: grid; grid-template-columns: minmax(0, 1.5fr) 84px minmax(0, 1fr) minmax(0, 1.3fr); align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 6px 8px; border: none; border-bottom: 1px solid var(--line); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 8px; }
+.stk-row:active { background: rgba(255, 255, 255, 0.05); }
+.stk-row.mine { background: rgba(242, 194, 0, 0.07); }
+.stk-row.gone { opacity: 0.5; }
+.stk-holdings .stk-row { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1.3fr); }
+.stk-name { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.stk-name b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stk-price { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; }
+.stk-price b { font-size: 16px; white-space: nowrap; }
+.stk-price i { font-style: normal; font-size: 12.5px; font-weight: 800; white-space: nowrap; }
+.stk-meta { display: flex; flex-direction: column; gap: 1px; color: var(--muted); font-size: 11.5px; min-width: 0; }
+.stk-meta small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; }
+.stk-meta .cheap { color: var(--good); }
+.stk-meta .dear { color: var(--warn); }
+.stk-spark { display: block; }
+.stk-tags { display: flex; gap: 3px; flex-wrap: wrap; }
+.stk-tag { font-style: normal; font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 999px; background: var(--s3); color: var(--muted); }
+.stk-tag.mine { background: rgba(242, 194, 0, 0.18); color: var(--yellow); }
+.stk-tag.sub { background: rgba(93, 173, 226, 0.18); color: var(--info); }
+.stk-tag.ai { background: rgba(255, 255, 255, 0.06); }
+.stk-tag.gone { background: rgba(231, 76, 60, 0.18); color: var(--bad); }
+@container app (max-width: 720px) {
+  .stk-row { grid-template-columns: minmax(0, 1.4fr) 70px minmax(0, 1fr); }
+  .stk-row .stk-meta { display: none; }
+  .stk-holdings .stk-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+}
+.stk-rank { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+.stk-rank > b { font-size: 12px; color: var(--muted); }
+.stk-rank-row { display: flex; justify-content: space-between; gap: 8px; min-height: 36px; align-items: center; padding: 4px 6px; border: none; border-bottom: 1px solid var(--line); background: transparent; color: inherit; font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.stk-rank-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stk-rank-row i { font-style: normal; font-weight: 800; }
+.stk-ev { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.stk-ev li { display: flex; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 1.4; }
+.stk-ev li small { flex: 0 0 auto; color: var(--dim); font-size: 11.5px; padding-top: 1px; }
+/* 銘柄 */
+.stk-pick { width: 100%; margin-bottom: 8px; }
+.stk-quote-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.stk-quote-name { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.stk-quote-name b { font-size: 18px; }
+.stk-quote-name small { color: var(--muted); font-size: 12px; }
+.stk-quote-price { display: flex; flex-direction: column; align-items: flex-end; }
+.stk-quote-price b { font-size: 28px; line-height: 1.1; }
+.stk-quote-price span { font-size: 13px; font-weight: 800; }
+.stk-quote-price.up b { color: var(--up); }
+.stk-quote-price.down b { color: var(--down); }
+.stk-quote-price.flat b { color: var(--text); }
+.stk-chart { display: block; max-width: 100%; border-radius: 8px; margin-bottom: 8px; }
+.stk-quote .kpi-row { margin-bottom: 0; }
+/* 注文 */
+.seg-row { display: flex; gap: 0; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.seg { flex: 1 1 0; min-height: 42px; border: none; background: transparent; color: var(--muted); font: inherit; font-weight: 800; cursor: pointer; }
+.seg + .seg { border-left: 1px solid var(--line); }
+.seg.on { background: var(--s3); color: var(--text); }
+.seg.buy.on { background: rgba(255, 93, 93, 0.22); color: #ffb3b3; }
+.seg.sell.on { background: rgba(74, 163, 255, 0.22); color: #b5d9ff; }
+.stk-stepper { display: flex; align-items: center; gap: 4px; }
+.stk-stepper .btn { min-width: 40px; min-height: 40px; padding: 0 8px; font-size: 18px; }
+.stk-num { width: 9em; min-height: 40px; padding: 6px 8px; text-align: right; }
+.stk-tob .kv .stk-num, .stk-issue .kv .stk-num, .stk-buyback .kv .stk-num { width: 10em; }
+.stk-band { display: block; margin: 2px 0 4px; text-align: right; }
+.stk-band.warn, .tsub.warn { color: var(--warn); }
+.stk-presets { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; margin: 4px 0; }
+.stk-presets .chip { min-height: 34px; font-size: 13px; }
+.stk-estimate { margin: 6px 0 10px; padding: 6px 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.25); }
+.stk-estimate .kv:last-of-type { border-bottom: none; }
+.stk-order .btn.big { width: 100%; }
+.btn.stk-buy { background: #c0392b; border-color: #e35a4a; color: #fff; }
+.btn.stk-sell { background: #1f5fa3; border-color: #3d86d4; color: #fff; }
+/* 板 */
+.stk-book-row { position: relative; display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 4px 8px; font-size: 13.5px; border-radius: 4px; overflow: hidden; }
+.stk-book-row i { position: absolute; top: 2px; bottom: 2px; right: 0; border-radius: 3px; opacity: 0.22; }
+.stk-book-row.ask i { background: var(--down); }
+.stk-book-row.bid i { background: var(--up); }
+.stk-book-row span { position: relative; color: var(--muted); }
+.stk-book-row b { position: relative; }
+.stk-book-row.ask b { color: var(--down); }
+.stk-book-row.bid b { color: var(--up); }
+.stk-book-row.mkt b { color: var(--text); }
+.stk-book-mid { display: flex; justify-content: space-between; align-items: baseline; padding: 6px 8px; margin: 3px 0; border-top: 1px dashed var(--line2); border-bottom: 1px dashed var(--line2); }
+.stk-book-mid b { font-size: 16px; }
+.stk-book-mid small { color: var(--muted); font-size: 11.5px; }
+/* 株主 */
+.stk-holder { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(40px, 1fr) 4.2em; grid-template-rows: auto auto; column-gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.stk-holder > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stk-holder > b { text-align: right; }
+.stk-holder > small { grid-column: 1 / -1; color: var(--dim); font-size: 11px; }
+.stk-holder.mine > span { color: var(--yellow); font-weight: 800; }
+.stk-holder.ctrl .meter-fill { background: var(--warn); }
+/* 自社株・経営権 */
+.stk-incorporate .meter { height: 12px; margin: 6px 0 2px; }
+.stk-dilution { margin: 8px 0 10px; padding: 8px 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.25); }
+.stk-dilution > b { font-size: 12.5px; color: var(--muted); }
+.stk-issue .btn, .stk-buyback .btn { width: 100%; margin-top: 6px; }
+.stk-status { padding: 10px 12px; border-radius: 10px; }
+.stk-status b { font-size: 16px; }
+.stk-status p { margin: 4px 0 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
+.stk-status.ind { background: rgba(46, 204, 113, 0.08); border: 1px solid rgba(46, 204, 113, 0.3); }
+.stk-status.ind b { color: var(--good); }
+.stk-status.sub { background: rgba(243, 156, 18, 0.08); border: 1px solid rgba(243, 156, 18, 0.35); }
+.stk-status.sub b { color: var(--warn); }
+.stk-sub-row { padding: 8px 0 4px; border-bottom: 1px solid var(--line); }
+.stk-sub-row > .card { margin: 6px 0 0; padding: 8px 10px; background: rgba(0, 0, 0, 0.2) !important; }
+.stk-tobs .trow .tbtns .stk-num { width: 7em; }
+.stk .note.warn { color: var(--warn); }
+/* まんぷく証券の建物から開いた画面 */
+.screen.stocks-screen { background: radial-gradient(ellipse at top, #16283b 0%, #11161c 70%); }
+.screen.stocks-screen .card { background: var(--s1); border: 1px solid var(--line); border-radius: 12px; }
+.screen.stocks-screen .card h4 { color: var(--text); font-size: 14px; }
+.screen.stocks-screen .screen-inner.wide { max-width: 1100px; }
+.screen.stocks-screen [data-stocks-close] { margin-top: 12px; }

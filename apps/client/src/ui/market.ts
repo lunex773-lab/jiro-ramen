@@ -58,6 +58,7 @@ import { forecastLines } from './site-lines';
 import { storeDaysCard } from './store-days';
 import { amenitiesCard } from './amenities-card';
 import { closeStoreDialog } from './close-store';
+import { StockPanel } from './stocks';
 
 /** 市場の画面の上の数字のカード（値の要素に data 属性を付ける。E2E が読む） */
 function stat(label: string, attrs: Record<string, string>, value: string, tone = ''): HTMLElement {
@@ -75,12 +76,13 @@ export type MarketScreenView = MarketView & {
 const PERIOD_LABEL = (d: number | null) => (d === null ? '無期限' : `${d}日`);
 
 /** 市場の画面の上の切り替え（じろ6: 改修設計書06。1枚の長いページをやめる） */
-type MarketSub = 'rank' | 'mine' | 'grow' | 'credit' | 'contest' | 'settings';
+type MarketSub = 'rank' | 'mine' | 'grow' | 'credit' | 'stocks' | 'contest' | 'settings';
 const MARKET_TABS: [MarketSub, string][] = [
   ['rank', '📊 順位'],
   ['mine', '🏢 自社'],
   ['grow', '🗾 出店と採用'],
   ['credit', '🤝 貸し借り'],
+  ['stocks', '📈 証券'],
   ['contest', '🏆 大賞'],
   ['settings', '⚙ 設定'],
 ];
@@ -422,6 +424,8 @@ export class MarketScreen {
   private loading = false;
   /** 上の切り替えで選んでいるもの */
   private sub: MarketSub = 'rank';
+  /** 証券の画面（初めて開いたときに作り、市場の読み直しでは作り直さない。自分の読み直しは開いたとき・操作のあと・成立の時刻だけ） */
+  private stockPanel: StockPanel | null = null;
 
   constructor(
     private root: HTMLElement,
@@ -470,6 +474,8 @@ export class MarketScreen {
 
   /** 読み直しをやめる（営業を始めるとき・画面を閉じるとき） */
   stop(): void {
+    this.stockPanel?.dispose();
+    this.stockPanel = null;
     if (this.timer !== null) window.clearInterval(this.timer);
     if (this.clockTimer !== null) window.clearInterval(this.clockTimer);
     this.timer = null;
@@ -667,6 +673,7 @@ export class MarketScreen {
               'data-market-tab': id,
               onclick: () => {
                 this.sub = id;
+                if (id !== 'stocks') this.stockPanel?.hide();
                 this.render();
                 this.el.querySelector('.screen-inner')?.scrollTo({ top: 0 });
               },
@@ -684,6 +691,12 @@ export class MarketScreen {
     this.renderHead();
     const scroll = this.body.scrollTop;
     const bankrupt = !v.mine || v.mine.state.phase === 'bankrupt';
+    if (this.sub === 'stocks') {
+      this.stockPanel ??= new StockPanel({ root: this.root, api: this.api, auth: this.auth, marketId: this.marketId });
+      replace(this.body, h('div', { 'data-market-sub': 'stocks' }, this.stockPanel.el));
+      this.stockPanel.show();
+      return;
+    }
     const content: (HTMLElement | null)[] =
       this.sub === 'rank'
         ? [this.standings(v), this.decisions(v), this.history(v)]

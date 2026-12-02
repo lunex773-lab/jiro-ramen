@@ -56,6 +56,8 @@ export interface HudCallbacks {
   onFire?(): void;
   /** 地下へのエレベーターに乗る（地下の計画 2026-12-01。乗れるかは画面が決める） */
   onElevator?(): void;
+  /** まんぷく証券に入る（docs/STOCK_PLAN.md 12 章） */
+  onSecurities?(): void;
   /** 閉店後（店に残っている間）: 「お店を閉める」で営業報告の画面を開く（オーナーの指示 2026-12-02） */
   onResults?(): void;
   /** そのボタンの文字（まだ開いていない日は「お店を閉める」、開いたあと店に戻ったら「営業報告へ」） */
@@ -527,6 +529,10 @@ export class Hud {
       }
       if (v.verb === 'elevator') {
         this.cb.onElevator?.();
+        return;
+      }
+      if (v.verb === 'securities') {
+        this.cb.onSecurities?.();
         return;
       }
       this.holding = v.verb;

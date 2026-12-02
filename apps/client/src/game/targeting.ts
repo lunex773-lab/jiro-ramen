@@ -9,6 +9,10 @@ import {
   ELEVATOR_DOOR_H,
   ELEVATOR_ID,
   elevatorRect,
+  SECURITIES_DOOR_H,
+  SECURITIES_DOOR_W,
+  SECURITIES_ID,
+  securitiesDoorPos,
   CELL,
   EQUIPMENT,
   equipmentRect,
@@ -77,6 +81,9 @@ export function interactableBoxes(s: GameState): Box[] {
   if (!s.tutorial) {
     const el = elevatorRect(st);
     out.push({ id: ELEVATOR_ID, min: [el.x1 - 0.1, 0, el.z0 - 0.25], max: [el.x1 + 0.08, ELEVATOR_DOOR_H, el.z1 - 0.15] });
+    // まんぷく証券の入口の自動ドア（店の左隣の建物の表。docs/STOCK_PLAN.md 12 章）
+    const sp = securitiesDoorPos(st);
+    out.push({ id: SECURITIES_ID, min: [sp.x - SECURITIES_DOOR_W / 2, 0, sp.z - 0.08], max: [sp.x + SECURITIES_DOOR_W / 2, SECURITIES_DOOR_H, sp.z + 0.1] });
   }
   return out;
 }
@@ -194,6 +201,7 @@ export function targetName(s: GameState, t: Target): string {
     case 'fixture':
       // 隠し扉は、開くまでただの外壁に見える
       if (t.id === ELEVATOR_ID) return 'エレベーター';
+      if (t.id === SECURITIES_ID) return 'まんぷく証券';
       return t.id === ARMORY_RACK_ID ? '武器の棚' : s.armory?.doorOpen ? '隠し扉' : '外壁';
     case 'staff':
       return `店員（${t.e.profile.name}）`;

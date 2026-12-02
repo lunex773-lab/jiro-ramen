@@ -8,9 +8,9 @@ import type { EquipmentRole } from '../data/equipment';
 import { CALLS, DEFAULT_CALL, MENU, callToSpoken } from '../data/menu';
 import { NOODLE_SOURCES, INGREDIENTS } from '../data/ingredients';
 import { PREP_RECIPES, type PrepRecipe } from '../data/prep';
-import { accessPoint, armoryDoorPos, elevatorDoorPos, equipmentCenter, seatKitchenPoint, seatPos, stageOf } from '../geometry';
+import { accessPoint, armoryDoorPos, elevatorDoorPos, equipmentCenter, seatKitchenPoint, seatPos, securitiesDoorPos, stageOf } from '../geometry';
 import { WEAPONS, WEAPON_IDS } from '../data/weapons';
-import { ammoOf, ARMORY_DOOR_ID, ARMORY_RACK_ID, ELEVATOR_ID, armoryDoorProblem, armoryOf, buyAmmo, buyWeapon, incidentToday, returnWeapon, takeWeapon, toggleArmoryDoor, weaponOwned } from './armory';
+import { ammoOf, ARMORY_DOOR_ID, ARMORY_RACK_ID, ELEVATOR_ID, SECURITIES_ID, armoryDoorProblem, armoryOf, buyAmmo, buyWeapon, incidentToday, returnWeapon, takeWeapon, toggleArmoryDoor, weaponOwned } from './armory';
 import type {
   Bowl,
   Customer,
@@ -86,6 +86,7 @@ export function resolveTarget(s: GameState, id: Id): Target | null {
   if (c) return { kind: 'customer', id, c };
   if (id === ARMORY_DOOR_ID || id === ARMORY_RACK_ID) return { kind: 'fixture', id, pos: armoryDoorPos(stageOf(s)) };
   if (id === ELEVATOR_ID) return { kind: 'fixture', id, pos: elevatorDoorPos(stageOf(s)) };
+  if (id === SECURITIES_ID) return { kind: 'fixture', id, pos: securitiesDoorPos(stageOf(s)) };
   const st = s.employees.find((x) => x.id === id && x.presentToday);
   if (st) return { kind: 'staff', id, e: st };
   return null;
@@ -107,8 +108,8 @@ export function targetPoints(s: GameState, t: Target): Vec2[] {
     case 'customer':
       return [t.c.pos];
     case 'fixture':
-      // 扉の前の路地に立って操作する
-      return [{ x: t.pos.x + 0.6, z: t.pos.z }];
+      // 扉の前の路地に立って操作する（まんぷく証券の入口は表通りを向くので、歩道の側）
+      return t.id === SECURITIES_ID ? [{ x: t.pos.x, z: t.pos.z - 0.6 }] : [{ x: t.pos.x + 0.6, z: t.pos.z }];
     case 'staff':
       return [t.e.pos];
   }
@@ -1067,6 +1068,15 @@ const VERBS: VerbDef[] = [
     phases: ALL_PHASES,
     skill: 'general',
     plan: (s) => (s.tutorial ? no('エレベーターに乗る', '電源が入っていない') : ok('エレベーターに乗る', 0, 1)),
+    applyUnit: () => undefined,
+  },
+  // ── まんぷく証券（docs/STOCK_PLAN.md 12 章）。使えるか（共通市場の会社だけ）と証券の画面は画面が決める。状態は変えない ──
+  {
+    id: 'securities',
+    match: (t) => t.kind === 'fixture' && t.id === SECURITIES_ID,
+    phases: ALL_PHASES,
+    skill: 'general',
+    plan: (s) => (s.tutorial ? no('まんぷく証券に入る', '準備中です') : ok('まんぷく証券に入る', 0, 1)),
     applyUnit: () => undefined,
   },
   // ── 隠し扉と武器庫（じろ1 5.12。地下の計画 2026-12-01 でエレベーターの横へ移した） ──

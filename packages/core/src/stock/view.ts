@@ -8,6 +8,7 @@ import { freeShares, priceBand } from './orders';
 import { buybackLimit, dividendDecider, parentInfo } from './corp';
 import type { MarketCompany } from '../market';
 import { nextAuctionAt } from './clock';
+import { jstDateKey } from '../jst';
 import { holderName, incorporateProblem, INVESTOR_KIND_LABEL } from './setup';
 
 export interface HolderLine {
@@ -45,6 +46,11 @@ export interface StockLineView {
   /** 大株主（上位 5） */
   top: HolderLine[];
   delisted: 'bankrupt' | 'settled' | null;
+  /** 直近 30 日の終値（一覧の小さなグラフ）と、今日の出来高 */
+  spark: number[];
+  volume: number;
+  /** 子会社なら親の名前と、AI 企業の戦略 */
+  strategy: string | null;
 }
 
 export interface StockView {
@@ -207,6 +213,12 @@ export function stockView(m: MarketState, ownerId: string | null, now: number): 
       myRatio: myHolder ? ratioOf(l, myHolder) : 0,
       top,
       delisted: l.delisted ?? null,
+      spark: (sm!.candles[c.id] ?? []).slice(-30).map((x) => x[4]),
+      volume: (() => {
+        const last = (sm!.candles[c.id] ?? []).at(-1);
+        return last && last[0] === jstDateKey(now) ? last[5] : 0;
+      })(),
+      strategy: c.kind === 'ai' ? (c.strategy ?? null) : null,
     });
   }
   lines.sort((a, b) => Number(!!a.delisted) - Number(!!b.delisted) || b.cap - a.cap);

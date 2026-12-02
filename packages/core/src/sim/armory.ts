@@ -25,6 +25,8 @@ export const ARMORY_DOOR_ID = 'armory_door';
 export const ARMORY_RACK_ID = 'armory_rack';
 /** 地下へのエレベーター（地下の計画 2026-12-01。武器の保管庫の隣） */
 export const ELEVATOR_ID = 'elevator';
+/** まんぷく証券の入口（docs/STOCK_PLAN.md 12 章。店の左隣の建物の表通り側） */
+export const SECURITIES_ID = 'securities';
 
 const A = () => BALANCE.armory;
 const GONE: Customer['state'][] = ['leaving', 'left', 'abandoned', 'dead'];
