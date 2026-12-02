@@ -745,7 +745,7 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   // ブラックジャックの台（core の決まりで答える偽物の地下のサーバー。山は決めておく: あなた 10 9・ディーラー 10 7）
   const bj = bjNewTable('bj1', 1000, (n) => Math.floor(Math.random() * n));
   const trade = { a: { pid: 'u1', name: '地下の亭', give: { money: 0, weapons: [] as string[], ammo: {}, bombs: 0 }, approved: false }, b: { pid: 'u2', name: 'ライバル亭', give: { money: 0, weapons: [] as string[], ammo: {}, bombs: 0 }, approved: false } };
-  // ホールデムの卓（ライバル亭が座っている。番が来たらチェックかコール）
+  // ポーカーの卓（ライバル亭が座っている。番が来たらチェックかコール）
   const he = heNewTable('pk1', 1000, 2000);
   // 麻雀の卓（ほかの3人は自動でツモ切り。時計は偽物で進める）
   const mj = mjNewTable('mj1', 'tonpu');
@@ -859,7 +859,7 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
           }
         };
         if (o.op.k === 'sit') {
-          const r = casinoMoney(mock.market!, 'u1', -(o.op.amount ?? 0), `he:buyin:${o.rid}`, 'ホールデム: 持ち込み', mock.now());
+          const r = casinoMoney(mock.market!, 'u1', -(o.op.amount ?? 0), `he:buyin:${o.rid}`, 'ポーカー: 持ち込み', mock.now());
           if (!r.ok) return res({ ok: false, reason: r.reason });
           heSit(he, 'u1', '地下の亭', o.op.amount ?? 0);
           heSit(he, 'u2', 'ライバル亭', 80_000);
@@ -1057,23 +1057,29 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await bjp.locator('[data-bj-bet]').click();
   await expect(bjp.locator('[data-bj-act="stand"]')).toBeVisible();
   await expect(bjp.locator('[data-bj-seat="0"]')).toContainText('19');
+  // 全画面の台の画面（オーナーの指示 2026-12-02）: ディーラーのカード（1 枚は裏）と自分のカード
+  await expect(bjp.locator('.bjx-dealer-spot .pc.back')).toHaveCount(1);
+  await expect(bjp.locator('[data-bj-seat="0"] .pc:not(.back)')).toHaveCount(2);
   await shot(page, '79-ug-blackjack');
   await bjp.locator('[data-bj-act="stand"]').click();
   await expect(bjp.locator('[data-bj-log]')).toContainText('勝ち');
+  await expect(bjp.locator('[data-bj-seat="0"] .bjx-res')).toHaveText('WIN');
   expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(before + 1000);
   expect(playerCompany(mock.market!, 'u1')!.state.ledger?.casino).toEqual([2000, -1000, 2]);
   await expect(ug.locator('[data-ug-money]')).toHaveText(`¥${(before + 1000).toLocaleString('ja-JP')}`);
+  await expect(bjp.locator('.cas-money')).toHaveText(`¥${(before + 1000).toLocaleString('ja-JP')}`);
   await shot(page, '80-ug-blackjack-win');
   await bjp.locator('[data-bj-leave]').click();
   await expect(bjp).toHaveCount(0);
-  // テキサスホールデム: 持ち込みの額を決めて座る → 手が始まり、自分のホールカードが見える。降りると相手が取る。席を立つとチップが戻る
+  // ポーカー（テキサスホールデム）: 持ち込みの額を決めて座る → 手が始まり、自分のホールカードが見える。降りると相手が取る。席を立つとチップが戻る
   await page.evaluate(() => {
     const a = (window as unknown as { __jiro: App }).__jiro;
     a.ug!.pos = { x: 26, z: 4.4 };
     a.controls.yaw = Math.PI / 2;
     a.controls.pitch = -0.35;
   });
-  await expect(ug.locator('.ug-card')).toContainText('ホールデム ¥1,000/2,000');
+  await expect(ug.locator('.ug-card')).toContainText('ポーカー ¥1,000/2,000');
+  await expect(ug.locator('.ug-card')).toContainText('/ 6 人');
   const before2 = playerCompany(mock.market!, 'u1')!.state.money;
   await ug.locator('.ug-act[aria-label="参加"]').click();
   await page.locator('[data-he-buyin]').fill('100000');
@@ -1081,8 +1087,12 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   const hep = page.locator('[data-he-panel]');
   await expect(hep).toBeVisible();
   expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(before2 - 100_000);
-  await expect(hep.locator('[data-he-seat="0"] .bj-card:not(.back)')).toHaveCount(2);
-  await expect(hep.locator('[data-he-seat="1"] .bj-card.back')).toHaveCount(2);
+  await expect(hep.locator('[data-he-seat="0"] .pc:not(.back)')).toHaveCount(2);
+  await expect(hep.locator('[data-he-seat="1"] .pc.back')).toHaveCount(2);
+  // SB・BB の印と自分の今の役
+  await expect(hep.locator('.pk-blind.sb')).toHaveCount(1);
+  await expect(hep.locator('.pk-blind.bb')).toHaveCount(1);
+  await expect(hep.locator('[data-he-myhand]')).toHaveText(/ハイカード|ワンペア/);
   await shot(page, '81-ug-holdem');
   // 自分の番まで待って降りる（ライバル亭はチェックかコール）
   await expect(hep.locator('[data-he-act="fold"]')).toBeVisible();

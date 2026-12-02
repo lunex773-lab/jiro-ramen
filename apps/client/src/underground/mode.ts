@@ -31,7 +31,7 @@ import { confirmDialog, h, replace, toast, yenStr } from '../ui/dom';
 import { UgConnection } from './net';
 import { tableInfo, UgScene } from './scene';
 import { BlackjackUi } from './blackjack-ui';
-import { HoldemUi } from './holdem-ui';
+import { PokerUi } from './poker-ui';
 import { MahjongUi } from './mahjong-ui';
 import { TradeUi } from './trade-ui';
 
@@ -309,10 +309,11 @@ export class UndergroundMode {
       });
       this.tableUi = { el: ui.el, update: (v) => v.game === 'mahjong' && ui.update(v), tick: () => ui.tick() };
     } else if (def?.game === 'holdem') {
-      const ui = new HoldemUi(this.myId, {
+      const ui = new PokerUi(this.myId, {
         act: (action, amount) => void this.tableOp(id, { k: 'act', action, amount }),
         add: (amount) => void this.tableOp(id, { k: 'add', amount }),
         leave: () => void this.tableOp(id, { k: 'leave' }),
+        money: () => this.money,
       });
       this.tableUi = { el: ui.el, update: (v) => v.game === 'holdem' && ui.update(v), tick: () => ui.tick() };
     } else {
@@ -320,6 +321,7 @@ export class UndergroundMode {
         bet: (amount) => void this.tableOp(id, { k: 'bet', amount }),
         act: (action, amount) => void this.tableOp(id, { k: 'act', action, amount }),
         leave: () => void this.tableOp(id, { k: 'leave' }),
+        money: () => this.money,
       });
       this.tableUi = { el: ui.el, update: (v) => v.game === 'blackjack' && ui.update(v), tick: () => ui.tick() };
     }
@@ -609,7 +611,7 @@ export class UndergroundMode {
       const info = tableInfo(tbl);
       this.card.replaceChildren(
         h('div', { class: 'ug-card-title' }, info.title),
-        h('div', { class: 'ug-card-seats' }, `参加 ${this.tables.get(tbl.id)?.seats.filter((x) => x).length ?? 0} / 4 人`),
+        h('div', { class: 'ug-card-seats' }, `参加 ${this.tables.get(tbl.id)?.seats.filter((x) => x).length ?? 0} / ${tbl.seats.length} 人`),
         ...info.lines.map((l) => h('div', { class: 'ug-card-line' }, l)),
         h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr(MJ.deposit)} を預けて座ります` : '「参加」で席に座ります'),
       );
@@ -718,7 +720,7 @@ export class UndergroundMode {
   }
 }
 
-/** ホールデムの持ち込みの額を選ぶ（最低 20BB・上限なし。選ばなければ null） */
+/** ポーカーの持ち込みの額を選ぶ（最低 20BB・上限なし。選ばなければ null） */
 function buyInDialog(root: HTMLElement, name: string, min: number, def: number, money: number): Promise<number | null> {
   return new Promise((resolve) => {
     let amount = Math.min(Math.max(min, def), Math.max(min, money));

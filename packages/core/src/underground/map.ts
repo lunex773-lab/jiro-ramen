@@ -46,7 +46,7 @@ export interface UgTableDef {
   dealer: Vec2 | null;
   /** ブラックジャック: 最低賭け金 */
   minBet?: number;
-  /** テキサスホールデム: ブラインド */
+  /** ポーカー（テキサスホールデム）: ブラインド */
   blinds?: [number, number];
   /** 麻雀: 東風戦か半荘戦 */
   length?: 'tonpu' | 'hanchan';
@@ -78,9 +78,17 @@ function bjTable(id: string, name: string, pos: Vec2, yaw: number, minBet: numbe
 }
 
 function pokerTable(id: string, name: string, pos: Vec2, yaw: number, blinds: [number, number]): UgTableDef {
-  // 楕円の台: 長い辺の片側にディーラー、ほかの 3 辺に 4 席
-  const seats = [local(pos, yaw, -1.6, 0.1), local(pos, yaw, -0.55, -1.05), local(pos, yaw, 0.55, -1.05), local(pos, yaw, 1.6, 0.1)];
-  return { id, game: 'holdem', name, pos, yaw, w: 2.6, d: 1.4, seats, dealer: local(pos, yaw, 0, 1.05), blinds };
+  // 楕円の台: 長い辺の片側にディーラー、ほかの 3 辺に 6 席（オーナーの指示 2026-12-02: 最大 6 人）。
+  // 席は台のぶつかる範囲（＋人の半径）の外に置く（立ったときに台にめり込まない）
+  const seats = [
+    local(pos, yaw, -1.9, 0.25),
+    local(pos, yaw, -1.3, -1.0),
+    local(pos, yaw, -0.45, -1.2),
+    local(pos, yaw, 0.45, -1.2),
+    local(pos, yaw, 1.3, -1.0),
+    local(pos, yaw, 1.9, 0.25),
+  ];
+  return { id, game: 'holdem', name, pos, yaw, w: 3.0, d: 1.5, seats, dealer: local(pos, yaw, 0, 1.15), blinds };
 }
 
 function mahjongTable(id: string, name: string, pos: Vec2, length: 'tonpu' | 'hanchan'): UgTableDef {
@@ -123,9 +131,9 @@ export const UG_MAP = (() => {
   const tables: UgTableDef[] = [
     bjTable('bj1', 'ブラックジャック 1', { x: 18.6, z: 5.2 }, -Math.PI / 2, 1000),
     bjTable('bj2', 'ブラックジャック 2', { x: 18.6, z: 14.8 }, -Math.PI / 2, 1000),
-    pokerTable('pk1', 'ホールデム ¥1,000/2,000', { x: 27.4, z: 4.4 }, Math.PI / 2, [1000, 2000]),
-    pokerTable('pk2', 'ホールデム ¥10,000/20,000', { x: 27.4, z: 10 }, Math.PI / 2, [10_000, 20_000]),
-    pokerTable('pk3', 'ホールデム ¥100,000/200,000', { x: 27.4, z: 15.6 }, Math.PI / 2, [100_000, 200_000]),
+    pokerTable('pk1', 'ポーカー ¥1,000/2,000', { x: 27.4, z: 4.4 }, Math.PI / 2, [1000, 2000]),
+    pokerTable('pk2', 'ポーカー ¥10,000/20,000', { x: 27.4, z: 10 }, Math.PI / 2, [10_000, 20_000]),
+    pokerTable('pk3', 'ポーカー ¥100,000/200,000', { x: 27.4, z: 15.6 }, Math.PI / 2, [100_000, 200_000]),
     mahjongTable('mj1', '麻雀 東風戦', { x: -24, z: 10 }, 'tonpu'),
     mahjongTable('mj2', '麻雀 半荘戦', { x: -18, z: 10 }, 'hanchan'),
   ];

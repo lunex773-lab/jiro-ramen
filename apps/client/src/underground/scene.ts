@@ -653,7 +653,7 @@ export function tableInfo(t: UgTableDef): { title: string; lines: string[] } {
   if (t.game === 'blackjack') return { title: t.name, lines: ['ディーラー: バーテンダー', `最低賭け金 ¥${(t.minBet ?? 0).toLocaleString('ja-JP')}（上限なし）`, '勝ちは賭け金の2倍、ブラックジャックは2.5倍を返す'] };
   if (t.game === 'holdem') {
     const [sb, bb] = t.blinds ?? [0, 0];
-    return { title: t.name, lines: [`ブラインド ¥${sb.toLocaleString('ja-JP')} / ¥${bb.toLocaleString('ja-JP')}（ポットリミット）`, `持ち込み ¥${(bb * 20).toLocaleString('ja-JP')} 以上（上限なし）`, '2人そろえば始まる'] };
+    return { title: t.name, lines: ['テキサスホールデム（ポットリミット）・最大6人', `ブラインド ¥${sb.toLocaleString('ja-JP')} / ¥${bb.toLocaleString('ja-JP')}`, `持ち込み ¥${(bb * 20).toLocaleString('ja-JP')} 以上（上限なし）・2人そろえば始まる`] };
   }
   return { title: t.name, lines: ['人間4人で打つ（赤ドラ・裏ドラあり）', '25,000点持ち・30,000点返し・ウマ10-20', '1,000点 = ¥1,000（参加に預かり金 ¥100,000）'] };
 }

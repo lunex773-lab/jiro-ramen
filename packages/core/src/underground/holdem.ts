@@ -1,6 +1,6 @@
 // 地下のテキサスホールデム（地下の計画 2026-12-01。オーナーの判断「ポットリミット」。docs/UNDERGROUND_PLAN.md 4 章）。
 // 決まり:
-//   ・最大 4 人・キャッシュゲーム・CPU なし。卓ごとの固定のブラインド（3 卓: ¥1,000/2,000・¥10,000/20,000・¥100,000/200,000）
+//   ・最大 6 人（オーナーの指示 2026-12-02。前は 4 人）・キャッシュゲーム・CPU なし。卓ごとの固定のブラインド（3 卓: ¥1,000/2,000・¥10,000/20,000・¥100,000/200,000）
 //   ・持ち込みは最低 20BB・上限なし（会社のお金からチップにする）。足しチップと退出は手の合間だけ。席を立つとチップは会社のお金に戻る
 //   ・2 人そろえば始まる。ベット・レイズの上限はその時のポットの額まで（ポットリミット）。最低レイズは直前のベット・レイズの額（最初は BB）
 //   ・オールインは上限・最低にかかわらずできる。最低に足りないオールインのレイズでは、もう動いた人のレイズは開き直さない
@@ -48,7 +48,15 @@ export interface HeSeat {
   /** この手の結果（画面に出す） */
   won: number;
   handName: string | null;
+  /** この回の最後の操作（画面の吹き出し。降りた・オールインは手の終わりまで残す） */
+  lastAct?: HeActLabel | null;
 }
+
+/** 画面に出す操作の名前 */
+export type HeActLabel = 'fold' | 'check' | 'call' | 'bet' | 'raise' | 'allin';
+
+/** 卓の席の数（オーナーの指示 2026-12-02: 最大 6 人） */
+export const HE_SEATS = 6;
 
 /** 会社のお金（席を立つ・中止のときにチップを戻す） */
 export interface HeMoney {
@@ -78,6 +86,9 @@ export interface HeTable {
   /** 席を立った人に戻すチップ（地下のサーバーが会社のお金に入れる） */
   cashouts: HeMoney[];
   log: string[];
+  /** この手でブラインドを出した席（画面の SB・BB の印） */
+  sbSeat?: number;
+  bbSeat?: number;
 }
 
 // ───────────────────────── カードと役 ─────────────────────────
@@ -160,7 +171,7 @@ function newDeck(rand: Rand): number[] {
 // ───────────────────────── 卓 ─────────────────────────
 
 export function heNewTable(id: string, sb: number, bb: number): HeTable {
-  return { id, sb, bb, phase: 'waiting', seats: [null, null, null, null], button: -1, board: [], deck: [], toAct: null, currentBet: 0, minRaise: bb, deadline: 0, hand: 0, cashouts: [], log: [] };
+  return { id, sb, bb, phase: 'waiting', seats: Array.from({ length: HE_SEATS }, () => null), button: -1, board: [], deck: [], toAct: null, currentBet: 0, minRaise: bb, deadline: 0, hand: 0, cashouts: [], log: [] };
 }
 
 export function heSeatOf(t: HeTable, pid: string): number {
@@ -174,7 +185,7 @@ export function heMinBuyIn(t: HeTable): number {
 /** 座る（持ち込みのチップ。会社のお金から払ってから呼ぶ） */
 export function heSitProblem(t: HeTable, pid: string, buyIn: number): string | null {
   if (heSeatOf(t, pid) >= 0) return 'もう座っています';
-  if (!t.seats.some((s) => s === null)) return '満席です（4人まで）';
+  if (!t.seats.some((s) => s === null)) return `満席です（${t.seats.length}人まで）`;
   if (!Number.isInteger(buyIn) || buyIn < heMinBuyIn(t)) return `持ち込みは ¥${heMinBuyIn(t).toLocaleString('ja-JP')}（20BB）以上です`;
   return null;
 }
@@ -217,7 +228,7 @@ export function heLeave(t: HeTable, pid: string): void {
 function standUp(t: HeTable, i: number, why: string): void {
   const s = t.seats[i];
   if (!s) return;
-  if (s.stack > 0) t.cashouts.push({ key: heKey(t, s.pid, `out:${why}:${i}`), pid: s.pid, amount: s.stack, memo: `ホールデム: 席を立ってチップを戻す` });
+  if (s.stack > 0) t.cashouts.push({ key: heKey(t, s.pid, `out:${why}:${i}`), pid: s.pid, amount: s.stack, memo: `ポーカー: 席を立ってチップを戻す` });
   t.seats[i] = null;
 }
 
@@ -266,7 +277,7 @@ function startHand(t: HeTable, now: number, rand: Rand): void {
   t.log = [];
   for (const s of t.seats) {
     if (!s) continue;
-    Object.assign(s, { inHand: false, folded: false, allIn: false, bet: 0, committed: 0, hole: [], acted: false, noRaise: false, shown: false, won: 0, handName: null });
+    Object.assign(s, { inHand: false, folded: false, allIn: false, bet: 0, committed: 0, hole: [], acted: false, noRaise: false, shown: false, won: 0, handName: null, lastAct: null });
   }
   for (const i of players) t.seats[i]!.inHand = true;
   t.button = nextSeat(t, t.button < 0 ? -1 : t.button, (s) => s.inHand);
@@ -275,6 +286,8 @@ function startHand(t: HeTable, now: number, rand: Rand): void {
   const bbSeat = nextSeat(t, sbSeat, (s) => s.inHand);
   post(t, sbSeat, t.sb);
   post(t, bbSeat, t.bb);
+  t.sbSeat = sbSeat;
+  t.bbSeat = bbSeat;
   for (let k = 0; k < 2; k++) for (const i of players) t.seats[i]!.hole.push(t.deck.pop()!);
   t.currentBet = t.bb;
   t.minRaise = t.bb;
@@ -320,6 +333,7 @@ export function heAct(t: HeTable, pid: string, a: HeAction, now: number, amount 
   const s = t.seats[i];
   const o = heOptions(t, pid);
   if (!s || !o) return 'あなたの番ではありません';
+  const betBefore = t.currentBet;
   switch (a) {
     case 'fold':
       s.folded = true;
@@ -367,6 +381,7 @@ export function heAct(t: HeTable, pid: string, a: HeAction, now: number, amount 
     }
   }
   s.acted = true;
+  s.lastAct = s.allIn ? 'allin' : a === 'raise' ? (betBefore === 0 ? 'bet' : 'raise') : a === 'allin' ? 'call' : a;
   advance(t, now);
   return null;
 }
@@ -394,6 +409,8 @@ function nextStreet(t: HeTable, now: number): void {
     s.bet = 0;
     s.acted = false;
     s.noRaise = false;
+    // 降りた・オールインの印は残し、ほかは次の回で消す
+    if (s.lastAct !== 'fold' && s.lastAct !== 'allin') s.lastAct = null;
   }
   t.currentBet = 0;
   t.minRaise = t.bb;
@@ -470,7 +487,8 @@ function award(t: HeTable, now: number, showdown: boolean): void {
       winners = eligible.filter((x) => (scores.get(x.i) ?? -1) === top);
     }
     // 端数はボタンの左から近い勝者へ
-    const ordered = [...winners].sort((a, b) => ((a.i - t.button + 4) % 4 || 4) - ((b.i - t.button + 4) % 4 || 4));
+    const n = t.seats.length;
+    const ordered = [...winners].sort((a, b) => ((a.i - t.button + n) % n || n) - ((b.i - t.button + n) % n || n));
     const each = Math.floor(amount / winners.length);
     let rest = amount - each * winners.length;
     for (const w of ordered) {
@@ -578,9 +596,11 @@ export interface HeView {
   button: number;
   toAct: number | null;
   currentBet: number;
-  seats: ({ pid: string; name: string; stack: number; inHand: boolean; folded: boolean; allIn: boolean; bet: number; committed: number; hole: (number | null)[]; away: boolean; leaving: boolean; won: number; handName: string | null } | null)[];
+  seats: ({ pid: string; name: string; stack: number; inHand: boolean; folded: boolean; allIn: boolean; bet: number; committed: number; hole: (number | null)[]; away: boolean; leaving: boolean; won: number; handName: string | null; act: HeActLabel | null; blind: 'sb' | 'bb' | null } | null)[];
   /** 見ている人の操作の範囲（その人の番のとき） */
   options: ReturnType<typeof heOptions>;
+  /** 見ている人の今の役（ホールカードとボード。手に入っていなければ null） */
+  myHand: string | null;
   log: string[];
   hand: number;
 }
@@ -599,7 +619,7 @@ export function heView(t: HeTable, viewer: string | null): HeView {
     button: t.button,
     toAct: t.toAct,
     currentBet: t.currentBet,
-    seats: t.seats.map((s) =>
+    seats: t.seats.map((s, i) =>
       s
         ? {
             pid: s.pid,
@@ -615,11 +635,23 @@ export function heView(t: HeTable, viewer: string | null): HeView {
             leaving: s.leaving,
             won: s.won,
             handName: s.shown ? s.handName : null,
+            act: s.lastAct ?? null,
+            blind: t.phase !== 'waiting' && s.inHand ? (i === t.sbSeat ? 'sb' : i === t.bbSeat ? 'bb' : null) : null,
           }
         : null,
     ),
     options: viewer ? heOptions(t, viewer) : null,
+    myHand: myHandName(t, viewer),
     log: [...t.log],
     hand: t.hand,
   };
+}
+
+/** 見ている人の今の役（プリフロップは 2 枚でペアかどうか） */
+function myHandName(t: HeTable, viewer: string | null): string | null {
+  const s = viewer ? t.seats[heSeatOf(t, viewer)] : null;
+  if (!s || !s.inHand || s.folded || s.hole.length < 2) return null;
+  const cards = [...s.hole, ...t.board];
+  if (cards.length < 5) return s.hole[0]! % 13 === s.hole[1]! % 13 ? HAND_NAMES[1]! : HAND_NAMES[0]!;
+  return heBest(cards).name;
 }

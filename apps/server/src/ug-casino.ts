@@ -37,6 +37,7 @@ import {
   heSitProblem,
   heTick,
   heView,
+  HE_SEATS,
   MJ,
   mjAbortGame,
   mjNewTable,
@@ -158,6 +159,8 @@ export class UgCasino {
       else if (def.game === 'holdem') this.recs.set(def.id, old?.kind === 'he' ? old : { kind: 'he', t: heNewTable(def.id, def.blinds![0], def.blinds![1]), pending: [] });
       else if (def.game === 'mahjong') this.recs.set(def.id, old?.kind === 'mj' ? old : { kind: 'mj', t: mjNewTable(def.id, def.length ?? 'tonpu'), pending: [], deposits: {}, payouts: [], settle: null });
     }
+    // ポーカーは最大 6 人になった（前の保存は 4 席）: 空席を足す
+    for (const r of this.recs.values()) if (r.kind === 'he') while (r.t.seats.length < HE_SEATS) r.t.seats.push(null);
     const legacy = saved?.tables as Record<string, { kind?: string; t: BjTable; pending: PendingDebit[] }> | undefined;
     for (const [id, r] of Object.entries(legacy ?? {})) if (!r.kind && this.recs.get(id)?.kind === 'bj') this.recs.set(id, { kind: 'bj', t: r.t, pending: r.pending });
     for (const [pid, cid] of Object.entries(saved?.companies ?? {})) this.companies.set(pid, cid);
@@ -305,11 +308,11 @@ export class UgCasino {
         const bad = heSitProblem(t, pid, amount);
         if (bad) return { ok: false, reason: bad };
         const key = heKey(t, pid, `buyin:${rid}`);
-        const r = await this.debit(rec, pid, amount, key, 'ホールデム: 持ち込み（チップにする）');
+        const r = await this.debit(rec, pid, amount, key, 'ポーカー: 持ち込み（チップにする）');
         if (!r.ok) return r;
         // 払っている間に満席になった: 返す
         if (heSitProblem(t, pid, amount)) {
-          await this.credit({ key: `late:${key}`, pid, amount, memo: 'ホールデム: 座れなかったので持ち込みを返す' });
+          await this.credit({ key: `late:${key}`, pid, amount, memo: 'ポーカー: 座れなかったので持ち込みを返す' });
           return { ok: false, reason: '満席になりました（持ち込みは返しました）' };
         }
         const seat = heSit(t, pid, name, amount);
@@ -321,10 +324,10 @@ export class UgCasino {
         const bad = heAddProblem(t, pid, op.amount);
         if (bad) return { ok: false, reason: bad };
         const key = heKey(t, pid, `add:${rid}`);
-        const r = await this.debit(rec, pid, op.amount, key, 'ホールデム: 足しチップ');
+        const r = await this.debit(rec, pid, op.amount, key, 'ポーカー: 足しチップ');
         if (!r.ok) return r;
         if (heAddProblem(t, pid, op.amount)) {
-          await this.credit({ key: `late:${key}`, pid, amount: op.amount, memo: 'ホールデム: 足しチップを返す（手が始まった）' });
+          await this.credit({ key: `late:${key}`, pid, amount: op.amount, memo: 'ポーカー: 足しチップを返す（手が始まった）' });
           return { ok: false, reason: '手が始まりました（足しチップは返しました。手の合間にどうぞ）' };
         }
         heAdd(t, pid, op.amount);
@@ -339,7 +342,7 @@ export class UgCasino {
         return { ok: true };
       case 'bet':
       case 'mj':
-        return { ok: false, reason: 'ホールデムにはありません' };
+        return { ok: false, reason: 'ポーカーにはありません' };
       case 'act': {
         if (!HE_ACTIONS.includes(op.action)) return { ok: false, reason: 'できない操作です' };
         const err = heAct(t, pid, op.action as HeAction, now(), op.amount ?? 0);

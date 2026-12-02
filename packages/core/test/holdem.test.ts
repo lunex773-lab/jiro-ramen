@@ -1,7 +1,7 @@
 // 地下のテキサスホールデム（地下の計画 2026-12-01。オーナーの判断「ポットリミット」）: 役の強さ・ブラインドと順番・ポットリミットの上限・
 // サイドポット・引き分けの分け方・足りないオールイン・時間切れ・手の途中で立つ・中止・ホールカードを見せない
 import { describe, expect, it } from 'vitest';
-import { heAct, heBest, heCashoutsDone, heLeave, heNewTable, heOptions, heSit, heTick, heView, heAbort, heAway, HOLDEM, type HeTable } from '../src';
+import { heAct, heBest, heCashoutsDone, heLeave, heNewTable, heOptions, heSit, heSitProblem, heTick, heView, heAbort, heAway, HOLDEM, type HeTable } from '../src';
 
 // カード: 種類 s（0〜3）× 13 + ランク（0 = 2 … 12 = A）
 const C = (rank: string, suit = 0) => suit * 13 + '23456789TJQKA'.indexOf(rank);
@@ -175,5 +175,29 @@ describe('ホールデム', () => {
     heAct(t3, t3.seats[t3.toAct!]!.pid, 'fold', now);
     run(t3, HOLDEM.showSec + HOLDEM.awaySec + 2);
     expect(t3.seats.filter((x) => x)).toHaveLength(1);
+  });
+
+  it('最大 6 人（オーナーの指示 2026-12-02）: 6 人座れて 7 人目は満席。画面に SB・BB の印、操作の吹き出し、自分の今の役', () => {
+    const t = heNewTable('pk1', 1000, 2000);
+    expect(t.seats).toHaveLength(6);
+    for (let i = 0; i < 6; i++) heSit(t, `p${i}`, `P${i}`, 100_000);
+    expect(heSitProblem(t, 'p6', 100_000)).toContain('6人まで');
+    heTick(t, now, rand);
+    expect(t.phase).toBe('preflop');
+    const v = heView(t, 'p0');
+    expect(v.seats.filter((x) => x?.blind === 'sb')).toHaveLength(1);
+    expect(v.seats.filter((x) => x?.blind === 'bb')).toHaveLength(1);
+    expect(v.myHand === 'ハイカード' || v.myHand === 'ワンペア').toBe(true);
+    // 番の人がコール、次の人がレイズ、次の人が降りる → 吹き出し
+    const a = t.toAct!;
+    heAct(t, `p${a}`, 'call', now);
+    const b = t.toAct!;
+    heAct(t, `p${b}`, 'raise', now, heOptions(t, `p${b}`)!.minTo);
+    const c = t.toAct!;
+    heAct(t, `p${c}`, 'fold', now);
+    const v2 = heView(t, null);
+    expect(v2.seats[a]!.act).toBe('call');
+    expect(v2.seats[b]!.act).toBe('raise');
+    expect(v2.seats[c]!.act).toBe('fold');
   });
 });
