@@ -6,4 +6,5 @@ export * from './view';
 export * from './clock';
 export * from './orders';
 export * from './auction';
+export * from './investors';
 export * from './ops';

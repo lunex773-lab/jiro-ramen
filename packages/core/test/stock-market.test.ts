@@ -82,7 +82,7 @@ describe('板寄せ', () => {
     expect(me.state.money).toBe(5_000_000 - b.escrow);
     const iv = m.stocks!.investors.find((x) => `i:${x.id}` === inv[0])!;
     const cash0 = iv.cash;
-    const r = runAuction(m, at(P0, 9));
+    const r = runAuction(m, at(P0, 9), { investors: false });
     expect(r!.prints).toEqual([{ companyId: l.companyId, price: 100, qty: 100 }]);
     expect(l.holdings[my]).toBe(100);
     expect(l.lastPrice).toBe(100);
@@ -94,6 +94,10 @@ describe('板寄せ', () => {
     expect(m.stocks!.trades.at(-1)).toMatchObject({ price: 100, qty: 100, buyer: my, seller: inv[0] });
     expect(m.stocks!.candles[l.companyId]!.at(-1)).toEqual([P0, 100, 100, 100, 100, 100]);
     expect(auditStocks(m.stocks!)).toEqual([]);
+    // ポートフォリオ: 平均取得価格は手数料を含む
+    const pf = stockView(m, 'u1', at(P0, 10)).portfolio!;
+    expect(pf.lines).toHaveLength(1);
+    expect(pf.lines[0]).toMatchObject({ companyId: l.companyId, shares: 100, avgCost: 101, price: 100, value: 10_000, unrealized: -100 });
     void s;
   });
 
@@ -102,7 +106,7 @@ describe('板寄せ', () => {
     const s1 = order(m, inv[0]!, l, 'sell', 100, 60);
     const s2 = order(m, inv[1]!, l, 'sell', 100, 60);
     const b = order(m, my, l, 'buy', 100, 80);
-    runAuction(m, at(P0, 9));
+    runAuction(m, at(P0, 9), { investors: false });
     expect(s1.filled).toBe(60);
     expect(s2.filled).toBe(20);
     expect(b.filled).toBe(80);
@@ -116,7 +120,7 @@ describe('板寄せ', () => {
     const b = order(m, my, l, 'buy', null, 80);
     expect(b.until).toBe(at(P0, 9));
     expect(b.escrow).toBe(80 * priceBand(l)[1] + feeFor(80 * priceBand(l)[1]));
-    runAuction(m, at(P0, 9));
+    runAuction(m, at(P0, 9), { investors: false });
     expect(l.lastPrice).toBe(100);
     expect(l.holdings[my]).toBe(50);
     expect(m.stocks!.orders.some((o) => o.id === b.id)).toBe(false);
@@ -127,11 +131,11 @@ describe('板寄せ', () => {
     const { m, l, inv, my } = setup();
     order(m, inv[0]!, l, 'sell', 120, 50);
     order(m, my, l, 'buy', 130, 50);
-    expect(runAuction(m, at(P0, 9))!.prints).toEqual([]);
+    expect(runAuction(m, at(P0, 9), { investors: false })!.prints).toEqual([]);
     const { m: m2, l: l2, inv: inv2, my: my2 } = setup();
     order(m2, inv2[0]!, l2, 'sell', 110, 50);
     order(m2, my2, l2, 'buy', 130, 50);
-    expect(runAuction(m2, at(P0, 9))!.prints[0]!.price).toBe(110);
+    expect(runAuction(m2, at(P0, 9), { investors: false })!.prints[0]!.price).toBe(110);
   });
 
   it('前の時刻の成立をあとで行っても、その時刻より後に出した注文は出さない（次の成立に出る）', () => {
@@ -139,9 +143,9 @@ describe('板寄せ', () => {
     order(m, inv[0]!, l, 'sell', 100, 50, at(P0, 10));
     order(m, my, l, 'buy', 100, 50, at(P0, 10));
     // 10 時に出した注文を、11 時に（9 時の成立として）処理しても約定しない
-    expect(runAuction(m, at(P0, 11))!.prints).toEqual([]);
+    expect(runAuction(m, at(P0, 11), { investors: false })!.prints).toEqual([]);
     expect(m.stocks!.orders).toHaveLength(2);
-    expect(runAuction(m, at(P0, 12))!.prints[0]!.qty).toBe(50);
+    expect(runAuction(m, at(P0, 12), { investors: false })!.prints[0]!.qty).toBe(50);
   });
 
   it('同じ成立の時刻は二度しない。時刻が来るまで成立しない', () => {
@@ -149,9 +153,9 @@ describe('板寄せ', () => {
     order(m, inv[0]!, l, 'sell', 100, 50);
     order(m, my, l, 'buy', 100, 50);
     expect(dueAuction(m.stocks, at(P0, 8, 59))).toBe(at('2026-11-03', 21));
-    runAuction(m, at(P0, 9, 5));
+    runAuction(m, at(P0, 9, 5), { investors: false });
     const n = m.stocks!.trades.length;
-    expect(runAuction(m, at(P0, 9, 30))).toBeNull();
+    expect(runAuction(m, at(P0, 9, 30), { investors: false })).toBeNull();
     expect(m.stocks!.trades.length).toBe(n);
   });
 
@@ -159,13 +163,13 @@ describe('板寄せ', () => {
     const { m, me, l, my } = setup();
     const b = order(m, my, l, 'buy', 90, 10, at(P0, 10));
     const b5 = order(m, my, l, 'buy', 90, 10, at(P0, 10), 5);
-    runAuction(m, at(P0, 18));
+    runAuction(m, at(P0, 18), { investors: false });
     expect(m.stocks!.orders).toEqual([b, b5]);
-    runAuction(m, at(P0, 21));
+    runAuction(m, at(P0, 21), { investors: false });
     expect(m.stocks!.orders).toEqual([b5]);
     expect(me.state.money).toBe(5_000_000 - b5.escrow);
     l.lastPrice = 120;
-    runAuction(m, at(D1, 9));
+    runAuction(m, at(D1, 9), { investors: false });
     expect(m.stocks!.orders).toEqual([b5]);
     expect(l.prevClose).toBe(120);
     expect(m.stocks!.closeDay).toBe(D1);
@@ -235,12 +239,12 @@ describe('端末で営業中の会社（届け物）', () => {
     expect(box).toHaveLength(1);
     expect(box[0]).toMatchObject({ amount: -b.escrow, type: 'stock', needsFunds: true });
     // まだ届いていないので、成立に出ない
-    runAuction(m, at(P0, 9));
+    runAuction(m, at(P0, 9), { investors: false });
     expect(b.filled).toBe(0);
     // 端末が入れた → 次の成立に出る
     marketCreditAck(m, 'u1', [{ id: box[0]!.id, applied: true }], at(P0, 10));
     expect(b.state).toBe('open');
-    runAuction(m, at(P0, 12));
+    runAuction(m, at(P0, 12), { investors: false });
     expect(b.filled).toBe(50);
     // 断られた注文は消える
     const b2 = order(m, my, l, 'buy', 100, 10, at(P0, 13));
@@ -265,7 +269,7 @@ describe('端末で営業中の会社（届け物）', () => {
     busy(me);
     order(m, my, l, 'sell', 100, 30);
     order(m, inv[1]!, l, 'buy', 100, 30);
-    runAuction(m, at(P0, 9));
+    runAuction(m, at(P0, 9), { investors: false });
     const pay = marketCreditInbox(m, 'u1').find((x) => x.amount === 3000 - feeFor(3000));
     expect(pay?.type).toBe('stock');
   });
@@ -293,7 +297,7 @@ describe('経営権の移り変わり', () => {
       if (need <= 0) break;
     }
     order(m, my, l, 'buy', 100, 5001);
-    const r = runAuction(m, at(P0, 9))!;
+    const r = runAuction(m, at(P0, 9), { investors: false })!;
     expect(l.holdings[my]).toBe(5001);
     expect(l.controller).toBe(my);
     expect(r.controlChanges).toEqual([{ companyId: l.companyId, from: null, to: my }]);
@@ -327,12 +331,9 @@ describe('お金と株の保存（ランダムな注文を何回成立させて�
         placeStockOrder(m, h, { companyId: l.companyId, side, limit, qty: 1 + Math.floor(rnd() * 300), days: 1 + Math.floor(rnd() * 3) }, t);
       }
       const before = total();
-      const fees0 = new Map(sm.orders.map((o) => [o.id, o.fee]));
       t = nextAuctionAt(t);
-      const ordersBefore = [...sm.orders];
-      runAuction(m, t);
-      const charged = ordersBefore.reduce((a, o) => a + (o.fee - (fees0.get(o.id) ?? 0)), 0);
-      expect(before - total()).toBe(charged);
+      const rep = runAuction(m, t, { investors: false })!;
+      expect(before - total()).toBe(rep.fees);
       expect(auditStocks(sm)).toEqual([]);
       expect(sm.investors.reduce((a, iv) => a + iv.reserved, 0)).toBe(sm.orders.filter((o) => o.holder.startsWith('i:') && o.side === 'buy').reduce((a, o) => a + o.escrow, 0));
       for (const o of sm.orders) expect(o.escrow).toBeGreaterThanOrEqual(0);

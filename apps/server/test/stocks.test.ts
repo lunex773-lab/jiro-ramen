@@ -228,4 +228,44 @@ describe('株式: サーバー（段階 2）', () => {
     expect(v.body.busy).toBe(true);
     expect(v.body.orders[0]!.state).toBe('pending');
   });
+
+  it('AI の投資家: 直近 7 日にプレイヤーが営業した市場だけ、注文がなくても成立の時刻に起きて売買する。動いていない市場は起きない', async () => {
+    const { a, stub } = await newMarket('動く市場');
+    await runInDurableObject(stub, async (x: MarketRoom) => {
+      const room = x as unknown as Room;
+      const now = Date.now() + room.skewMs;
+      // 動いていない（営業の記録がない）: 成立のためには起きない
+      await room.ctx.storage.deleteAlarm();
+      await (room as unknown as { ensureAlarm(n: number): Promise<void> }).ensureAlarm(now);
+      const idle = await room.ctx.storage.getAlarm();
+      expect(idle === null || idle !== nextAuctionAt(now)).toBe(true);
+      // プレイヤーが今日営業した
+      const c = playerCompany(room.market, a.playerId)!;
+      const period = new Date(now + 9 * 3_600_000).toISOString().slice(0, 10);
+      c.days.push({ gameDate: 1, periodId: period, source: 'manual', flags: null, netSales: 40_000, operatingProfit: 10_000, finalProfit: 10_000, served: 0, customers: 0, satisfactionSum: 0, satisfactionCount: 0, money: 0, debt: 0, stores: 1 });
+      room.dirtyCompanies.add(c.id);
+      room.save();
+      await room.ctx.storage.deleteAlarm();
+      await (room as unknown as { ensureAlarm(n: number): Promise<void> }).ensureAlarm(now);
+      expect(await room.ctx.storage.getAlarm()).toBe(nextAuctionAt(now));
+      // AI 企業に営業の実績を足して理論株価を上げ、成立の時刻へ
+      for (const ai of room.market.companies.filter((x) => x.kind === 'ai')) {
+        for (let i = 0; i < 28; i++) ai.days.push({ gameDate: i, periodId: period, source: 'auto', flags: null, netSales: 50_000, operatingProfit: 12_000, finalProfit: 12_000, served: 0, customers: 0, satisfactionSum: 0, satisfactionCount: 0, money: 0, debt: 0, stores: 1 });
+      }
+      const { stocksAfterSync } = await import('@jiro/core');
+      stocksAfterSync(room.market, 'p1', now);
+      room.skewMs = nextAuctionAt(now) + 1000 - Date.now();
+      room.save();
+    });
+    await runDurableObjectAlarm(stub);
+    await runInDurableObject(stub, async (x: MarketRoom) => {
+      const room = x as unknown as Room;
+      const sm = room.market.stocks!;
+      expect(sm.lastAuctionAt).toBe(latestAuctionAt(Date.now() + room.skewMs));
+      // 割安なので AI の投資家が買い注文を出し、買い気配で値段が上がる
+      expect(sm.orders.filter((o) => o.holder.startsWith('i:') && o.side === 'buy').length).toBeGreaterThan(0);
+      expect(Object.values(sm.listings).some((l) => l.lastPrice > l.prevClose)).toBe(true);
+      expect(sm.investors.some((iv) => iv.log.length > 0)).toBe(true);
+    });
+  });
 });

@@ -77,7 +77,7 @@ export function orderStockKeys(sm: StockMarket): StockMarket {
 }
 
 export function newStockMarket(): StockMarket {
-  return { schema: STOCK_SCHEMA, seq: 0, listings: {}, investors: INVESTOR_DEFS.map(newInvestor), orders: [], trades: [], closeDay: null, candles: {}, events: [], lastAuctionAt: 0, valuedPeriod: null };
+  return { schema: STOCK_SCHEMA, seq: 0, listings: {}, investors: INVESTOR_DEFS.map(newInvestor), orders: [], trades: [], closeDay: null, books: {}, candles: {}, events: [], lastAuctionAt: 0, valuedPeriod: null };
 }
 
 function newListing(companyId: string, now: number): Listing {
@@ -111,7 +111,7 @@ function listAi(m: MarketState, sm: StockMarket, c: MarketCompany, now: number):
   sm.investors.forEach((iv, i) => {
     const n = alloc[i]!;
     if (n <= 0) return;
-    const add = Math.round(n * l.lastPrice * STOCK.investorCashRatio);
+    const add = Math.round((STOCK.investorCashPerAi * n) / rest);
     iv.cash += add;
     iv.startCash += add + n * l.lastPrice;
     iv.avgCost[c.id] = l.lastPrice;
@@ -132,7 +132,24 @@ export function ensureStocks(m: MarketState, now: number): boolean {
   sm.trades ??= [];
   sm.candles ??= {};
   sm.events ??= [];
+  sm.books ??= {};
   if (sm.closeDay === undefined) sm.closeDay = null;
+  // 版 1 の市場: AI の投資家の最初のお金を「AI 企業 1 社あたり 1,000 万円」にそろえて足す（オーナーの判断 2026-12-02）
+  if (sm.schema < 2) {
+    for (const l of Object.values(sm.listings)) {
+      if (!l.holdings[`h:${l.companyId}`]) continue;
+      const inv = sm.investors.map((iv) => l.holdings[`i:${iv.id}`] ?? 0);
+      const total = inv.reduce((a, b) => a + b, 0);
+      if (total <= 0) continue;
+      sm.investors.forEach((iv, i) => {
+        const add = Math.round((STOCK.investorCashPerAi * inv[i]!) / total);
+        iv.cash += add;
+        iv.startCash += add;
+      });
+    }
+    sm.schema = STOCK_SCHEMA;
+    changed = true;
+  }
   for (const c of m.companies) {
     if (c.kind !== 'ai' || c.status !== 'active' || sm.listings[c.id]) continue;
     listAi(m, sm, c, now);

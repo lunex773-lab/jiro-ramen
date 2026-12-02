@@ -48,8 +48,12 @@ export const STOCK = {
   tobMinPremium: 1.1,
   tobMaxDays: 3,
   tobFamilyPremium: 1.3,
-  /** AI の投資家の最初の現金（持っている株の値打ちに対する割合。お金は増やさない: 承認のあとの判断 2026-12-02） */
-  investorCashRatio: 0.5,
+  /**
+   * AI の投資家の最初の現金: AI 企業 1 社あたり 1,000 万円を、その会社の株を持つ投資家に持ち分で分ける（オーナーの判断 2026-12-02。
+   * 案の「持っている株の値打ちの 50%」では、市場を作ったときの株価が実績のない値段のため、合わせて約 100 万円しかなかった）。
+   * お金は増やさない（配当と売却代金だけ）
+   */
+  investorCashPerAi: 10_000_000,
   /** 残す記録 */
   keepTrades: 500,
   keepEvents: 300,
@@ -167,6 +171,14 @@ export interface Trade {
   seller: HolderId;
 }
 
+/** 会社の株の成績（ポートフォリオ。平均取得価格・実現損益・受け取った配当） */
+export interface StockBook {
+  avgCost: Record<string, number>;
+  realized: number;
+  dividends: number;
+  trades: number;
+}
+
 export interface StockMarket {
   schema: number;
   /** 通し番号（注文・約定・出来事の一意の ID） */
@@ -179,6 +191,8 @@ export interface StockMarket {
   trades: Trade[];
   /** 値幅の基準（prevClose）を決めた日本時間の日 */
   closeDay: string | null;
+  /** 会社ごとの株の成績（会社の id） */
+  books: Record<string, StockBook>;
   /** 日足（会社ごと。最大 keepCandleDays 日）。売買の成立の時刻だけ書き換わるので、保存は別の塊にする */
   candles: Record<Id, Candle[]>;
   events: StockEvent[];
@@ -187,7 +201,8 @@ export interface StockMarket {
   valuedPeriod: string | null;
 }
 
-export const STOCK_SCHEMA = 1;
+/** 2: AI の投資家の最初の現金を「AI 企業 1 社あたり 1,000 万円」に（1 の市場には足す） */
+export const STOCK_SCHEMA = 2;
 
 export const holderCompany = (h: HolderId): string | null => (h.startsWith('c:') ? h.slice(2) : null);
 

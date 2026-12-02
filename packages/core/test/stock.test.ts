@@ -165,15 +165,34 @@ describe('AI 企業の上場と AI の投資家', () => {
     expect(sm.investors).toHaveLength(7);
     expect(new Set(sm.investors.map((i) => i.kind)).size).toBe(7);
   });
-  it('投資家の最初のお金は、持った株の値打ちの 50%（増やさない）', () => {
+  it('投資家の最初のお金は、AI 企業 1 社あたり 1,000 万円を持ち分で分けたもの（増やさない）', () => {
     const m = mk();
     const sm = m.stocks!;
+    const total = sm.investors.reduce((a, iv) => a + iv.cash, 0);
+    expect(Math.abs(total - 5 * 10_000_000)).toBeLessThanOrEqual(10);
     for (const iv of sm.investors) {
+      let expectCash = 0;
       let worth = 0;
-      for (const l of Object.values(sm.listings)) worth += (l.holdings[`i:${iv.id}`] ?? 0) * l.lastPrice;
-      expect(Math.abs(iv.cash - worth * 0.5)).toBeLessThanOrEqual(Object.keys(sm.listings).length);
+      for (const l of Object.values(sm.listings)) {
+        const n = l.holdings[`i:${iv.id}`] ?? 0;
+        expectCash += (10_000_000 * n) / 6500;
+        worth += n * l.lastPrice;
+      }
+      expect(Math.abs(iv.cash - expectCash)).toBeLessThanOrEqual(5);
       expect(iv.startCash).toBe(iv.cash + worth);
     }
+  });
+
+  it('版 1 の市場の投資家には、1,000 万円の分を足す（一度だけ）', () => {
+    const m = mk();
+    const sm = m.stocks!;
+    sm.schema = 1;
+    for (const iv of sm.investors) iv.cash = iv.startCash = 1000;
+    expect(ensureStocks(m, T0)).toBe(true);
+    expect(sm.schema).toBe(2);
+    const total = sm.investors.reduce((a, iv) => a + iv.cash, 0);
+    expect(Math.abs(total - 7000 - 5 * 10_000_000)).toBeLessThanOrEqual(10);
+    expect(ensureStocks(m, T0)).toBe(false);
   });
   it('投資家の持ち分は会社ごとに少しずつ違う（同じ種なら同じ）', () => {
     const a = mk();

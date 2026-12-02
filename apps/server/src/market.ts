@@ -61,6 +61,7 @@ import {
   dueAuction,
   nextAuctionAt,
   orderStockKeys,
+  marketLive,
   type StockMarket,
   type Action,
   type ActionResult,
@@ -450,7 +451,7 @@ export class MarketRoom extends DurableObject<Env> {
     if (!this.market) return;
     const sync = nextSyncAt(this.market, now);
     // 株の注文があれば、次の成立の時刻にも起きる（注文がなければ起きない。無料枠の要求の数）
-    const auction = this.auctionWanted() ? nextAuctionAt(now) : null;
+    const auction = this.auctionWanted(now) ? nextAuctionAt(now) : null;
     const at = sync === null ? auction : auction === null ? sync : Math.min(sync, auction);
     if (at === null) return;
     const cur = await this.ctx.storage.getAlarm();
@@ -567,9 +568,11 @@ export class MarketRoom extends DurableObject<Env> {
     if (m.settings.endsAt !== null && periodId >= jstDateKey(m.settings.endsAt - 1)) await grantFinalRewards(db, m.id, m.name, now);
   }
 
-  /** 次の成立の時刻に起きる必要があるか（注文があるとき） */
-  private auctionWanted(): boolean {
-    return (this.market?.stocks?.orders.length ?? 0) > 0;
+  /** 次の成立の時刻に起きる必要があるか（注文があるか、AI の投資家が動く市場。動いていない市場は起きない: 無料枠） */
+  private auctionWanted(now = this.now()): boolean {
+    const m = this.market;
+    if (!m?.stocks) return false;
+    return m.stocks.orders.length > 0 || (m.stocks.investors.length > 0 && marketLive(m, now));
   }
 
   /**
@@ -579,7 +582,7 @@ export class MarketRoom extends DurableObject<Env> {
   private runStockAuction(now: number): void {
     const m = this.market;
     // 注文がなければ成立させない（書き込みをしない。前の時刻の成立をあとで行っても、その時刻より後の注文は出さない）
-    if (!m || !this.auctionWanted() || syncPending(m, now) || this.syncBusy || dueAuction(m.stocks, now) === null) return;
+    if (!m || !this.auctionWanted(now) || syncPending(m, now) || this.syncBusy || dueAuction(m.stocks, now) === null) return;
     const before = this.versions();
     const r = runAuction(m, now);
     if (!r) return;

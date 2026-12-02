@@ -60,6 +60,8 @@ export interface StockView {
   } | null;
   investors: { name: string; kind: string; cash: number; worth: number }[];
   events: StockEvent[];
+  /** 自分の会社のポートフォリオ（他社株。設計書 7 章） */
+  portfolio: PortfolioView | null;
   /** 自分の会社の注文と、最近の約定 */
   orders: MyOrderView[];
   trades: MyTradeView[];
@@ -68,6 +70,30 @@ export interface StockView {
   nextAuctionAt: number;
   lastAuctionAt: number;
   serverNow: number;
+}
+
+export interface PortfolioView {
+  lines: {
+    companyId: string;
+    name: string;
+    shares: number;
+    /** 平均取得価格（手数料を含む） */
+    avgCost: number;
+    price: number;
+    /** 評価額・含み損益 */
+    value: number;
+    unrealized: number;
+    ratio: number;
+    /** 自分の会社が親（50% 超） */
+    control: boolean;
+  }[];
+  /** 評価額の合計・含み損益の合計・実現損益・受け取った配当 */
+  value: number;
+  unrealized: number;
+  realized: number;
+  dividends: number;
+  /** 投資に使える会社のお金（買い注文で預けている分を除く） */
+  cash: number;
 }
 
 export interface MyOrderView {
@@ -173,6 +199,7 @@ export function stockView(m: MarketState, ownerId: string | null, now: number): 
       return { name: iv.name, kind: INVESTOR_KIND_LABEL[iv.kind as InvestorKind], cash: iv.cash, worth };
     }),
     events: (sm?.events ?? []).slice(-15).reverse(),
+    portfolio: me && sm ? portfolioOf(m, me.id) : null,
     orders: (sm?.orders ?? [])
       .filter((o) => o.holder === myHolder)
       .map((o) => ({ id: o.id, companyId: o.companyId, name: nameOf(o.companyId), side: o.side, limit: o.limit, qty: o.qty, filled: o.filled, escrow: o.escrow, until: o.until, state: o.state })),
@@ -185,6 +212,41 @@ export function stockView(m: MarketState, ownerId: string | null, now: number): 
     nextAuctionAt: nextAuctionAt(now),
     lastAuctionAt: sm?.lastAuctionAt ?? 0,
     serverNow: now,
+  };
+}
+
+/** 会社のポートフォリオ（持っている他社株と成績） */
+export function portfolioOf(m: MarketState, companyId: string): PortfolioView {
+  const sm = m.stocks!;
+  const h: HolderId = `c:${companyId}`;
+  const bk = sm.books[companyId];
+  const lines: PortfolioView['lines'] = [];
+  for (const l of Object.values(sm.listings)) {
+    const n = holdingOf(l, h);
+    if (n <= 0 || l.companyId === companyId) continue;
+    const price = l.delisted === 'bankrupt' ? 0 : l.lastPrice;
+    const avgCost = bk?.avgCost[l.companyId] ?? price;
+    lines.push({
+      companyId: l.companyId,
+      name: m.companies.find((c) => c.id === l.companyId)?.name ?? '',
+      shares: n,
+      avgCost,
+      price,
+      value: n * price,
+      unrealized: n * (price - avgCost),
+      ratio: ratioOf(l, h),
+      control: l.controller === h,
+    });
+  }
+  lines.sort((a, b) => b.value - a.value);
+  const c = m.companies.find((x) => x.id === companyId);
+  return {
+    lines,
+    value: lines.reduce((a, x) => a + x.value, 0),
+    unrealized: lines.reduce((a, x) => a + x.unrealized, 0),
+    realized: bk?.realized ?? 0,
+    dividends: bk?.dividends ?? 0,
+    cash: c?.state.money ?? 0,
   };
 }
 
