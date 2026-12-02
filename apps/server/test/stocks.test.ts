@@ -133,10 +133,17 @@ describe('株式: サーバー（段階 2）', () => {
       target = l.companyId;
       l.lastPrice = l.prevClose = 100;
       room.market.stocks!.closeDay = new Date(room.skewMs + Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
-      seller = (Object.keys(l.holdings).find((h) => h.startsWith('i:')) as HolderId);
+      // 売り手はほかの AI 企業（会社のお金で持っている株）。AI の投資家は成立の直前に自分の注文を出し直すので、売り手にはしない。
+      // AI の投資家のお金は 0 にする（指値 100 円より高い買いが重なると、時刻によっては買いが負けて落ちる。CI は時刻が毎回違う）
+      const other = room.market.companies.find((c) => c.kind === 'ai' && c.status === 'active' && c.id !== target)!;
+      const inv = Object.keys(l.holdings).find((h) => h.startsWith('i:')) as HolderId;
+      const { moveShares } = await import('@jiro/core');
+      seller = `c:${other.id}`;
+      moveShares(l, inv, seller, 50);
+      for (const iv of room.market.stocks!.investors) iv.cash = 0;
       room.save();
     });
-    // AI の投資家の売り（段階 4 までの代わりに、直接出す）
+    // ほかの AI 企業の売り（直接出す）
     await runInDurableObject(stub, async (x: MarketRoom) => {
       const room = x as unknown as Room;
       const { placeStockOrder } = await import('@jiro/core');
