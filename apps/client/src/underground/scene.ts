@@ -574,10 +574,10 @@ export class UgScene {
     this.camera.updateProjectionMatrix();
   }
 
-  setCamera(x: number, z: number, yaw: number, pitch: number, moving: boolean, dt: number): void {
+  setCamera(x: number, z: number, yaw: number, pitch: number, moving: boolean, dt: number, eye: number = EYE): void {
     if (moving) this.bob += dt * 7;
     const bobY = moving ? Math.sin(this.bob * 2) * 0.025 : 0;
-    this.camera.position.set(x, EYE + bobY, z);
+    this.camera.position.set(x, eye + bobY, z);
     this.camera.rotation.set(pitch, yaw + Math.PI, 0);
   }
 

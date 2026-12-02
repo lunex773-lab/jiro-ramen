@@ -3,6 +3,7 @@
 // チャットはない（オーナーの判断）。ジェスチャーは基本の動きだけ。
 
 import type { ArmorySummary } from './blackmarket';
+import type { BjAction, BjView } from './blackjack';
 
 /** 地下の通信の版（合わない端末は入れない） */
 export const UG_PROTOCOL = 1;
@@ -52,6 +53,8 @@ export type UgClientMsg =
   | { t: 'gesture'; g: UgGesture }
   /** 闇取引所で買う（rid: 二重に送っても一度だけ買う鍵） */
   | { t: 'buy'; rid: string; item: string; qty: number }
+  /** ゲーム台の操作（座る・立つ・賭ける・ゲームの操作） */
+  | { t: 'table'; rid: string; table: string; op: UgTableOp }
   | { t: 'leave' };
 
 export type UgServerMsg =
@@ -60,6 +63,10 @@ export type UgServerMsg =
   | { t: 'part'; pid: string }
   /** 動いてはいけない所・速すぎる動きだった。この位置に戻す */
   | { t: 'correct'; x: number; z: number }
+  /** ゲーム台の様子（変わるたびに。全員に） */
+  | { t: 'table'; view: UgTableView }
+  /** 会社の所持金が変わった（配当など） */
+  | { t: 'money'; money: number }
   /** 操作（買う など）の答え。money と armory は会社の今の所持金と保管庫 */
   | { t: 'res'; rid: string; ok: boolean; reason?: string; money?: number; armory?: ArmorySummary }
   /** 地下から出される（理由つき） */
@@ -69,3 +76,9 @@ export type UgByeCode = 'full' | 'replaced' | 'version' | 'left' | 'closed';
 
 /** WebSocket の close コード（理由を端末が見分けられるように） */
 export const UG_CLOSE = { replaced: 4000, version: 4001, full: 4003, left: 1000, closed: 4004, rateLimited: 4008 } as const;
+
+/** ゲーム台の操作 */
+export type UgTableOp = { k: 'sit' } | { k: 'leave' } | { k: 'bet'; amount: number } | { k: 'act'; action: BjAction; amount?: number };
+
+/** ゲーム台の様子（ブラックジャック。ホールデム・麻雀は後で足す） */
+export type UgTableView = BjView;

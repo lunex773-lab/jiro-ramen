@@ -18,6 +18,8 @@ import {
   type ArmorySummary,
   type BlackItem,
   type UgTableDef,
+  type UgTableOp,
+  type UgTableView,
   type Vec2,
 } from '@jiro/core';
 import type { Controls } from '../game/controls';
@@ -25,6 +27,7 @@ import { rayBox, type Box } from '../game/targeting';
 import { confirmDialog, h, replace, toast, yenStr } from '../ui/dom';
 import { UgConnection } from './net';
 import { tableInfo, UgScene } from './scene';
+import { BlackjackUi } from './blackjack-ui';
 
 type TargetKind = 'elevator' | 'table' | 'merchant' | 'bartender';
 
@@ -106,6 +109,11 @@ export class UndergroundMode {
   private bought = false;
   private shop: HTMLElement | null = null;
   private pending = new Map<string, (r: Extract<UgServerMsg, { t: 'res' }>) => void>();
+  /** ゲーム台の様子（サーバーから） */
+  private tables = new Map<string, UgTableView>();
+  /** 座っている台 */
+  private seated: string | null = null;
+  private bjUi: BlackjackUi | null = null;
   private ridSeq = 0;
 
   constructor(private o: UgModeOptions) {
@@ -196,9 +204,100 @@ export class UndergroundMode {
         f?.(m);
         break;
       }
+      case 'table':
+        this.tables.set(m.view.id, m.view);
+        this.onTable(m.view);
+        break;
+      case 'money':
+        this.setMoney(m.money);
+        break;
       case 'bye':
         // 理由は onClosed で出す
         break;
+    }
+  }
+
+  private setMoney(v: number): void {
+    this.money = v;
+    this.moneyEl.textContent = `¥${v.toLocaleString('ja-JP')}`;
+  }
+
+  // ───────────── ゲーム台（地下の計画 2026-12-01） ─────────────
+
+  private onTable(v: UgTableView): void {
+    const mine = v.seats.some((x) => x?.pid === this.myId);
+    if (mine && this.seated !== v.id) this.sitDown(v.id);
+    if (!mine && this.seated === v.id) this.standUp();
+    if (this.seated === v.id) this.bjUi?.update(v);
+    if (this.cardFor === v.id) this.cardFor = null;
+  }
+
+  private requestTable(table: string, op: UgTableOp): Promise<Extract<UgServerMsg, { t: 'res' }>> {
+    const rid = `t${Date.now().toString(36)}${(++this.ridSeq).toString(36)}`;
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        this.pending.delete(rid);
+        resolve({ t: 'res', rid, ok: false, reason: '応答がありません。通信を確かめてください' });
+      }, 10_000);
+      this.pending.set(rid, (r) => {
+        window.clearTimeout(timer);
+        resolve(r);
+      });
+      this.conn.table(rid, table, op);
+    });
+  }
+
+  private async joinTable(t: UgTableDef): Promise<void> {
+    if (t.game !== 'blackjack') {
+      toast(this.o.root, `${t.name}は準備中です（まもなく遊べるようになります）`, 'info', 2600);
+      return;
+    }
+    const r = await this.requestTable(t.id, { k: 'sit' });
+    if (!r.ok) {
+      toast(this.o.root, r.reason ?? '座れませんでした', 'warn', 3000);
+      return;
+    }
+    this.sitDown(t.id);
+  }
+
+  /** 席に座った: 台を向き、歩けなくし、ゲームの画面を出す */
+  private sitDown(id: string): void {
+    if (this.seated === id) return;
+    this.seated = id;
+    const def = UG_MAP.tables.find((x) => x.id === id);
+    if (def) {
+      this.o.controls.yaw = Math.atan2(def.pos.x - this.pos.x, def.pos.z - this.pos.z);
+      this.o.controls.pitch = -0.45;
+    }
+    this.o.controls.releaseAll();
+    this.bjUi?.el.remove();
+    this.bjUi = new BlackjackUi(this.myId, {
+      bet: (amount) => void this.tableOp(id, { k: 'bet', amount }),
+      act: (action, amount) => void this.tableOp(id, { k: 'act', action, amount }),
+      leave: () => void this.tableOp(id, { k: 'leave' }),
+    });
+    this.el.append(this.bjUi.el);
+    this.el.classList.add('ug-seated');
+    const v = this.tables.get(id);
+    if (v) this.bjUi.update(v);
+  }
+
+  private standUp(): void {
+    this.seated = null;
+    this.bjUi?.el.remove();
+    this.bjUi = null;
+    this.el.classList.remove('ug-seated');
+    this.o.controls.pitch = 0;
+  }
+
+  private async tableOp(id: string, op: UgTableOp): Promise<void> {
+    const r = await this.requestTable(id, op);
+    if (!r.ok) toast(this.o.root, r.reason ?? 'できませんでした', 'warn', 3000);
+    // 立った（勝負の途中でなければすぐ）
+    if (r.ok && op.k === 'leave') {
+      const v = this.tables.get(id);
+      if (!v?.seats.some((x) => x?.pid === this.myId)) this.standUp();
+      else toast(this.o.root, 'この勝負が終わったら席を立ちます', 'info', 2500);
     }
   }
 
@@ -256,7 +355,7 @@ export class UndergroundMode {
         this.leave();
         return;
       case 'table':
-        toast(this.o.root, `${t.name}は準備中です（まもなく遊べるようになります）`, 'info', 2600);
+        void this.joinTable(t.table!);
         return;
       case 'merchant':
         this.openShop();
@@ -272,7 +371,8 @@ export class UndergroundMode {
     c.enabled = this.welcomed && !this.leaving && !this.shop;
     c.update();
     let moving = false;
-    if (c.enabled) {
+    // 席に座っている間は歩かない（見回すのはできる）
+    if (c.enabled && !this.seated) {
       const speed = BALANCE.player.walkSpeed;
       const fx = Math.sin(c.yaw);
       const fz = Math.cos(c.yaw);
@@ -290,7 +390,8 @@ export class UndergroundMode {
       this.doorTimer -= dt;
       if (this.doorTimer <= 0) this.scene.elevatorOpen = false;
     }
-    this.scene.setCamera(this.pos.x, this.pos.z, c.yaw, c.pitch, moving, dt);
+    this.scene.setCamera(this.pos.x, this.pos.z, c.yaw, c.pitch, moving, dt, this.seated ? 1.22 : undefined);
+    this.bjUi?.tick();
     this.scene.update(t, dt);
     this.scene.render();
     // 注視している物（1 秒に 10 回）
@@ -325,7 +426,7 @@ export class UndergroundMode {
         if (distToBox(this.pos, tg.box) < 0.7) best = tg;
       }
     }
-    const inReach = !!best && distToBox(this.pos, best.box) <= best.reach;
+    const inReach = !!best && distToBox(this.pos, best.box) <= best.reach && !this.seated;
     this.focus = inReach ? best : null;
     this.crosshair.className = `crosshair${best ? (inReach ? ' active' : ' far') : ''}`;
     this.focusLabel.textContent = best ? best.name : '';
@@ -348,9 +449,9 @@ export class UndergroundMode {
       const info = tableInfo(tbl);
       this.card.replaceChildren(
         h('div', { class: 'ug-card-title' }, info.title),
-        h('div', { class: 'ug-card-seats' }, `参加 0 / 4 人`),
+        h('div', { class: 'ug-card-seats' }, `参加 ${this.tables.get(tbl.id)?.seats.filter((x) => x).length ?? 0} / 4 人`),
         ...info.lines.map((l) => h('div', { class: 'ug-card-line' }, l)),
-        h('div', { class: 'ug-card-note' }, '準備中（まもなく遊べるようになります）'),
+        tbl.game === 'blackjack' ? h('div', { class: 'ug-card-note' }, '「参加」で席に座ります') : h('div', { class: 'ug-card-note' }, '準備中（まもなく遊べるようになります）'),
       );
       this.card.hidden = false;
     }

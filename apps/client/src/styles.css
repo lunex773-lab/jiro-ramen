@@ -1838,3 +1838,48 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .strike-banner { margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: linear-gradient(90deg, rgba(120, 16, 10, 0.9), rgba(60, 8, 6, 0.9)); border: 1px solid #e74c3c; color: #ffe9e4; font-weight: 700; }
 .strike-banner p { margin: 2px 0; font-size: 13px; line-height: 1.45; }
 .strike-banner .strike-alert { color: #ffd54a; }
+/* ブラックジャック（地下の計画 2026-12-01） */
+.ug-ui.ug-seated .crosshair, .ug-ui.ug-seated .focus-label, .ug-ui.ug-seated .ug-gest-btn { display: none; }
+.bj-panel {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--sab) + 8px);
+  transform: translateX(-50%);
+  width: min(760px, calc(100vw - var(--sal) - var(--sar) - 120px));
+  max-height: 62vh;
+  overflow-y: auto;
+  background: rgba(10, 24, 16, 0.92);
+  border: 1px solid rgba(176, 141, 87, 0.7);
+  border-radius: 14px;
+  padding: 8px 10px;
+  color: #f2ead8;
+  pointer-events: auto;
+  font-size: 12px;
+}
+.bj-head { display: flex; gap: 8px; align-items: center; }
+.bj-head b { color: #ffd98a; }
+.bj-phase { font-weight: 800; }
+.bj-timer { color: #ffcf6a; font-weight: 800; }
+.bj-head .mini { margin-left: auto; }
+.bj-dealer { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+.bj-who { font-weight: 800; }
+.bj-cards { display: inline-flex; gap: 3px; }
+.bj-card { display: inline-block; min-width: 28px; padding: 3px 4px; border-radius: 5px; background: #f8f5ee; color: #111; font-weight: 900; text-align: center; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5); }
+.bj-card.red { color: #c0392b; }
+.bj-card.back { background: #7a1f2a; color: #f8f5ee; }
+.bj-total { color: #ffe08a; }
+.bj-seats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.bj-seat { border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; padding: 4px 5px; min-width: 0; }
+.bj-seat.mine { border-color: #b08d57; background: rgba(176, 141, 87, 0.12); }
+.bj-seat.turn { box-shadow: 0 0 0 2px #ffd54a; }
+.bj-seat.empty { color: rgba(255, 255, 255, 0.35); text-align: center; }
+.bj-name { font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bj-bet.muted { color: rgba(255, 255, 255, 0.45); }
+.bj-hand { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 3px; }
+.bj-hand.active { outline: 1px dashed #ffd54a; border-radius: 6px; }
+.bj-result { font-weight: 800; }
+.bj-result.win, .bj-result.blackjack { color: #7ee08a; }
+.bj-result.lose, .bj-result.bust { color: #ff8a7a; }
+.bj-bet-row, .bj-act-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.bj-amount { width: 120px; font-size: 14px; padding: 4px 6px; }
+.bj-log { margin-top: 6px; color: #ffe9b8; }

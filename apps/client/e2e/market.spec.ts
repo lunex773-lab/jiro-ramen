@@ -32,6 +32,17 @@ import {
   startDay,
   syncPending,
   blackMarketBuy,
+  bjApply,
+  bjKey,
+  bjNewTable,
+  bjPayoutsDone,
+  bjPlaceBet,
+  bjSit,
+  bjStand,
+  bjTick,
+  bjView,
+  casinoMoney,
+  UG_MAP,
   ugEnter,
   validCheckpoint,
   type Action,
@@ -710,10 +721,55 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await mock.install();
   const sent: { t: string; [k: string]: unknown }[] = [];
   let left = false;
+  // ブラックジャックの台（core の決まりで答える偽物の地下のサーバー。山は決めておく: あなた 10 9・ディーラー 10 7）
+  const bj = bjNewTable('bj1', 1000, (n) => Math.floor(Math.random() * n));
   await page.routeWebSocket(/\/underground\/ws/, (ws) => {
+    const tableView = () => ws.send(JSON.stringify({ t: 'table', view: bjView(bj) }));
+    const settle = () => {
+      for (let i = 0; i < 4; i++) bjTick(bj, Date.now(), () => 0);
+      const done: string[] = [];
+      for (const p of bj.payouts) {
+        const r = casinoMoney(mock.market!, 'u1', p.amount, p.key, p.memo, mock.now());
+        if (r.ok) {
+          done.push(p.key);
+          ws.send(JSON.stringify({ t: 'money', money: r.money }));
+        }
+      }
+      bjPayoutsDone(bj, done);
+      tableView();
+    };
     ws.onMessage((raw) => {
       const m = JSON.parse(String(raw)) as { t: string; [k: string]: unknown };
       sent.push(m);
+      if (m.t === 'table') {
+        const o = m as unknown as { rid: string; table: string; op: { k: string; amount?: number; action?: string } };
+        const res = (r: Record<string, unknown>) => ws.send(JSON.stringify({ t: 'res', rid: o.rid, ...r }));
+        if (o.op.k === 'sit') {
+          const r = bjSit(bj, 'u1', '地下の亭', Date.now());
+          if ('error' in r) return res({ ok: false, reason: r.error });
+          bj.shoe = [...new Array(100).fill(6), 6, 8, 9, 9];
+          const seat = UG_MAP.tables[0]!.seats[r.seat]!;
+          ws.send(JSON.stringify({ t: 'correct', x: seat.x, z: seat.z }));
+          res({ ok: true, seat: r.seat });
+          tableView();
+        } else if (o.op.k === 'bet') {
+          const r = casinoMoney(mock.market!, 'u1', -(o.op.amount ?? 0), bjKey(bj, 'u1', 'bet'), 'ブラックジャック: 賭け金', mock.now());
+          if (!r.ok) return res({ ok: false, reason: r.reason });
+          bjPlaceBet(bj, 'u1', o.op.amount ?? 0);
+          bjTick(bj, Date.now(), () => 0);
+          res({ ok: true, money: r.money });
+          tableView();
+        } else if (o.op.k === 'act') {
+          bjApply(bj, 'u1', o.op.action as 'stand', Date.now(), o.op.amount ?? 0);
+          res({ ok: true });
+          settle();
+        } else if (o.op.k === 'leave') {
+          bjStand(bj, 'u1', Date.now());
+          res({ ok: true });
+          tableView();
+        }
+        return;
+      }
       if (m.t === 'hello') {
         ws.send(
           JSON.stringify({
@@ -837,6 +893,32 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
       await shot(page, name);
     }
   }
+  // ブラックジャック: 「参加」で席に座り、賭けて、スタンドすると精算され、配当が所持金に入る。席を立てる
+  await page.evaluate(() => {
+    const a = (window as unknown as { __jiro: App }).__jiro;
+    a.ug!.pos = { x: 20.4, z: 5.2 };
+    a.controls.yaw = -Math.PI / 2;
+    a.controls.pitch = -0.35;
+  });
+  const join = ug.locator('.ug-act[aria-label="参加"]');
+  await expect(join).toBeVisible();
+  await join.click();
+  const bjp = page.locator('[data-bj-panel]');
+  await expect(bjp).toBeVisible();
+  await expect(bjp).toContainText('賭けてください');
+  const before = playerCompany(mock.market!, 'u1')!.state.money;
+  await bjp.locator('[data-bj-bet]').click();
+  await expect(bjp.locator('[data-bj-act="stand"]')).toBeVisible();
+  await expect(bjp.locator('[data-bj-seat="0"]')).toContainText('19');
+  await shot(page, '79-ug-blackjack');
+  await bjp.locator('[data-bj-act="stand"]').click();
+  await expect(bjp.locator('[data-bj-log]')).toContainText('勝ち');
+  expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(before + 1000);
+  expect(playerCompany(mock.market!, 'u1')!.state.ledger?.casino).toEqual([2000, -1000, 2]);
+  await expect(ug.locator('[data-ug-money]')).toHaveText(`¥${(before + 1000).toLocaleString('ja-JP')}`);
+  await shot(page, '80-ug-blackjack-win');
+  await bjp.locator('[data-bj-leave]').click();
+  await expect(bjp).toHaveCount(0);
   // 闇取引所: 商人に話しかけて、拳銃と核ミサイルを買う（買った物は地上の保管庫に入る）
   await page.evaluate(() => {
     const a = (window as unknown as { __jiro: App }).__jiro;

@@ -42,6 +42,7 @@ import {
   startDay,
   syncPending,
   blackMarketBuy,
+  casinoMoney,
   ugEnter,
   ugLeave,
   ugRenew,
@@ -534,6 +535,18 @@ export class MarketRoom extends DurableObject<Env> {
       for (const id of ids) this.dirtyCompanies.add(id);
       this.save();
       return json({ ok: true });
+    }
+    // カジノのお金（地下の DO から。負は賭け金、正は配当・返金。key で二重にしない。ifKey は払う途中で止まったときの取り消し）
+    if (url.pathname === '/internal/underground/money' && req.method === 'POST') {
+      const body = safeJsonParse(await req.text());
+      if (!isObj(body) || typeof body.ownerId !== 'string' || typeof body.delta !== 'number' || typeof body.key !== 'string' || typeof body.memo !== 'string') return json({ error: 'bad_request', message: '形式が不正です' }, 400);
+      const r = casinoMoney(m, body.ownerId, body.delta, body.key, body.memo.slice(0, 80), now, typeof body.ifKey === 'string' ? body.ifKey : undefined);
+      const c = playerCompany(m, body.ownerId);
+      if (r.ok && !r.duplicate && c) {
+        this.dirtyCompanies.add(c.id);
+        this.save();
+      }
+      return json(r);
     }
     // 闇取引所で買う（地下の DO から。会社は地下にいる札の付いた会社。key で二重に払わない）
     if (url.pathname === '/internal/underground/buy' && req.method === 'POST') {

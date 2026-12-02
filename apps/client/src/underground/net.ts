@@ -1,7 +1,7 @@
 // 地下（地下の計画 2026-12-01）の通信: 地下の Durable Object との WebSocket。
 // 位置は動いているときだけ 4Hz で送る。切れたら知らせる（地下ではつなぎ直さず、地上に戻す）
 
-import { UG_POS_INTERVAL, UG_PROTOCOL, type UgClientMsg, type UgGesture, type UgServerMsg } from '@jiro/core';
+import { UG_POS_INTERVAL, UG_PROTOCOL, type UgClientMsg, type UgGesture, type UgServerMsg, type UgTableOp } from '@jiro/core';
 
 export interface UgHandlers {
   onMessage(m: UgServerMsg): void;
@@ -78,6 +78,11 @@ export class UgConnection {
   /** 闇取引所で買う（rid は送り直しても一度だけ買う鍵） */
   buy(rid: string, item: string, qty: number): void {
     this.send({ t: 'buy', rid, item, qty });
+  }
+
+  /** ゲーム台の操作 */
+  table(rid: string, table: string, op: UgTableOp): void {
+    this.send({ t: 'table', rid, table, op });
   }
 
   gesture(g: UgGesture): void {

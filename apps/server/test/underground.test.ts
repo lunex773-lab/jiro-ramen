@@ -156,4 +156,55 @@ describe('地下', () => {
       expect(s.armory?.ammo?.pistol).toBe(5);
     });
   });
+
+  it('ブラックジャック: 台に座って賭け、配られ、スタンドすると精算され、配当が会社のお金に入る（賭け金・配当は市場の会社の取引に残る）', async () => {
+    const a = await newPlayer('か');
+    const m = await market(a);
+    const ea = await enter(a, m.marketId);
+    const mstub = env.MARKETS.get(env.MARKETS.idFromName(m.marketId));
+    await runInDurableObject(mstub, (x: MarketRoom) => {
+      const mm = (x as unknown as { market: Parameters<typeof playerCompany>[0] }).market;
+      playerCompany(mm, a.playerId)!.state.money = 100_000;
+    });
+    const w = await UgClient.open(m.marketId, ea.body.token);
+    w.send({ t: 'hello', v: UG_PROTOCOL });
+    const wel = await w.next('welcome');
+    await w.next('table', (x) => x.view.id === 'bj1');
+    const ug = env.UNDERGROUND.get(env.UNDERGROUND.idFromName(m.marketId));
+    // 台の前へ（歩く代わりに位置を置く）と、山を決める（10 10 9 7: あなた 19・ディーラー 17）
+    await runInDurableObject(ug, (x: unknown) => {
+      const r = x as { members: Map<string, { x: number; z: number }>; casino: { recs: Map<string, { t: { shoe: number[]; shoeSize: number } }> } };
+      const me = r.members.get(wel.you)!;
+      me.x = 20.2;
+      me.z = 5.2;
+      const t = r.casino.recs.get('bj1')!.t;
+      t.shoe = [...new Array(100).fill(6), 6, 8, 9, 9];
+      t.shoeSize = 312;
+    });
+    w.send({ t: 'table', rid: 's1', table: 'bj1', op: { k: 'sit' } });
+    const sat = await w.next('res', (x) => x.rid === 's1');
+    expect(sat.ok, JSON.stringify(sat)).toBe(true);
+    await w.next('correct');
+    // 賭け金が足りないと賭けられない
+    w.send({ t: 'table', rid: 'b0', table: 'bj1', op: { k: 'bet', amount: 500 } });
+    expect((await w.next('res', (x) => x.rid === 'b0')).ok).toBe(false);
+    w.send({ t: 'table', rid: 'b1', table: 'bj1', op: { k: 'bet', amount: 1000 } });
+    const bet = await w.next('res', (x) => x.rid === 'b1');
+    expect(bet.ok, JSON.stringify(bet)).toBe(true);
+    expect(bet.money).toBe(99_000);
+    await w.next('table', (x) => x.view.id === 'bj1' && x.view.phase === 'playing', 8000);
+    w.send({ t: 'table', rid: 'a1', table: 'bj1', op: { k: 'act', action: 'stand' } });
+    expect((await w.next('res', (x) => x.rid === 'a1')).ok).toBe(true);
+    const settled = await w.next('table', (x) => x.view.id === 'bj1' && x.view.phase === 'settle', 8000);
+    expect(settled.view.seats[0]!.hands[0]!.result).toBe('win');
+    // 配当 2,000 円が会社に入る
+    const money = await w.next('money', (x) => x.money === 101_000, 8000);
+    expect(money.money).toBe(101_000);
+    await runInDurableObject(mstub, (x: MarketRoom) => {
+      const mm = (x as unknown as { market: Parameters<typeof playerCompany>[0] }).market;
+      const s = playerCompany(mm, a.playerId)!.state;
+      expect(s.money).toBe(101_000);
+      expect(s.ledger?.casino).toEqual([2000, -1000, 2]);
+    });
+  });
 });

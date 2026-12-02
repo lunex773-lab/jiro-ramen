@@ -6,6 +6,7 @@
 
 import type { MarketCompany, MarketState } from '../market';
 import { playerCompany, syncPending } from '../market';
+import { cash } from '../sim/economy';
 import { UG_LEASE_MS } from './protocol';
 import { armorySummary, type ArmorySummary } from './blackmarket';
 
@@ -54,4 +55,32 @@ export function releaseUnstartedDay(c: MarketCompany): boolean {
   c.openDay = null;
   c.progress.synchronizationStatus = 'idle';
   return true;
+}
+
+export type CasinoMoneyResult = { ok: true; money: number; duplicate?: boolean } | { ok: false; reason: string };
+
+/**
+ * カジノのお金を動かす（地下のサーバーが呼ぶ。地下の計画 2026-12-01）: 負は賭け金を払う、正は配当・返金を受け取る。
+ * key は二重にしない鍵（同じ鍵は一度だけ）。払うのは地下にいて営業中の日がない会社だけ。受け取るのはいつでも（配当は必ず届ける）。
+ * ifKey を付けると、その鍵の払いが本当にあったときだけ動かす（払う途中で止まったときの取り消し）。
+ * 会社の状態の版が進む（端末は次の日を始めるとき読み直す）
+ */
+export function casinoMoney(m: MarketState, ownerId: string, delta: number, key: string, memo: string, now: number, ifKey?: string): CasinoMoneyResult {
+  const c = playerCompany(m, ownerId);
+  if (!c) return { ok: false, reason: 'この市場に会社がありません' };
+  const s = c.state;
+  const k = `ug:${key}`;
+  if (s.transactions.some((t) => t.key === k)) return { ok: true, money: s.money, duplicate: true };
+  // 取り消し（地下のサーバーが払う途中で止まったとき）: 元の払いが本当にあったときだけ戻す
+  if (ifKey !== undefined && !s.transactions.some((t) => t.key === `ug:${ifKey}`)) return { ok: true, money: s.money, duplicate: true };
+  if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > 1e13) return { ok: false, reason: '金額が不正です' };
+  if (delta < 0) {
+    if (c.status !== 'active') return { ok: false, reason: '営業している会社だけが賭けられます' };
+    if (!ugInside(c, now)) return { ok: false, reason: '地下にいるときだけ賭けられます' };
+    if (c.openDay) return { ok: false, reason: '営業中の日があるときは賭けられません' };
+    if (s.money + delta < 0) return { ok: false, reason: 'お金が足りません' };
+  }
+  if (!cash(s, 'casino', delta, memo, k, true)) return { ok: false, reason: 'お金が足りません' };
+  c.progress.stateVersion += 1;
+  return { ok: true, money: s.money };
 }

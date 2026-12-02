@@ -16,6 +16,7 @@ import {
   UG_POS_INTERVAL,
   UG_PROTOCOL,
   UG_RENEW_MS,
+  ugTable,
   ugWalkable,
   type ArmorySummary,
   type UgByeCode,
@@ -23,10 +24,12 @@ import {
   type UgGesture,
   type UgMemberView,
   type UgServerMsg,
+  type UgTableOp,
 } from '@jiro/core';
 import type { Env } from './env';
 import { MARKET_IDENTITY } from './market';
 import { TokenBucket } from './ratelimit';
+import { UgCasino } from './ug-casino';
 import { isObj, log, safeJsonParse } from './util';
 
 /** Worker が確かめた身元を渡すヘッダー（クライアントが付けたものは Worker で消す） */
@@ -74,6 +77,8 @@ export class UndergroundRoom extends DurableObject<Env> {
   private lastRenew = 0;
   private gestureSeq = 0;
   private marketId: string | null = null;
+  private casino: UgCasino;
+  private ticking = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -84,7 +89,27 @@ export class UndergroundRoom extends DurableObject<Env> {
       this.marketId = a.marketId;
       this.members.set(a.pid, this.newMember(a));
     }
-    if (this.members.size > 0) this.startLoop();
+    this.casino = new UgCasino(ctx.storage, {
+      money: (pid, delta, key, memo, ifKey) => this.marketMoney(pid, delta, key, memo, ifKey),
+      onTable: (view) => this.broadcast({ t: 'table', view }),
+      onMoney: (pid, money) => {
+        for (const ws of this.ctx.getWebSockets(pid)) this.send(ws, { t: 'money', money });
+      },
+      onUnseat: (pid, cid) => {
+        const m = this.members.get(pid);
+        if (m && m.g === 'sit') {
+          m.g = null;
+          m.dirty = true;
+        }
+        if (!m) void this.leaveMarket(cid);
+      },
+    });
+    // 保存したカジノの台を読む（途中で止まった勝負は中止して返金する）
+    void ctx.blockConcurrencyWhile(async () => {
+      this.marketId = (await ctx.storage.get<string>('marketId')) ?? this.marketId;
+      await this.casino.load(Date.now());
+    });
+    if (this.members.size > 0 || this.casino.busy()) this.startLoop();
   }
 
   override async fetch(req: Request): Promise<Response> {
@@ -107,6 +132,7 @@ export class UndergroundRoom extends DurableObject<Env> {
     } catch {
       // そのまま pid
     }
+    if (this.marketId !== marketId) void this.ctx.storage.put('marketId', marketId);
     this.marketId = marketId;
     const pair = new WebSocketPair();
     const client = pair[0];
@@ -186,6 +212,33 @@ export class UndergroundRoom extends DurableObject<Env> {
         this.send(ws, { t: 'res', rid: msg.rid, ...r });
         return;
       }
+      case 'table': {
+        const def = ugTable(msg.table);
+        const near = !!def && Math.hypot(me.x - def.pos.x, me.z - def.pos.z) < 3.2;
+        const r = await this.casino.op(a.pid, a.name, a.companyId, msg.rid, msg.table, msg.op, () => Date.now(), near);
+        if (r.ok && msg.op.k === 'sit' && def && typeof r.seat === 'number') {
+          // 席に座る（ほかの人には座った姿で見える）
+          const p = def.seats[r.seat]!;
+          me.x = p.x;
+          me.z = p.z;
+          me.yaw = Math.atan2(def.pos.x - p.x, def.pos.z - p.z);
+          me.g = 'sit';
+          me.gUntil = 0;
+          me.gs = ++this.gestureSeq;
+          me.dirty = true;
+          a.x = p.x;
+          a.z = p.z;
+          ws.serializeAttachment(a);
+          this.send(ws, { t: 'correct', x: p.x, z: p.z });
+        }
+        if (r.ok && msg.op.k === 'leave' && me.g === 'sit' && !this.casino.isSeated(a.pid)) {
+          me.g = null;
+          me.dirty = true;
+        }
+        this.send(ws, { t: 'res', rid: msg.rid, ok: r.ok, reason: r.reason, money: r.money });
+        this.startLoop();
+        return;
+      }
       case 'leave':
         this.bye(ws, 'left', '地上へ戻りました', UG_CLOSE.left);
         return;
@@ -227,16 +280,25 @@ export class UndergroundRoom extends DurableObject<Env> {
       return;
     }
     a.hello = true;
-    // 降りた所（ほかの人と重ならないように少しずらす）
-    const s = UG_MAP.elevator.spawn;
-    const k = this.members.size;
-    a.x = s.x + ((k % 3) - 1) * 0.6;
-    a.z = s.z + Math.floor(k / 3) * 0.1;
-    a.yaw = UG_MAP.elevator.yaw;
+    // 降りた所（ほかの人と重ならないように少しずらす）。席にいる人（切れて戻った人）は席のまま
+    if (!this.casino.isSeated(a.pid)) {
+      const s = UG_MAP.elevator.spawn;
+      const k = this.members.size;
+      a.x = s.x + ((k % 3) - 1) * 0.6;
+      a.z = s.z + Math.floor(k / 3) * 0.1;
+      a.yaw = UG_MAP.elevator.yaw;
+    }
     ws.serializeAttachment(a);
     const m = this.newMember(a);
     this.members.set(a.pid, m);
+    // 切れていた間も席にいた（勝負は自動で続いていた）: 席に戻る
+    const seated = this.casino.isSeated(a.pid);
+    if (seated) {
+      this.casino.away(a.pid, false, Date.now());
+      m.g = 'sit';
+    }
     this.send(ws, { t: 'welcome', you: a.pid, name: a.name, members: [...this.members.values()].map(view), spawn: { x: a.x, z: a.z, yaw: a.yaw } });
+    for (const v of this.casino.views()) this.send(ws, { t: 'table', view: v });
     this.startLoop();
   }
 
@@ -252,9 +314,11 @@ export class UndergroundRoom extends DurableObject<Env> {
     if (others.length > 0) return;
     if (this.members.delete(a.pid)) {
       this.broadcast({ t: 'part', pid: a.pid });
-      await this.leaveMarket(a.companyId);
+      // 台の席にいる人は、勝負が自動で続く（戻れば続きから。60秒戻らなければ勝負の終わりで席を立つ）。札は席を立つまで延ばす
+      if (this.casino.isSeated(a.pid)) this.casino.away(a.pid, true, Date.now());
+      else await this.leaveMarket(a.companyId);
     }
-    if (this.members.size === 0) this.stopLoop();
+    if (this.members.size === 0 && !this.casino.busy()) this.stopLoop();
   }
 
   private bye(ws: WebSocket, code: UgByeCode, message: string, closeCode: number): void {
@@ -306,6 +370,16 @@ export class UndergroundRoom extends DurableObject<Env> {
       this.lastRenew = now;
       void this.renewMarket();
     }
+    if (!this.ticking) {
+      this.ticking = true;
+      void this.casino
+        .tick(now)
+        .catch((e) => log('warn', 'ug_casino_tick', { error: String(e) }))
+        .finally(() => {
+          this.ticking = false;
+          if (this.members.size === 0 && !this.casino.busy()) this.stopLoop();
+        });
+    }
   }
 
   private broadcast(msg: UgServerMsg): void {
@@ -344,12 +418,13 @@ export class UndergroundRoom extends DurableObject<Env> {
 
   private async renewMarket(): Promise<void> {
     const st = this.market();
-    if (!st || this.members.size === 0) return;
+    const ids = [...new Set([...[...this.members.values()].map((m) => m.companyId), ...this.casino.seatedCompanies()])];
+    if (!st || ids.length === 0) return;
     try {
       await st.fetch('https://market/internal/underground/renew', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', [MARKET_IDENTITY.playerId]: 'underground' },
-        body: JSON.stringify({ companyIds: [...this.members.values()].map((m) => m.companyId) }),
+        body: JSON.stringify({ companyIds: ids }),
       });
     } catch (e) {
       log('warn', 'ug_renew_failed', { error: String(e) });
@@ -372,6 +447,18 @@ export class UndergroundRoom extends DurableObject<Env> {
       log('warn', 'ug_buy_failed', { error: String(e) });
       return { ok: false, reason: '市場につながりませんでした。もう一度お試しください' };
     }
+  }
+
+  private async marketMoney(ownerId: string, delta: number, key: string, memo: string, ifKey?: string): Promise<{ ok: boolean; reason?: string; money?: number }> {
+    const st = this.market();
+    if (!st) return { ok: false, reason: '市場につながりません' };
+    const res = await st.fetch('https://market/internal/underground/money', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', [MARKET_IDENTITY.playerId]: 'underground' },
+      body: JSON.stringify({ ownerId, delta, key, memo, ifKey }),
+    });
+    const b = (await res.json()) as { ok?: boolean; reason?: string; message?: string; money?: number };
+    return b.ok === true ? { ok: true, money: b.money } : { ok: false, reason: b.reason ?? b.message ?? 'お金を動かせませんでした' };
   }
 
   private async leaveMarket(companyId: string): Promise<void> {
@@ -411,8 +498,32 @@ export function parseUgMsg(v: unknown): UgClientMsg | null {
       return typeof v.rid === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v.rid) && typeof v.item === 'string' && v.item.length <= 40 && typeof v.qty === 'number' && Number.isInteger(v.qty) && v.qty >= 1 && v.qty <= 100
         ? { t: 'buy', rid: v.rid, item: v.item, qty: v.qty }
         : null;
+    case 'table': {
+      if (typeof v.rid !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(v.rid) || typeof v.table !== 'string' || v.table.length > 16 || !isObj(v.op)) return null;
+      const op = parseTableOp(v.op);
+      return op ? { t: 'table', rid: v.rid, table: v.table, op } : null;
+    }
     case 'leave':
       return { t: 'leave' };
+    default:
+      return null;
+  }
+}
+
+const BJ_ACTIONS = new Set(['hit', 'stand', 'double', 'split', 'surrender', 'insurance', 'noInsurance']);
+
+function parseTableOp(o: Record<string, unknown>): UgTableOp | null {
+  switch (o.k) {
+    case 'sit':
+      return { k: 'sit' };
+    case 'leave':
+      return { k: 'leave' };
+    case 'bet':
+      return typeof o.amount === 'number' && Number.isInteger(o.amount) && o.amount > 0 && o.amount <= 1e13 ? { k: 'bet', amount: o.amount } : null;
+    case 'act':
+      if (typeof o.action !== 'string' || !BJ_ACTIONS.has(o.action)) return null;
+      if (o.amount !== undefined && !(typeof o.amount === 'number' && Number.isInteger(o.amount) && o.amount >= 0 && o.amount <= 1e13)) return null;
+      return { k: 'act', action: o.action as Extract<UgTableOp, { k: 'act' }>['action'], amount: o.amount as number | undefined };
     default:
       return null;
   }

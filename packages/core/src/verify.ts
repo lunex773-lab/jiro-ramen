@@ -224,6 +224,7 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
   {
     if (flows.out('weapon') < 0 || flows.count('weapon') > 0) reject.push('武器は地下の闇取引所でしか買えません');
     if (flows.count('blackmarket') > 0) reject.push('闇取引所の取引は端末ではできません');
+    if (flows.count('casino') > 0) reject.push('カジノの取引は端末ではできません');
     const pa = prev.armory;
     const na = next.armory;
     const owned = new Set(pa?.owned ?? []);
