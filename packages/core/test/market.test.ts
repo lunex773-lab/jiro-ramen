@@ -192,6 +192,24 @@ describe('共通市場: 端末で営業する日（判断 1・1a・1b・1d）', 
     expect(sum.flaggedDays).toBe(1);
     expect(sum.days).toBe(0);
     expect(sum.netSales).toBe(0);
+    // 時価総額（全国の順位。オーナーの判断 2026-12-02）: 株式会社でないプレイヤーの会社は null（ランキングに載らない）
+    expect(sum.cap).toBeNull();
+  });
+
+  it('時価総額: 上場している AI 企業は最後の値段 × 議決権のある株。上場をやめた会社は null', () => {
+    const m = mk();
+    fastDay(m, 'u1', T0);
+    const s = syncAll(m, jstMidnight(addDays(P0, 1)));
+    expect(s.status).toBe('done');
+    const ais = m.companies.filter((c) => c.kind === 'ai' && c.status === 'active');
+    const [a, b] = [ais[0]!, ais[1]!];
+    const la = m.stocks!.listings[a.id]!;
+    la.lastPrice = 123;
+    m.stocks!.listings[b.id]!.delisted = 'settled';
+    const rows = periodSummary(m, P0);
+    expect(rows.find((r) => r.companyId === a.id)!.cap).toBe(123 * (la.shares - la.treasury));
+    expect(rows.find((r) => r.companyId === b.id)!.cap).toBeNull();
+    expect(rows.find((r) => r.companyId === playerCompany(m, 'u1')!.id)!.cap).toBeNull();
   });
 
   it('端末で営業中の日があっても、市場の画面から経営の操作ができる（オーナーの指示）。同期中は断る。使うと状態の版が上がる', () => {

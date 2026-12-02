@@ -35,7 +35,7 @@ import { planManagerDay, runManagerDay, standaloneArrivals } from './sim/manager
 import { makeCtx, type SimCtx } from './sim/notices';
 import { cleanStoreName, openStoreProblem, runAbsentStores, storeStatus } from './sim/stores';
 import { locationLabel, locationProblem, MARKET_SCOPE_LABEL, MARKET_SCOPES } from './sim/location';
-import { ensureStocks, stockExit, stocksAfterSync, type StockMarket } from './stock';
+import { ensureStocks, stockExit, stocksAfterSync, votingShares, type StockMarket } from './stock';
 import { ackDeliveries, creditOp, creditsFor, exitCredits, flushCredits, inboxOf, settleCredits, type CompanyCredit, type CreditDelivery, type CreditOp, type CreditResult, type DeliveryView, type PendingCredit } from './credit';
 
 export const MARKET_SCHEMA = 2;
@@ -1324,6 +1324,8 @@ export interface CompanyPeriodSummary {
   qualityDays: number;
   valueStart: number;
   valueEnd: number;
+  /** 期間の終わり（0時の同期のとき）の時価総額（最後の値段 × 議決権のある株）。上場していない・上場をやめた会社は null（時価総額のランキングに載らない） */
+  cap: number | null;
 }
 
 export function periodSummary(m: MarketState, periodId: DateKey): CompanyPeriodSummary[] {
@@ -1362,12 +1364,20 @@ export function periodSummary(m: MarketState, periodId: DateKey): CompanyPeriodS
       qualityDays: ok.filter((r) => typeof r.quality === 'number').length,
       valueStart: rs[0]!.valueStart ?? rs[0]!.money - rs[0]!.debt,
       valueEnd: last.value ?? last.money - last.debt,
+      cap: capOf(m, c.id),
     };
     market += line.netSales;
     out.push(line);
   }
   for (const x of out) x.marketNetSales = market;
   return out;
+}
+
+/** 時価総額（上場していて上場をやめていない会社だけ。docs/STOCK_PLAN.md） */
+function capOf(m: MarketState, companyId: Id): number | null {
+  const l = m.stocks?.listings[companyId];
+  if (!l || l.delisted) return null;
+  return l.lastPrice * votingShares(l);
 }
 
 /** その企業の市場シェア（直近 shareDays 日の純売上の割合。市場の合計が0なら0） */

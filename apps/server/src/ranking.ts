@@ -7,13 +7,16 @@
 //   growth 企業価値成長率: (期間の終わりの企業価値 − 始めの企業価値) ÷ max(|始め|, 初期資金)。企業価値は純資産（借入は引く）
 //   share 市場シェア: 純売上 ÷ 同じ期間の市場全体の純売上
 //   employee 従業員満足度・quality 店舗品質: 1日ごとの値の平均
-//   overall 総合評価: 上の8種別の順位を同じ重みで平均（値のない種別は最下位として数える。根拠のない配点は使わない。オーナーの判断 6）
+//   cap 時価総額: 期間の終わりの時価総額（上場している会社だけ。docs/STOCK_PLAN.md。オーナーの判断 2026-12-02）
+//   overall 総合評価: 上の8種別（時価総額を除く）の順位を同じ重みで平均（値のない種別は最下位として数える。根拠のない配点は使わない。オーナーの判断 6。
+//   時価総額は入れない: オーナーの判断 2026-12-02）
 
 import { BALANCE } from '@jiro/core';
 
-export const RANK_METRICS = ['sales', 'op', 'final', 'satisfaction', 'growth', 'share', 'employee', 'quality', 'overall'] as const;
+export const RANK_METRICS = ['sales', 'op', 'final', 'satisfaction', 'growth', 'share', 'employee', 'quality', 'cap', 'overall'] as const;
 export type RankMetric = (typeof RANK_METRICS)[number];
-export const BASE_METRICS = RANK_METRICS.filter((m) => m !== 'overall');
+/** 総合評価に入れる種別（時価総額は入れない。オーナーの判断 2026-12-02） */
+export const BASE_METRICS = RANK_METRICS.filter((m) => m !== 'overall' && m !== 'cap');
 
 export const RANK_METRIC_LABEL: Record<RankMetric, string> = {
   sales: '総売上',
@@ -24,6 +27,7 @@ export const RANK_METRIC_LABEL: Record<RankMetric, string> = {
   share: '市場シェア',
   employee: '従業員満足度',
   quality: '店舗品質',
+  cap: '時価総額',
   overall: '総合評価',
 };
 
@@ -53,6 +57,8 @@ export interface RankAggRow {
   quality_days: number;
   value_start: number;
   value_end: number;
+  /** 期間の終わりの時価総額（上場していなければ null。列を足す前の行もない） */
+  cap_end?: number | null;
 }
 
 export interface RankLine {
@@ -89,6 +95,8 @@ export function metricValue(r: RankAggRow, metric: Exclude<RankMetric, 'overall'
       return r.emp_sat_days > 0 ? r.emp_sat_sum / r.emp_sat_days : null;
     case 'quality':
       return r.quality_days > 0 ? r.quality_sum / r.quality_days : null;
+    case 'cap':
+      return typeof r.cap_end === 'number' && r.cap_end > 0 ? r.cap_end : null;
   }
 }
 

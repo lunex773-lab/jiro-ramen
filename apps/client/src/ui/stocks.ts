@@ -478,6 +478,7 @@ export class StockPanel {
               }),
             ),
       ),
+      this.capRankCard(v, live, cap),
       h('section', { class: 'card stk-ranks' }, cardHead('値上がり・値下がり'), rankList('値上がり', ranked.filter((l) => change(l) > 0).slice(0, 3)), rankList('値下がり', [...ranked].reverse().filter((l) => change(l) < 0).slice(0, 3))),
       h(
         'section',
@@ -491,6 +492,46 @@ export class StockPanel {
       ),
       this.eventsCard(v, '市場の出来事'),
     ];
+  }
+
+  /** 時価総額のランキング（この市場。上場している会社だけ。オーナーの判断 2026-12-02） */
+  private capRankCard(v: StockView, live: StockLineView[], total: number): HTMLElement {
+    const ranked = [...live].sort((a, b) => b.cap - a.cap);
+    // 同じ時価総額は同じ順位（全国の順位と同じ決まり）
+    const rankOf = (i: number) => ranked.findIndex((x) => x.cap === ranked[i]!.cap);
+    const myRank = (() => {
+      const i = ranked.findIndex((l) => l.mine);
+      return i < 0 ? -1 : rankOf(i);
+    })();
+    const medal = (i: number) => {
+      const r = rankOf(i);
+      return r === 0 ? '🥇' : r === 1 ? '🥈' : r === 2 ? '🥉' : String(r + 1);
+    };
+    return h(
+      'section',
+      { class: 'card stk-caprank', 'data-stk-caprank': '' },
+      cardHead('時価総額ランキング', '時価総額 = 株価（最後の値段）× 議決権のある株の数。載るのは上場している会社（AI 企業と、株式会社になったプレイヤーの会社）だけです。全国の順位（🏆）の「時価総額」では、ほかのコミュニティの会社とも比べられます（0時の同期の値）。'),
+      v.me && !v.me.listed ? h('p', { class: 'note' }, '株式会社になると、このランキングに載ります（「自社株」から）') : null,
+      myRank >= 0 ? h('p', { class: 'stk-caprank-mine', 'data-stk-cap-mine': String(myRank + 1) }, h('b', null, `あなたの会社: ${myRank + 1}位`), ` / ${ranked.length}社`) : null,
+      ranked.length === 0
+        ? h('p', { class: 'note' }, '上場している会社はまだありません')
+        : h(
+            'ol',
+            { class: 'stk-caprank-list' },
+            ranked.slice(0, 10).map((l, i) =>
+              h(
+                'li',
+                { class: l.mine ? 'mine' : '' },
+                h('button', { type: 'button', class: 'stk-caprank-row', onclick: () => this.open('stock', l.id) },
+                  h('span', { class: 'stk-caprank-no' }, medal(i)),
+                  h('span', { class: 'stk-caprank-name' }, l.name),
+                  h('b', null, yen(l.cap)),
+                  h('div', { class: 'meter small' }, h('div', { class: 'meter-fill', style: { width: `${total > 0 ? (l.cap / total) * 100 : 0}%` } })),
+                ),
+              ),
+            ),
+          ),
+    );
   }
 
   private eventsCard(v: StockView, title: string, only?: string): HTMLElement {

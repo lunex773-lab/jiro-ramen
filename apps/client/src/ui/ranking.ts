@@ -1,6 +1,6 @@
 // ランキングの画面（共通市場の仕様書 8.3。docs/MARKET_RANKING_PLAN.md）。
 // タブ: コミュニティ・全体（新規の企業だけ／育てた企業も可。オーナーの判断 3a）。期間: 週間・月間・年間・累計（JST）。
-// 種別: 総合評価・総売上・営業利益・最終利益・顧客満足度・企業価値成長率・市場シェア・従業員満足度・店舗品質。
+// 種別: 総合評価・総売上・営業利益・最終利益・顧客満足度・企業価値成長率・市場シェア・従業員満足度・店舗品質・時価総額（上場している会社だけ。総合評価には入れない）。
 // 自社の順位・前の期間との順位の変動・称号（報酬）を出す。数値はサーバーが0時の同期で確定した日だけから作る。
 
 import type { Api, Auth } from '../net/api';
@@ -46,6 +46,7 @@ const METRICS: [string, string][] = [
   ['share', '市場シェア'],
   ['employee', '従業員満足度'],
   ['quality', '店舗品質'],
+  ['cap', '時価総額'],
 ];
 const SCOPES: [RankScopeId, string][] = [
   ['week', '週間'],
@@ -57,6 +58,8 @@ const SCOPES: [RankScopeId, string][] = [
 function fmt(metric: string, v: number, perDay: boolean): string {
   if (metric === 'overall') return `平均 ${v.toFixed(1)}位`;
   if (metric === 'sales' || metric === 'op' || metric === 'final') return `${yenStr(Math.round(v))}${perDay ? '/日' : ''}`;
+  // 時価総額は期間の終わりの値（1 日あたりにしない）
+  if (metric === 'cap') return yenStr(Math.round(v));
   if (metric === 'growth') return `${v >= 0 ? '+' : ''}${(v * 100).toFixed(1)}%`;
   if (metric === 'share') return `${(v * 100).toFixed(1)}%`;
   return `${Math.round(v * 100)}点`;
@@ -155,8 +158,22 @@ export class RankingScreen {
       h('h4', null, `${r.metricLabel}・${SCOPES.find((x) => x[0] === r.scope)?.[1] ?? ''}（${r.scopeKey === 'T' ? '累計' : r.scopeKey.slice(1)}）`),
       mine
         ? h('p', { 'data-my-rank': String(mine.rank) }, h('b', null, `あなたの会社: ${mine.rank}位`), ` / ${r.total}社（${fmt(r.metric, mine.value, r.perDay)}・${moveText(mine).text === '初' ? '前の期間は記録なし' : `前の期間から ${moveText(mine).text}`}）`)
-        : h('p', { class: 'note' }, 'この期間には、あなたの会社の確定した日がまだありません（0時の同期のあとに入ります）'),
-      h('p', { class: 'note' }, r.perDay ? '全体ランキングは、コミュニティごとに進んだ日数が違うため、売上・利益はゲーム内の1日あたりで比べます。' : 'コミュニティ内は全社が同じ日数なので、期間の合計で比べます。総合評価は8つの種別の順位を同じ重みで平均したものです。'),
+        : h(
+            'p',
+            { class: 'note' },
+            r.metric === 'cap'
+              ? '時価総額のランキングに載るのは、上場している会社（AI 企業と、株式会社になったプレイヤーの会社）だけです。株式会社になると、次の0時の同期のあとから載ります（「証券」から）。'
+              : 'この期間には、あなたの会社の確定した日がまだありません（0時の同期のあとに入ります）',
+          ),
+      h(
+        'p',
+        { class: 'note' },
+        r.metric === 'cap'
+          ? '時価総額 = 株価（最後の値段）× 議決権のある株の数。期間の終わり（その期間の最後の0時の同期）の値で比べます。総合評価には入りません。'
+          : r.perDay
+            ? '全体ランキングは、コミュニティごとに進んだ日数が違うため、売上・利益はゲーム内の1日あたりで比べます。'
+            : 'コミュニティ内は全社が同じ日数なので、期間の合計で比べます。総合評価は8つの種別の順位を同じ重みで平均したものです（時価総額は入りません）。',
+      ),
     );
     const table = h(
       'section',

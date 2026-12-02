@@ -34,5 +34,8 @@ describe('D1 のテーブルを Worker が自分で用意する', () => {
     for (const t of ['players', 'rooms', 'room_members', 'audit_log']) expect(tables).toContain(t);
     // ひとりプレイ・共同経営のクラウドセーブの表は消した（2026-11-13）
     for (const t of ['save_slots', 'save_bodies', 'room_snapshots']) expect(tables).not.toContain(t);
+    // 列を足す文（時価総額）は、列がすでにあっても壊れない（足した列は 1 つだけ）
+    const cols = (await env.DB.prepare('PRAGMA table_info(rank_agg)').all<{ name: string }>()).results.map((r) => r.name);
+    expect(cols.filter((c) => c === 'cap_end')).toHaveLength(1);
   });
 });

@@ -5,7 +5,7 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import type { MarketRoom } from '../src/market';
 import { grantCommunityRewards, grantGlobalRewards, scopesEndingOn } from '../src/rank-store';
-import { computeRanking, type RankAggRow } from '../src/ranking';
+import { BASE_METRICS, computeRanking, type RankAggRow } from '../src/ranking';
 import { callJson, newPlayer, settleMarketSync, type TestPlayer } from './helpers';
 
 const stub = (id: string) => env.MARKETS.get(env.MARKETS.idFromName(id));
@@ -69,6 +69,27 @@ describe('ランキングの計算', () => {
     expect(o[0]!.value).toBeLessThan(o[1]!.value);
   });
 
+  it('時価総額: 期間の終わりの時価総額の大きい順。上場していない会社（null）は載らない。総合評価には入らない', () => {
+    const rows = [
+      row({ company_id: 'a', cap_end: 5_000_000 }),
+      row({ company_id: 'b', cap_end: 20_000_000 }),
+      row({ company_id: 'p', cap_end: null }),
+      row({ company_id: 'q' }),
+    ];
+    const c = computeRanking(rows, 'grown', 'cap');
+    expect(c.map((x) => [x.companyId, x.rank, x.value])).toEqual([
+      ['b', 1, 20_000_000],
+      ['a', 2, 5_000_000],
+    ]);
+    // 全体でも 1 日あたりにしない（時価総額は期間の終わりの値）
+    expect(computeRanking(rows, 'community', 'cap')[0]!.value).toBe(20_000_000);
+    // 総合評価は時価総額を入れない（入れても入れなくても同じ並びになるよう、ほかの値は同じ）
+    expect(BASE_METRICS).not.toContain('cap');
+    expect(BASE_METRICS).toHaveLength(8);
+    const o = computeRanking(rows, 'community', 'overall');
+    expect(new Set(o.map((x) => x.value)).size).toBe(1);
+  });
+
   it('期間が終わる日（週は日曜・月は末日・年は12月31日）', () => {
     expect(scopesEndingOn('2026-11-08')).toEqual(['W2026-11-02']);
     expect(scopesEndingOn('2026-11-30')).toEqual(['M2026-11']);
@@ -121,6 +142,15 @@ describe('ランキングの集計と API（12章 14・15・17）', () => {
     expect(keys).toEqual(new Set([week, scopeKey('month', sunday), scopeKey('year', sunday), 'T']));
     const mine = agg.results.find((r) => r.scope_key === week && r.company_id === 'c1')!;
     expect(mine.days).toBe(3);
+    // 時価総額: AI 企業（上場している）は期間の終わりの時価総額、株式会社でないプレイヤーの会社は NULL
+    const caps = await env.DB.prepare("SELECT company_id, kind, cap_end FROM rank_agg WHERE market_id = ? AND scope_key = 'T'").bind(id).all<{ company_id: string; kind: string; cap_end: number | null }>();
+    expect(caps.results.filter((r) => r.kind === 'ai').every((r) => typeof r.cap_end === 'number' && r.cap_end > 0)).toBe(true);
+    expect(caps.results.find((r) => r.kind === 'player')!.cap_end).toBeNull();
+    const capRank = await callJson<{ rows: { kind: string }[]; total: number; metricLabel: string }>(`/api/v1/rankings?board=community&marketId=${id}&scope=week&date=${sunday}&metric=cap`, { token: a.token });
+    expect(capRank.status).toBe(200);
+    expect(capRank.body.metricLabel).toBe('時価総額');
+    expect(capRank.body.rows.every((r) => r.kind === 'ai')).toBe(true);
+    expect(capRank.body.total).toBe(caps.results.filter((r) => r.kind === 'ai').length);
     // 同じ期間の集計をもう一度書いても同じ値（二重に数えない）
     const before = JSON.stringify(agg.results);
     await inMarket(id, async (x) => {

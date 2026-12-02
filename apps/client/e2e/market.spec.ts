@@ -119,6 +119,7 @@ function rankRows(m: MarketState): RankAggRow[] {
       cur.quality_sum += r.qualitySum;
       cur.quality_days += r.qualityDays;
       cur.value_end = r.valueEnd;
+      cur.cap_end = r.cap;
       by.set(r.companyId, cur);
     }
   }
@@ -574,6 +575,12 @@ test('共通市場: 市場を作り、端末で1日を営業して送ると受�
   await expect(rk.locator('[data-my-rank]')).toContainText('位');
   await rk.locator('[data-metric]').selectOption('sales');
   await expect(rk.locator('.ranking-mine')).toContainText('sales');
+  // 時価総額（オーナーの判断 2026-12-02）: 載るのは上場している会社（AI 企業）だけ。株式会社でない自社は載らず、その案内を出す
+  await rk.locator('[data-metric]').selectOption('cap');
+  await expect(rk.locator('[data-rank-row]')).toHaveCount(mock.market!.companies.filter((c) => c.kind === 'ai' && c.status === 'active').length);
+  await expect(rk.locator('.trow.mine')).toHaveCount(0);
+  await expect(rk.locator('.ranking-mine')).toContainText('時価総額のランキングに載るのは、上場している会社');
+  await rk.locator('[data-metric]').selectOption('sales');
   await rk.locator('[data-board="grown"]').click();
   await expect(rk.locator('.ranking-mine')).toContainText('1日あたり');
   await rk.locator('[data-scope="month"]').click();
@@ -816,6 +823,10 @@ test('株式（docs/STOCK_PLAN.md）: 証券タブで売買 → 株式会社化 
   const ais = mock.market!.companies.filter((c) => c.kind === 'ai' && c.status === 'active');
   await expect(stk.locator('[data-stk-row]')).toHaveCount(ais.length);
   await expect(stk.locator('[data-stk-countdown]')).toHaveText(/\d+:\d\d/);
+  // 時価総額ランキング（この市場）: 上場している AI 企業だけ。株式会社でない自社は載らない
+  const capRank = stk.locator('[data-stk-caprank]');
+  await expect(capRank.locator('li')).toHaveCount(ais.length);
+  await expect(capRank).toContainText('株式会社になると、このランキングに載ります');
   await shot(page, '70-stocks-market');
   // 開いたときの 1 回だけ読む（市場の画面の読み直しでは読まない）
   expect(mock.stockGets).toEqual(['']);
@@ -924,6 +935,10 @@ test('株式（docs/STOCK_PLAN.md）: 証券タブで売買 → 株式会社化 
   await stk.locator('[data-stk-tab="control"]').click();
   await expect(stk.locator('[data-stk-status="ind"]')).toBeVisible();
   await expect(stk.locator('.stk-history')).toContainText(inv.name);
+  // 株式会社になったので、時価総額ランキングに載る（時価総額は AI 企業より大きい）
+  await stk.locator('[data-stk-tab="market"]').click();
+  await expect(stk.locator('[data-stk-cap-mine]')).toHaveAttribute('data-stk-cap-mine', '1');
+  await expect(capRank.locator('li')).toHaveCount(ais.length + 1);
   // ほかの切り替えへ移ると、証券の画面は読み直しをやめる
   const gets = mock.stockGets.length;
   await screen.locator('[data-market-tab="rank"]').click();

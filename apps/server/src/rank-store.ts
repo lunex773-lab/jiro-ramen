@@ -31,27 +31,28 @@ export function rankStatements(db: D1Database, marketId: string, entry: string, 
   for (const r of rows) {
     out.push(
       db
-        .prepare('INSERT OR REPLACE INTO company_period_ext (market_id, company_id, period, emp_sat_sum, emp_sat_days, quality_sum, quality_days, value_start, value_end) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .bind(marketId, r.companyId, period, r.empSatSum, r.empSatDays, r.qualitySum, r.qualityDays, Math.round(r.valueStart), Math.round(r.valueEnd)),
+        .prepare('INSERT OR REPLACE INTO company_period_ext (market_id, company_id, period, emp_sat_sum, emp_sat_days, quality_sum, quality_days, value_start, value_end, cap_end) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(marketId, r.companyId, period, r.empSatSum, r.empSatDays, r.qualitySum, r.qualityDays, Math.round(r.valueStart), Math.round(r.valueEnd), r.cap === null || r.cap === undefined ? null : Math.round(r.cap)),
     );
     for (const s of scopesFor(period)) {
       out.push(
         db
           .prepare(
             `INSERT OR REPLACE INTO rank_agg (scope_key, market_id, company_id, entry, kind, player_id, name, days, manual_days, flagged_days, net_sales, operating_profit, final_profit,
-               sat_sum, sat_count, market_net_sales, emp_sat_sum, emp_sat_days, quality_sum, quality_days, value_start, value_end, updated_at)
+               sat_sum, sat_count, market_net_sales, emp_sat_sum, emp_sat_days, quality_sum, quality_days, value_start, value_end, cap_end, updated_at)
              SELECT ?, p.market_id, p.company_id, ?, ?, ?, ?, SUM(p.days), SUM(p.manual_days), SUM(p.flagged_days), SUM(p.net_sales), SUM(p.operating_profit), SUM(p.final_profit),
                SUM(p.satisfaction_sum), SUM(p.satisfaction_count), SUM(p.market_net_sales),
                COALESCE(SUM(x.emp_sat_sum), 0), COALESCE(SUM(x.emp_sat_days), 0), COALESCE(SUM(x.quality_sum), 0), COALESCE(SUM(x.quality_days), 0),
                COALESCE((SELECT a.value_start FROM company_period_ext a WHERE a.market_id = p.market_id AND a.company_id = p.company_id AND a.period BETWEEN ? AND ? ORDER BY a.period ASC LIMIT 1), 0),
                COALESCE((SELECT b.value_end FROM company_period_ext b WHERE b.market_id = p.market_id AND b.company_id = p.company_id AND b.period BETWEEN ? AND ? ORDER BY b.period DESC LIMIT 1), 0),
+               (SELECT c.cap_end FROM company_period_ext c WHERE c.market_id = p.market_id AND c.company_id = p.company_id AND c.period BETWEEN ? AND ? ORDER BY c.period DESC LIMIT 1),
                ?
              FROM company_periods p
              LEFT JOIN company_period_ext x ON x.market_id = p.market_id AND x.company_id = p.company_id AND x.period = p.period
              WHERE p.market_id = ? AND p.company_id = ? AND p.period BETWEEN ? AND ?
              GROUP BY p.market_id, p.company_id`,
           )
-          .bind(s.key, entry, r.kind, r.ownerId, r.name, s.from, s.to, s.from, s.to, now, marketId, r.companyId, s.from, s.to),
+          .bind(s.key, entry, r.kind, r.ownerId, r.name, s.from, s.to, s.from, s.to, s.from, s.to, now, marketId, r.companyId, s.from, s.to),
       );
     }
   }
