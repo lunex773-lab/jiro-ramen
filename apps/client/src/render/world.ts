@@ -1399,7 +1399,7 @@ const NIGHT_FILL_SKY = new THREE.Color('#fff0dc');
 const NIGHT_FILL_GROUND = new THREE.Color('#7a6650');
 const NIGHT_FILL_INTENSITY = 0.95;
 /** 夜の店の外の明るさ（店の中の明かりの何割か。少しだけ） */
-const OUTSIDE_NIGHT_FILL = 0.3;
+const OUTSIDE_NIGHT_FILL = 0.5;
 
 /** 店の区画の周り（左・右・裏の通り）の街灯の場所（区画の角と、およそ 8m おき。腕は区画の方へ） */
 function blockLamps(stage: Parameters<typeof blockRect>[0]): { x: number; z: number; dx: number; dz: number }[] {

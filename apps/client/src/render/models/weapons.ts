@@ -164,6 +164,10 @@ export function createArmory(stage: StageDef): ArmoryModel {
   b.box(wall, 0.04, 0.2, EW + 0.2, { x: ex - 0.02, y: EH + 0.08 + 0.1, z: ez });
   // 扉の上の階の表示（消えている小窓）
   b.box(EM.indicator(), 0.01, 0.06, 0.24, { x: ex + 0.045, y: EH + 0.2, z: ez });
+  // 扉の上の壁付けの灯り（夜に灯る。オーナーの指示 2026-12-02: 店の周りを少し明るく）
+  b.box(EM.frame(), 0.05, 0.05, 0.36, { x: ex + 0.03, y: EH + 0.5, z: ez });
+  b.box(EM.frame(), 0.2, 0.03, 0.3, { x: ex + 0.12, y: EH + 0.47, z: ez });
+  b.box(EM.light(), 0.16, 0.012, 0.24, { x: ex + 0.13, y: EH + 0.452, z: ez });
   const shell = meshesFromMerged(b.merged());
   group.add(shell);
 
