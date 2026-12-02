@@ -128,7 +128,8 @@ describe('停止制御（押す位置 21×21×21・押す順 6 通りの全部�
       for (const r of order) bars[r] = slotStopPos(r, (pos(r, 'BAR') - 2 + 21) % 21, 'miss', 'reg', bars);
       expect(slotLine(bars as number[])?.kind).toBe('reg');
     }
-  });
+    // 押す位置と押す順をすべて試すので重い（CI の遅いマシンでは 5 秒を超える）
+  }, 60_000);
 });
 
 /** 台で 1 ゲーム回す（press: リールごとの押す位置） */

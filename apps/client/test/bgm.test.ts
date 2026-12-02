@@ -184,7 +184,8 @@ describe('楽器の音（合成）', () => {
         const rms = (a: number, b: number) => Math.sqrt(d.subarray(a, b).reduce((s, x) => s + x * x, 0) / (b - a));
         expect(rms(d.length - Math.floor(sr * 0.2), d.length)).toBeLessThan(rms(0, Math.floor(sr * 0.2)) * 0.25);
       }
-    });
+      // 音をその場で合成して高さを測るので重い（CI の遅いマシンでは 5 秒を超える）
+    }, 60_000);
   }
   it('ベル・シンセの粒・シンセベース・打楽器・空気の音も、数値が壊れず割れない', () => {
     const all: Float32Array[] = [renderInst('bell', 84, 32000), renderPluck(70, 32000, 0.5, true), renderPluck(80, 32000, 1, false), renderSynthBass(29, 24000, 0.25), renderSynthBass(41, 24000, 1), renderAir(22050, 650)];
