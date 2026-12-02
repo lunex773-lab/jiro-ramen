@@ -20,6 +20,7 @@ import {
   UG_POS_INTERVAL,
   UG_PROTOCOL,
   UG_RENEW_MS,
+  SLOT,
   giveShapeProblem,
   ugTable,
   ugWalkable,
@@ -136,6 +137,11 @@ export class UndergroundRoom extends DurableObject<Env> {
       },
       onMoney: (pid, money) => {
         for (const ws of this.ctx.getWebSockets(pid)) this.send(ws, { t: 'money', money });
+      },
+      // スロットのジャックポット: 地下の全員に知らせ、地上の市場の画面にも残す（オーナーの指示 2026-12-02: 派手に）
+      onJackpot: (name, coins, machine, at) => {
+        this.broadcast({ t: 'jackpot', name, coins, machine, at });
+        void this.marketJackpot(name, coins * SLOT.coinYen, at);
       },
       onUnseat: (pid, cid) => {
         const m = this.members.get(pid);
@@ -644,6 +650,21 @@ export class UndergroundRoom extends DurableObject<Env> {
     return { ok: true, seated };
   }
 
+  /** 地上の市場の画面に、ジャックポットの知らせを残す（めったにない。1 回だけ書く） */
+  private async marketJackpot(name: string, yen: number, at: number): Promise<void> {
+    const st = this.market();
+    if (!st) return;
+    try {
+      await st.fetch('https://market/internal/underground/jackpot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [MARKET_IDENTITY.playerId]: 'underground' },
+        body: JSON.stringify({ name, yen, at }),
+      });
+    } catch (e) {
+      log('warn', 'ug_jackpot_news_failed', { error: String(e) });
+    }
+  }
+
   private async leaveMarket(companyId: string): Promise<void> {
     const st = this.market();
     if (!st) return;
@@ -721,6 +742,14 @@ function parseTableOp(o: Record<string, unknown>): UgTableOp | null {
     case 'mj': {
       const a = isObj(o.action) ? parseMjAction(o.action) : null;
       return a ? { k: 'mj', action: a } : null;
+    }
+    case 'slot': {
+      if (!isObj(o.action)) return null;
+      const a = o.action;
+      if (a.k === 'spin') return { k: 'slot', action: { k: 'spin' } };
+      const int = (v: unknown, max: number) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max;
+      if (a.k === 'stop' && int(a.reel, 2) && int(a.press, 20)) return { k: 'slot', action: { k: 'stop', reel: a.reel as number, press: a.press as number } };
+      return null;
     }
     default:
       return null;

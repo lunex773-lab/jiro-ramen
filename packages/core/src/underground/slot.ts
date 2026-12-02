@@ -374,12 +374,14 @@ export function slotNewMachine(id: string, modelId: SlotModelId, now: number, ra
 export function slotRotate(m: SlotMachine, now: number, rand: Rand): boolean {
   const block = slotBlock(now);
   if (block === m.block) return false;
+  // 何区間も空いたとき（誰も遊ばなかった）は、前の区間は空のデータ
+  m.prev = block - m.block === 1 ? m.cur : newData(block - 1);
+  const played = m.cur.games;
   m.block = block;
   m.setting = slotPickSetting(rand);
-  m.prev = m.cur;
   m.cur = newData(block);
   // 遅れて光る告知は、残りのゲーム数のまま新しい区間へ
-  if (m.lampAt !== null) m.lampAt = Math.max(0, m.lampAt - m.prev.games);
+  if (m.lampAt !== null) m.lampAt = Math.max(0, m.lampAt - played);
   m.ck += 1;
   return true;
 }
@@ -598,12 +600,15 @@ export interface SlotView {
   id: string;
   game: 'slot';
   model: SlotModelId;
+  /** idle: 止まっている・spin: 回っている・bonus: ボーナス中（止まっている） */
+  phase: 'idle' | 'spin' | 'bonus';
   name: string;
   bet: number;
   bigCap: number;
   regCap: number;
   note: string;
-  seat: { pid: string; name: string; credits: number; away: boolean } | null;
+  /** credits は座っている本人にだけ出す（ほかの人には null） */
+  seat: { pid: string; name: string; credits: number | null; away: boolean } | null;
   lamp: boolean;
   bonus: { kind: SlotBonusKind; cap: number; paid: number; games: number } | null;
   replay: boolean;
@@ -617,18 +622,19 @@ export interface SlotView {
   jp: { coins: number; last: SlotJackpot['last'] };
 }
 
-export function slotView(m: SlotMachine, jp: SlotJackpot): SlotView {
+export function slotView(m: SlotMachine, jp: SlotJackpot, viewer: string | null = null): SlotView {
   const model = SLOT_MODELS[m.model];
   return {
     id: m.id,
     game: 'slot',
     model: m.model,
+    phase: m.spin ? 'spin' : m.bonus ? 'bonus' : 'idle',
     name: model.name,
     bet: model.bet,
     bigCap: model.bigCap,
     regCap: model.regCap,
     note: model.note,
-    seat: m.seat ? { pid: m.seat.pid, name: m.seat.name, credits: m.seat.credits, away: m.seat.awaySince !== null } : null,
+    seat: m.seat ? { pid: m.seat.pid, name: m.seat.name, credits: viewer === m.seat.pid ? m.seat.credits : null, away: m.seat.awaySince !== null } : null,
     lamp: m.lamp,
     bonus: m.bonus ? { ...m.bonus } : null,
     replay: m.replay && !m.bonus,

@@ -283,6 +283,17 @@ export interface MarketState {
   /** 核ミサイル（じろ8。market-missile.ts） */
   strikes?: MissileStrike[];
   strikeSeq?: number;
+  /** 地下のスロットのジャックポット（新しいものが後ろ。最大10件。地上の市場の画面で知らせる。オーナーの指示 2026-12-02） */
+  ugJackpots?: UgJackpotNews[];
+}
+
+/** 地下のスロットのジャックポットの知らせ */
+export interface UgJackpotNews {
+  /** 当てた会社 */
+  name: string;
+  /** 当たった額（円） */
+  yen: number;
+  at: number;
 }
 
 /** 市場の設定の変更の記録（いつ・誰が・何を） */
@@ -1869,6 +1880,8 @@ export interface MarketView {
   contest?: ContestView;
   /** 核ミサイル（じろ8） */
   strikes?: StrikeView;
+  /** 地下のスロットのジャックポット（新しい順。最近 7 日） */
+  ugJackpots?: UgJackpotNews[];
 }
 
 export function marketView(m: MarketState, ownerId: string | null, now?: number): MarketView {
@@ -1941,6 +1954,7 @@ export function marketView(m: MarketState, ownerId: string | null, now?: number)
     pendingPeriods: [...m.pendingPeriods],
     ...(now !== undefined ? { contest: contestView(m, ownerId, me?.id ?? null, now) } : {}),
     strikes: strikeView(m, ownerId),
+    ugJackpots: [...(m.ugJackpots ?? [])].reverse().filter((x) => now === undefined || now - x.at <= 7 * 86_400_000),
   };
 }
 

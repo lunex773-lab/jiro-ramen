@@ -1,7 +1,7 @@
 // 地下（地下の計画 2026-12-01。UndergroundRoom Durable Object と API）:
 // 共通市場の会社だけが閉店後に入れ、同じ市場の人の位置とジェスチャーが届き、壁抜けや速すぎる動きは戻され、
 // 地下にいる間は次の日を始められない（出れば始められる）
-import { MJ, playerCompany, UG_MAP, UG_PROTOCOL, WEAPONS, type BjView, type HeView, type MjTable, type MjView, type UgServerMsg } from '@jiro/core';
+import { MJ, playerCompany, SLOT, UG_MAP, UG_PROTOCOL, WEAPONS, marketView, type BjView, type HeView, type MjTable, type MjView, type SlotMachine, type SlotView, type UgServerMsg } from '@jiro/core';
 import { runDurableObjectAlarm, runInDurableObject, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import type { MarketRoom } from '../src/market';
@@ -470,4 +470,147 @@ describe('地下', () => {
     expect(doneB.view.armory?.owned).toEqual(['katana']);
     expect(doneB.view.money).toBe(800_000);
   });
+
+  it('スロット: 座るときにコインを買い、回して止め、立つと残りを円に戻す。ゲームごとに市場は呼ばず保存も少ない。JP は全員と地上に知らせ、切れて 5 分で精算', async () => {
+    const a = await newPlayer('スロ');
+    const b = await newPlayer('ット');
+    const m = await market(a);
+    expect((await callJson(`/api/v1/market/join`, { token: b.token, body: { code: m.code, companyName: '見る店' } })).status).toBe(200);
+    const mstub = env.MARKETS.get(env.MARKETS.idFromName(m.marketId));
+    const money = async (p: TestPlayer) => {
+      let v = 0;
+      await runInDurableObject(mstub, (x: MarketRoom) => {
+        v = playerCompany((x as unknown as { market: Parameters<typeof playerCompany>[0] }).market, p.playerId)!.state.money;
+      });
+      return v;
+    };
+    await runInDurableObject(mstub, (x: MarketRoom) => {
+      const mm = (x as unknown as { market: Parameters<typeof playerCompany>[0] }).market;
+      playerCompany(mm, a.playerId)!.state.money = 1_000_000;
+    });
+    const ea = await enter(a, m.marketId);
+    const wa = await UgClient.open(m.marketId, ea.body.token);
+    wa.send({ t: 'hello', v: UG_PROTOCOL });
+    const me = (await wa.next('welcome')).you;
+    const eb = await enter(b, m.marketId);
+    const wb = await UgClient.open(m.marketId, eb.body.token);
+    wb.send({ t: 'hello', v: UG_PROTOCOL });
+    await wb.next('welcome');
+    const ug = env.UNDERGROUND.get(env.UNDERGROUND.idFromName(m.marketId));
+    const def = UG_MAP.tables.find((t) => t.id === 'sl1')!;
+    await runInDurableObject(ug, (x: unknown) => {
+      const r = x as { members: Map<string, { x: number; z: number }> };
+      const mm = r.members.get(me)!;
+      mm.x = def.seats[0]!.x;
+      mm.z = def.seats[0]!.z;
+    });
+    let rid = 0;
+    const op = async (o: Record<string, unknown>) => {
+      const id = `s${++rid}`;
+      wa.send({ t: 'table', rid: id, table: 'sl1', op: o });
+      return wa.next('res', (x) => x.rid === id);
+    };
+    // BET の 10 回分（STANDARD 100 枚 = ¥10,000）より少ないと買えない
+    expect((await op({ k: 'sit', amount: 5_000 })).ok).toBe(false);
+    const sit = await op({ k: 'sit', amount: 30_000 });
+    expect(sit.ok, JSON.stringify(sit)).toBe(true);
+    expect(sit.money).toBe(970_000);
+    // 見ている人には台の中のコインは見えない
+    const seen = await wb.next('table', (x) => x.view.id === 'sl1' && (x.view as SlotView).seat !== null);
+    expect((seen.view as SlotView).seat!.credits).toBeNull();
+    // 14 ゲーム回す（ウェイトは 4.1 秒。テストでは前のレバーの時刻を戻す）。保存の回数を数える
+    let puts = 0;
+    await runInDurableObject(ug, (x: unknown) => {
+      const c = (x as { casino: { storage: { put: (...a: unknown[]) => Promise<void> } } }).casino;
+      const orig = c.storage.put.bind(c.storage);
+      c.storage.put = (...args: unknown[]) => {
+        puts++;
+        return orig(...args);
+      };
+    });
+    const marketCalls = await money(a);
+    for (let g = 0; g < 14; g++) {
+      // 1 秒に 12 通までの決まりがあるので、ゲームの間を少し空ける（実際は 1 ゲーム 4.1 秒に 4 通）
+      await sleep(340);
+      await runInDurableObject(ug, (x: unknown) => {
+        ((x as { casino: { recs: Map<string, { t: SlotMachine }> } }).casino.recs.get('sl1')!.t).lastLever = 0;
+      });
+      const sp = await op({ k: 'slot', action: { k: 'spin' } });
+      expect(sp.ok, JSON.stringify(sp)).toBe(true);
+      for (const reel of [0, 1, 2]) expect((await op({ k: 'slot', action: { k: 'stop', reel, press: (g * 3 + reel) % 21 } })).ok).toBe(true);
+    }
+    // 1 ゲームごとに市場の会社のお金は動かない。保存は大事なとき・10 ゲームごとだけ
+    expect(await money(a)).toBe(marketCalls);
+    expect(puts).toBeLessThanOrEqual(5);
+    // 本人に届いた最新の台の様子: 台の中のコインが見え、データカウンターが進んでいる
+    const views = wa.queue.filter((x): x is Extract<UgServerMsg, { t: 'table' }> => x.t === 'table' && x.view.id === 'sl1');
+    const mine = views[views.length - 1]!.view as SlotView;
+    expect(mine.seat!.credits).not.toBeNull();
+    expect(mine.cur.games).toBeGreaterThan(0);
+    // ジャックポット: 基金を小さくして当てる（確率 = 積み立て ÷ 基金 = 10 ÷ 100）。地下の全員と地上の市場の画面に知らせる
+    let jpWon = false;
+    for (let g = 0; g < 80 && !jpWon; g++) {
+      await sleep(340);
+      await runInDurableObject(ug, (x: unknown) => {
+        const c = (x as { casino: { recs: Map<string, { t: SlotMachine }>; jp: { poolYen: number } } }).casino;
+        c.recs.get('sl1')!.t.lastLever = 0;
+        c.jp.poolYen = 90;
+      });
+      await op({ k: 'slot', action: { k: 'spin' } });
+      for (const reel of [0, 1, 2]) await op({ k: 'slot', action: { k: 'stop', reel, press: 3 } });
+      const jp = wb.queue.find((x) => x.t === 'jackpot');
+      if (jp) jpWon = true;
+    }
+    expect(jpWon).toBe(true);
+    const jpMsg = await wb.next('jackpot');
+    expect(jpMsg.name).toBe('一号店');
+    expect(jpMsg.coins).toBeGreaterThan(0);
+    for (let i = 0; i < 50; i++) {
+      let news = 0;
+      await runInDurableObject(mstub, (x: MarketRoom) => {
+        const mm = (x as unknown as { market: Parameters<typeof marketView>[0] }).market;
+        news = marketView(mm, a.playerId, Date.now()).ugJackpots?.length ?? 0;
+      });
+      if (news > 0) break;
+      if (i === 49) throw new Error('地上の市場に JP の知らせがない');
+      await sleep(50);
+    }
+    // 立つ: 残りのコインを円に戻す
+    let credits = 0;
+    await runInDurableObject(ug, (x: unknown) => {
+      credits = (x as { casino: { recs: Map<string, { t: SlotMachine }> } }).casino.recs.get('sl1')!.t.seat!.credits;
+    });
+    expect((await op({ k: 'leave' })).ok).toBe(true);
+    for (let i = 0; i < 50 && (await money(a)) !== 970_000 + credits * SLOT.coinYen; i++) await sleep(50);
+    expect(await money(a)).toBe(970_000 + credits * SLOT.coinYen);
+    // もう一度座って切れる → 5 分たった扱いで精算（そろっていない当たりは台に残る）
+    expect((await op({ k: 'sit', amount: 10_000 })).ok).toBe(true);
+    await runInDurableObject(ug, (x: unknown) => {
+      const t = (x as { casino: { recs: Map<string, { t: SlotMachine }> } }).casino.recs.get('sl1')!.t;
+      t.flag = 'big';
+      t.lamp = true;
+    });
+    const after = await money(a);
+    wa.ws.close();
+    for (let i = 0; i < 40; i++) {
+      let away = false;
+      await runInDurableObject(ug, (x: unknown) => {
+        away = ((x as { casino: { recs: Map<string, { t: SlotMachine }> } }).casino.recs.get('sl1')!.t.seat?.awaySince ?? null) !== null;
+      });
+      if (away) break;
+      await sleep(50);
+    }
+    await runInDurableObject(ug, (x: unknown) => {
+      const t = (x as { casino: { recs: Map<string, { t: SlotMachine }> } }).casino.recs.get('sl1')!.t;
+      t.seat!.awaySince = Date.now() - SLOT.awayMs - 1000;
+    });
+    for (let i = 0; i < 60 && (await money(a)) !== after + 10_000; i++) await sleep(100);
+    expect(await money(a)).toBe(after + 10_000);
+    await runInDurableObject(ug, (x: unknown) => {
+      const t = (x as { casino: { recs: Map<string, { t: SlotMachine }> } }).casino.recs.get('sl1')!.t;
+      expect(t.seat).toBeNull();
+      expect(t.flag).toBe('big');
+      expect(t.lamp).toBe(true);
+    });
+  }, 120_000);
 });

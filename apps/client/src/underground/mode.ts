@@ -239,7 +239,7 @@ export class UndergroundMode {
 
   private onTable(v: UgTableView): void {
     // 麻雀: 対局の途中で席を立った人（最後まで自動で打つ）は、座っていない扱い（歩ける）
-    const mine = v.game === 'mahjong' ? v.seats.some((x) => x?.pid === this.myId && !x.leaving) : v.seats.some((x) => x?.pid === this.myId);
+    const mine = v.game === 'mahjong' ? v.seats.some((x) => x?.pid === this.myId && !x.leaving) : seatsOf(v).some((x) => x?.pid === this.myId);
     // 麻雀の終局のあと（精算が済むと席は空く）: 順位と精算を閉じるまで見せる
     const keep = v.game === 'mahjong' && this.seated === v.id && v.phase === 'waiting' && !!v.final?.some((f) => f.pid === this.myId);
     if (mine && this.seated !== v.id) this.sitDown(v.id);
@@ -368,7 +368,7 @@ export class UndergroundMode {
         if (v.seats.some((x) => x?.pid === this.myId)) toast(this.o.root, '終局まで自動で打ちます（精算は終局のとき）', 'info', 3000);
         else toast(this.o.root, '預かり金を返しました', 'info', 2200);
         this.standUp();
-      } else if (!v?.seats.some((x) => x?.pid === this.myId)) this.standUp();
+      } else if (!v || !seatsOf(v).some((x) => x?.pid === this.myId)) this.standUp();
       else toast(this.o.root, 'この勝負が終わったら席を立ちます', 'info', 2500);
     }
   }
@@ -617,7 +617,7 @@ export class UndergroundMode {
       const info = tableInfo(tbl);
       this.card.replaceChildren(
         h('div', { class: 'ug-card-title' }, info.title),
-        h('div', { class: 'ug-card-seats' }, `参加 ${this.tables.get(tbl.id)?.seats.filter((x) => x).length ?? 0} / ${tbl.seats.length} 人`),
+        h('div', { class: 'ug-card-seats' }, `参加 ${seatsOf(this.tables.get(tbl.id)).filter((x) => x).length} / ${tbl.seats.length} 人`),
         ...info.lines.map((l) => h('div', { class: 'ug-card-line' }, l)),
         h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : '「参加」で席に座ります'),
       );
@@ -753,4 +753,10 @@ function buyInDialog(root: HTMLElement, name: string, min: number, def: number, 
     );
     root.appendChild(overlay);
   });
+}
+
+/** 台の席（スロットは 1 席） */
+function seatsOf(v: UgTableView | undefined): ({ pid: string } | null)[] {
+  if (!v) return [];
+  return v.game === 'slot' ? [v.seat] : v.seats;
 }

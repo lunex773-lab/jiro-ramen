@@ -6,6 +6,9 @@
 //   ・麻雀: 座るときに預かり金（¥100,000）を払い、終局で精算する。負けが預かり金を超えた分は会社のお金から払える分だけ取り、
 //     集まった分を勝った人に分ける（オーナーの判断）。精算は「集める」→「払う」の順に保存しながら進める（止まっても続きから）。
 //     対局の途中で止まったら、対局は中止して預かり金を全員に返す
+//   ・スロット（オーナーの指示 2026-12-02）: 座るときに会社のお金でコインを買い（追加もできる）、立つときに残りを円に戻す。
+//     1 ゲームごとに市場の DO は呼ばない（無料枠を使わない）。保存は大事なとき（買う・精算・当たり・ボーナス・JP）と 10 ゲームごと。
+//     ジャックポットの基金はこの地下（市場ごと）に 1 つ。切れて 5 分・放置 10 分で精算して席を空ける（当たりは台に残る）
 
 import {
   BJ,
@@ -54,6 +57,23 @@ import {
   mjView,
   UG_MAP,
   ugTable,
+  SLOT,
+  SLOT_MODELS,
+  slotAddCoins,
+  slotFinish,
+  slotLeave,
+  slotNewJackpot,
+  slotNewMachine,
+  slotRotate,
+  slotSig,
+  slotSit,
+  slotSpin,
+  slotStop,
+  slotTick,
+  slotView,
+  type SlotGameEnd,
+  type SlotJackpot,
+  type SlotMachine,
   type BjAction,
   type BjMoney,
   type BjTable,
@@ -111,7 +131,17 @@ type MjRec = {
   settle: MjSettle | null;
 };
 
-type TableRec = { kind: 'bj'; t: BjTable; pending: PendingDebit[] } | { kind: 'he'; t: HeTable; pending: PendingDebit[] } | MjRec;
+type SlotRec = {
+  kind: 'slot';
+  t: SlotMachine;
+  pending: PendingDebit[];
+  /** 精算（コインを円に戻す）。入れられたものから消す */
+  payouts: BjMoney[];
+  /** 精算の鍵の通し番号 */
+  seq: number;
+};
+
+type TableRec = { kind: 'bj'; t: BjTable; pending: PendingDebit[] } | { kind: 'he'; t: HeTable; pending: PendingDebit[] } | MjRec | SlotRec;
 
 /** 対局の前に座ったまま切れた人を立たせる（預かり金を返す）までの時間 */
 const MJ_WAIT_AWAY_MS = 60_000;
@@ -120,6 +150,8 @@ interface Saved {
   tables: Record<string, TableRec>;
   /** 席にいる人の会社（切れても札を延ばし続ける） */
   companies: Record<string, string>;
+  /** スロットのジャックポットの基金（この市場の地下で 1 つ） */
+  jp?: SlotJackpot;
 }
 
 export interface CasinoHooks {
@@ -131,6 +163,8 @@ export interface CasinoHooks {
   onMoney(pid: string, money: number): void;
   /** 席を立った（勝負の終わりで立った人・戻らない人も） */
   onUnseat(pid: string, companyId: string): void;
+  /** スロットのジャックポット（地下の全員と地上の市場に知らせる） */
+  onJackpot?(name: string, coins: number, machine: string, at: number): void;
 }
 
 export type TableOpResult = { ok: boolean; reason?: string; money?: number; seat?: number };
@@ -159,6 +193,7 @@ function tableSig(r: TableRec): unknown {
     // 手の途中は、賭けたチップが手元から場へ動くだけ（合わせた額は変わらない）。手の終わり・持ち込み・戻しで変わる
     return ['he', t.seats.map((s) => s && [s.pid, s.stack + s.committed, s.leaving]), t.cashouts.map((p) => p.key), r.pending];
   }
+  if (r.kind === 'slot') return ['slot', slotSig(r.t), r.payouts.map((p) => p.key), r.pending];
   const t = r.t;
   return ['mj', t.phase === 'waiting' ? 0 : t.phase === 'ended' ? 2 : 1, t.game, t.seats.map((s) => s?.pid ?? null), r.deposits, r.payouts.map((p) => p.key), r.settle, t.final, r.pending];
 }
@@ -172,6 +207,8 @@ export class UgCasino {
   private lastSig = '';
   /** お金を動かせなかった台: 次に試す時刻と、続けて失敗した回数 */
   private retry = new Map<string, { at: number; n: number }>();
+  /** スロットのジャックポット（この市場の地下で 1 つ） */
+  jp: SlotJackpot = slotNewJackpot();
 
   constructor(
     private storage: DurableObjectStorage,
@@ -187,7 +224,9 @@ export class UgCasino {
       // 古い保存（kind のない形）も読む
       else if (def.game === 'holdem') this.recs.set(def.id, old?.kind === 'he' ? old : { kind: 'he', t: heNewTable(def.id, def.blinds![0], def.blinds![1]), pending: [] });
       else if (def.game === 'mahjong') this.recs.set(def.id, old?.kind === 'mj' ? old : { kind: 'mj', t: mjNewTable(def.id, def.length ?? 'tonpu', def.mjRate ?? 1000), pending: [], deposits: {}, payouts: [], settle: null });
+      else if (def.game === 'slot') this.recs.set(def.id, old?.kind === 'slot' ? old : { kind: 'slot', t: slotNewMachine(def.id, def.slotModel ?? 'standard', now, cryptoRand), pending: [], payouts: [], seq: 0 });
     }
+    if (saved?.jp) this.jp = saved.jp;
     // ブラックジャックの掛け金の下限は地図に合わせる（台ごとに 1 桁ずつ上げた。オーナーの指示 2026-12-02）
     for (const def of UG_MAP.tables) {
       const r = this.recs.get(def.id);
@@ -217,6 +256,11 @@ export class UgCasino {
       } else if (rec.kind === 'he') {
         // 手を中止し、全員を立たせてチップを会社に戻す
         heCloseAll(rec.t, now);
+      } else if (rec.kind === 'slot') {
+        // 回っていたリールは自動で止めて精算する（7・BAR は狙わない）。座っていた人は戻るまで切れている扱い
+        const end = slotFinish(rec.t, now);
+        if (end) this.slotEnded(rec, end, now);
+        if (rec.t.seat) rec.t.seat.awaySince ??= now;
       } else if (rec.t.phase !== 'ended') {
         // 麻雀: 終局して精算の途中なら続きから（tick）。対局の前・途中なら中止して預かり金を全員に返す
         mjAbortGame(rec.t);
@@ -230,7 +274,7 @@ export class UgCasino {
 
   /** 保存が要る中身を 1 つの文字列にする */
   private sig(): string {
-    return JSON.stringify([[...this.recs.values()].map(tableSig), [...this.companies.entries()].sort()]);
+    return JSON.stringify([[...this.recs.values()].map(tableSig), [...this.companies.entries()].sort(), this.jp.wins]);
   }
 
   /** お金・席・勝負の区切りが変わったときだけ保存する（勝負の途中の様子が変わっただけなら書かない） */
@@ -241,13 +285,15 @@ export class UgCasino {
     if (sig === this.lastSig) return;
     const tables: Record<string, TableRec> = {};
     for (const [id, r] of this.recs) tables[id] = r;
-    await this.storage.put('casino', { tables, companies: Object.fromEntries(this.companies) } satisfies Saved);
+    await this.storage.put('casino', { tables, companies: Object.fromEntries(this.companies), jp: this.jp } satisfies Saved);
     this.lastSig = sig;
   }
 
   /** 会社に入れるお金が残っている（入れ終わるまで tick を続ける） */
   owes(): boolean {
-    return [...this.recs.values()].some((r) => (r.kind === 'bj' ? r.t.payouts.length > 0 : r.kind === 'he' ? r.t.cashouts.length > 0 : r.payouts.length > 0 || r.settle !== null || r.t.phase === 'ended'));
+    return [...this.recs.values()].some((r) =>
+      r.kind === 'bj' ? r.t.payouts.length > 0 : r.kind === 'he' ? r.t.cashouts.length > 0 : r.kind === 'slot' ? r.payouts.length > 0 : r.payouts.length > 0 || r.settle !== null || r.t.phase === 'ended',
+    );
   }
 
   /** お金を動かせなかった台は、少し待ってから試す */
@@ -269,7 +315,7 @@ export class UgCasino {
   viewFor(id: string, pid: string | null): UgTableView | null {
     const r = this.recs.get(id);
     if (!r) return null;
-    return r.kind === 'bj' ? bjView(r.t) : r.kind === 'he' ? heView(r.t, pid) : mjView(r.t, pid);
+    return r.kind === 'bj' ? bjView(r.t) : r.kind === 'he' ? heView(r.t, pid) : r.kind === 'slot' ? slotView(r.t, this.jp, pid) : mjView(r.t, pid);
   }
 
   seatedCompanies(): string[] {
@@ -277,7 +323,7 @@ export class UgCasino {
   }
 
   private seatOf(r: TableRec, pid: string): number {
-    return r.kind === 'bj' ? bjSeatOf(r.t, pid) : r.kind === 'he' ? heSeatOf(r.t, pid) : mjSeatOf(r.t, pid);
+    return r.kind === 'bj' ? bjSeatOf(r.t, pid) : r.kind === 'he' ? heSeatOf(r.t, pid) : r.kind === 'slot' ? (r.t.seat?.pid === pid ? 0 : -1) : mjSeatOf(r.t, pid);
   }
 
   isSeated(pid: string): boolean {
@@ -287,7 +333,11 @@ export class UgCasino {
   /** 席にいる人（どの台でも） */
   seatedPids(): string[] {
     const out = new Set<string>();
-    for (const r of this.recs.values()) for (const s of r.t.seats) if (s) out.add(s.pid);
+    for (const r of this.recs.values()) {
+      if (r.kind === 'slot') {
+        if (r.t.seat) out.add(r.t.seat.pid);
+      } else for (const s of r.t.seats) if (s) out.add(s.pid);
+    }
     return [...out];
   }
 
@@ -307,10 +357,11 @@ export class UgCasino {
       if (this.seatOf(rec, pid) < 0) continue;
       if (rec.kind === 'bj') bjStand(rec.t, pid, now);
       else if (rec.kind === 'he') heLeave(rec.t, pid);
+      else if (rec.kind === 'slot') this.slotCashOut(rec, now, '地下から出た');
       else if (mjLeave(rec.t, pid)) this.refundDeposits(rec, [pid], '麻雀: 席を立ったので預かり金を返す');
       this.changed(rec);
       await this.payOut(rec);
-      if (this.seatOf(rec, pid) >= 0) still = rec.kind === 'bj' ? 'ブラックジャック' : rec.kind === 'he' ? 'ポーカー' : '麻雀';
+      if (this.seatOf(rec, pid) >= 0) still = rec.kind === 'bj' ? 'ブラックジャック' : rec.kind === 'he' ? 'ポーカー' : rec.kind === 'slot' ? 'スロット' : '麻雀';
     }
     this.unseatCheck();
     await this.save();
@@ -323,11 +374,14 @@ export class UgCasino {
       const i = this.seatOf(r, pid);
       if (i < 0) continue;
       // もうその状態なら何もしない（地下のサーバーが毎秒確かめるので、様子を配り直さない）
-      const seat = r.t.seats[i] as { awaySince: number | null } | null;
+      const seat = (r.kind === 'slot' ? r.t.seat : r.t.seats[i]) as { awaySince: number | null } | null;
       if (seat && (seat.awaySince !== null) === away) continue;
       if (r.kind === 'bj') bjAway(r.t, pid, away, now);
       else if (r.kind === 'he') heAway(r.t, pid, away, now);
-      else mjAway(r.t, pid, away, now);
+      else if (r.kind === 'slot') {
+        r.t.seat!.awaySince = away ? now : null;
+        r.t.seat!.lastAct = now;
+      } else mjAway(r.t, pid, away, now);
       this.changed(r);
     }
   }
@@ -342,6 +396,7 @@ export class UgCasino {
       if ([...this.recs.values()].some((r) => r !== rec && this.seatOf(r, pid) >= 0)) return { ok: false, reason: 'ほかの台に座っています' };
     }
     if (rec.kind === 'mj') return this.mjOp(rec, pid, name, companyId, rid, op, now);
+    if (rec.kind === 'slot') return this.slotOp(rec, pid, name, companyId, rid, op, now);
     return rec.kind === 'bj' ? this.bjOp(rec, pid, name, companyId, rid, def.name, op, now) : this.heOp(rec, pid, name, companyId, rid, op, now);
   }
 
@@ -377,6 +432,7 @@ export class UgCasino {
       }
       case 'add':
       case 'mj':
+      case 'slot':
         return { ok: false, reason: 'ブラックジャックにはありません' };
       case 'act': {
         if (!BJ_ACTIONS.includes(op.action)) return { ok: false, reason: 'できない操作です' };
@@ -446,6 +502,7 @@ export class UgCasino {
         return { ok: true };
       case 'bet':
       case 'mj':
+      case 'slot':
         return { ok: false, reason: 'ポーカーにはありません' };
       case 'act': {
         if (!HE_ACTIONS.includes(op.action)) return { ok: false, reason: 'できない操作です' };
@@ -496,6 +553,104 @@ export class UgCasino {
       }
       default:
         return { ok: false, reason: '麻雀にはありません' };
+    }
+  }
+
+  /**
+   * スロットの操作。座る（op.amount 円でコインを買う。¥100 で 1 枚・BET の 10 回分から）・足す（追加で買う）・立つ（精算）・
+   * レバー・リールを止める。1 ゲームごとに市場の DO は呼ばない（無料枠を使わない）
+   */
+  private async slotOp(rec: SlotRec, pid: string, name: string, companyId: string, rid: string, op: UgTableOp, now: () => number): Promise<TableOpResult> {
+    const m = rec.t;
+    const model = SLOT_MODELS[m.model];
+    switch (op.k) {
+      case 'sit':
+      case 'add': {
+        const sit = op.k === 'sit';
+        if (sit && m.seat) return { ok: false, reason: m.seat.pid === pid ? 'もう座っています' : 'ほかの人が座っています' };
+        if (!sit && m.seat?.pid !== pid) return { ok: false, reason: '座っていません' };
+        const yen = op.amount ?? 0;
+        const min = (sit ? model.bet * SLOT.minBuyBets : model.bet) * SLOT.coinYen;
+        if (!Number.isInteger(yen) || yen < min || yen % SLOT.coinYen !== 0) return { ok: false, reason: `コインは ¥${min.toLocaleString('ja-JP')} から ¥100 単位で買えます` };
+        const key = `slot:${m.id}:${pid}:buy:${rid}`;
+        const r = await this.debit(rec, pid, yen, key, `スロット: コインを買う（${model.name}・${(yen / SLOT.coinYen).toLocaleString('ja-JP')}枚）`);
+        if (!r.ok) return r;
+        // 払っている間にほかの人が座った（立たされた）: 返す
+        if (sit ? !!m.seat : m.seat?.pid !== pid) {
+          await this.credit({ key: `late:${key}`, pid, amount: yen, memo: 'スロット: コインを渡せなかったので代金を返す' });
+          return { ok: false, reason: sit ? 'ほかの人が座りました（代金は返しました）' : '席を立っていました（代金は返しました）' };
+        }
+        if (sit) {
+          slotSit(m, pid, name, yen / SLOT.coinYen, now());
+          this.companies.set(pid, companyId);
+        } else slotAddCoins(m, yen / SLOT.coinYen, now());
+        this.changed(rec);
+        await this.save();
+        return { ok: true, seat: 0, money: r.money };
+      }
+      case 'leave': {
+        if (m.seat?.pid !== pid) return { ok: false, reason: '座っていません' };
+        this.slotCashOut(rec, now(), '精算');
+        this.changed(rec);
+        await this.payOut(rec);
+        this.unseatCheck();
+        await this.save();
+        return { ok: true };
+      }
+      case 'slot': {
+        if (m.seat?.pid !== pid) return { ok: false, reason: '座っていません' };
+        const a = op.action;
+        const t = now();
+        if (a.k === 'spin') {
+          if (slotRotate(m, t, cryptoRand)) this.changed(rec);
+          const r = slotSpin(m, this.jp, t, cryptoRand);
+          if (!r.ok) return { ok: false, reason: r.reason === 'wait' ? '少し待ってください' : r.reason };
+        } else {
+          const r = slotStop(m, a.reel, a.press, t);
+          if (!r.ok) return { ok: false, reason: r.reason };
+          if (r.end) this.slotEnded(rec, r.end, t);
+        }
+        this.changed(rec);
+        await this.save();
+        return { ok: true };
+      }
+      default:
+        return { ok: false, reason: 'スロットにはありません' };
+    }
+  }
+
+  /** スロットの精算: 席を立たせ、残りのコインを円にして会社に入れる（入れるのは payOut）。当たり・ボーナスの続きは台に残る */
+  private slotCashOut(rec: SlotRec, now: number, why: string): void {
+    const pid = rec.t.seat?.pid;
+    if (!pid) return;
+    const coins = slotLeave(rec.t, now);
+    rec.seq += 1;
+    if (coins > 0) rec.payouts.push({ key: `slot:${rec.t.id}:${pid}:cash:${rec.seq}`, pid, amount: coins * SLOT.coinYen, memo: `スロット: ${why}（${coins.toLocaleString('ja-JP')}枚を円に戻す）` });
+    this.dirty = true;
+  }
+
+  /** スロットの 1 ゲームの終わり: ジャックポットなら地下の全員と地上の市場に知らせる */
+  private slotEnded(rec: SlotRec, end: SlotGameEnd, now: number): void {
+    if (end.jp > 0) this.hooks.onJackpot?.(this.jp.last?.name ?? '', end.jp, rec.t.id, now);
+  }
+
+  /** スロットの見回り（0.25 秒ごと）: 設定の入れ替え・放置の自動停止（30 秒）・切断 5 分・放置 10 分で精算 */
+  private slotTick(rec: SlotRec, now: number): void {
+    const m = rec.t;
+    if (slotRotate(m, now, cryptoRand)) this.changed(rec);
+    const end = slotTick(m, now);
+    if (end !== false) {
+      if (end) this.slotEnded(rec, end, now);
+      this.changed(rec);
+    }
+    const s = m.seat;
+    if (!s) return;
+    if (s.awaySince !== null && now - s.awaySince >= SLOT.awayMs) {
+      this.slotCashOut(rec, now, '切れて 5 分たったので精算');
+      this.changed(rec);
+    } else if (s.awaySince === null && !m.spin && now - s.lastAct >= SLOT.idleMs) {
+      this.slotCashOut(rec, now, '10 分なにもしなかったので精算');
+      this.changed(rec);
     }
   }
 
@@ -624,6 +779,12 @@ export class UgCasino {
   /** 0.25 秒ごと: 締め切り・ディーラー・精算・チップの戻し */
   async tick(now: number): Promise<void> {
     for (const rec of this.recs.values()) {
+      if (rec.kind === 'slot') {
+        this.slotTick(rec, now);
+        await this.save();
+        await this.payOut(rec, now);
+        continue;
+      }
       const changed = rec.kind === 'bj' ? bjTick(rec.t, now, cryptoRand) : rec.kind === 'he' ? heTick(rec.t, now, cryptoRand) : mjTick(rec.t, now, cryptoRand);
       if (changed) this.changed(rec);
       if (rec.kind === 'mj') this.mjWaitAway(rec, now);
@@ -638,7 +799,9 @@ export class UgCasino {
 
   /** 勝負をしている台がある（DO を起こしておく） */
   busy(): boolean {
-    return [...this.recs.values()].some((r) => (r.kind === 'bj' ? r.t.phase !== 'idle' : r.t.phase !== 'waiting') || r.t.seats.some((s) => s));
+    return [...this.recs.values()].some((r) =>
+      r.kind === 'slot' ? !!r.t.seat || !!r.t.spin : (r.kind === 'bj' ? r.t.phase !== 'idle' : r.t.phase !== 'waiting') || r.t.seats.some((s) => s),
+    );
   }
 
   private changed(rec: TableRec): void {
@@ -695,6 +858,7 @@ export class UgCasino {
   /** 配当・チップの戻しを会社に入れる（入れられたものから消す。入れられなければ次の tick でもう一度） */
   private async payOut(rec: TableRec, now = Date.now()): Promise<void> {
     const list = rec.kind === 'bj' ? rec.t.payouts : rec.kind === 'he' ? rec.t.cashouts : rec.payouts;
+    // （スロット・麻雀は rec.payouts）
     if (list.length === 0 || this.paying.has(rec.t.id) || this.waiting(`pay:${rec.t.id}`, now)) return;
     this.paying.add(rec.t.id);
     try {

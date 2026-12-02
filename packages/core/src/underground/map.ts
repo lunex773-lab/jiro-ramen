@@ -7,9 +7,11 @@
 //   東: カジノ（ブラックジャック 2 台・テキサスホールデム 3 台）
 //   西: 麻雀（東風戦の卓・半荘戦の卓）
 //   北の端: 闇取引所（商人）
+//   カジノの南: スロットコーナー（3 機種 × 3 台。奥の壁にジャックポットの大きな表示）
 // 西の通路の南・北と、ホールの北東・北西は空けてあり、施設を足せる
 
 import type { Vec2 } from '../types';
+import type { SlotModelId } from './slot';
 
 export interface UgRect {
   x0: number;
@@ -18,7 +20,7 @@ export interface UgRect {
   z1: number;
 }
 
-export type UgArea = 'lobby' | 'lounge' | 'hall' | 'casino' | 'mahjong' | 'market' | 'corridor';
+export type UgArea = 'lobby' | 'lounge' | 'hall' | 'casino' | 'mahjong' | 'market' | 'corridor' | 'slots';
 
 /** 歩ける床（部屋と通路）。重なっていてよい（つながっている所は重ねる） */
 export interface UgFloor extends UgRect {
@@ -28,7 +30,7 @@ export interface UgFloor extends UgRect {
   h: number;
 }
 
-export type UgGame = 'blackjack' | 'holdem' | 'mahjong';
+export type UgGame = 'blackjack' | 'holdem' | 'mahjong' | 'slot';
 
 export interface UgTableDef {
   id: string;
@@ -52,6 +54,8 @@ export interface UgTableDef {
   length?: 'tonpu' | 'hanchan';
   /** 麻雀: レート（1,000 点あたりの円。預かり金はその 100 倍。オーナーの指示 2026-12-02: 卓ごとに固定） */
   mjRate?: number;
+  /** スロット: 機種 */
+  slotModel?: SlotModelId;
 }
 
 export interface UgNpcDef {
@@ -93,6 +97,12 @@ function pokerTable(id: string, name: string, pos: Vec2, yaw: number, blinds: [n
   return { id, game: 'holdem', name, pos, yaw, w: 3.0, d: 1.5, seats, dealer: local(pos, yaw, 0, 1.15), blinds };
 }
 
+function slotTable(id: string, name: string, pos: Vec2, model: SlotModelId): UgTableDef {
+  // スロット台（前は +z を向く。椅子は台の前）。yaw は椅子から台の向き
+  const yaw = Math.PI;
+  return { id, game: 'slot', name, pos, yaw, w: 0.8, d: 0.6, seats: [local(pos, yaw, 0, -0.85)], dealer: null, slotModel: model };
+}
+
 function mahjongTable(id: string, name: string, pos: Vec2, length: 'tonpu' | 'hanchan', mjRate: number): UgTableDef {
   // 正方形の全自動卓。東南西北の 4 席（席の順は反時計回り）
   const seats = [local(pos, 0, 0, -0.95), local(pos, 0, 0.95, 0), local(pos, 0, 0, 0.95), local(pos, 0, -0.95, 0)];
@@ -111,6 +121,9 @@ export const UG_MAP = (() => {
     { id: 'mahjong', area: 'mahjong', x0: -28, z0: 3, x1: -14, z1: 17, h: 3.6 },
     { id: 'corrNorth', area: 'corridor', x0: -2, z0: 19.5, x1: 2, z1: 28.5, h: 3.2 },
     { id: 'market', area: 'market', x0: -7, z0: 28, x1: 7, z1: 36, h: 3.4 },
+    // スロットコーナー（オーナーの指示 2026-12-02: カジノの南に専用の部屋）。カジノから短い通路で入る
+    { id: 'corrSouth', area: 'corridor', x0: 21, z0: -2, x1: 25, z1: 1.5, h: 3.2 },
+    { id: 'slots', area: 'slots', x0: 15, z0: -10.5, x1: 31, z1: -1.5, h: 3.8 },
   ];
   const elevator = {
     /** かご（ロビーの南の壁の向こう） */
@@ -144,6 +157,12 @@ export const UG_MAP = (() => {
     mahjongTable('mj4', '麻雀 半荘戦 ¥10,000', { x: -21, z: 13.4 }, 'hanchan', 10_000),
     mahjongTable('mj5', '麻雀 東風戦 ¥100,000', { x: -16.8, z: 6.6 }, 'tonpu', 100_000),
     mahjongTable('mj6', '麻雀 半荘戦 ¥100,000', { x: -16.8, z: 13.4 }, 'hanchan', 100_000),
+    // スロット 3 機種 × 3 台（オーナーの指示 2026-12-02）。入口に近い列から STANDARD・PREMIUM・HIGH ROLLER
+    ...(['standard', 'premium', 'high_roller'] as const).flatMap((model, row) =>
+      [21.4, 23, 24.6].map((x, i) =>
+        slotTable(`sl${row * 3 + i + 1}`, `${model === 'standard' ? 'STANDARD' : model === 'premium' ? 'PREMIUM' : 'HIGH ROLLER'} ${i + 1}番台`, { x, z: -4.3 - row * 2.5 }, model),
+      ),
+    ),
   ];
   const npcs: UgNpcDef[] = [
     { id: 'bartender', role: 'bartender', name: 'バーテンダー', pos: { x: 0, z: 10 }, yaw: Math.PI },
@@ -172,7 +191,9 @@ export const UG_MAP = (() => {
     { x0: -7, z0: 29, x1: -6.2, z1: 35 },
     { x0: 6.2, z0: 29, x1: 7, z1: 35 },
   ];
-  return { floors, elevator, bar, market, tables, npcs, obstacles };
+  // スロットコーナーの奥の壁の、ジャックポットの大きな表示
+  const slots = { board: { x: 23, z: -10.4, y: 2.75, w: 7, h: 1.3 } };
+  return { floors, elevator, bar, market, tables, npcs, obstacles, slots };
 })();
 
 /** 台のぶつかる箱（台の向きに合わせる。向きは 90° 単位） */

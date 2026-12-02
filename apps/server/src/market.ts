@@ -48,6 +48,7 @@ import {
   ugEnter,
   ugLeave,
   ugRenew,
+  ugJackpotNews,
   updateMarketSettings,
   validCheckpoint,
   validateState,
@@ -653,6 +654,14 @@ export class MarketRoom extends DurableObject<Env> {
       const ids = isObj(body) && Array.isArray(body.companyIds) ? body.companyIds.filter((x): x is string => typeof x === 'string').slice(0, 32) : [];
       // 札は共通部分にある。会社の状態は変わらないので書かない（前は 30 秒ごとに会社の状態をまるごと書き直していた）
       ugRenew(m, ids, now);
+      this.save();
+      return json({ ok: true });
+    }
+    // スロットのジャックポットの知らせ（地下の DO から。地上の市場の画面に出す）
+    if (url.pathname === '/internal/underground/jackpot' && req.method === 'POST') {
+      const body = safeJsonParse(await req.text());
+      if (!isObj(body) || typeof body.name !== 'string' || typeof body.yen !== 'number' || typeof body.at !== 'number') return json({ error: 'bad_request', message: '形式が不正です' }, 400);
+      ugJackpotNews(m, body.name, body.yen, body.at);
       this.save();
       return json({ ok: true });
     }

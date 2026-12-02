@@ -24,6 +24,12 @@ export function ugEnter(m: MarketState, ownerId: string, now: number): UgEnterRe
   return { ok: true, companyId: c.id, companyName: c.name, money: c.state.money, armory: armorySummary(c.state) };
 }
 
+/** 地下のスロットのジャックポットを、地上の市場の画面の知らせに残す（最大 10 件） */
+export function ugJackpotNews(m: MarketState, name: string, yen: number, at: number): void {
+  if (!Number.isFinite(yen) || yen <= 0) return;
+  m.ugJackpots = [...(m.ugJackpots ?? []), { name: name.slice(0, 40), yen: Math.floor(yen), at }].slice(-10);
+}
+
 /** 地下にいる会社の札を延ばす（地下の DO が定期的に呼ぶ） */
 export function ugRenew(m: MarketState, companyIds: readonly string[], now: number): void {
   for (const id of companyIds) {

@@ -6,11 +6,13 @@ import type { ArmorySummary } from './blackmarket';
 import type { BjAction, BjView } from './blackjack';
 import type { HeAction, HeView } from './holdem';
 import type { MjAction, MjView } from './mahjong/game';
+import type { SlotView } from './slot';
 import type { TradeGive } from './trade';
 
 /** 地下の通信の版（合わない端末は入れない） */
 // 2: 生きている知らせ（hb）・カジノの台の画面の作り直し（2026-12-02）。古い端末は「アプリを最新にしてください」で入れない
-export const UG_PROTOCOL = 2;
+// 3: スロット（台の画面・回す/止める・ジャックポットの知らせ。2026-12-02）
+export const UG_PROTOCOL = 3;
 /** 地下に同時にいられる人数（オーナーの設計書 4-1） */
 export const UG_MAX_MEMBERS = 16;
 /** 位置を送る・配る間隔（秒） */
@@ -89,7 +91,9 @@ export type UgServerMsg =
   /** 操作（買う など）の答え。money と armory は会社の今の所持金と保管庫 */
   | { t: 'res'; rid: string; ok: boolean; reason?: string; money?: number; armory?: ArmorySummary }
   /** 地下から出される（理由つき） */
-  | { t: 'bye'; code: UgByeCode; message: string };
+  | { t: 'bye'; code: UgByeCode; message: string }
+  /** スロットのジャックポット（地下にいる全員に。派手に知らせる） */
+  | { t: 'jackpot'; name: string; coins: number; machine: string; at: number };
 
 export type UgByeCode = 'full' | 'replaced' | 'version' | 'left' | 'closed' | 'idle';
 
@@ -107,10 +111,15 @@ export type UgTableOp =
   | { k: 'add'; amount: number }
   | { k: 'act'; action: BjAction | HeAction; amount?: number }
   /** 麻雀の操作（打牌・リーチ・ツモ・カン・九種九牌・鳴き/ロン/見送り） */
-  | { k: 'mj'; action: MjAction };
+  | { k: 'mj'; action: MjAction }
+  /** スロットの操作（レバー・リールを止める。press は押したときに中段にあったコマ） */
+  | { k: 'slot'; action: SlotAction };
 
-/** ゲーム台の様子（ホールデム・麻雀は見る人ごと。手は本人だけ） */
-export type UgTableView = BjView | HeView | MjView;
+/** スロットの操作 */
+export type SlotAction = { k: 'spin' } | { k: 'stop'; reel: number; press: number };
+
+/** ゲーム台の様子（ホールデム・麻雀は見る人ごと。手は本人だけ。スロットの台の中のコインは本人だけ） */
+export type UgTableView = BjView | HeView | MjView | SlotView;
 
 /** プレイヤー間取引の操作 */
 export type UgTradeOp =
