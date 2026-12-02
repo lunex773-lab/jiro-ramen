@@ -116,6 +116,8 @@ export class App {
   private raf = 0;
   private lastT = 0;
   private lastPhase = '';
+  /** 最後に見た日（同じ「閉店」でも日が変わっていれば、新しい日の閉店として扱う） */
+  private lastPhaseDay = -1;
   /** 前のフレームのゲーム速度（等倍に戻ったことに気づくため） */
   private lastSpeed = 1;
   /** 共通市場: 企業間の貸し借りのお金を受け取る間隔のタイマー */
@@ -844,6 +846,7 @@ export class App {
     // 上部の表示（日・時刻・資金）は最初の 3D の描画を待たずに出す（重い端末では最初の描画に時間がかかる）
     this.hud.update(1);
     this.lastPhase = host.state.phase;
+    this.lastPhaseDay = host.state.day;
     this.lastT = performance.now();
     const loop = (now: number) => {
       this.raf = requestAnimationFrame(loop);
@@ -1406,8 +1409,11 @@ export class App {
     const host = this.host;
     if (!host) return;
     const s = host.state;
-    if (s.phase === this.lastPhase && !initial) return;
-    const prev = this.lastPhase;
+    // 日が変わったのに閉店のまま見えることがある（画面の 1 コマの間に、次の日・開店・閉店まで進んだとき）: 新しい日として扱う
+    const dayChanged = this.lastPhaseDay >= 0 && s.day !== this.lastPhaseDay;
+    this.lastPhaseDay = s.day;
+    if (s.phase === this.lastPhase && !dayChanged && !initial) return;
+    const prev = dayChanged && s.phase === this.lastPhase ? '' : this.lastPhase;
     this.lastPhase = s.phase;
     if (s.phase === 'closed') {
       this.controls?.releaseAll();
