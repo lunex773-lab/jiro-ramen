@@ -104,7 +104,7 @@ export class SlotUi {
         this.lampEl,
         h('div', { class: 'slx-disp' }, h('small', null, 'CREDIT'), this.creditEl),
         this.betLamp,
-        h('div', { class: 'slx-disp' }, h('small', null, 'PAY'), this.payEl),
+        h('div', { class: 'slx-disp' }, h('small', null, 'PAYOUT'), this.payEl),
       ),
       h('div', { class: 'slx-stops' }, this.stopBtns),
     );
@@ -313,10 +313,21 @@ export class SlotUi {
       cv.width = w;
       cv.height = hh;
     }
-    c.fillStyle = '#08080a';
-    c.fillRect(0, 0, w, hh);
     const gap = Math.round(w * 0.025);
     const rw = (w - gap * 4) / 3;
+    // リールの間の黒い金属の仕切り（光沢の筋）
+    c.fillStyle = '#050506';
+    c.fillRect(0, 0, w, hh);
+    for (let i = 0; i < 4; i++) {
+      const x = i * (rw + gap);
+      const g = c.createLinearGradient(x, 0, x + gap, 0);
+      g.addColorStop(0, '#050506');
+      g.addColorStop(0.45, '#3a3a42');
+      g.addColorStop(0.55, '#1a1a1e');
+      g.addColorStop(1, '#050506');
+      c.fillStyle = g;
+      c.fillRect(x, 0, gap, hh);
+    }
     for (let i = 0; i < 3; i++) {
       const r = this.reels[i]!;
       drawReel(c, i, r.pos, gap + i * (rw + gap), 0, rw, hh, r.spinning && r.target === null && r.pressAbs === null);
@@ -368,7 +379,6 @@ export class SlotUi {
 
   private renderData(v: SlotView): void {
     const d: SlotData | null = this.dataTab === 'cur' ? v.cur : v.prev;
-    const rate = (n: number, g: number) => (n > 0 ? `1/${(g / n).toFixed(1)}` : '—');
     const tab = (k: 'cur' | 'prev', label: string) =>
       h(
         'button',
@@ -396,11 +406,9 @@ export class SlotUi {
               h('span', null, 'ゲーム数'),
               h('b', null, num(d.games)),
               h('span', null, 'BIG'),
-              h('b', { class: 'big' }, `${d.big}`, h('small', null, rate(d.big, d.games))),
+              h('b', { class: 'big' }, `${d.big}`),
               h('span', null, 'REG'),
-              h('b', { class: 'reg' }, `${d.reg}`, h('small', null, rate(d.reg, d.games))),
-              h('span', null, '合算'),
-              h('b', null, rate(d.big + d.reg, d.games)),
+              h('b', { class: 'reg' }, `${d.reg}`),
               h('span', null, 'ハマり'),
               h('b', null, `${num(d.since)}G`),
             ),
@@ -418,12 +426,26 @@ export class SlotUi {
   jackpot(coins: number): void {
     this.sound.jackpot();
     const amount = h('b', { class: 'slx-jp-amount' }, '¥0');
+    // 回る光の筋・きらめき・大小の金貨（大きい金貨は手前でぼかして奥行きを出す）
+    const rays = h('div', { class: 'slx-rays' });
+    const spark = h(
+      'div',
+      { class: 'slx-spark' },
+      Array.from({ length: 28 }, (_, i) => h('i', { style: `left:${(i * 53) % 100}%;top:${(i * 31) % 100}%;animation-delay:${((i * 0.37) % 1.6).toFixed(2)}s` })),
+    );
     const rain = h(
       'div',
       { class: 'slx-coins' },
-      Array.from({ length: 36 }, (_, i) => h('i', { style: `left:${(i * 37) % 100}%;animation-delay:${((i * 0.23) % 2.4).toFixed(2)}s;animation-duration:${(1.6 + ((i * 7) % 10) / 10).toFixed(2)}s` })),
+      Array.from({ length: 34 }, (_, i) => {
+        const big = i % 7 === 0;
+        const size = big ? 70 + ((i * 13) % 40) : 16 + ((i * 11) % 34);
+        return h('i', {
+          class: big ? 'near' : '',
+          style: `--s:${size}px;left:${(i * 37) % 100}%;animation-delay:${((i * 0.23) % 2.4).toFixed(2)}s;animation-duration:${(big ? 2.4 : 1.6) + ((i * 7) % 10) / 10}s`,
+        });
+      }),
     );
-    replace(this.overlay, rain, h('div', { class: 'slx-jp-box' }, h('div', { class: 'slx-jp-title' }, 'JACKPOT'), amount, h('small', null, `${num(coins)}枚 が台に入りました`)));
+    replace(this.overlay, rays, spark, rain, h('div', { class: 'slx-jp-box' }, h('div', { class: 'slx-jp-title' }, 'JACKPOT'), amount, h('small', null, `${num(coins)}枚 が台に入りました`)));
     this.overlay.hidden = false;
     this.el.classList.add('jp-rainbow');
     const total = coins * SLOT.coinYen;
