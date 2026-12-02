@@ -210,6 +210,16 @@ export class Api {
     return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/contest`, { method: 'POST', token, body: JSON.stringify({ op }) });
   }
 
+  /** 株式（docs/STOCK_PLAN.md）: 株式市場の様子（証券の画面を開いたときだけ） */
+  stocks<T>(token: string, marketId: string): Promise<T> {
+    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/stocks`, { token });
+  }
+
+  /** 株式の操作（要求 ID で一度だけ。送り直してよい） */
+  stockOp(token: string, marketId: string, rid: string, op: { kind: string } & Record<string, unknown>): Promise<{ ok: boolean; reason?: string; data?: Record<string, unknown> }> {
+    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/stocks`, { method: 'POST', token, body: JSON.stringify({ rid, op }) });
+  }
+
   /** 届け物を入れた・断ったの返事 */
   creditAck(token: string, marketId: string, acks: { id: string; applied: boolean }[]): Promise<{ ok: boolean }> {
     return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/credit/ack`, { method: 'POST', token, body: JSON.stringify({ acks }) });

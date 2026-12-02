@@ -35,6 +35,7 @@ import { planManagerDay, runManagerDay, standaloneArrivals } from './sim/manager
 import { makeCtx, type SimCtx } from './sim/notices';
 import { cleanStoreName, openStoreProblem, runAbsentStores, storeStatus } from './sim/stores';
 import { locationLabel, locationProblem, MARKET_SCOPE_LABEL, MARKET_SCOPES } from './sim/location';
+import { ensureStocks, stocksAfterSync, type StockMarket } from './stock';
 import { ackDeliveries, creditOp, creditsFor, exitCredits, flushCredits, inboxOf, settleCredits, type CompanyCredit, type CreditDelivery, type CreditOp, type CreditResult, type DeliveryView, type PendingCredit } from './credit';
 
 export const MARKET_SCHEMA = 2;
@@ -285,6 +286,8 @@ export interface MarketState {
   strikeSeq?: number;
   /** 地下のスロットのジャックポット（新しいものが後ろ。最大10件。地上の市場の画面で知らせる。オーナーの指示 2026-12-02） */
   ugJackpots?: UgJackpotNews[];
+  /** 株式市場（docs/STOCK_PLAN.md。古い市場にはない → 読み込んだときに ensureStocks で作る） */
+  stocks?: StockMarket;
 }
 
 /** 地下のスロットのジャックポットの知らせ */
@@ -452,6 +455,8 @@ export function createMarket(o: CreateMarketOptions): MarketState {
       addCompany(m, 'ai', a.name, null, a.strategy);
     }
   }
+  // AI 企業は最初から上場（創業家 35%・AI の投資家 65%。docs/STOCK_PLAN.md）
+  ensureStocks(m, now);
   return m;
 }
 
@@ -1263,6 +1268,8 @@ export function finishSync(m: MarketState, now: number): void {
     c.days = c.days.filter((r, i) => r.periodId > run.periodId || i >= c.days.length - keep);
   }
   m.pendingPeriods = m.pendingPeriods.filter((p) => p !== run.periodId);
+  // 株式: 理論株価を計算し直し、その日の終わりの値段を次の日の値幅の基準にする。破産した会社の株は紙くず
+  stocksAfterSync(m, run.periodId, now);
   run.status = 'done';
   run.finishedAt = now;
   m.syncLog.push({ ...run });

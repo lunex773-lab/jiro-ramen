@@ -626,6 +626,29 @@ export async function contestMarketApi(req: Request, env: Env, player: AuthedPla
   );
 }
 
+/**
+ * 株式（docs/STOCK_PLAN.md）: GET /api/v1/market/:id/stocks → 株式市場の様子（証券の画面を開いたときだけ）。
+ * POST /api/v1/market/:id/stocks {rid, op} → 操作（株式会社化・注文など）。決まりは Durable Object（core の stock）が確かめる
+ */
+export async function stocksMarketApi(req: Request, env: Env, player: AuthedPlayer, marketId: string): Promise<Response> {
+  if (!isUuid(marketId)) throw new HttpError(404, 'market_not_found', '市場が見つかりません');
+  await requireMember(env, marketId, player.id);
+  if (req.method === 'GET') {
+    return passThrough(await stub(env, marketId).fetch('https://market/internal/stocks', { method: 'GET', headers: identity(player) }));
+  }
+  const body = await readJson(req, MARKET_BODY_LIMIT);
+  if (!isObj(body) || !isObj(body.op) || typeof body.op.kind !== 'string' || typeof body.rid !== 'string' || body.rid.length === 0 || body.rid.length > 64) {
+    throw new HttpError(400, 'bad_stock_op', '株式の操作の形式が不正です');
+  }
+  return passThrough(
+    await stub(env, marketId).fetch('https://market/internal/stocks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...identity(player) },
+      body: JSON.stringify({ rid: body.rid, op: body.op }),
+    }),
+  );
+}
+
 /** 核ミサイル（じろ8）: POST /api/v1/market/:id/missile {targetCompanyId, targetStoreId}。決まり（5億円・営業中は撃てない など）は Durable Object が確かめる */
 export async function missileMarketApi(req: Request, env: Env, ctx: ExecutionContext, player: AuthedPlayer, marketId: string): Promise<Response> {
   if (!isUuid(marketId)) throw new HttpError(404, 'market_not_found', '市場が見つかりません');

@@ -22,8 +22,14 @@ type Room = {
   fetch(req: Request): Promise<Response>;
 };
 
-/** 読み直しで同じかを見る形（会社の状態と、それ以外の共通部分。会社の中の state の位置は読み直すと後ろになるので分けて比べる） */
-const snap = (m: MarketState) => JSON.stringify([m.companies.map((c) => c.state), { ...m, companies: m.companies.map(({ state: _s, ...rest }) => rest) }]);
+/**
+ * 読み直しで同じかを見る形（会社の状態と、それ以外の共通部分と、株式。会社の中の state の位置は読み直すと後ろになるので分けて比べる。
+ * 株式は別の塊に保存するので、読み直すと市場の項目の最後に付く。これも分けて比べる）
+ */
+const snap = (m: MarketState) => {
+  const { stocks, ...rest } = m;
+  return JSON.stringify([m.companies.map((c) => c.state), { ...rest, companies: m.companies.map(({ state: _s, ...r }) => r) }, stocks ?? null]);
+};
 
 const internal = (room: Room, path: string, body: unknown) =>
   room.fetch(new Request(`https://market${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', [MARKET_IDENTITY.playerId]: 'underground' }, body: JSON.stringify(body) }));

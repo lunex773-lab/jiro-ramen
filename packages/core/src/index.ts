@@ -85,3 +85,4 @@ export * from './underground/holdem';
 export * from './underground/trade';
 export * from './underground/mahjong';
 export * from './underground/slot';
+export * from './stock';

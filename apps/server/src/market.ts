@@ -52,6 +52,10 @@ import {
   updateMarketSettings,
   validCheckpoint,
   validateState,
+  ensureStocks,
+  parseStockOp,
+  stockOp,
+  stockView,
   type Action,
   type ActionResult,
   type CheckpointMeta,
@@ -129,8 +133,8 @@ async function bodyText(req: Request): Promise<string | Response> {
   }
 }
 
-/** 企業の状態を除いた市場（共通部分として保存する形） */
-type MarketShell = Omit<MarketState, 'companies'> & { companies: Omit<MarketCompany, 'state'>[] };
+/** 企業の状態と株式を除いた市場（共通部分として保存する形）。株式は別の塊（'stocks'）に保存する */
+type MarketShell = Omit<MarketState, 'companies' | 'stocks'> & { companies: Omit<MarketCompany, 'state'>[] };
 
 export class MarketRoom extends DurableObject<Env> {
   private sql: SqlStorage;
@@ -203,6 +207,16 @@ export class MarketRoom extends DurableObject<Env> {
       companies.push({ ...c, state: state as unknown as GameState });
     }
     this.market = { ...(shell as unknown as MarketShell), companies } as MarketState;
+    // 株式（docs/STOCK_PLAN.md）。古い市場にはない（要求のときに ensureStocks で作る）
+    const stocksText = this.readBlob('stocks');
+    if (stocksText !== null) {
+      const sm = safeJsonParse(stocksText);
+      if (!isObj(sm)) {
+        this.fail('market_stocks_corrupt');
+        return;
+      }
+      this.market.stocks = sm as unknown as MarketState['stocks'];
+    }
     const cids = this.readBlob('cids');
     const raw = cids === null ? {} : safeJsonParse(cids);
     this.cids = new Map(Object.entries(isObj(raw) ? raw : {}).map(([k, v]) => [k, RidCache.from(v, 100)]));
@@ -386,13 +400,17 @@ export class MarketRoom extends DurableObject<Env> {
   private save(): void {
     if (!this.market || !this.meta || this.destroyed) return;
     const m = this.market;
-    const shell: MarketShell = { ...m, companies: m.companies.map(({ state: _s, ...rest }) => rest) };
+    const { stocks, ...rest } = m;
+    const shell: MarketShell = { ...rest, companies: m.companies.map(({ state: _s, ...r }) => r) };
     const shellText = JSON.stringify(shell);
+    // 株式は別の塊（変わっていなければ書かない。売買のたびに共通部分を書き直さない）
+    const stocksText = stocks ? JSON.stringify(stocks) : null;
     const companies = [...this.dirtyCompanies].map((id) => m.companies.find((c) => c.id === id)).filter((c): c is MarketCompany => !!c);
     this.tx(() => {
       for (const c of companies) this.writeCompany(c);
       // 共通部分（企業の進行・同期の状態・地下の札）。変わった断片だけ書き直す
       this.writeBlob('shell', shellText);
+      if (stocksText !== null) this.writeBlob('stocks', stocksText);
       this.writeBlob('cids', JSON.stringify(Object.fromEntries([...this.cids.entries()].map(([k, c]) => [k, c.entries()]))));
       this.kvPut('meta', JSON.stringify(this.meta));
     });
@@ -563,6 +581,8 @@ export class MarketRoom extends DurableObject<Env> {
     const m = this.market;
     // 月間ラーメン大賞の月の区切り（過ぎた月の発表・AI 企業の出品。じろ8）
     if (ensureContests(m, now)) this.save();
+    // 株式市場（古い市場には読み込んだときに足す。AI 企業の上場。docs/STOCK_PLAN.md）
+    if (ensureStocks(m, now)) this.save();
     if (url.pathname === '/internal/join' && req.method === 'POST') {
       const body = (await req.json()) as { companyName?: unknown };
       const r = joinMarket(m, playerId, typeof body.companyName === 'string' ? body.companyName : '', now);
@@ -624,6 +644,28 @@ export class MarketRoom extends DurableObject<Env> {
       this.save();
       const me = playerCompany(m, playerId);
       return json({ ok: true, strikeId: r.strike.id, prefName: r.strike.prefName, targets: Object.keys(r.strike.schedule).length, missiles: me?.state.armory?.missiles ?? 0, stateVersion: me?.progress.stateVersion ?? null });
+    }
+    // 株式（docs/STOCK_PLAN.md）: 様子（証券の画面を開いたときだけ）と操作（要求 ID で一度だけ）
+    if (url.pathname === '/internal/stocks' && req.method === 'GET') return json(stockView(m, playerId, now));
+    if (url.pathname === '/internal/stocks' && req.method === 'POST') {
+      const body = safeJsonParse(await req.text());
+      const op = isObj(body) ? parseStockOp(body.op) : null;
+      const rid = isObj(body) && typeof body.rid === 'string' && body.rid.length <= 64 ? body.rid : null;
+      if (!op || !rid) return json({ error: 'bad_request', message: '形式が不正です' }, 400);
+      const cache = this.cids.get(playerId) ?? new RidCache(100);
+      const key = `stk:${rid}`;
+      const done = cache.get(key);
+      if (done) return json(done);
+      const before = this.versions();
+      const r = stockOp(m, playerId, op, now, this.syncBusy || syncPending(m, now));
+      const res = r.ok ? { ok: true, data: { text: r.text } } : { ok: false, reason: r.reason };
+      if (r.ok) {
+        cache.set(key, res);
+        this.cids.set(playerId, cache);
+        this.markChanged(before);
+        this.save();
+      }
+      return json(res);
     }
     // 月間ラーメン大賞（じろ8）: 出品（会社の今の値段で）・投票（プレイヤー1人1票）
     if (url.pathname === '/internal/contest' && req.method === 'POST') {

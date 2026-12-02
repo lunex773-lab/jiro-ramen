@@ -6,7 +6,7 @@ import { connectRoom, createSession, joinSession, leaveSession } from './api/ses
 import { rankingsApi, rewardsApi } from './api/ranking';
 import { grantEndedCommunities, grantGlobalRewards } from './rank-store';
 import { jstDateKey } from '@jiro/core';
-import { actMarketApi, checkpointApi, commitDayApi, contestMarketApi, missileMarketApi, createMarketApi, creditBoxApi, creditMarketApi, deleteMarketApi, joinMarketApi, listMarketsApi, publicCommunitiesApi, retireCompanyApi, startDayApi, undergroundConnect, undergroundEnterApi, undergroundLeaveApi, updateMarketSettingsApi, viewMarketApi } from './api/market';
+import { actMarketApi, checkpointApi, commitDayApi, contestMarketApi, stocksMarketApi, missileMarketApi, createMarketApi, creditBoxApi, creditMarketApi, deleteMarketApi, joinMarketApi, listMarketsApi, publicCommunitiesApi, retireCompanyApi, startDayApi, undergroundConnect, undergroundEnterApi, undergroundLeaveApi, updateMarketSettingsApi, viewMarketApi } from './api/market';
 import { requirePlayer } from './auth';
 import type { Env } from './env';
 import { allowedOrigins, corsHeaders, errorResponse, HttpError, withCors } from './http';
@@ -65,6 +65,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   const marketCredit = /^\/api\/v1\/market\/([^/]+)\/credit$/.exec(path);
   // 月間ラーメン大賞（じろ8）
   const marketContest = /^\/api\/v1\/market\/([^/]+)\/contest$/.exec(path);
+  // 株式（docs/STOCK_PLAN.md）
+  const marketStocks = /^\/api\/v1\/market\/([^/]+)\/stocks$/.exec(path);
   // 地下に入る（地下の計画 2026-12-01）
   const marketUnderground = /^\/api\/v1\/market\/([^/]+)\/underground\/enter$/.exec(path);
   const marketUgLeave = /^\/api\/v1\/market\/([^/]+)\/underground\/leave$/.exec(path);
@@ -91,6 +93,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     marketSettings !== null ||
     marketCredit !== null ||
     marketContest !== null ||
+    marketStocks !== null ||
     marketMissile !== null ||
     marketUnderground !== null ||
     marketUgLeave !== null ||
@@ -140,6 +143,10 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (marketMissile && m === 'POST') {
     limit(HTTP_LIMITS.session, player.id);
     return missileMarketApi(req, env, ctx, player, decodeURIComponent(marketMissile[1]!));
+  }
+  if (marketStocks && (m === 'GET' || m === 'POST')) {
+    limit(HTTP_LIMITS.session, player.id);
+    return stocksMarketApi(req, env, player, decodeURIComponent(marketStocks[1]!));
   }
   if (marketContest && m === 'POST') {
     limit(HTTP_LIMITS.session, player.id);
