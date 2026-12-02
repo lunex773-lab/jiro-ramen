@@ -170,7 +170,11 @@ describe('株式: サーバー（段階 2）', () => {
       expect(sm.lastAuctionAt).toBe(latestAuctionAt(Date.now() + room.skewMs));
       const me = playerCompany(room.market, a.playerId)!;
       expect(sm.listings[target]!.holdings[`c:${me.id}`]).toBe(50);
-      expect(me.state.money).toBe(5_000_000 - 5000 - 100);
+      // AI の投資家も売り注文を出すので、値段は 100 円以下のどこかで決まる（代金 ＋ 手数料だけ減る）
+      const mine = sm.trades.filter((t) => t.buyer === `c:${me.id}`);
+      const paid = mine.reduce((a, t) => a + t.price * t.qty, 0);
+      expect(mine.every((t) => t.price <= 100)).toBe(true);
+      expect(me.state.money).toBe(5_000_000 - paid - Math.max(100, Math.ceil(paid * 0.005)));
       // 注文がなくなったので、成立のためのアラームはない（0時の同期だけ）
       const before = JSON.stringify(sm);
       room.load();
@@ -178,10 +182,10 @@ describe('株式: サーバー（段階 2）', () => {
     });
     const d = await callJson<StockDetailView>(`/api/v1/market/${marketId}/stocks?c=${target}`, { token: a.token });
     expect(d.status).toBe(200);
-    expect(d.body.prints[0]).toMatchObject({ price: 100, qty: 50 });
+    expect(d.body.prints.length).toBeGreaterThan(0);
     expect(d.body.candles).toHaveLength(1);
     const v = await callJson<StockView>(`/api/v1/market/${marketId}/stocks`, { token: a.token });
-    expect(v.body.trades[0]).toMatchObject({ side: 'buy', price: 100, qty: 50 });
+    expect(v.body.trades.filter((t) => t.side === 'buy').reduce((x, t) => x + t.qty, 0)).toBe(50);
   });
 
   it('アラームが遅れても、要求のときに過ぎた成立を先に行う', async () => {
