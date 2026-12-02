@@ -1068,6 +1068,7 @@ export class App {
         money: r.money,
         armory: r.armory ?? { owned: [], ammo: {}, bombs: 0, missiles: 0 },
         onExit: (reason, bought) => this.ascend(reason, bought),
+        sound: { enabled: () => this.settings.sound, volume: () => this.settings.volume },
       });
     } catch (e) {
       toast(this.uiLayer, e instanceof Error ? e.message : '地下に入れませんでした', 'warn', 4000);

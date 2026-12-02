@@ -192,7 +192,7 @@ export const UG_MAP = (() => {
     { x0: 6.2, z0: 29, x1: 7, z1: 35 },
   ];
   // スロットコーナーの奥の壁の、ジャックポットの大きな表示
-  const slots = { board: { x: 23, z: -10.4, y: 2.75, w: 7, h: 1.3 } };
+  const slots = { board: { x: 23, z: -10.4, y: 3.08, w: 6.4, h: 1.2 } };
   return { floors, elevator, bar, market, tables, npcs, obstacles, slots };
 })();
 

@@ -5,6 +5,8 @@
 import * as THREE from 'three';
 import {
   BALANCE,
+  SLOT,
+  SLOT_MODELS,
   blackMarketItems,
   tableRect,
   UG_GESTURE_IDS,
@@ -34,6 +36,8 @@ import { BlackjackUi } from './blackjack-ui';
 import { PokerUi } from './poker-ui';
 import { MahjongUi } from './mahjong-ui';
 import { TradeUi } from './trade-ui';
+import { SlotUi } from './slot-ui';
+import { SlotSound } from './slot-sound';
 
 type TargetKind = 'elevator' | 'table' | 'merchant' | 'bartender' | 'player';
 
@@ -57,7 +61,8 @@ function targets(): UgTarget[] {
   out.push({ id: 'elevator', kind: 'elevator', name: 'エレベーター', box: { id: 'elevator', min: [car.x0 - 0.1, 0, car.z1 - 0.15], max: [car.x1 + 0.45, 2.2, car.z1 + 0.1] }, reach: 1.4 });
   for (const t of UG_MAP.tables) {
     const r = tableRect(t);
-    out.push({ id: t.id, kind: 'table', name: t.name, box: { id: t.id, min: [r.x0 - 0.1, 0, r.z0 - 0.1], max: [r.x1 + 0.1, 1.0, r.z1 + 0.1] }, reach: 1.6, table: t });
+    // スロットの台は背が高い（画面を見て選べるように）
+    out.push({ id: t.id, kind: 'table', name: t.name, box: { id: t.id, min: [r.x0 - 0.1, 0, r.z0 - 0.1], max: [r.x1 + 0.1, t.game === 'slot' ? 2.3 : 1.0, r.z1 + 0.1] }, reach: 1.6, table: t });
   }
   const mc = UG_MAP.market.counter;
   const mp = UG_MAP.market.merchant;
@@ -85,6 +90,8 @@ export interface UgModeOptions {
   armory: ArmorySummary;
   /** 地上へ戻る（reason は出された理由。自分で戻ったときは null）。bought は闇取引所で買った後の所持金と保管庫（買わなければ null） */
   onExit(reason: string | null, bought: { money: number; armory: ArmorySummary } | null): void;
+  /** 効果音の設定（スロットの音） */
+  sound?: { enabled(): boolean; volume(): number };
 }
 
 export class UndergroundMode {
@@ -121,7 +128,13 @@ export class UndergroundMode {
   private tables = new Map<string, UgTableView>();
   /** 座っている台 */
   private seated: string | null = null;
-  private tableUi: { el: HTMLElement; update(v: UgTableView): void; tick(): void } | null = null;
+  private tableUi: { el: HTMLElement; update(v: UgTableView): void; tick(): void; dispose?(): void; jackpot?(coins: number): void } | null = null;
+  /** スロットの効果音（地下にいる間ずっと。ジャックポットの知らせにも使う） */
+  private slotSound = new SlotSound(
+    () => this.o.sound?.enabled() ?? true,
+    () => this.o.sound?.volume() ?? 0.7,
+  );
+  private jpBanner: HTMLElement | null = null;
   /** プレイヤー間取引の画面 */
   private trade: { id: string; ui: TradeUi | null } | null = null;
   private ridSeq = 0;
@@ -216,7 +229,11 @@ export class UndergroundMode {
       }
       case 'table':
         this.tables.set(m.view.id, m.view);
+        if (m.view.game === 'slot') this.scene.slots.setView(m.view);
         this.onTable(m.view);
+        break;
+      case 'jackpot':
+        this.onJackpot(m);
         break;
       case 'money':
         this.setMoney(m.money);
@@ -263,7 +280,45 @@ export class UndergroundMode {
     });
   }
 
+  /** スロットのジャックポット: 台から光の柱と紙吹雪・地下じゅうの照明が金色に脈打つ。当てた本人は全画面、ほかの人は大きな告知 */
+  private onJackpot(m: Extract<UgServerMsg, { t: 'jackpot' }>): void {
+    this.scene.slots.jackpot(m.machine, m.coins);
+    const mine = this.seated === m.machine && this.tableUi?.jackpot;
+    if (mine) {
+      this.tableUi!.jackpot!(m.coins);
+      return;
+    }
+    this.slotSound.notice();
+    this.jpBanner?.remove();
+    const b = h(
+      'div',
+      { class: 'ug-jp-banner', 'data-ug-jackpot': '', role: 'alert' },
+      h('small', null, '🎰 JIRO JACKPOT'),
+      h('b', null, `${m.name} が ${yenStr(m.coins * SLOT.coinYen)}！`),
+    );
+    this.el.append(b);
+    this.jpBanner = b;
+    window.setTimeout(() => {
+      b.remove();
+      if (this.jpBanner === b) this.jpBanner = null;
+    }, 7000);
+  }
+
   private async joinTable(t: UgTableDef): Promise<void> {
+    if (t.game === 'slot') {
+      const model = SLOT_MODELS[t.slotModel ?? 'standard'];
+      const min = model.bet * SLOT.minBuyBets * SLOT.coinYen;
+      const pick = await coinDialog(this.o.root, `スロット ${t.name}`, min, this.money, `1枚 = ¥${SLOT.coinYen}・1ゲーム ${model.bet}枚。座るときにコインを買い、立つときに残りを円に戻します（精算）。`);
+      if (pick === null) return;
+      const r = await this.requestTable(t.id, { k: 'sit', amount: pick });
+      if (r.ok && typeof r.money === 'number') this.setMoney(r.money);
+      if (!r.ok) {
+        toast(this.o.root, r.reason ?? '座れませんでした', 'warn', 3000);
+        return;
+      }
+      this.sitDown(t.id);
+      return;
+    }
     if (t.game === 'mahjong') {
       const ok = await confirmDialog(
         this.o.root,
@@ -300,7 +355,25 @@ export class UndergroundMode {
     }
     this.o.controls.releaseAll();
     this.tableUi?.el.remove();
-    if (def?.game === 'mahjong') {
+    this.tableUi?.dispose?.();
+    if (def?.game === 'slot') {
+      const ui = new SlotUi(
+        this.myId,
+        {
+          spin: async () => {
+            const r = await this.requestTable(id, { k: 'slot', action: { k: 'spin' } });
+            if (!r.ok) toast(this.o.root, r.reason ?? '回せませんでした', 'warn', 2500);
+            return r.ok;
+          },
+          stop: (reel, press) => void this.tableOp(id, { k: 'slot', action: { k: 'stop', reel, press } }),
+          buy: () => void this.slotBuy(id),
+          leave: () => void this.slotLeave(id),
+          money: () => this.money,
+        },
+        this.slotSound,
+      );
+      this.tableUi = { el: ui.el, update: (v) => v.game === 'slot' && ui.update(v), tick: () => ui.tick(), dispose: () => ui.dispose(), jackpot: (c) => ui.jackpot(c) };
+    } else if (def?.game === 'mahjong') {
       const ui = new MahjongUi(this.myId, {
         act: (a) => void this.tableOp(id, { k: 'mj', action: a }),
         sit: () => void this.mjAgain(id),
@@ -347,9 +420,29 @@ export class UndergroundMode {
     if (!r.ok) toast(this.o.root, r.reason ?? '座れませんでした', 'warn', 3000);
   }
 
+  /** スロット: コインを追加で買う */
+  private async slotBuy(id: string): Promise<void> {
+    const def = UG_MAP.tables.find((x) => x.id === id);
+    const model = SLOT_MODELS[def?.slotModel ?? 'standard'];
+    const pick = await coinDialog(this.o.root, 'コインを買う', model.bet * SLOT.coinYen, this.money, `1枚 = ¥${SLOT.coinYen}。会社のお金から買い、台のクレジットに足します。`);
+    if (pick === null) return;
+    await this.tableOp(id, { k: 'add', amount: pick });
+  }
+
+  /** スロット: 精算して立つ（当たりが残っていれば確かめる。台に残る） */
+  private async slotLeave(id: string): Promise<void> {
+    const v = this.tables.get(id);
+    if (v?.game === 'slot' && (v.lamp || v.bonus)) {
+      const ok = await confirmDialog(this.o.root, '席を立ちますか？', v.bonus ? 'ボーナスの途中です。立つと、ボーナスの続きは台に残ります（次に座った人のものになります）。' : 'JIRO! が光っています。立つと、当たりは台に残ります（次に座った人がそろえられます）。', '精算して立つ', true);
+      if (!ok) return;
+    }
+    await this.tableOp(id, { k: 'leave' });
+  }
+
   private standUp(): void {
     this.seated = null;
     this.tableUi?.el.remove();
+    this.tableUi?.dispose?.();
     this.tableUi = null;
     this.el.classList.remove('ug-seated');
     this.o.controls.pitch = 0;
@@ -619,7 +712,7 @@ export class UndergroundMode {
         h('div', { class: 'ug-card-title' }, info.title),
         h('div', { class: 'ug-card-seats' }, `参加 ${seatsOf(this.tables.get(tbl.id)).filter((x) => x).length} / ${tbl.seats.length} 人`),
         ...info.lines.map((l) => h('div', { class: 'ug-card-line' }, l)),
-        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : '「参加」で席に座ります'),
+        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : '「参加」で席に座ります'),
       );
       this.card.hidden = false;
     }
@@ -720,10 +813,51 @@ export class UndergroundMode {
 
   dispose(): void {
     this.conn.close();
+    this.tableUi?.dispose?.();
+    this.slotSound.dispose();
     this.scene.dispose();
     this.el.remove();
     this.o.root.classList.remove('ug-mode');
   }
+}
+
+/** スロットのコインを買う額を選ぶ（円。¥100 で 1 枚。最低 min。選ばなければ null） */
+function coinDialog(root: HTMLElement, title: string, min: number, money: number, note: string): Promise<number | null> {
+  return new Promise((resolve) => {
+    const presets = [min, min * 5, min * 10, min * 50].filter((x, i, a) => a.indexOf(x) === i);
+    let amount = Math.min(Math.max(min, presets[1] ?? min), Math.max(min, Math.floor(money / SLOT.coinYen) * SLOT.coinYen));
+    const coins = h('span', { class: 'slx-buy-coins' });
+    const input = h('input', { class: 'bj-amount', type: 'number', min: String(min), step: String(SLOT.coinYen), value: String(amount), 'data-slot-amount': '' }) as HTMLInputElement;
+    const show = () => (coins.textContent = `= ${(Math.floor(amount / SLOT.coinYen)).toLocaleString('ja-JP')}枚`);
+    input.oninput = () => {
+      amount = Math.floor(Number(input.value) || 0);
+      show();
+    };
+    const set = (n: number) => {
+      amount = n;
+      input.value = String(n);
+      show();
+    };
+    show();
+    const done = (v: number | null) => {
+      overlay.remove();
+      resolve(v === null ? null : Math.floor(v / SLOT.coinYen) * SLOT.coinYen);
+    };
+    const overlay = h(
+      'div',
+      { class: 'modal-overlay' },
+      h(
+        'div',
+        { class: 'modal' },
+        h('h3', null, `🎰 ${title}`),
+        h('p', { class: 'modal-body' }, `${note} 最低 ${yenStr(min)}・所持金 ${yenStr(money)}`),
+        h('div', { class: 'row wrap' }, input, coins),
+        h('div', { class: 'row wrap' }, presets.map((p) => h('button', { class: 'mini', onclick: () => set(p) }, yenStr(p)))),
+        h('div', { class: 'row end wrap' }, h('button', { class: 'btn ghost', onclick: () => done(null) }, 'やめる'), h('button', { class: 'btn primary', 'data-slot-buy-ok': '', onclick: () => done(amount) }, '買う')),
+      ),
+    );
+    root.appendChild(overlay);
+  });
 }
 
 /** ポーカーの持ち込みの額を選ぶ（最低 20BB・上限なし。選ばなければ null） */

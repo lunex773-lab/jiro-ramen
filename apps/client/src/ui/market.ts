@@ -53,7 +53,7 @@ import { cardHead, kpi, kpiRow, meterBar, yenSigned } from './kit';
 import { loanControl, loanSummary } from './loan';
 import { creditCard } from './market-credit';
 import { contestCard } from './market-contest';
-import { strikeBanner } from './market-missile';
+import { jackpotBanner, strikeBanner } from './market-missile';
 import { forecastLines } from './site-lines';
 import { storeDaysCard } from './store-days';
 import { amenitiesCard } from './amenities-card';
@@ -631,6 +631,7 @@ export class MarketScreen {
       ),
       // 核ミサイルの知らせ（誰かが撃ったら目立つ所に。地下の計画 2026-12-01）
       strikeBanner(v.strikes, v.clock.serverNow ?? Date.now()),
+      jackpotBanner(v.ugJackpots, v.clock.serverNow ?? Date.now()),
       lastEvent ? h('p', { class: 'note market-event', 'data-market-event': '' }, `📣 市場の出来事（${lastEvent.day}日目）: ${names.get(lastEvent.companyId) ?? ''} ${lastEvent.text}`) : null,
       v.ended
         ? h(

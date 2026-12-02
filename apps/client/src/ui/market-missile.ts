@@ -37,3 +37,14 @@ export function strikeBanner(v: StrikeView | undefined, now: number): HTMLElemen
       : null,
   );
 }
+
+/** 地下のスロットのジャックポットの知らせ（オーナーの指示 2026-12-02: 地上の市場の画面にも。最近 3 件） */
+export function jackpotBanner(list: { name: string; yen: number; at: number }[] | undefined, now: number): HTMLElement | null {
+  const items = (list ?? []).filter((x) => now - x.at <= NEWS_MS).slice(0, 3);
+  if (items.length === 0) return null;
+  return h(
+    'section',
+    { class: 'jp-banner', 'data-jackpot-banner': '' },
+    items.map((x) => h('p', null, `🎰 地下のスロットで ${x.name} が JACKPOT ¥${x.yen.toLocaleString('ja-JP')} を当てました！`)),
+  );
+}

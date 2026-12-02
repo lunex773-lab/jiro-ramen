@@ -2,6 +2,7 @@
 // 自分の番・ショーダウン）とブラックジャック（スプリット・結果）を偽の様子で描き、文字・カード・ボタンどうしが重ならないこと、
 // 安全な範囲（切り欠き・ホームバー）からはみ出さないことを確かめる。名前の札に重ねている頭文字の丸は数えない。
 // 麻雀（オーナーの指示 2026-12-02: 写真の形の画面）も、打牌・鳴き・和了・順位・流局・終局・待ちの画面で同じように確かめる
+// スロット（オーナーの指示 2026-12-02）も、通常・JIRO! ランプ・ボーナス・ジャックポットの画面で確かめる
 import { expect, test } from './fixtures';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -250,6 +251,75 @@ for (const [label, kind] of MJ_SCENES) {
       }
       return res;
     }, { view });
+    expect(overlaps, overlaps.join('\n')).toEqual([]);
+  });
+}
+
+/** スロットの偽の様子（長い名前・データカウンター・履歴・ランプ・ボーナス） */
+function slotView(kind: string): any {
+  const data = (games: number) => ({ block: 82000, games, big: 3, reg: 2, since: 128, hist: [{ kind: 'big', g: 312 }, { kind: 'reg', g: 88 }, { kind: 'big', g: 45 }, { kind: 'reg', g: 501 }, { kind: 'big', g: 210 }, { kind: 'reg', g: 1234 }] });
+  return {
+    id: 'sl7', game: 'slot', model: 'high_roller', phase: kind === 'bonus' ? 'bonus' : 'idle', name: 'HIGH ROLLER', bet: 50, bigCap: 9000, regCap: 2000, note: '',
+    seat: { pid: 'me', name: long[5], credits: 1_234_567, away: false },
+    lamp: kind === 'lamp', bonus: kind === 'bonus' ? { kind: 'big', cap: 9000, paid: 4200, games: 18 } : null, replay: false,
+    spin: null, reels: [0, 5, 12], lastPay: 130, lastLever: 0,
+    cur: data(12345), prev: kind === 'prev' ? data(800) : null, jp: { coins: 1_234_567, last: null },
+  };
+}
+
+for (const [label, kind] of [
+  ['スロット 通常', 'idle'],
+  ['スロット JIRO! ランプ', 'lamp'],
+  ['スロット BIG ボーナス', 'bonus'],
+  ['スロット ジャックポット', 'jp'],
+] as const) {
+  test(`カジノの画面が重ならない: ${label}`, async ({ page }) => {
+    await page.goto('/');
+    await page.waitForSelector('.app');
+    const overlaps = await page.evaluate(
+      async ({ view, kind }: { view: any; kind: string }) => {
+        document.querySelectorAll('.cas').forEach((e) => e.remove());
+        const app = document.querySelector('.app')!;
+        const holder = document.createElement('div');
+        holder.className = 'ug-ui';
+        app.appendChild(holder);
+        const { SlotUi } = await import(/* @vite-ignore */ '/src/underground/slot-ui.ts' as string);
+        const { SlotSound } = await import(/* @vite-ignore */ '/src/underground/slot-sound.ts' as string);
+        const ui = new SlotUi('me', { spin: async () => true, stop() {}, buy() {}, leave() {}, money: () => 1_542_007 }, new SlotSound(() => false, () => 0));
+        holder.appendChild(ui.el);
+        ui.update(view);
+        ui.tick();
+        if (kind === 'jp') ui.jackpot(54_321);
+        await new Promise((r) => setTimeout(r, 200));
+        const sel = '.slx-left, .slx-machine, .slx-right, .slx-topbar > *, .slx-bet, .slx-lever, .slx-stop, .slx-lamp, .slx-disp, .slx-lcd, .slx-window, .slx-data, .slx-buy, .cas-right, .slx-jp-box';
+        const els = [...(ui.el as HTMLElement).querySelectorAll<HTMLElement>(sel)].filter((e) => {
+          const r = e.getBoundingClientRect();
+          // ジャックポットの画面が出ているときは、その下の台は数えない（重ねて出す）
+          return r.width > 0 && r.height > 0 && (kind !== 'jp' || !!e.closest('.slx-jp'));
+        });
+        const name = (e: Element) => `${e.className.split(' ')[0]}:${(e.textContent || '').slice(0, 10)}`;
+        const res: string[] = [];
+        for (let i = 0; i < els.length; i++) {
+          for (let j = i + 1; j < els.length; j++) {
+            const a = els[i]!, b = els[j]!;
+            if (a.contains(b) || b.contains(a)) continue;
+            const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+            const ox = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
+            const oy = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
+            if (ox > 2 && oy > 2) res.push(`${name(a)} × ${name(b)} (${Math.round(ox)}×${Math.round(oy)})`);
+          }
+        }
+        const cs = getComputedStyle(document.querySelector('.app')!);
+        const sal = parseFloat(cs.getPropertyValue('--sal')) || 0, sar = parseFloat(cs.getPropertyValue('--sar')) || 0, sab = parseFloat(cs.getPropertyValue('--sab')) || 0;
+        for (const e of els) {
+          const r = e.getBoundingClientRect();
+          if (r.left < sal - 1 || r.right > innerWidth - sar + 1 || r.bottom > innerHeight - sab + 1 || r.top < -1) res.push(`OUT ${name(e)} [${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.right)},${Math.round(r.bottom)}]`);
+        }
+        ui.dispose();
+        return res;
+      },
+      { view: slotView(kind), kind },
+    );
     expect(overlaps, overlaps.join('\n')).toEqual([]);
   });
 }

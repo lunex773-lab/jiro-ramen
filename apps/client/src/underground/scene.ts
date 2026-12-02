@@ -5,6 +5,8 @@
 
 import * as THREE from 'three';
 import {
+  SLOT,
+  SLOT_MODELS,
   UG_GESTURES,
   UG_MAP,
   ugWalls,
@@ -19,6 +21,7 @@ import { createCharacter, type CharacterAct, type CharacterModel } from '../rend
 import { cached, GeoBuilder, meshesFromMerged } from '../render/models/common';
 import { canvasTexture } from '../render/models/textures';
 import { createWeapon } from '../render/models/weapons';
+import { SlotCorner } from './slot-scene';
 
 const HORIZONTAL_FOV = 100;
 const EYE = 1.58;
@@ -168,6 +171,7 @@ const M = {
   carpetRed: () => std('carpetRed', { map: carpetTex('#3a0d10', 'rgba(140,96,40,0.25)'), roughness: 1 }),
   carpetGreen: () => std('carpetGreen', { map: carpetTex('#0f241c', 'rgba(140,120,60,0.18)'), roughness: 1 }),
   carpetDark: () => std('carpetDark', { map: carpetTex('#1a1412', 'rgba(110,80,40,0.2)'), roughness: 1 }),
+  carpetSlots: () => std('carpetSlots', { map: carpetTex('#10122a', 'rgba(200,160,60,0.28)'), roughness: 1 }),
   ceiling: () => std('ugCeiling', { color: '#0b0a0a', roughness: 1 }),
   wainscot: () => std('ugWainscot', { color: '#2a1a12', roughness: 0.5, metalness: 0.05 }),
   darkWood: () => std('ugDarkWood', { color: '#24150d', roughness: 0.45, metalness: 0.05 }),
@@ -196,6 +200,8 @@ function floorMat(f: UgFloor): THREE.Material {
       return M.carpetGreen();
     case 'lounge':
       return M.carpetDark();
+    case 'slots':
+      return M.carpetSlots();
     default:
       return M.stone();
   }
@@ -223,7 +229,7 @@ function subtractRect(a: Rect, b: Rect): Rect[] {
 }
 
 /** 床の重なる所を描かない順（部屋が先、通路はあと。先に置いた床の所はあとの床から切り取る） */
-const FLOOR_ORDER = ['hall', 'casino', 'mahjong', 'market', 'lobby', 'lounge'];
+const FLOOR_ORDER = ['hall', 'casino', 'mahjong', 'market', 'lobby', 'lounge', 'slots'];
 
 /** 部屋の形（床・天井・壁・間接照明の帯）を作る */
 function buildShell(b: GeoBuilder): void {
@@ -396,6 +402,8 @@ function chair(b: GeoBuilder, p: Vec2, faceTo: Vec2): void {
 /** カジノと麻雀の台 */
 function buildTables(b: GeoBuilder): void {
   for (const t of UG_MAP.tables) {
+    // スロットの台は slot-scene.ts（画面が動くので別に作る）
+    if (t.game === 'slot') continue;
     if (t.game === 'mahjong') {
       // 全自動卓（緑の羅紗・黒い縁・真ちゅうの角）
       b.box(M.black(), t.w, 0.7, t.d, { x: t.pos.x, y: 0.35, z: t.pos.z });
@@ -540,6 +548,9 @@ export class UgScene {
   private bob = 0;
   private viewW = 0;
   private viewH = 0;
+  /** スロットコーナー（台の画面・ジャックポットの演出） */
+  readonly slots = new SlotCorner();
+  private hemi: THREE.HemisphereLight;
 
   constructor(private renderer: THREE.WebGLRenderer) {
     this.camera.rotation.order = 'YXZ';
@@ -559,8 +570,10 @@ export class UgScene {
     this.scene.add(meshesFromMerged(b.merged()));
     this.scene.add(extra);
     this.scene.add(el.group);
+    this.scene.add(this.slots.group);
     // 明かり: 暖色の環境光と、少しの点光源（バー・カジノ・麻雀・闇取引所）
-    this.scene.add(new THREE.HemisphereLight('#ffd6a8', '#3a2418', 1.35));
+    this.hemi = new THREE.HemisphereLight('#ffd6a8', '#3a2418', 1.35);
+    this.scene.add(this.hemi);
     this.scene.add(new THREE.AmbientLight('#ffe2c0', 0.35));
     // 点光源は 6 個まで（iPhone の重さ）。暖色で、場所ごとに 1 つ
     for (const [x, y, z, color, intensity, dist] of [
@@ -655,6 +668,11 @@ export class UgScene {
       c.model.update(c.g === 'sit' && !walking ? 'sit' : walking ? 'walk' : 'stand', t, dt);
     }
     for (const n of this.npcs) n.model.update(n.def.role === 'bartender' ? 'work' : 'stand', t, dt);
+    // スロットの台の画面・ジャックポットの演出（当たると地下じゅうの照明が金色に脈打つ）
+    this.slots.update(t, dt);
+    const glow = this.slots.jpGlow;
+    this.hemi.color.set(glow > 0 ? (Math.sin(t * 8) > 0 ? '#ffd54a' : '#fff0c0') : '#ffd6a8');
+    this.hemi.intensity = glow > 0 ? 1.35 + 0.9 * Math.max(0, Math.sin(t * 8)) * Math.min(1, glow / 2) : 1.35;
     const target = this.elevatorOpen ? 0.53 : 0;
     const dd = target - this.slide;
     this.slide += Math.sign(dd) * Math.min(Math.abs(dd), dt * 0.7);
@@ -667,6 +685,7 @@ export class UgScene {
   }
 
   dispose(): void {
+    this.slots.dispose();
     for (const c of this.members.values()) c.model.dispose();
     for (const n of this.npcs) n.model.dispose();
     this.members.clear();
@@ -680,6 +699,17 @@ export function tableInfo(t: UgTableDef): { title: string; lines: string[] } {
   if (t.game === 'holdem') {
     const [sb, bb] = t.blinds ?? [0, 0];
     return { title: t.name, lines: ['テキサスホールデム（ポットリミット）・最大6人', `ブラインド ¥${sb.toLocaleString('ja-JP')} / ¥${bb.toLocaleString('ja-JP')}`, `持ち込み ¥${(bb * 20).toLocaleString('ja-JP')} 以上（上限なし）・2人そろえば始まる`] };
+  }
+  if (t.game === 'slot') {
+    const m = SLOT_MODELS[t.slotModel ?? 'standard'];
+    return {
+      title: `スロット ${t.name}`,
+      lines: [
+        `1ゲーム ${m.bet}枚（¥${(m.bet * SLOT.coinYen).toLocaleString('ja-JP')}）・1枚 = ¥${SLOT.coinYen}・${m.note}`,
+        `BIG ${m.bigCap.toLocaleString('ja-JP')}枚・REG ${m.regCap.toLocaleString('ja-JP')}枚まで（ボーナス中もBETを使う）・JIRO! が光ったら 7・BAR を目押し`,
+        '座るときにコインを買い、立つときに残りを円に戻す・共通のジャックポットあり',
+      ],
+    };
   }
   const rate = t.mjRate ?? 1000;
   return { title: t.name, lines: [`${t.length === 'hanchan' ? '半荘戦' : '東風戦'}・人間4人で打つ（赤ドラ・裏ドラあり）`, '25,000点持ち・30,000点返し・ウマ10-20', `1,000点 = ¥${rate.toLocaleString('ja-JP')}（参加に預かり金 ¥${(rate * 100).toLocaleString('ja-JP')}）`] };

@@ -59,6 +59,14 @@ import {
   mjSit,
   mjTick,
   mjView,
+  SLOT,
+  slotLeave,
+  slotNewJackpot,
+  slotNewMachine,
+  slotSit,
+  slotSpin,
+  slotStop,
+  slotView,
   type MjAction,
   joinMarket as joinMarketCore,
   tradeExecute,
@@ -764,6 +772,11 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   const trade = { a: { pid: 'u1', name: '地下の亭', give: { money: 0, weapons: [] as string[], ammo: {}, bombs: 0 }, approved: false }, b: { pid: 'u2', name: 'ライバル亭', give: { money: 0, weapons: [] as string[], ammo: {}, bombs: 0 }, approved: false } };
   // ポーカーの卓（ライバル亭が座っている。番が来たらチェックかコール）
   const he = heNewTable('pk1', 1000, 2000);
+  // スロットの台（core の決まりで答える。ウェイトの 4.1 秒は偽の時計で進める）。乱数はいつも一番大きい値（はずれ・JP なし）にして結果を決めておく
+  const slRand = (n: number) => n - 1;
+  const sl = slotNewMachine('sl1', 'standard', Date.now(), slRand);
+  const slJp = slotNewJackpot();
+  let slNow = Date.now();
   // 麻雀の卓（ほかの3人は自動でツモ切り。時計は偽物で進める）
   const mj = mjNewTable('mj1', 'tonpu');
   let mjNow = Date.now();
@@ -829,6 +842,34 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
           const r = tradeExecute(mock.market!, 'u1', trade.a.give, 'u2', trade.b.give, 'tr1', mock.now());
           if (r.ok) ws.send(JSON.stringify({ t: 'trade', view: { id: 'tr1', status: 'done', a: trade.a, b: trade.b, money: r.a.money, armory: r.a.armory } }));
           else ws.send(JSON.stringify({ t: 'trade', view: { id: 'tr1', status: 'open', a: trade.a, b: trade.b, reason: r.reason } }));
+        }
+        return;
+      }
+      if (m.t === 'table' && (m as { table?: string }).table === 'sl1') {
+        const o = m as unknown as { rid: string; op: { k: string; amount?: number; action?: { k: string; reel?: number; press?: number } } };
+        const res = (r: Record<string, unknown>) => ws.send(JSON.stringify({ t: 'res', rid: o.rid, ...r }));
+        const send = () => ws.send(JSON.stringify({ t: 'table', view: slotView(sl, slJp, 'u1') }));
+        if (o.op.k === 'sit') {
+          const r = casinoMoney(mock.market!, 'u1', -(o.op.amount ?? 0), `slot:buy:${o.rid}`, 'スロット: コインを買う', mock.now());
+          if (!r.ok) return res({ ok: false, reason: r.reason });
+          slotSit(sl, 'u1', '地下の亭', (o.op.amount ?? 0) / SLOT.coinYen, slNow);
+          res({ ok: true, seat: 0, money: r.money });
+          send();
+        } else if (o.op.k === 'slot' && o.op.action?.k === 'spin') {
+          slNow += SLOT.waitMs;
+          const r = slotSpin(sl, slJp, slNow, slRand);
+          res(r.ok ? { ok: true } : { ok: false, reason: r.reason });
+          send();
+        } else if (o.op.k === 'slot' && o.op.action?.k === 'stop') {
+          const r = slotStop(sl, o.op.action.reel!, o.op.action.press!, slNow + 500);
+          res(r.ok ? { ok: true } : { ok: false, reason: r.reason });
+          send();
+        } else if (o.op.k === 'leave') {
+          const coins = slotLeave(sl, slNow);
+          const r = casinoMoney(mock.market!, 'u1', coins * SLOT.coinYen, `slot:cash:${o.rid}`, 'スロット: 精算', mock.now());
+          if (r.ok) ws.send(JSON.stringify({ t: 'money', money: r.money }));
+          res({ ok: true });
+          send();
         }
         return;
       }
@@ -1040,6 +1081,8 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
       ['75-ug-mahjong', -15, 10, -Math.PI / 2, -0.12],
       ['76-ug-market', 0, 29.5, 0, 0],
       ['77-ug-lounge', 4.2, 0, Math.PI * 0.8, -0.1],
+      ['78-ug-slots', 23, -0.2, Math.PI, -0.1],
+      ['79-ug-slots-near', 21.4, -2.6, Math.PI, -0.15],
     ];
     for (const [name, x, z, yaw, pitch] of views) {
       await page.evaluate(
@@ -1154,6 +1197,42 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await shot(page, '84-ug-mahjong-final');
   await mjp.locator('[data-mj-close]').click();
   await expect(mjp).toHaveCount(0);
+  // スロット（オーナーの指示 2026-12-02）: 台へ行き「参加」→ コインを買う（¥50,000 = 500枚）→ BET → レバー → 3 つ止める → 精算
+  const slDef = UG_MAP.tables.find((t) => t.id === 'sl1')!;
+  await page.evaluate(
+    ([x, z]) => {
+      const a = (window as unknown as { __jiro: App }).__jiro;
+      a.ug!.pos = { x, z };
+      a.controls.yaw = Math.PI;
+      a.controls.pitch = -0.2;
+    },
+    [slDef.seats[0]!.x, slDef.seats[0]!.z + 0.4] as const,
+  );
+  await expect(ug.locator('.ug-card')).toContainText('STANDARD 1番台');
+  const before4 = playerCompany(mock.market!, 'u1')!.state.money;
+  await ug.locator('.ug-act[aria-label="参加"]').click();
+  await page.locator('.modal').last().locator('[data-slot-buy-ok]').click();
+  const slp = page.locator('[data-slot-panel]');
+  await expect(slp).toBeVisible();
+  expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(before4 - 50_000);
+  await expect(slp.locator('[data-slot-credit]')).toHaveText('500');
+  // BET してからレバー。STOP は回り始めて少したってから押せる
+  await expect(slp.locator('[data-slot-lever]')).toBeDisabled();
+  await slp.locator('[data-slot-bet]').click();
+  await slp.locator('[data-slot-lever]').click();
+  await expect(slp.locator('[data-slot-credit]')).toHaveText('490');
+  for (const r of [0, 1, 2]) {
+    await expect(slp.locator(`[data-slot-stop="${r}"]`)).toBeEnabled();
+    await slp.locator(`[data-slot-stop="${r}"]`).click();
+  }
+  await expect.poll(() => sl.spin).toBeNull();
+  await expect(slp.locator('[data-slot-credit]')).toHaveText(sl.seat!.credits.toLocaleString('ja-JP'));
+  await expect(slp.locator('[data-slot-data]')).toContainText('ゲーム数');
+  await shot(page, '85-ug-slot');
+  const credits = sl.seat!.credits;
+  await slp.locator('[data-slot-leave]').click();
+  await expect(slp).toHaveCount(0);
+  expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(before4 - 50_000 + credits * SLOT.coinYen);
   // プレイヤー間取引: ライバル亭を見て「取引を申し込む」→ 渡す物（お金）を決めて承認 → 成立して所持金が減り、相手に入る
   await page.evaluate(() => {
     const a = (window as unknown as { __jiro: App }).__jiro;
