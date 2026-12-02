@@ -209,6 +209,8 @@ export class StockPanel {
   /** 注文の入力（銘柄ごとに覚える） */
   private form = { side: 'buy' as 'buy' | 'sell', type: 'limit' as 'limit' | 'market', price: 0, qty: 100, days: 1, company: '' };
   private tobForm: { price: number; qty: number; days: number } | null = null;
+  /** 返事が来なかった操作（同じ操作の送り直しに同じ要求 ID を使う） */
+  private unsent: { key: string; rid: string; at: number } | null = null;
 
   constructor(private o: StockPanelOptions) {
     this.headEl = h('div', { class: 'stk-head' });
@@ -310,8 +312,14 @@ export class StockPanel {
     if (this.busyOp) return false;
     if (confirm && !(await confirmDialog(this.o.root, confirm.title, confirm.body, confirm.ok, confirm.danger))) return false;
     this.busyOp = true;
+    // 返事が来なかった操作をもう一度押したときは、同じ要求 ID で送る（届いていればサーバーが一度だけにする。2 分まで）
+    const key = JSON.stringify(op);
+    const p = this.unsent;
+    const id = p && p.key === key && Date.now() - p.at < 120_000 ? p.rid : rid();
+    this.unsent = { key, rid: id, at: Date.now() };
     try {
-      const r = await this.o.api.stockOp(this.o.auth.token, this.o.marketId, rid(), op);
+      const r = await this.o.api.stockOp(this.o.auth.token, this.o.marketId, id, op);
+      this.unsent = null;
       if (r.inbox && r.inbox.length > 0) this.o.onInbox?.(r.inbox);
       if (!r.ok) {
         toast(this.o.root, r.reason ?? 'できませんでした', 'warn', 4500);
@@ -878,7 +886,7 @@ export class StockPanel {
           dkpi('株価', yen(l.price), `${arrow(change(l))} ${pctS(change(l))}`, change(l), 'sub'),
           kpi('時価総額', yen(l.cap), `理論株価 ${yen(l.theoretical)}`),
           kpi('発行済み', `${fmtN(l.shares)}株`, `自己株式 ${fmtN(l.treasury)}株`),
-          kpi('創業者の持ち分', founder ? `${(founder.ratio * 100).toFixed(1)}%` : '—', l.parent ? `親会社: ${l.parent}` : '独立', l.parent ? 'warn' : '', l.parent ? 'warn' : 'good'),
+          kpi('創業者の持ち分', founder ? `${(founder.ratio * 100).toFixed(1)}%` : '—', l.parent ? `親会社: ${l.parent}` : '独立', l.parent ? 'warn' : '', l.parent ? 'warn' : 'good', { 'data-stk-founder-kpi': '' }),
         ],
         'stk-kpis',
       ),
@@ -967,7 +975,7 @@ export class StockPanel {
       'section',
       { class: 'card stk-buyback', 'data-stk-buyback': '' },
       cardHead('自社株買い', `市場から自分の会社の株を買います。買った株は自己株式になり、議決権も配当もありません。使えるのは「現金 − 借金」の 50%（今 ${yen(c.buybackLimit)}）まで。${l.parent ? '子会社でも親会社の許可は要りません。親会社が売りに出した株を買えば、親会社の持ち分が 50% 以下になって独立に戻れます。' : ''}`),
-      h('label', { class: 'kv' }, h('span', null, '株数'), h('input', { class: 'input stk-num', type: 'number', value: String(this.bbQty), onchange: (e: Event) => ((this.bbQty = Math.max(1, Math.floor(Number((e.target as HTMLInputElement).value)) || 1)), this.render()) })),
+      h('label', { class: 'kv' }, h('span', null, '株数'), h('input', { class: 'input stk-num', type: 'number', value: String(this.bbQty), 'data-stk-bb-qty': '', onchange: (e: Event) => ((this.bbQty = Math.max(1, Math.floor(Number((e.target as HTMLInputElement).value)) || 1)), this.render()) })),
       h('label', { class: 'kv' }, h('span', null, '値段の上限（1株）'), h('input', { class: 'input stk-num', type: 'number', value: String(limit), onchange: (e: Event) => ((this.bbLimit = Math.max(1, Math.floor(Number((e.target as HTMLInputElement).value)) || 1)), this.render()) })),
       h('div', { class: `kv${need > c.buybackLimit ? ' bad' : ''}` }, h('span', null, '預けるお金'), h('b', null, `${yen(need)}${need > c.buybackLimit ? '（上限を超えます）' : ''}`)),
       onlyFounder ? h('small', { class: 'tsub' }, '今は創業者（あなた）のほかに株主がいないので、売りに出る株がありません（新株を出したあとに使えます）') : null,
@@ -976,6 +984,7 @@ export class StockPanel {
         {
           class: 'btn ghost',
           type: 'button',
+          'data-stk-bb-btn': '',
           disabled: c.corpOrder || need > c.buybackLimit || v.closed,
           onclick: () => void this.op({ kind: 'buyback', qty: this.bbQty, limit, days: 1 }, { title: '自社株を買いますか？', body: `${fmtN(this.bbQty)}株を 1株 ${yen(limit)} まで（今日の 21 時まで）。${yen(need)} を預けます。`, ok: '自社株買いの注文を出す' }),
         },

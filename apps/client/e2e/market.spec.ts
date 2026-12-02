@@ -78,6 +78,8 @@ import {
   nextAuctionAt,
   parseStockOp,
   placeStockOrder,
+  issueTo,
+  controllerOf,
   runAuction,
   stockDetail,
   stockOp,
@@ -151,6 +153,8 @@ function mockMarket(page: Page) {
   /** 株式: 受け取った操作と、証券の画面の読み込みの回数（通信を少なくしているかを確かめる） */
   const stockOps: StockOp[] = [];
   const stockGets: string[] = [];
+  /** true の間、株式の操作を受け付けたあと返事を届けない（通信が切れた代わり。1 回で戻る） */
+  const stockDrop = { next: false };
   let skew = 0;
   const now = () => Date.now() + skew;
   return {
@@ -165,6 +169,7 @@ function mockMarket(page: Page) {
     net,
     stockOps,
     stockGets,
+    stockDrop,
     /** サーバーの時計を次の株の成立の時刻（9・12・15・18・21 時）の少しあとに進めて、売買を成立させる（アラームの代わり。AI の投資家は動かさない） */
     auction() {
       const t = nextAuctionAt(now()) + 1000;
@@ -293,6 +298,10 @@ function mockMarket(page: Page) {
           if (r.ok) {
             cids.add(`stk:${b.rid}`);
             stockOps.push(op);
+          }
+          if (stockDrop.next) {
+            stockDrop.next = false;
+            return route.abort('internetdisconnected');
           }
           const res = r.ok ? { ok: true, data: { text: r.text } } : { ok: false, reason: r.reason };
           // 端末で営業中なら、お金の預かり・返金の届け物をすぐ渡す（サーバーと同じ）
@@ -782,7 +791,7 @@ test('共通市場: 月間ラーメン大賞に出品する（じろ8。AI 企�
   }
 });
 
-test('株式（docs/STOCK_PLAN.md）: 証券タブで銘柄を見て買い注文を出し、成立すると持ち株になる。株式会社にして配当を決める', async ({ page }) => {
+test('株式（docs/STOCK_PLAN.md）: 証券タブで売買 → 株式会社化 → 配当 → 新株 → 子会社 → 自社株買いで取り戻す。返事の届かなかった注文を押し直しても 1 つだけ', async ({ page }) => {
   test.setTimeout(90_000);
   const mock = mockMarket(page);
   await mock.install();
@@ -830,9 +839,16 @@ test('株式（docs/STOCK_PLAN.md）: 証券タブで銘柄を見て買い注文
   await expect(order).toContainText('預けるお金');
   await shot(page, '71-stocks-stock');
   const money0 = playerCompany(mock.market!, 'u1')!.state.money;
+  // 1 回目は受け付けられたが返事が届かない → もう一度押すと同じ要求 ID で送り、注文は 1 つだけ
+  mock.stockDrop.next = true;
   await order.locator('[data-stk-submit]').click();
   await page.locator('.modal').getByRole('button', { name: '注文する' }).click();
-  await expect.poll(() => mock.stockOps.length).toBe(1);
+  await expect(page.locator('.toast').filter({ hasText: '送れませんでした' })).toBeVisible();
+  await order.locator('[data-stk-submit]').click();
+  await page.locator('.modal').getByRole('button', { name: '注文する' }).click();
+  await expect(page.locator('.toast').filter({ hasText: '受け付け済み' })).toBeVisible();
+  expect(mock.stockOps.length).toBe(1);
+  expect(mock.market!.stocks!.orders.filter((o) => o.holder === `c:${playerCompany(mock.market!, 'u1')!.id}`)).toHaveLength(1);
   expect(mock.stockOps[0]).toMatchObject({ kind: 'order', companyId: target.id, side: 'buy', limit: l.lastPrice, qty: 100, days: 1 });
   const fee = Math.max(100, Math.ceil(l.lastPrice * 100 * 0.005));
   expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(money0 - l.lastPrice * 100 - fee);
@@ -868,10 +884,46 @@ test('株式（docs/STOCK_PLAN.md）: 証券タブで銘柄を見て買い注文
   await expect.poll(() => mock.market!.stocks!.listings[myId]!.dividendRate).toBe(0.3);
   await expect(stk.locator('[data-stk-div="0.3"]')).toHaveClass(/on/);
   await shot(page, '73-stocks-own');
+  // 新株を出す（1,000株・最低価格は今の値段の 0.9 倍）→ AI の投資家が買う（サーバーの代わりに core で）→ 創業者の持ち分が薄まり、お金が入る
+  await stk.locator('[data-stk-issue-btn]').click();
+  await page.locator('.modal').getByRole('button', { name: '新株を出す' }).click();
+  await expect.poll(() => mock.stockOps.map((o) => o.kind)).toContain('issue');
+  const ml = mock.market!.stocks!.listings[myId]!;
+  const inv = [...mock.market!.stocks!.investors].sort((a, b) => b.cash - a.cash)[0]!;
+  const invH = `i:${inv.id}` as HolderId;
+  expect(placeStockOrder(mock.market!, invH, { companyId: myId, side: 'buy', limit: ml.lastPrice, qty: 1000, days: 1 }, mock.now()).ok).toBe(true);
+  const cash0 = playerCompany(mock.market!, 'u1')!.state.money;
+  expect(mock.auction()?.prints.find((x) => x.companyId === myId)?.qty).toBe(1000);
+  expect(ml.shares).toBe(11_000);
+  expect(playerCompany(mock.market!, 'u1')!.state.money).toBeGreaterThan(cash0);
+  await stk.locator('[data-stk-refresh]').click();
+  await expect(stk.locator('[data-stk-founder-kpi] .kpi-value')).toHaveText('90.9%');
   // 経営権: 独立している
   await stk.locator('[data-stk-tab="control"]').click();
   await expect(stk.locator('[data-stk-status="ind"]')).toBeVisible();
   await shot(page, '74-stocks-control');
+  // AI の投資家が過半を買い集めた（サーバーの代わりに core で）→ 子会社。配当の割合は親が決める
+  issueTo(ml, invH, 12_000);
+  ml.controller = controllerOf(ml);
+  await stk.locator('[data-stk-refresh]').click();
+  await expect(stk.locator('[data-stk-status="sub"]')).toContainText(inv.name);
+  await stk.locator('[data-stk-tab="own"]').click();
+  await expect(stk.locator('[data-stk-div="0.5"]')).toBeDisabled();
+  // 取り戻す: 親が売りに出した 3,100株を自社株買いで買う → 親の持ち分が 50% 以下になり、創業者が過半を持って独立に戻る
+  expect(placeStockOrder(mock.market!, invH, { companyId: myId, side: 'sell', limit: ml.lastPrice, qty: 3100, days: 1 }, mock.now()).ok).toBe(true);
+  const bb = stk.locator('[data-stk-buyback]');
+  await bb.locator('[data-stk-bb-qty]').fill('3100');
+  await bb.locator('[data-stk-bb-qty]').blur();
+  await expect(bb.locator('[data-stk-bb-qty]')).toHaveValue('3100');
+  await bb.locator('[data-stk-bb-btn]').click();
+  await page.locator('.modal').getByRole('button', { name: '自社株買いの注文を出す' }).click();
+  await expect.poll(() => mock.stockOps.map((o) => o.kind)).toContain('buyback');
+  expect(mock.auction()?.controlChanges.find((x) => x.companyId === myId)?.to).toBe(`f:${myId}`);
+  expect(ml.treasury).toBe(3100);
+  await stk.locator('[data-stk-refresh]').click();
+  await stk.locator('[data-stk-tab="control"]').click();
+  await expect(stk.locator('[data-stk-status="ind"]')).toBeVisible();
+  await expect(stk.locator('.stk-history')).toContainText(inv.name);
   // ほかの切り替えへ移ると、証券の画面は読み直しをやめる
   const gets = mock.stockGets.length;
   await screen.locator('[data-market-tab="rank"]').click();
