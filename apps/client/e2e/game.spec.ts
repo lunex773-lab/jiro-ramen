@@ -1590,6 +1590,11 @@ test('爆発事故: 設定には起こすボタンがない。開発用の欄（
   // 開発用の欄から起こす → 仕込み中なので開店の3秒後に起きる
   await forceEvent(page, 'explosion');
   await page.getByRole('button', { name: /開店する/ }).click();
+  // 描画の遅い環境では、倍速のボタンを押す前に開店の3秒後が来てしまうので、開店直後の時計を少し戻しておく（あとで 2.95 秒へ進める）
+  await page.evaluate(() => {
+    const s = (window as unknown as { __jiro: { host: { state: { openT: number } } } }).__jiro.host.state;
+    s.openT = -60;
+  });
   // 倍速にしておく（発火したら強制的に等速に戻る）
   const speedChip = page.locator('button[title="ゲーム速度"], button[title="事故の間は倍速にできません"]');
   await press(speedChip);
