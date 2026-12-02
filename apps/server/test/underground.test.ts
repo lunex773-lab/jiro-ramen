@@ -276,4 +276,49 @@ describe('地下', () => {
       await sleep(200);
     }
   });
+
+  it('プレイヤー間取引: 申し込み → 受ける → 渡す物を決める → 双方が承認すると、両方の会社のお金と保管庫が動く。中身を変えると承認はやり直し', async () => {
+    const a = await newPlayer('け');
+    const b = await newPlayer('こ');
+    const m = await market(a);
+    expect((await callJson(`/api/v1/market/join`, { token: b.token, body: { code: m.code, companyName: '二号店' } })).status).toBe(200);
+    const mstub = env.MARKETS.get(env.MARKETS.idFromName(m.marketId));
+    await runInDurableObject(mstub, (x: MarketRoom) => {
+      const mm = (x as unknown as { market: Parameters<typeof playerCompany>[0] }).market;
+      playerCompany(mm, a.playerId)!.state.money = 1_000_000;
+      playerCompany(mm, a.playerId)!.state.armory = { doorOpen: false, bombs: [], owned: ['katana'], ammo: {}, bombStock: 0 };
+      playerCompany(mm, b.playerId)!.state.money = 1_000_000;
+    });
+    const ea = await enter(a, m.marketId);
+    const eb = await enter(b, m.marketId);
+    const wa = await UgClient.open(m.marketId, ea.body.token);
+    wa.send({ t: 'hello', v: UG_PROTOCOL });
+    await wa.next('welcome');
+    const wb = await UgClient.open(m.marketId, eb.body.token);
+    wb.send({ t: 'hello', v: UG_PROTOCOL });
+    await wb.next('welcome');
+    wa.send({ t: 'trade', rid: 'q1', op: { k: 'ask', to: b.playerId } });
+    expect((await wa.next('res', (x) => x.rid === 'q1')).ok).toBe(true);
+    const ask = await wb.next('trade', (x) => x.view.status === 'asking');
+    const id = ask.view.id;
+    wb.send({ t: 'trade', rid: 'q2', op: { k: 'answer', id, accept: true } });
+    await wa.next('trade', (x) => x.view.status === 'open');
+    wa.send({ t: 'trade', rid: 'q3', op: { k: 'offer', id, give: { money: 0, weapons: ['katana'], ammo: {}, bombs: 0 } } });
+    wb.send({ t: 'trade', rid: 'q4', op: { k: 'offer', id, give: { money: 250_000, weapons: [], ammo: {}, bombs: 0 } } });
+    await wa.next('trade', (x) => x.view.b.give.money === 250_000);
+    wa.send({ t: 'trade', rid: 'q5', op: { k: 'approve', id } });
+    await wb.next('trade', (x) => x.view.a.approved);
+    // b が中身を変える → 承認はやり直し
+    wb.send({ t: 'trade', rid: 'q6', op: { k: 'offer', id, give: { money: 200_000, weapons: [], ammo: {}, bombs: 0 } } });
+    const reset = await wa.next('trade', (x) => x.view.b.give.money === 200_000);
+    expect(reset.view.a.approved).toBe(false);
+    wa.send({ t: 'trade', rid: 'q7', op: { k: 'approve', id } });
+    wb.send({ t: 'trade', rid: 'q8', op: { k: 'approve', id } });
+    const doneA = await wa.next('trade', (x) => x.view.status === 'done', 8000);
+    expect(doneA.view.money).toBe(1_200_000);
+    expect(doneA.view.armory?.owned).toEqual([]);
+    const doneB = await wb.next('trade', (x) => x.view.status === 'done', 8000);
+    expect(doneB.view.armory?.owned).toEqual(['katana']);
+    expect(doneB.view.money).toBe(800_000);
+  });
 });

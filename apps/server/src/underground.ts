@@ -16,6 +16,7 @@ import {
   UG_POS_INTERVAL,
   UG_PROTOCOL,
   UG_RENEW_MS,
+  giveShapeProblem,
   ugTable,
   ugWalkable,
   type ArmorySummary,
@@ -24,12 +25,15 @@ import {
   type UgGesture,
   type UgMemberView,
   type UgServerMsg,
+  type TradeGive,
   type UgTableOp,
+  type UgTradeOp,
 } from '@jiro/core';
 import type { Env } from './env';
 import { MARKET_IDENTITY } from './market';
 import { TokenBucket } from './ratelimit';
 import { UgCasino } from './ug-casino';
+import { UgTrades, type TradeExecResult } from './ug-trade';
 import { isObj, log, safeJsonParse } from './util';
 
 /** Worker が確かめた身元を渡すヘッダー（クライアントが付けたものは Worker で消す） */
@@ -78,6 +82,7 @@ export class UndergroundRoom extends DurableObject<Env> {
   private gestureSeq = 0;
   private marketId: string | null = null;
   private casino: UgCasino;
+  private trades: UgTrades;
   private ticking = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -111,6 +116,16 @@ export class UndergroundRoom extends DurableObject<Env> {
         }
         if (!m) void this.leaveMarket(cid);
       },
+    });
+    this.trades = new UgTrades({
+      send: (pid, view) => {
+        for (const ws of this.ctx.getWebSockets(pid)) this.send(ws, { t: 'trade', view });
+      },
+      member: (pid) => {
+        const m = this.members.get(pid);
+        return m ? { name: m.name, x: m.x, z: m.z } : null;
+      },
+      execute: (a, aGive, b, bGive, key) => this.marketTrade(a, aGive, b, bGive, key),
     });
     // 保存したカジノの台を読む（途中で止まった勝負は中止して返金する）
     void ctx.blockConcurrencyWhile(async () => {
@@ -247,6 +262,11 @@ export class UndergroundRoom extends DurableObject<Env> {
         this.startLoop();
         return;
       }
+      case 'trade': {
+        const r = await this.trades.op(a.pid, msg.op);
+        this.send(ws, { t: 'res', rid: msg.rid, ok: r.ok, reason: r.reason });
+        return;
+      }
       case 'leave':
         this.bye(ws, 'left', '地上へ戻りました', UG_CLOSE.left);
         return;
@@ -325,6 +345,7 @@ export class UndergroundRoom extends DurableObject<Env> {
     if (others.length > 0) return;
     if (this.members.delete(a.pid)) {
       this.broadcast({ t: 'part', pid: a.pid });
+      this.trades.drop(a.pid);
       // 台の席にいる人は、勝負が自動で続く（戻れば続きから。60秒戻らなければ勝負の終わりで席を立つ）。札は席を立つまで延ばす
       if (this.casino.isSeated(a.pid)) this.casino.away(a.pid, true, Date.now());
       else await this.leaveMarket(a.companyId);
@@ -472,6 +493,22 @@ export class UndergroundRoom extends DurableObject<Env> {
     return b.ok === true ? { ok: true, money: b.money } : { ok: false, reason: b.reason ?? b.message ?? 'お金を動かせませんでした' };
   }
 
+  private async marketTrade(a: string, aGive: TradeGive, b: string, bGive: TradeGive, key: string): Promise<TradeExecResult> {
+    const st = this.market();
+    if (!st) return { ok: false, reason: '市場につながりません' };
+    try {
+      const res = await st.fetch('https://market/internal/underground/trade', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [MARKET_IDENTITY.playerId]: 'underground' },
+        body: JSON.stringify({ a, aGive, b, bGive, key }),
+      });
+      return (await res.json()) as TradeExecResult;
+    } catch (e) {
+      log('warn', 'ug_trade_failed', { error: String(e) });
+      return { ok: false, reason: '市場につながりませんでした' };
+    }
+  }
+
   private async leaveMarket(companyId: string): Promise<void> {
     const st = this.market();
     if (!st) return;
@@ -514,6 +551,11 @@ export function parseUgMsg(v: unknown): UgClientMsg | null {
       const op = parseTableOp(v.op);
       return op ? { t: 'table', rid: v.rid, table: v.table, op } : null;
     }
+    case 'trade': {
+      if (typeof v.rid !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(v.rid) || !isObj(v.op)) return null;
+      const op = parseTradeOp(v.op);
+      return op ? { t: 'trade', rid: v.rid, op } : null;
+    }
     case 'leave':
       return { t: 'leave' };
     default:
@@ -539,6 +581,24 @@ function parseTableOp(o: Record<string, unknown>): UgTableOp | null {
       if (typeof o.action !== 'string' || !TABLE_ACTIONS.has(o.action)) return null;
       if (o.amount !== undefined && !(typeof o.amount === 'number' && Number.isInteger(o.amount) && o.amount >= 0 && o.amount <= 1e13)) return null;
       return { k: 'act', action: o.action as Extract<UgTableOp, { k: 'act' }>['action'], amount: o.amount as number | undefined };
+    default:
+      return null;
+  }
+}
+
+function parseTradeOp(o: Record<string, unknown>): UgTradeOp | null {
+  const id = typeof o.id === 'string' && o.id.length <= 40 ? o.id : null;
+  switch (o.k) {
+    case 'ask':
+      return typeof o.to === 'string' && o.to.length <= 64 ? { k: 'ask', to: o.to } : null;
+    case 'answer':
+      return id && typeof o.accept === 'boolean' ? { k: 'answer', id, accept: o.accept } : null;
+    case 'offer':
+      return id && !giveShapeProblem(o.give) ? { k: 'offer', id, give: o.give as TradeGive } : null;
+    case 'approve':
+      return id ? { k: 'approve', id } : null;
+    case 'cancel':
+      return id ? { k: 'cancel', id } : null;
     default:
       return null;
   }

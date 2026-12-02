@@ -50,6 +50,9 @@ import {
   heSit,
   heTick,
   heView,
+  joinMarket as joinMarketCore,
+  tradeExecute,
+  ugEnter as ugEnterCore,
   UG_MAP,
   ugEnter,
   validCheckpoint,
@@ -731,6 +734,7 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   let left = false;
   // ブラックジャックの台（core の決まりで答える偽物の地下のサーバー。山は決めておく: あなた 10 9・ディーラー 10 7）
   const bj = bjNewTable('bj1', 1000, (n) => Math.floor(Math.random() * n));
+  const trade = { a: { pid: 'u1', name: '地下の亭', give: { money: 0, weapons: [] as string[], ammo: {}, bombs: 0 }, approved: false }, b: { pid: 'u2', name: 'ライバル亭', give: { money: 0, weapons: [] as string[], ammo: {}, bombs: 0 }, approved: false } };
   // ホールデムの卓（ライバル亭が座っている。番が来たらチェックかコール）
   const he = heNewTable('pk1', 1000, 2000);
   await page.routeWebSocket(/\/underground\/ws/, (ws) => {
@@ -751,6 +755,30 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
     ws.onMessage((raw) => {
       const m = JSON.parse(String(raw)) as { t: string; [k: string]: unknown };
       sent.push(m);
+      if (m.t === 'trade') {
+        // 取引（ライバル亭はすぐ受け、あなたが承認すると承認する。ライバル亭は何も渡さない）
+        const o = m as unknown as { rid: string; op: { k: string; give?: { money: number; weapons: string[]; ammo: Record<string, number>; bombs: number } } };
+        ws.send(JSON.stringify({ t: 'res', rid: o.rid, ok: true }));
+        const empty = { money: 0, weapons: [], ammo: {}, bombs: 0 };
+        if (o.op.k === 'ask') {
+          trade.a.give = { ...empty };
+          trade.b.give = { ...empty };
+          trade.a.approved = false;
+          trade.b.approved = false;
+          ws.send(JSON.stringify({ t: 'trade', view: { id: 'tr1', status: 'asking', a: trade.a, b: trade.b } }));
+          ws.send(JSON.stringify({ t: 'trade', view: { id: 'tr1', status: 'open', a: trade.a, b: trade.b } }));
+        } else if (o.op.k === 'offer') {
+          trade.a.give = o.op.give!;
+          trade.a.approved = false;
+          ws.send(JSON.stringify({ t: 'trade', view: { id: 'tr1', status: 'open', a: trade.a, b: trade.b } }));
+        } else if (o.op.k === 'approve') {
+          ugEnterCore(mock.market!, 'u2', mock.now());
+          const r = tradeExecute(mock.market!, 'u1', trade.a.give, 'u2', trade.b.give, 'tr1', mock.now());
+          if (r.ok) ws.send(JSON.stringify({ t: 'trade', view: { id: 'tr1', status: 'done', a: trade.a, b: trade.b, money: r.a.money, armory: r.a.armory } }));
+          else ws.send(JSON.stringify({ t: 'trade', view: { id: 'tr1', status: 'open', a: trade.a, b: trade.b, reason: r.reason } }));
+        }
+        return;
+      }
       if (m.t === 'table' && (m as { table?: string }).table === 'pk1') {
         const o = m as unknown as { rid: string; table: string; op: { k: string; amount?: number; action?: string } };
         const res = (r: Record<string, unknown>) => ws.send(JSON.stringify({ t: 'res', rid: o.rid, ...r }));
@@ -783,8 +811,8 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
             if (r.ok) ws.send(JSON.stringify({ t: 'money', money: r.money }));
           }
           heCashoutsDone(he, he.cashouts.map((c) => c.key));
-          res({ ok: true });
           heSend();
+          res({ ok: true });
         }
         return;
       }
@@ -876,6 +904,8 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   // 精算の画面を閉じて、エレベーターに乗る（前もってもらった次の日の条件は、地下に入るとき取り消される）
   await expect.poll(() => playerCompany(mock.market!, 'u1')!.openDay?.gameDate ?? null).toBe(2);
   playerCompany(mock.market!, 'u1')!.state.money = 700_000_000;
+  // 取引の相手（同じ市場のライバル亭）
+  expect(joinMarketCore(mock.market!, 'u2', 'ライバル亭', mock.now()).ok).toBe(true);
   await page.locator('[data-walk-out]').click();
   await expect(page.locator('[data-open-results]')).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('elevator'))).toBe(true);
@@ -995,6 +1025,30 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   const after2 = playerCompany(mock.market!, 'u1')!.state.money;
   expect(after2).toBeLessThan(before2);
   expect(after2).toBeGreaterThanOrEqual(before2 - 2000);
+  // プレイヤー間取引: ライバル亭を見て「取引を申し込む」→ 渡す物（お金）を決めて承認 → 成立して所持金が減り、相手に入る
+  await page.evaluate(() => {
+    const a = (window as unknown as { __jiro: App }).__jiro;
+    a.ug!.pos = { x: 1.2, z: -2.6 };
+    a.controls.yaw = 0;
+    a.controls.pitch = -0.1;
+  });
+  const askBtn = ug.locator('.ug-act[aria-label="取引を申し込む"]');
+  await expect(askBtn).toBeVisible();
+  await askBtn.click();
+  const tw = page.locator('[data-ug-trade]');
+  await expect(tw).toBeVisible();
+  await expect(tw).toContainText('ライバル亭と取引');
+  const myMoney = playerCompany(mock.market!, 'u1')!.state.money;
+  const rivalMoney = playerCompany(mock.market!, 'u2')!.state.money;
+  await tw.locator('[data-trade-money]').fill('3000');
+  await tw.locator('[data-trade-offer]').click();
+  await expect(tw.locator('[data-trade-mine]')).toContainText('お金 ¥3,000');
+  await shot(page, '82-ug-trade');
+  await tw.locator('[data-trade-approve]').click();
+  await expect(tw).toHaveCount(0);
+  await expect(page.locator('.toast').filter({ hasText: '取引が成立しました' })).toBeVisible();
+  expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(myMoney - 3000);
+  expect(playerCompany(mock.market!, 'u2')!.state.money).toBe(rivalMoney + 3000);
   // 闇取引所: 商人に話しかけて、拳銃と核ミサイルを買う（買った物は地上の保管庫に入る）
   await page.evaluate(() => {
     const a = (window as unknown as { __jiro: App }).__jiro;
@@ -1002,9 +1056,9 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
     a.controls.yaw = 0;
     a.controls.pitch = -0.15;
   });
-  const trade = ug.locator('.ug-act[aria-label="取引"]');
-  await expect(trade).toBeVisible();
-  await trade.click();
+  const tradeBtn = ug.locator('.ug-act[aria-label="取引"]');
+  await expect(tradeBtn).toBeVisible();
+  await tradeBtn.click();
   const shop = page.locator('[data-ug-shop]');
   await expect(shop).toBeVisible();
   await expect(shop.locator('[data-ug-item]')).toHaveCount(10);

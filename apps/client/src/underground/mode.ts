@@ -20,6 +20,8 @@ import {
   type UgTableDef,
   type UgTableOp,
   type UgTableView,
+  type UgTradeOp,
+  type UgTradeView,
   type Vec2,
 } from '@jiro/core';
 import type { Controls } from '../game/controls';
@@ -29,8 +31,9 @@ import { UgConnection } from './net';
 import { tableInfo, UgScene } from './scene';
 import { BlackjackUi } from './blackjack-ui';
 import { HoldemUi } from './holdem-ui';
+import { TradeUi } from './trade-ui';
 
-type TargetKind = 'elevator' | 'table' | 'merchant' | 'bartender';
+type TargetKind = 'elevator' | 'table' | 'merchant' | 'bartender' | 'player';
 
 interface UgTarget {
   id: string;
@@ -40,6 +43,8 @@ interface UgTarget {
   /** 手の届く距離（箱の縁から） */
   reach: number;
   table?: UgTableDef;
+  /** ほかのプレイヤー（取引） */
+  pid?: string;
 }
 
 const EYE = 1.58;
@@ -115,6 +120,8 @@ export class UndergroundMode {
   /** 座っている台 */
   private seated: string | null = null;
   private tableUi: { el: HTMLElement; update(v: UgTableView): void; tick(): void } | null = null;
+  /** プレイヤー間取引の画面 */
+  private trade: { id: string; ui: TradeUi | null } | null = null;
   private ridSeq = 0;
 
   constructor(private o: UgModeOptions) {
@@ -211,6 +218,9 @@ export class UndergroundMode {
         break;
       case 'money':
         this.setMoney(m.money);
+        break;
+      case 'trade':
+        void this.onTrade(m.view);
         break;
       case 'bye':
         // 理由は onClosed で出す
@@ -315,6 +325,8 @@ export class UndergroundMode {
     if (r.ok && typeof r.money === 'number') this.setMoney(r.money);
     // 立った（勝負の途中でなければすぐ）
     if (r.ok && op.k === 'leave') {
+      // 台の様子が答えと前後して届くことがあるので、少し待ってから確かめる
+      await new Promise((res) => window.setTimeout(res, 300));
       const v = this.tables.get(id);
       if (!v?.seats.some((x) => x?.pid === this.myId)) this.standUp();
       else toast(this.o.root, 'この勝負が終わったら席を立ちます', 'info', 2500);
@@ -383,12 +395,93 @@ export class UndergroundMode {
       case 'bartender':
         toast(this.o.root, 'バーテンダー「いらっしゃいませ。ごゆっくりどうぞ」', 'info', 2600);
         return;
+      case 'player':
+        void this.askTrade(t.pid!, t.name);
+        return;
     }
+  }
+
+  // ───────────── プレイヤー間取引（地下の計画 2026-12-01） ─────────────
+
+  private requestTrade(op: UgTradeOp): Promise<Extract<UgServerMsg, { t: 'res' }>> {
+    const rid = `x${Date.now().toString(36)}${(++this.ridSeq).toString(36)}`;
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        this.pending.delete(rid);
+        resolve({ t: 'res', rid, ok: false, reason: '応答がありません' });
+      }, 10_000);
+      this.pending.set(rid, (r) => {
+        window.clearTimeout(timer);
+        resolve(r);
+      });
+      this.conn.trade(rid, op);
+    });
+  }
+
+  private async askTrade(pid: string, name: string): Promise<void> {
+    if (this.trade) {
+      toast(this.o.root, 'ほかの取引の途中です', 'warn', 2000);
+      return;
+    }
+    const r = await this.requestTrade({ k: 'ask', to: pid });
+    if (!r.ok) toast(this.o.root, r.reason ?? '申し込めませんでした', 'warn', 3000);
+    else toast(this.o.root, `${name}に取引を申し込みました`, 'info', 2500);
+  }
+
+  private closeTrade(): void {
+    this.trade?.ui?.el.remove();
+    this.trade = null;
+  }
+
+  private async onTrade(v: UgTradeView): Promise<void> {
+    const mine = v.a.pid === this.myId ? v.a : v.b;
+    const theirs = v.a.pid === this.myId ? v.b : v.a;
+    if (v.status === 'closed') {
+      this.closeTrade();
+      if (v.reason) toast(this.o.root, v.reason, 'info', 3500);
+      return;
+    }
+    if (v.status === 'done') {
+      this.closeTrade();
+      if (typeof v.money === 'number') this.setMoney(v.money);
+      if (v.armory) {
+        this.armory = v.armory;
+        this.bought = true;
+      }
+      toast(this.o.root, `🤝 ${theirs.name}との取引が成立しました（受け取った物は地上の保管庫に入っています）`, 'good', 4000);
+      return;
+    }
+    if (v.status === 'asking') {
+      if (mine === v.a) {
+        this.trade = { id: v.id, ui: null };
+        return;
+      }
+      if (this.trade) return;
+      this.trade = { id: v.id, ui: null };
+      const ok = await confirmDialog(this.o.root, '🤝 取引の申し込み', `${theirs.name}から取引の申し込みです。受けますか？（お金・武器・弾・爆弾を交換できます）`, '受ける');
+      const r = await this.requestTrade({ k: 'answer', id: v.id, accept: ok });
+      if (!ok || !r.ok) this.closeTrade();
+      return;
+    }
+    // 中身を決めている
+    if (!this.trade || this.trade.id !== v.id) this.trade = { id: v.id, ui: null };
+    if (!this.trade.ui) {
+      const ui = new TradeUi(this.myId, () => ({ money: this.money, armory: this.armory }), {
+        offer: (give) => void this.requestTrade({ k: 'offer', id: v.id, give }).then((r) => !r.ok && toast(this.o.root, r.reason ?? 'できませんでした', 'warn', 3000)),
+        approve: () => void this.requestTrade({ k: 'approve', id: v.id }).then((r) => !r.ok && toast(this.o.root, r.reason ?? 'できませんでした', 'warn', 3000)),
+        cancel: () => void this.requestTrade({ k: 'cancel', id: v.id }),
+      });
+      this.trade.ui = ui;
+      this.el.append(ui.el);
+      this.o.controls.releaseAll();
+    }
+    this.trade.ui.update(v);
+    if (v.reason) toast(this.o.root, v.reason, 'warn', 4000);
   }
 
   frame(dt: number, t: number): void {
     const c = this.o.controls;
-    c.enabled = this.welcomed && !this.leaving && !this.shop;
+    c.enabled = this.welcomed && !this.leaving && !this.shop && !this.trade?.ui;
     c.update();
     let moving = false;
     // 席に座っている間は歩かない（見回すのはできる）
@@ -439,6 +532,16 @@ export class UndergroundMode {
         best = tg;
       }
     }
+    // ほかのプレイヤー（近くにいる人。取引）
+    for (const mm of this.members.values()) {
+      if (mm.pid === this.myId) continue;
+      const box: Box = { id: mm.pid, min: [mm.x - 0.3, 0, mm.z - 0.3], max: [mm.x + 0.3, 1.8, mm.z + 0.3] };
+      const d = rayBox(eye, dir, box);
+      if (d < bestD && d < 6) {
+        bestD = d;
+        best = { id: `player:${mm.pid}`, kind: 'player', name: mm.name, box, reach: 1.8, pid: mm.pid };
+      }
+    }
     // 視線が当たっていなくても、台のすぐそばなら台を選ぶ（スマホで狙いやすく）
     if (!best) {
       for (const tg of this.targets) {
@@ -455,7 +558,7 @@ export class UndergroundMode {
       this.actBtn.hidden = true;
     } else {
       this.actBtn.hidden = false;
-      const [icon, label] = f.kind === 'elevator' ? ['🛗', '地上へ'] : f.kind === 'table' ? ['🎲', '参加'] : f.kind === 'merchant' ? ['💼', '取引'] : ['🥃', '話す'];
+      const [icon, label] = f.kind === 'elevator' ? ['🛗', '地上へ'] : f.kind === 'table' ? ['🎲', '参加'] : f.kind === 'merchant' ? ['💼', '取引'] : f.kind === 'player' ? ['🤝', '取引を申し込む'] : ['🥃', '話す'];
       this.actBtn.replaceChildren(h('span', { class: 'act-icon' }, icon), h('span', { class: 'act-label' }, label));
       this.actBtn.setAttribute('aria-label', label);
     }

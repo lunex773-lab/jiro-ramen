@@ -43,6 +43,8 @@ import {
   syncPending,
   blackMarketBuy,
   casinoMoney,
+  giveShapeProblem,
+  tradeExecute,
   ugEnter,
   ugLeave,
   ugRenew,
@@ -60,6 +62,7 @@ import {
   type MarketCompany,
   type MarketState,
   type MarketView,
+  type TradeGive,
 } from '@jiro/core';
 import type { Env } from './env';
 import { RidCache } from './checkpoint';
@@ -544,6 +547,21 @@ export class MarketRoom extends DurableObject<Env> {
       const c = playerCompany(m, body.ownerId);
       if (r.ok && !r.duplicate && c) {
         this.dirtyCompanies.add(c.id);
+        this.save();
+      }
+      return json(r);
+    }
+    // プレイヤー間取引（地下の DO から。両方の会社を一度に動かす。key で二重にしない）
+    if (url.pathname === '/internal/underground/trade' && req.method === 'POST') {
+      if (this.syncBusy) return json({ ok: false, reason: '0時の計算中です。少しあとでもう一度お試しください' });
+      const body = safeJsonParse(await req.text());
+      if (!isObj(body) || typeof body.a !== 'string' || typeof body.b !== 'string' || typeof body.key !== 'string' || giveShapeProblem(body.aGive) || giveShapeProblem(body.bGive)) return json({ ok: false, reason: '取引の形が不正です' });
+      const r = tradeExecute(m, body.a, body.aGive as TradeGive, body.b, body.bGive as TradeGive, body.key, now);
+      if (r.ok && !r.duplicate) {
+        for (const o of [body.a, body.b]) {
+          const c = playerCompany(m, o);
+          if (c) this.dirtyCompanies.add(c.id);
+        }
         this.save();
       }
       return json(r);

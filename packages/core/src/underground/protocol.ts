@@ -5,6 +5,7 @@
 import type { ArmorySummary } from './blackmarket';
 import type { BjAction, BjView } from './blackjack';
 import type { HeAction, HeView } from './holdem';
+import type { TradeGive } from './trade';
 
 /** 地下の通信の版（合わない端末は入れない） */
 export const UG_PROTOCOL = 1;
@@ -56,6 +57,8 @@ export type UgClientMsg =
   | { t: 'buy'; rid: string; item: string; qty: number }
   /** ゲーム台の操作（座る・立つ・賭ける・ゲームの操作） */
   | { t: 'table'; rid: string; table: string; op: UgTableOp }
+  /** プレイヤー間取引 */
+  | { t: 'trade'; rid: string; op: UgTradeOp }
   | { t: 'leave' };
 
 export type UgServerMsg =
@@ -68,6 +71,8 @@ export type UgServerMsg =
   | { t: 'table'; view: UgTableView }
   /** 会社の所持金が変わった（配当など） */
   | { t: 'money'; money: number }
+  /** プレイヤー間取引の様子（申し込み・中身・承認・成立・取り消し） */
+  | { t: 'trade'; view: UgTradeView }
   /** 操作（買う など）の答え。money と armory は会社の今の所持金と保管庫 */
   | { t: 'res'; rid: string; ok: boolean; reason?: string; money?: number; armory?: ArmorySummary }
   /** 地下から出される（理由つき） */
@@ -91,3 +96,31 @@ export type UgTableOp =
 
 /** ゲーム台の様子（ホールデムは見る人ごと。麻雀は後で足す） */
 export type UgTableView = BjView | HeView;
+
+/** プレイヤー間取引の操作 */
+export type UgTradeOp =
+  | { k: 'ask'; to: string }
+  | { k: 'answer'; id: string; accept: boolean }
+  | { k: 'offer'; id: string; give: TradeGive }
+  | { k: 'approve'; id: string }
+  | { k: 'cancel'; id: string };
+
+export interface UgTradeSide {
+  pid: string;
+  name: string;
+  give: TradeGive;
+  approved: boolean;
+}
+
+export interface UgTradeView {
+  id: string;
+  /** asking: 申し込み中、open: 中身を決めている、done: 成立、closed: 取り消し・断り */
+  status: 'asking' | 'open' | 'done' | 'closed';
+  a: UgTradeSide;
+  b: UgTradeSide;
+  /** 取り消し・失敗の理由 */
+  reason?: string;
+  /** 成立したあとの、見ている人の所持金と保管庫 */
+  money?: number;
+  armory?: ArmorySummary;
+}
