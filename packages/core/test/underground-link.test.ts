@@ -47,4 +47,21 @@ describe('地下と共通市場', () => {
     expect(c.openDay?.token).toBe('tok2');
     expect(ugInside(c, T0 + 4000)).toBe(false);
   });
+
+  it('閉店後に歩き回る間の途中のセーブ（送った日の閉店後のまま）があっても、次の日は始めていないので入れる（入れたり入れなかったりしたバグ）', () => {
+    const m = mk();
+    const c = playerCompany(m, 'u1')!;
+    const s = startDay(m, 'u1', T0, 'tok1', c.progress.stateVersion);
+    expect(s.ok).toBe(true);
+    const gameDate = c.openDay!.gameDate;
+    // 送った日（gameDate - 1）の閉店後のセーブ: 始めていない
+    c.checkpoint = { rev: 3, baseVersion: c.progress.stateVersion, token: 'tok1', savedAt: T0 + 1000, day: gameDate - 1, phase: 'closed', sum: 'x', length: 1, slot: 0 };
+    expect(ugEnter(m, 'u1', T0 + 2000).ok).toBe(true);
+    expect(c.openDay).toBeNull();
+    ugLeave(m, c.id);
+    // 次の日の朝（仕込み）に進んだセーブ: 始めている
+    expect(startDay(m, 'u1', T0 + 3000, 'tok2', c.progress.stateVersion).ok).toBe(true);
+    c.checkpoint = { rev: 1, baseVersion: c.progress.stateVersion, token: 'tok2', savedAt: T0 + 4000, day: c.openDay!.gameDate, phase: 'prep', sum: 'x', length: 1, slot: 0 };
+    expect(ugEnter(m, 'u1', T0 + 5000).ok).toBe(false);
+  });
 });
