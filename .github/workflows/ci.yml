@@ -25,7 +25,8 @@ jobs:
 
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # E2E は CI で 35〜40 分かかる（地下・株式の通しを足して 40 分を超えるようになった）。公開リポジトリなので Actions の時間は無料
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
