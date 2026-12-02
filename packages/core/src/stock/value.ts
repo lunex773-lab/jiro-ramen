@@ -1,7 +1,8 @@
 // 株式（docs/STOCK_PLAN.md 4 章 H・I）: 理論株価と、会社が持つ他社株の値打ち。
 //
-// 株式価値 = max(年間の利益の見込み × PER, 0) ＋ 純現金（現金 − 借金）＋ 持っている他社株
+// 株式価値 = max(年間の利益の見込み × PER, 0) × 確かさ ＋ 純現金（現金 − 借金）＋ 持っている他社株
 //   年間の利益の見込み = 直近 28 日（ゲーム内の確定した日）の最終利益の平均 × 365
+//   確かさ = 確定した日の数 ÷ 28（28 日以上は 1。始めたばかりの数日の利益で値段が何十倍にも跳ねないように）
 //   PER = 10 を基準に、売上の伸び（直近 14 日 ÷ その前の 14 日 − 1）× 25 を足す（5〜20）
 // 下限: （純資産 ＋ 持っている他社株）× 0.8。理論株価 = 株式価値 ÷（発行済み − 自己株式）。1 円未満は 1 円。
 // 持っている他社株は、最後の値段と理論株価の低い方で数える（薄い取引で値段をつり上げて水増しされないため）。
@@ -79,13 +80,18 @@ export function companyValue(m: MarketState, c: MarketCompany): number {
   return enterpriseValue(c.state) + holdingsValue(m.stocks, c.id);
 }
 
+/** 利益の評価の確かさ（確定した日が 28 日に満たないうちは、その割合だけ利益を評価に入れる。始めたばかりの数日で値段が跳ねないように） */
+export function earningsConfidence(c: MarketCompany): number {
+  return Math.min(1, c.days.length / STOCK.profitWindowDays);
+}
+
 export function valuation(m: MarketState, c: MarketCompany): Valuation {
   const annual = annualProfit(c);
   const per = perOf(c);
   const cash = netCash(c.state);
   const holdings = holdingsValue(m.stocks, c.id);
   const floor = Math.round((enterpriseValue(c.state) + holdings) * STOCK.valueFloorRatio);
-  const earn = Math.max(0, annual * per) + cash + holdings;
+  const earn = Math.max(0, annual * per) * earningsConfidence(c) + cash + holdings;
   return { annual, per, netCash: cash, holdings, floor, value: Math.round(Math.max(earn, floor)) };
 }
 

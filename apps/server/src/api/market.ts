@@ -634,7 +634,11 @@ export async function stocksMarketApi(req: Request, env: Env, player: AuthedPlay
   if (!isUuid(marketId)) throw new HttpError(404, 'market_not_found', '市場が見つかりません');
   await requireMember(env, marketId, player.id);
   if (req.method === 'GET') {
-    return passThrough(await stub(env, marketId).fetch('https://market/internal/stocks', { method: 'GET', headers: identity(player) }));
+    // ?c=<会社> は銘柄の詳しい様子（板・約定・日足・内訳）
+    const c = new URL(req.url).searchParams.get('c');
+    if (c !== null && (c.length === 0 || c.length > 64)) throw new HttpError(400, 'bad_stock', '銘柄の指定が不正です');
+    const q = c ? `?c=${encodeURIComponent(c)}` : '';
+    return passThrough(await stub(env, marketId).fetch(`https://market/internal/stocks${q}`, { method: 'GET', headers: identity(player) }));
   }
   const body = await readJson(req, MARKET_BODY_LIMIT);
   if (!isObj(body) || !isObj(body.op) || typeof body.op.kind !== 'string' || typeof body.rid !== 'string' || body.rid.length === 0 || body.rid.length > 64) {

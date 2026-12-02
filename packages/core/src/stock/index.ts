@@ -3,4 +3,7 @@ export * from './model';
 export * from './value';
 export * from './setup';
 export * from './view';
+export * from './clock';
+export * from './orders';
+export * from './auction';
 export * from './ops';

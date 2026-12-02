@@ -2,8 +2,10 @@
 // 注文の板は個々の注文を出さず、値段ごとの合計だけ（ほかの会社の注文を見せない）。
 
 import type { MarketState } from '../market';
-import { STOCK, holdingOf, parentOf, ratioOf, votingShares, type HolderId, type InvestorKind, type StockEvent } from './model';
-import { companyValue } from './value';
+import { STOCK, holdingOf, parentOf, ratioOf, votingShares, type Candle, type HolderId, type InvestorKind, type StockEvent } from './model';
+import { companyValue, earningsConfidence, valuation } from './value';
+import { priceBand } from './orders';
+import { nextAuctionAt } from './clock';
 import { holderName, incorporateProblem, INVESTOR_KIND_LABEL } from './setup';
 
 export interface HolderLine {
@@ -58,28 +60,63 @@ export interface StockView {
   } | null;
   investors: { name: string; kind: string; cash: number; worth: number }[];
   events: StockEvent[];
+  /** 自分の会社の注文と、最近の約定 */
+  orders: MyOrderView[];
+  trades: MyTradeView[];
+  /** 自分の会社が端末で営業中（買い注文のお金は届け物で預かる） */
+  busy: boolean;
   nextAuctionAt: number;
+  lastAuctionAt: number;
   serverNow: number;
 }
 
-const JST = 9 * 3_600_000;
+export interface MyOrderView {
+  id: string;
+  companyId: string;
+  name: string;
+  side: 'buy' | 'sell';
+  limit: number | null;
+  qty: number;
+  filled: number;
+  escrow: number;
+  until: number;
+  state: 'pending' | 'open';
+}
 
-/** 次に売買をまとめて成立させる時刻（日本時間の 9・12・15・18・21 時） */
-export function nextAuctionAt(now: number): number {
-  const day = Math.floor((now + JST) / 86_400_000) * 86_400_000 - JST;
-  for (let d = 0; d < 2; d++) {
-    for (const h of STOCK.auctionHoursJst) {
-      const t = day + d * 86_400_000 + h * 3_600_000;
-      if (t > now) return t;
-    }
-  }
-  return day + 2 * 86_400_000 + STOCK.auctionHoursJst[0]! * 3_600_000;
+export interface MyTradeView {
+  at: number;
+  companyId: string;
+  name: string;
+  side: 'buy' | 'sell';
+  price: number;
+  qty: number;
+}
+
+/** 1 つの銘柄の詳しい様子（銘柄を開いたときだけ取りに来る） */
+export interface StockDetailView {
+  line: StockLineView;
+  /** 日足 [日, 始値, 高値, 安値, 終値, 出来高] */
+  candles: Candle[];
+  /** 板（値段ごとの合計。だれの注文かは出さない）。成行は別 */
+  bids: [number, number][];
+  asks: [number, number][];
+  mktBuy: number;
+  mktSell: number;
+  /** 値幅の制限 */
+  band: [number, number];
+  /** 最近の約定（値段・株数・時刻） */
+  prints: { at: number; price: number; qty: number }[];
+  /** 株主（上位 10） */
+  holders: HolderLine[];
+  /** 理論株価の内訳 */
+  valuation: { annual: number; per: number; netCash: number; holdings: number; floor: number; value: number; confidence: number } | null;
 }
 
 export function stockView(m: MarketState, ownerId: string | null, now: number): StockView {
   const sm = m.stocks;
   const me = ownerId ? (m.companies.find((c) => c.kind === 'player' && c.ownerId === ownerId && c.status === 'active') ?? null) : null;
   const myHolder: HolderId | null = me ? `c:${me.id}` : null;
+  const nameOf = (id: string) => m.companies.find((c) => c.id === id)?.name ?? '';
   const lines: StockLineView[] = [];
   for (const l of Object.values(sm?.listings ?? {})) {
     const c = m.companies.find((x) => x.id === l.companyId);
@@ -136,7 +173,54 @@ export function stockView(m: MarketState, ownerId: string | null, now: number): 
       return { name: iv.name, kind: INVESTOR_KIND_LABEL[iv.kind as InvestorKind], cash: iv.cash, worth };
     }),
     events: (sm?.events ?? []).slice(-15).reverse(),
+    orders: (sm?.orders ?? [])
+      .filter((o) => o.holder === myHolder)
+      .map((o) => ({ id: o.id, companyId: o.companyId, name: nameOf(o.companyId), side: o.side, limit: o.limit, qty: o.qty, filled: o.filled, escrow: o.escrow, until: o.until, state: o.state })),
+    trades: (sm?.trades ?? [])
+      .filter((t) => myHolder && (t.buyer === myHolder || t.seller === myHolder))
+      .slice(-20)
+      .reverse()
+      .map((t) => ({ at: t.at, companyId: t.companyId, name: nameOf(t.companyId), side: t.buyer === myHolder ? ('buy' as const) : ('sell' as const), price: t.price, qty: t.qty })),
+    busy: !!me && me.openDay !== null,
     nextAuctionAt: nextAuctionAt(now),
+    lastAuctionAt: sm?.lastAuctionAt ?? 0,
     serverNow: now,
+  };
+}
+
+/** 1 つの銘柄の詳しい様子 */
+export function stockDetail(m: MarketState, ownerId: string | null, companyId: string, now: number): StockDetailView | null {
+  const sm = m.stocks;
+  const l = sm?.listings[companyId];
+  if (!sm || !l) return null;
+  const line = stockView(m, ownerId, now).lines.find((x) => x.id === companyId);
+  if (!line) return null;
+  const me = ownerId ? (m.companies.find((c) => c.kind === 'player' && c.ownerId === ownerId && c.status === 'active') ?? null) : null;
+  const levels = (side: 'buy' | 'sell') => {
+    const map = new Map<number, number>();
+    for (const o of sm.orders) if (o.companyId === companyId && o.side === side && o.limit !== null && o.state === 'open') map.set(o.limit, (map.get(o.limit) ?? 0) + o.qty - o.filled);
+    return [...map.entries()].sort((a, b) => (side === 'buy' ? b[0] - a[0] : a[0] - b[0])).slice(0, 8);
+  };
+  const mkt = (side: 'buy' | 'sell') => sm.orders.filter((o) => o.companyId === companyId && o.side === side && o.limit === null && o.state === 'open').reduce((a, o) => a + o.qty - o.filled, 0);
+  const c = m.companies.find((x) => x.id === companyId);
+  const v = c && !l.delisted ? valuation(m, c) : null;
+  return {
+    line,
+    candles: sm.candles[companyId] ?? [],
+    bids: levels('buy'),
+    asks: levels('sell'),
+    mktBuy: mkt('buy'),
+    mktSell: mkt('sell'),
+    band: priceBand(l),
+    prints: sm.trades
+      .filter((t) => t.companyId === companyId)
+      .slice(-30)
+      .reverse()
+      .map((t) => ({ at: t.at, price: t.price, qty: t.qty })),
+    holders: (Object.entries(l.holdings) as [HolderId, number][])
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10)
+      .map(([h, n]) => ({ name: holderName(m, h), shares: n, ratio: ratioOf(l, h), ...(me && (h === `c:${me.id}` || h === `f:${me.id}`) ? { mine: true } : {}) })),
+    valuation: v && c ? { ...v, confidence: earningsConfidence(c) } : null,
   };
 }

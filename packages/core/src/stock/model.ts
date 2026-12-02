@@ -131,16 +131,58 @@ export interface StockEvent {
   shares?: number;
 }
 
+/** 注文（設計書 4-2）。買いのお金と売りの株は、注文したときに預かる */
+export interface StockOrder {
+  id: string;
+  /** 受け付けた順（同じ値段なら先に受け付けた方から） */
+  seq: number;
+  /** 銘柄（会社） */
+  companyId: Id;
+  holder: HolderId;
+  side: 'buy' | 'sell';
+  /** 指値（円/株）。成行は null（次の成立の時刻だけ出す） */
+  limit: number | null;
+  qty: number;
+  filled: number;
+  /** 預かっているお金（買い。残りの数量 × 値段 ＋ 手数料の見込み） */
+  escrow: number;
+  /** これまでに約定した代金と、払った手数料（手数料は注文ごとに「代金の 0.5%・最低 100 円」を足しながら取る） */
+  amount: number;
+  fee: number;
+  /** この時刻の成立まで出す */
+  until: number;
+  at: number;
+  /** pending: 営業中の端末でお金を預かるのを待っている（成立には出さない） */
+  state: 'pending' | 'open';
+}
+
+/** 約定（設計書 4-3 の記録） */
+export interface Trade {
+  id: string;
+  at: number;
+  companyId: Id;
+  price: number;
+  qty: number;
+  buyer: HolderId;
+  seller: HolderId;
+}
+
 export interface StockMarket {
   schema: number;
   /** 通し番号（注文・約定・出来事の一意の ID） */
   seq: number;
   listings: Record<Id, Listing>;
   investors: AiInvestor[];
+  /** 生きている注文（受け付けた順） */
+  orders: StockOrder[];
+  /** 約定（新しいものが後ろ。最大 keepTrades 件） */
+  trades: Trade[];
+  /** 値幅の基準（prevClose）を決めた日本時間の日 */
+  closeDay: string | null;
   /** 日足（会社ごと。最大 keepCandleDays 日）。売買の成立の時刻だけ書き換わるので、保存は別の塊にする */
   candles: Record<Id, Candle[]>;
   events: StockEvent[];
-  /** 最後に売買をまとめて成立させた時刻・理論株価を計算した期間 */
+  /** 最後に売買をまとめて成立させた時刻（その成立の時刻。同じ時刻を二度しない）・理論株価を計算した期間 */
   lastAuctionAt: number;
   valuedPeriod: string | null;
 }

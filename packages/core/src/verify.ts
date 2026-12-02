@@ -87,6 +87,8 @@ const MAX_PRICE = BALANCE.priceMax;
 
 /** 入金になってよい取引の種類（企業間の貸し借りの入金は、届けたものだけ別に確かめる） */
 const POSITIVE_TYPES: ReadonlySet<Txn['type']> = new Set<Txn['type']>(['sale', 'loan', 'equipmentSale']);
+/** サーバーが営業中の端末へ届ける入金の種類（企業間の貸し借り・株式）。届けた額までしか入らない */
+const DELIVERED_TYPES: ReadonlySet<Txn['type']> = new Set<Txn['type']>(['companyLoan', 'companyCollect', 'stock', 'dividend', 'mgmtFee', 'shareIssue']);
 
 /** 前の状態から次の状態までのお金の動き（取引の種類ごと） */
 export interface MoneyFlows {
@@ -196,10 +198,10 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
   for (const t of newTx) {
     if (!Number.isInteger(t.amount) || !Number.isFinite(t.amount)) reject.push('取引の金額が整数でない');
     if (t.day < prev.day || t.day > next.day) reject.push(`取引の日付が範囲外（${t.day}日）`);
-    // 企業間の貸し借りの入金は、サーバーが営業中に届けたもの（key と金額が合うもの）だけ
+    // 企業間の貸し借り・株式の入金は、サーバーが営業中に届けたもの（key と金額が合うもの）だけ
     const delivered = t.key ? ticket.credits?.find((x) => x.key === t.key) : undefined;
-    if (t.amount > 0 && (t.type === 'companyLoan' || t.type === 'companyCollect')) {
-      if (!delivered || delivered.amount !== t.amount) reject.push(`届けていない貸し借りの入金（${t.type}）`);
+    if (t.amount > 0 && DELIVERED_TYPES.has(t.type)) {
+      if (!delivered || delivered.amount !== t.amount) reject.push(`届けていない入金（${t.type}）`);
     } else if (t.amount > 0 && !POSITIVE_TYPES.has(t.type)) reject.push(`入金にならない取引の種類（${t.type}）`);
   }
   // お金の動き: 台帳（種類ごとの累計）の差で確かめる。取引の一覧は1日の取引が多いと古い分から捨てるため、
@@ -208,11 +210,11 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
   const flows = moneyFlows(prev, next, newTx, reject);
   if (flows.mode === 'ledger') {
     // 届けた貸し借りの入金の合計まで
-    const credited = flows.in('companyLoan') + flows.in('companyCollect');
+    const credited = [...DELIVERED_TYPES].reduce((a, t) => a + flows.in(t), 0);
     const deliveredTotal = (ticket.credits ?? []).reduce((a, x) => a + Math.max(0, x.amount), 0);
-    if (credited > deliveredTotal + V().moneyEps) reject.push('届けていない貸し借りの入金がある');
+    if (credited > deliveredTotal + V().moneyEps) reject.push('届けていない入金がある');
     for (const [type, row] of Object.entries(flows.delta)) {
-      if (row[0] > 0 && !POSITIVE_TYPES.has(type as Txn['type']) && type !== 'companyLoan' && type !== 'companyCollect') reject.push(`入金にならない取引の種類（${type}）`);
+      if (row[0] > 0 && !POSITIVE_TYPES.has(type as Txn['type']) && !DELIVERED_TYPES.has(type as Txn['type'])) reject.push(`入金にならない取引の種類（${type}）`);
     }
   }
   const sum = flows.total;

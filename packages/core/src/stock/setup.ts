@@ -8,6 +8,7 @@ import type { MarketCompany, MarketState } from '../market';
 import { hashString } from '../util';
 import { STOCK, STOCK_SCHEMA, controllerOf, stockEvent, type AiInvestor, type HolderId, type InvestorKind, type Listing, type StockMarket } from './model';
 import { companyValue, priceFromValue, revalueListing, valuation } from './value';
+import { rollStockDay } from './auction';
 
 interface InvestorDef {
   kind: InvestorKind;
@@ -65,8 +66,18 @@ function newInvestor(d: InvestorDef, i: number): AiInvestor {
   };
 }
 
+/** 株式市場の項目を決まった順に並べ直す（別々の塊から読み直したときに、作ったときと同じ形にする） */
+export function orderStockKeys(sm: StockMarket): StockMarket {
+  const base = newStockMarket() as unknown as Record<string, unknown>;
+  const src = sm as unknown as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(base)) if (k in src) out[k] = src[k];
+  for (const k of Object.keys(src)) if (!(k in out)) out[k] = src[k];
+  return out as unknown as StockMarket;
+}
+
 export function newStockMarket(): StockMarket {
-  return { schema: STOCK_SCHEMA, seq: 0, listings: {}, investors: INVESTOR_DEFS.map(newInvestor), candles: {}, events: [], lastAuctionAt: 0, valuedPeriod: null };
+  return { schema: STOCK_SCHEMA, seq: 0, listings: {}, investors: INVESTOR_DEFS.map(newInvestor), orders: [], trades: [], closeDay: null, candles: {}, events: [], lastAuctionAt: 0, valuedPeriod: null };
 }
 
 function newListing(companyId: string, now: number): Listing {
@@ -116,6 +127,12 @@ export function ensureStocks(m: MarketState, now: number): boolean {
     changed = true;
   }
   const sm = m.stocks;
+  // 前の版（段階 2）で保存した株式には、注文・約定・値幅の基準の日がない
+  sm.orders ??= [];
+  sm.trades ??= [];
+  sm.candles ??= {};
+  sm.events ??= [];
+  if (sm.closeDay === undefined) sm.closeDay = null;
   for (const c of m.companies) {
     if (c.kind !== 'ai' || c.status !== 'active' || sm.listings[c.id]) continue;
     listAi(m, sm, c, now);
@@ -155,7 +172,7 @@ export function incorporate(m: MarketState, c: MarketCompany | null, now: number
 }
 
 /**
- * 0時の同期のあと: 理論株価を計算し直し、今の値段をその日の終わりの値段（次の日の値幅の基準）にする。
+ * 0時の同期のあと: 理論株価を計算し直し、今の値段を前の日の最後の値段（その日の値幅の基準）にする。
  * 破産した会社の株は紙くずにする（記録は残す）。同じ期間で二度呼んでも同じ
  */
 export function stocksAfterSync(m: MarketState, periodId: string, now: number): boolean {
@@ -169,8 +186,9 @@ export function stocksAfterSync(m: MarketState, periodId: string, now: number): 
       continue;
     }
     revalueListing(m, l);
-    l.prevClose = l.lastPrice;
   }
+  // 新しい日の値幅の基準（その日のはじめの成立でも同じことをする。二度目は何もしない）
+  rollStockDay(sm, now);
   sm.valuedPeriod = periodId;
   return true;
 }

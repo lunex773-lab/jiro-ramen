@@ -40,7 +40,9 @@ export type AuditKind =
   /** 0時から30分を過ぎて届いた日（無効） */
   | 'market_day_expired'
   /** 受け取ったが気になる点（不自然な値段など。人が見分けるための記録） */
-  | 'market_day_watch';
+  | 'market_day_watch'
+  /** 株の売買の成立（docs/STOCK_PLAN.md。成立した値段と経営権の移り変わりを 1 回 1 行） */
+  | 'stock_auction';
 
 export interface AuditEntry {
   kind: AuditKind;

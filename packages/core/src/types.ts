@@ -940,7 +940,12 @@ export type TxnType =
   | 'companyLoan'
   | 'companyLend'
   | 'companyRepay'
-  | 'companyCollect';
+  | 'companyCollect'
+  /** 株式（docs/STOCK_PLAN.md。市場のサーバーだけが動かす）: 売買（注文の預かり・返金・売却代金）・配当・経営指導料・新株の代金 */
+  | 'stock'
+  | 'dividend'
+  | 'mgmtFee'
+  | 'shareIssue';
 
 /** 取引の台帳の1行: [入金の合計, 出金の合計（0以下）, 件数] */
 export type TxnLedgerRow = [number, number, number];

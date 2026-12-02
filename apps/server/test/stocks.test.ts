@@ -1,6 +1,6 @@
 // 株式（docs/STOCK_PLAN.md）段階 2 のサーバー: 様子・株式会社化・同じ要求の送り直し・保存（別の塊）・古い市場・書き込み行数
-import { playerCompany, type MarketState, type StockView } from '@jiro/core';
-import { runInDurableObject } from 'cloudflare:test';
+import { latestAuctionAt, nextAuctionAt, playerCompany, type HolderId, type MarketState, type StockDetailView, type StockView } from '@jiro/core';
+import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { MARKET_IDENTITY, type MarketRoom } from '../src/market';
@@ -8,6 +8,8 @@ import { callJson, newPlayer, rid } from './helpers';
 
 type Room = {
   rowsWritten: number;
+  skewMs: number;
+  ctx: DurableObjectState;
   market: MarketState;
   dirtyCompanies: Set<string>;
   load(): void;
@@ -114,5 +116,116 @@ describe('株式: サーバー（段階 2）', () => {
     const b = await newPlayer('よそ者');
     const r = await callJson(`/api/v1/market/${marketId}/stocks`, { token: b.token });
     expect(r.status).toBe(404);
+  });
+
+  it('売買: 注文で次の成立の時刻のアラームがかかり、時刻が来ると成立する。詳しい様子・読み直し・書き込み行数', async () => {
+    const { a, marketId, stub } = await newMarket('売買');
+    let target = '';
+    let seller: HolderId = 'i:i1';
+    await runInDurableObject(stub, async (x: MarketRoom) => {
+      const room = x as unknown as Room;
+      // 次の成立の 1 時間前にそろえる
+      room.skewMs = nextAuctionAt(Date.now()) - 3_600_000 - Date.now();
+      const c = playerCompany(room.market, a.playerId)!;
+      c.state.money = 5_000_000;
+      room.dirtyCompanies.add(c.id);
+      const l = Object.values(room.market.stocks!.listings)[0]!;
+      target = l.companyId;
+      l.lastPrice = l.prevClose = 100;
+      room.market.stocks!.closeDay = new Date(room.skewMs + Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+      seller = (Object.keys(l.holdings).find((h) => h.startsWith('i:')) as HolderId);
+      room.save();
+    });
+    // AI の投資家の売り（段階 4 までの代わりに、直接出す）
+    await runInDurableObject(stub, async (x: MarketRoom) => {
+      const room = x as unknown as Room;
+      const { placeStockOrder } = await import('@jiro/core');
+      const r = placeStockOrder(room.market, seller, { companyId: target, side: 'sell', limit: 100, qty: 50 }, Date.now() + room.skewMs);
+      expect(r.ok).toBe(true);
+      room.save();
+    });
+    let rows = 0;
+    await runInDurableObject(stub, async (x: MarketRoom) => {
+      const room = x as unknown as Room;
+      const w = room.rowsWritten;
+      const res = await room.fetch(new Request('https://market/internal/stocks', { method: 'POST', headers: { 'Content-Type': 'application/json', [MARKET_IDENTITY.playerId]: a.playerId }, body: JSON.stringify({ rid: 'b1', op: { kind: 'order', companyId: target, side: 'buy', limit: 100, qty: 50, days: 1 } }) }));
+      expect(((await res.json()) as { ok: boolean }).ok).toBe(true);
+      rows = room.rowsWritten - w;
+      // 次の成立の時刻にアラームがかかっている
+      const alarm = await room.ctx.storage.getAlarm();
+      expect(alarm).toBe(nextAuctionAt(Date.now() + room.skewMs));
+    });
+    console.log(JSON.stringify({ orderRows: rows }));
+    // 注文: 会社の状態（お金）と株式の塊。約定・日足の塊は書かない
+    expect(rows).toBeLessThanOrEqual(14);
+    // 時刻を成立のすぐあとへ。アラームで成立する
+    await runInDurableObject(stub, async (x: MarketRoom) => {
+      const room = x as unknown as Room;
+      room.skewMs = nextAuctionAt(Date.now() + room.skewMs) + 1000 - Date.now();
+    });
+    await runDurableObjectAlarm(stub);
+    await runInDurableObject(stub, async (x: MarketRoom) => {
+      const room = x as unknown as Room;
+      const sm = room.market.stocks!;
+      expect(sm.lastAuctionAt).toBe(latestAuctionAt(Date.now() + room.skewMs));
+      const me = playerCompany(room.market, a.playerId)!;
+      expect(sm.listings[target]!.holdings[`c:${me.id}`]).toBe(50);
+      expect(me.state.money).toBe(5_000_000 - 5000 - 100);
+      // 注文がなくなったので、成立のためのアラームはない（0時の同期だけ）
+      const before = JSON.stringify(sm);
+      room.load();
+      expect(JSON.stringify(room.market.stocks)).toBe(before);
+    });
+    const d = await callJson<StockDetailView>(`/api/v1/market/${marketId}/stocks?c=${target}`, { token: a.token });
+    expect(d.status).toBe(200);
+    expect(d.body.prints[0]).toMatchObject({ price: 100, qty: 50 });
+    expect(d.body.candles).toHaveLength(1);
+    const v = await callJson<StockView>(`/api/v1/market/${marketId}/stocks`, { token: a.token });
+    expect(v.body.trades[0]).toMatchObject({ side: 'buy', price: 100, qty: 50 });
+  });
+
+  it('アラームが遅れても、要求のときに過ぎた成立を先に行う', async () => {
+    const { a, marketId, stub } = await newMarket('遅れ');
+    let target = '';
+    await runInDurableObject(stub, async (x: MarketRoom) => {
+      const room = x as unknown as Room;
+      room.skewMs = nextAuctionAt(Date.now()) - 600_000 - Date.now();
+      const now = Date.now() + room.skewMs;
+      const l = Object.values(room.market.stocks!.listings)[0]!;
+      target = l.companyId;
+      l.lastPrice = l.prevClose = 100;
+      room.market.stocks!.closeDay = new Date(now + 9 * 3_600_000).toISOString().slice(0, 10);
+      const { placeStockOrder } = await import('@jiro/core');
+      const hs = Object.keys(l.holdings).filter((h) => h.startsWith('i:')) as HolderId[];
+      expect(placeStockOrder(room.market, hs[0]!, { companyId: target, side: 'sell', limit: 100, qty: 10 }, now).ok).toBe(true);
+      expect(placeStockOrder(room.market, hs[1]!, { companyId: target, side: 'buy', limit: 100, qty: 10 }, now).ok).toBe(true);
+      room.save();
+      room.skewMs += 1_200_000;
+    });
+    const v = await callJson<StockView>(`/api/v1/market/${marketId}/stocks`, { token: a.token });
+    expect(v.body.lastAuctionAt).toBeGreaterThan(0);
+    const d = await callJson<StockDetailView>(`/api/v1/market/${marketId}/stocks?c=${target}`, { token: a.token });
+    expect(d.body.prints[0]).toMatchObject({ price: 100, qty: 10 });
+  });
+
+  it('端末で営業中の会社の買い注文: 預かりの届け物が応答に入る', async () => {
+    const { a, marketId, stub } = await newMarket('営業中');
+    let target = '';
+    await runInDurableObject(stub, async (x: MarketRoom) => {
+      const room = x as unknown as Room;
+      const c = playerCompany(room.market, a.playerId)!;
+      c.openDay = { token: 'tk', gameDate: 1, periodId: '2026-01-01', startedAt: Date.now(), baseVersion: c.progress.stateVersion, demand: {} };
+      target = Object.keys(room.market.stocks!.listings)[0]!;
+      room.dirtyCompanies.add(c.id);
+      room.save();
+    });
+    const r = await callJson<{ ok: boolean; inbox?: { id: string; amount: number; needsFunds?: boolean }[] }>(`/api/v1/market/${marketId}/stocks`, { token: a.token, body: { rid: rid('o'), op: { kind: 'order', companyId: target, side: 'buy', limit: 10, qty: 5, days: 1 } } });
+    expect(r.body.ok).toBe(true);
+    expect(r.body.inbox).toHaveLength(1);
+    expect(r.body.inbox![0]!.amount).toBeLessThan(0);
+    expect(r.body.inbox![0]!.needsFunds).toBe(true);
+    const v = await callJson<StockView>(`/api/v1/market/${marketId}/stocks`, { token: a.token });
+    expect(v.body.busy).toBe(true);
+    expect(v.body.orders[0]!.state).toBe('pending');
   });
 });

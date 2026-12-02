@@ -56,6 +56,12 @@ import {
   parseStockOp,
   stockOp,
   stockView,
+  stockDetail,
+  runAuction,
+  dueAuction,
+  nextAuctionAt,
+  orderStockKeys,
+  type StockMarket,
   type Action,
   type ActionResult,
   type CheckpointMeta,
@@ -75,6 +81,7 @@ import { HttpError, STATE_BODY_LIMITS, unpackStateBody } from './http';
 import { grantCommunityRewards, grantFinalRewards, rankStatements } from './rank-store';
 import { ensureSchema } from './schema';
 import { isObj, log, safeJsonParse } from './util';
+import { audit } from './audit';
 
 const CHUNK_CHARS = 64 * 1024;
 /**
@@ -208,14 +215,23 @@ export class MarketRoom extends DurableObject<Env> {
     }
     this.market = { ...(shell as unknown as MarketShell), companies } as MarketState;
     // 株式（docs/STOCK_PLAN.md）。古い市場にはない（要求のときに ensureStocks で作る）
+    // 株式は 3 つの塊: 'stocks'（銘柄・注文・投資家。注文のたびに変わる）・'stockLog'（約定・出来事）・'stockCandles'（日足。成立のときだけ変わる）
     const stocksText = this.readBlob('stocks');
     if (stocksText !== null) {
       const sm = safeJsonParse(stocksText);
-      if (!isObj(sm)) {
+      const logText = this.readBlob('stockLog');
+      const lg = logText === null ? {} : safeJsonParse(logText);
+      const cdText = this.readBlob('stockCandles');
+      const cd = cdText === null ? null : safeJsonParse(cdText);
+      if (!isObj(sm) || !isObj(lg) || (cd !== null && !isObj(cd))) {
         this.fail('market_stocks_corrupt');
         return;
       }
-      this.market.stocks = sm as unknown as MarketState['stocks'];
+      // 前の版（1 つの塊）なら、そのまま
+      if (isObj(lg) && Array.isArray(lg.trades)) sm.trades = lg.trades;
+      if (isObj(lg) && Array.isArray(lg.events)) sm.events = lg.events;
+      if (cd) sm.candles = cd;
+      this.market.stocks = orderStockKeys(sm as unknown as StockMarket);
     }
     const cids = this.readBlob('cids');
     const raw = cids === null ? {} : safeJsonParse(cids);
@@ -403,14 +419,25 @@ export class MarketRoom extends DurableObject<Env> {
     const { stocks, ...rest } = m;
     const shell: MarketShell = { ...rest, companies: m.companies.map(({ state: _s, ...r }) => r) };
     const shellText = JSON.stringify(shell);
-    // 株式は別の塊（変わっていなければ書かない。売買のたびに共通部分を書き直さない）
-    const stocksText = stocks ? JSON.stringify(stocks) : null;
+    // 株式は別の塊（変わっていなければ書かない。売買のたびに共通部分を書き直さない）。注文のたびに変わる所と、
+    // 成立のときだけ変わる所（約定・出来事・日足）を分け、注文で書き直す行を少なくする
+    let stocksText: string | null = null;
+    let stockLogText: string | null = null;
+    let candlesText: string | null = null;
+    if (stocks) {
+      const { trades, events, candles, ...core } = stocks;
+      stocksText = JSON.stringify(core);
+      stockLogText = JSON.stringify({ trades, events });
+      candlesText = JSON.stringify(candles);
+    }
     const companies = [...this.dirtyCompanies].map((id) => m.companies.find((c) => c.id === id)).filter((c): c is MarketCompany => !!c);
     this.tx(() => {
       for (const c of companies) this.writeCompany(c);
       // 共通部分（企業の進行・同期の状態・地下の札）。変わった断片だけ書き直す
       this.writeBlob('shell', shellText);
       if (stocksText !== null) this.writeBlob('stocks', stocksText);
+      if (stockLogText !== null) this.writeBlob('stockLog', stockLogText);
+      if (candlesText !== null) this.writeBlob('stockCandles', candlesText);
       this.writeBlob('cids', JSON.stringify(Object.fromEntries([...this.cids.entries()].map(([k, c]) => [k, c.entries()]))));
       this.kvPut('meta', JSON.stringify(this.meta));
     });
@@ -421,7 +448,10 @@ export class MarketRoom extends DurableObject<Env> {
 
   private async ensureAlarm(now: number): Promise<void> {
     if (!this.market) return;
-    const at = nextSyncAt(this.market, now);
+    const sync = nextSyncAt(this.market, now);
+    // 株の注文があれば、次の成立の時刻にも起きる（注文がなければ起きない。無料枠の要求の数）
+    const auction = this.auctionWanted() ? nextAuctionAt(now) : null;
+    const at = sync === null ? auction : auction === null ? sync : Math.min(sync, auction);
     if (at === null) return;
     const cur = await this.ctx.storage.getAlarm();
     if (cur === null || cur > at) await this.ctx.storage.setAlarm(at);
@@ -537,6 +567,29 @@ export class MarketRoom extends DurableObject<Env> {
     if (m.settings.endsAt !== null && periodId >= jstDateKey(m.settings.endsAt - 1)) await grantFinalRewards(db, m.id, m.name, now);
   }
 
+  /** 次の成立の時刻に起きる必要があるか（注文があるとき） */
+  private auctionWanted(): boolean {
+    return (this.market?.stocks?.orders.length ?? 0) > 0;
+  }
+
+  /**
+   * 株の売買をまとめて成立させる（時刻が来ていれば。0時の計算中はしない）。お金の動いた会社を保存し、
+   * 成立した値段と経営権の移り変わりを監査記録に 1 行で残す
+   */
+  private runStockAuction(now: number): void {
+    const m = this.market;
+    // 注文がなければ成立させない（書き込みをしない。前の時刻の成立をあとで行っても、その時刻より後の注文は出さない）
+    if (!m || !this.auctionWanted() || syncPending(m, now) || this.syncBusy || dueAuction(m.stocks, now) === null) return;
+    const before = this.versions();
+    const r = runAuction(m, now);
+    if (!r) return;
+    this.markChanged(before);
+    this.save();
+    if (r.prints.length > 0 || r.controlChanges.length > 0) {
+      this.ctx.waitUntil(audit(this.env.DB, { kind: 'stock_auction', detail: { marketId: this.meta?.marketId, at: r.at, prints: r.prints, control: r.controlChanges } }));
+    }
+  }
+
   /** 市場のデータをすべて消す（アラームも止める）。0時の集計を書いている最中は断る（消したあとに集計が書き戻されないように） */
   private async destroy(): Promise<Response> {
     if (this.syncBusy) return json({ error: 'market_syncing', message: '0時の計算中です。少しあとでもう一度お試しください' }, 409);
@@ -560,7 +613,9 @@ export class MarketRoom extends DurableObject<Env> {
       await this.ctx.storage.setAlarm(Date.now() + ALARM_BUSY_RETRY_MS);
       return;
     }
-    await this.advanceSync(this.now());
+    const now = this.now();
+    this.runStockAuction(now);
+    await this.advanceSync(now);
   }
 
   // ───────────────────────── HTTP（Worker からの内部呼び出し） ─────────────────────────
@@ -583,6 +638,8 @@ export class MarketRoom extends DurableObject<Env> {
     if (ensureContests(m, now)) this.save();
     // 株式市場（古い市場には読み込んだときに足す。AI 企業の上場。docs/STOCK_PLAN.md）
     if (ensureStocks(m, now)) this.save();
+    // 成立の時刻が過ぎていれば先に成立させる（アラームが遅れても同じ結果）
+    this.runStockAuction(now);
     if (url.pathname === '/internal/join' && req.method === 'POST') {
       const body = (await req.json()) as { companyName?: unknown };
       const r = joinMarket(m, playerId, typeof body.companyName === 'string' ? body.companyName : '', now);
@@ -646,7 +703,14 @@ export class MarketRoom extends DurableObject<Env> {
       return json({ ok: true, strikeId: r.strike.id, prefName: r.strike.prefName, targets: Object.keys(r.strike.schedule).length, missiles: me?.state.armory?.missiles ?? 0, stateVersion: me?.progress.stateVersion ?? null });
     }
     // 株式（docs/STOCK_PLAN.md）: 様子（証券の画面を開いたときだけ）と操作（要求 ID で一度だけ）
-    if (url.pathname === '/internal/stocks' && req.method === 'GET') return json(stockView(m, playerId, now));
+    if (url.pathname === '/internal/stocks' && req.method === 'GET') {
+      const cid = url.searchParams.get('c');
+      if (cid) {
+        const d = stockDetail(m, playerId, cid, now);
+        return d ? json(d) : json({ error: 'not_found', message: 'その銘柄はありません' }, 404);
+      }
+      return json(stockView(m, playerId, now));
+    }
     if (url.pathname === '/internal/stocks' && req.method === 'POST') {
       const body = safeJsonParse(await req.text());
       const op = isObj(body) ? parseStockOp(body.op) : null;
@@ -664,8 +728,11 @@ export class MarketRoom extends DurableObject<Env> {
         this.cids.set(playerId, cache);
         this.markChanged(before);
         this.save();
+        await this.ensureAlarm(now);
       }
-      return json(res);
+      // 端末で営業中なら、お金の預かり・返金の届け物をすぐ渡す（端末がすぐ入れて返事をする。60 秒の見回りを待たない）
+      const me = playerCompany(m, playerId);
+      return json(me?.openDay ? { ...res, inbox: marketCreditInbox(m, playerId) } : res);
     }
     // 月間ラーメン大賞（じろ8）: 出品（会社の今の値段で）・投票（プレイヤー1人1票）
     if (url.pathname === '/internal/contest' && req.method === 'POST') {

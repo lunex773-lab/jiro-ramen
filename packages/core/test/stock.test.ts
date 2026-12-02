@@ -44,7 +44,7 @@ const T0 = at(P0, 10);
 const mk = (settings = {}): MarketState => createMarket({ id: 'm', name: '株の市場', seed: 7, now: T0, settings, creator: { ownerId: 'u1', companyName: '株式亭' } });
 
 const listing = (holdings: Partial<Record<HolderId, number>>, treasury = 0): Listing => {
-  const shares = Object.values(holdings).reduce((a, b) => a + (b ?? 0), 0) + treasury;
+  const shares = Object.values(holdings).reduce<number>((a, b) => a + (b ?? 0), 0) + treasury;
   const l: Listing = { companyId: 'x', shares, treasury, holdings, lastPrice: 100, prevClose: 100, theoretical: 100, value: 0, per: 10, dividendRate: 0, controller: null, listedAt: 0, lastIssueAt: null };
   l.controller = controllerOf(l);
   return l;

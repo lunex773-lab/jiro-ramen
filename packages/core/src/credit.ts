@@ -190,6 +190,39 @@ function busy(c: MarketCompany): boolean {
   return c.openDay !== null;
 }
 
+/**
+ * 届け物の続きの受け手（貸し借り以外。株式の注文の預かり など）。then の「:」の前の名前で呼ぶ。
+ * 届け物の仕組み（営業中の端末へ届ける・返事・日の確定のときにサーバーの状態に入れる）を、ほかの機能でも使えるようにする
+ */
+const THEN_HANDLERS = new Map<string, (m: MarketState, d: CreditDelivery, now: number) => void>();
+export function onDeliveryThen(kind: string, fn: (m: MarketState, d: CreditDelivery, now: number) => void): void {
+  THEN_HANDLERS.set(kind, fn);
+}
+
+/** 会社にお金を入れる（営業中なら届け物。営業中でなければすぐ入れて、状態の版を上げる） */
+export function payInCompany(m: MarketState, c: MarketCompany, amount: number, type: TxnType, memo: string, key: string, now: number): void {
+  payIn(m, c, amount, type, memo, key, now);
+}
+
+/**
+ * 会社からお金を出す。営業中なら「お金が足りるか確かめてから出す」届け物にし、続き（then）は端末の返事か日の確定のときに呼ぶ（'pending' を返す）。
+ * 営業中でなければ、足りればすぐ出して 'paid'、足りなければ 'short'
+ */
+export function payOutCompany(m: MarketState, c: MarketCompany, amount: number, type: TxnType, memo: string, key: string, then: string, now: number): 'paid' | 'pending' | 'short' {
+  if (busy(c)) {
+    if (!deliveriesOf(m).some((d) => d.id === key)) deliver(m, { id: key, companyId: c.id, amount: -amount, type, memo, needsFunds: true, status: 'pending', then, at: now });
+    return 'pending';
+  }
+  if (c.state.money < amount) return 'short';
+  if (!cash(c.state, type, -amount, memo, key)) return 'short';
+  touched(c);
+  return 'paid';
+}
+
+export function companyBusy(c: MarketCompany): boolean {
+  return busy(c);
+}
+
 /** 会社の状態に、企業間の貸し借りの残り（借りている額・貸している額）を書く（企業価値と負債に入れる） */
 export function refreshCreditBook(m: MarketState): void {
   const owed = new Map<string, number>();
@@ -331,6 +364,11 @@ export function ackDeliveries(m: MarketState, c: MarketCompany, acks: { id: stri
 function runThen(m: MarketState, d: CreditDelivery, now: number): void {
   if (!d.then) return;
   const [kind, id] = d.then.split(':');
+  const h = THEN_HANDLERS.get(kind!);
+  if (h) {
+    h(m, d, now);
+    return;
+  }
   const cr = creditsOf(m).find((x) => x.id === id);
   if (!cr) return;
   if (kind === 'lend') {
