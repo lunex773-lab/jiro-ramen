@@ -1066,7 +1066,7 @@ const VERBS: VerbDef[] = [
     match: (t) => t.kind === 'fixture' && t.id === ELEVATOR_ID,
     phases: ALL_PHASES,
     skill: 'general',
-    plan: (s) => (s.tutorial ? no('エレベーターに乗る', '動いていません') : ok('エレベーターに乗る', 0, 1)),
+    plan: (s) => (s.tutorial ? no('エレベーターに乗る', '電源が入っていない') : ok('エレベーターに乗る', 0, 1)),
     applyUnit: () => undefined,
   },
   // ── 隠し扉と武器庫（じろ1 5.12。地下の計画 2026-12-01 でエレベーターの横へ移した） ──

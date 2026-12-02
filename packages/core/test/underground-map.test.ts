@@ -1,6 +1,6 @@
 // 地下の地図（地下の計画 2026-12-01）: エレベーターを降りた所から、すべての台・商人・バー・エレベーターへ歩いて行ける
 import { describe, expect, it } from 'vitest';
-import { BALANCE, UG_MAP, ugMove, ugWalkable, ugWalls, type Vec2 } from '../src';
+import { BALANCE, UG_MAP, ugEscape, ugMove, ugWalkable, ugWalls, type Vec2 } from '../src';
 
 const R = BALANCE.player.radius;
 
@@ -72,5 +72,23 @@ describe('地下の地図', () => {
     expect(walls.length).toBeGreaterThan(10);
     // 東の通路の口（x=10, z 8〜12）に壁がない
     expect(walls.some((w) => w.x0 === 10 && w.x1 === 10 && Math.max(w.z0, w.z1) > 8.2 && Math.min(w.z0, w.z1) < 11.8)).toBe(false);
+  });
+
+  it('どの台の席を立っても、近くの歩ける所へ出て動ける（椅子にめり込んで動けなくなっていた。オーナーの指摘 2026-12-02）', () => {
+    const r = BALANCE.player.radius;
+    for (const t of UG_MAP.tables) {
+      for (const seat of t.seats) {
+        const out = ugEscape(seat, r);
+        expect(ugWalkable(out, r), `${t.id}`).toBe(true);
+        expect(Math.hypot(out.x - seat.x, out.z - seat.z)).toBeLessThan(1);
+        // 出たあと、少なくともどこかの向きへ歩ける
+        const moved = [0, 1, 2, 3].some((k) => {
+          const a = (k * Math.PI) / 2;
+          const q = ugMove(out, Math.sin(a) * 0.5, Math.cos(a) * 0.5, r);
+          return Math.hypot(q.x - out.x, q.z - out.z) > 0.3;
+        });
+        expect(moved, `${t.id}`).toBe(true);
+      }
+    }
   });
 });

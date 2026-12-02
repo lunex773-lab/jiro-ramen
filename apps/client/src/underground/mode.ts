@@ -12,6 +12,7 @@ import {
   UG_GESTURES,
   UG_MAP,
   UG_MAX_MEMBERS,
+  ugEscape,
   ugMove,
   type UgGesture,
   type UgMemberView,
@@ -523,6 +524,11 @@ export class UndergroundMode {
     c.enabled = this.welcomed && !this.leaving && !this.shop && !this.trade?.ui;
     c.update();
     let moving = false;
+    // 席を立った・台にめり込んだ: いちばん近い歩ける所へ出す（椅子にめり込んで動けなくなっていた。オーナーの指摘 2026-12-02）
+    if (!this.seated && this.welcomed) {
+      const out = ugEscape(this.pos, BALANCE.player.radius);
+      if (out !== this.pos) this.pos = out;
+    }
     // 席に座っている間は歩かない（見回すのはできる）
     if (c.enabled && !this.seated) {
       const speed = BALANCE.player.walkSpeed;

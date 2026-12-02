@@ -87,6 +87,9 @@ export class BrowserStore implements SaveStore {
   }
 }
 
+
+/** エレベーターに乗れないときの知らせ（オーナーの指示 2026-12-02） */
+const ELEVATOR_OFF = '電源が入っていない';
 export class App {
   readonly root: HTMLElement;
   readonly canvas: HTMLCanvasElement;
@@ -122,6 +125,10 @@ export class App {
   /** 共通市場: 営業の結果を送っている最中・送信の状態の表示（結果の画面の中）・途中のセーブ（じろ7 4・5） */
   private sending = false;
   private sendStatusEl: HTMLElement | null = null;
+  /** 営業報告の画面を出している（経営メニューを閉じたら戻る） */
+  private reportOpen = false;
+  /** その日の営業報告を一度開いた（下のボタンを「営業報告へ」にする） */
+  private reportSeen = false;
   private sendRetry: number | null = null;
   private cloudTimer: number | null = null;
   private cloudSaving = false;
@@ -477,7 +484,9 @@ export class App {
   private setSendStatus(kind: 'aggregate' | 'sending' | 'done' | 'pending' | 'error', text: string, retry = false): void {
     const el = this.sendStatusEl;
     if (!el) {
+      // 店に残っている間（営業報告の画面を出していない）: 送れた・送れないだけ知らせる
       if (kind === 'pending' || kind === 'error') toast(this.uiLayer, text, 'warn', 5000);
+      else if (kind === 'done') toast(this.uiLayer, `📨 ${text.replace(/^確定済み: /, '')}`, 'good', 3000);
       return;
     }
     el.className = `send-status ${kind}`;
@@ -738,6 +747,7 @@ export class App {
       onFire: () => this.fireWeapon(),
       onElevator: () => this.rideElevator(),
       onResults: () => this.showResults(),
+      resultsLabel: () => (this.reportSeen ? '📋 営業報告へ' : '🔒 お店を閉める'),
       // 共通市場の会社だけ保管庫に出る（市場の営業はゲームを始めたあとにつなぐので、押したときに確かめる）
       onLaunchMissile: (pref) => this.launchMissile(pref),
     });
@@ -1097,9 +1107,10 @@ export class App {
   private elevatorProblem(): string | null {
     const host = this.host;
     const mp = this.marketPlay;
-    if (!host || !mp || !(host instanceof MarketHost)) return '地下へ行けるのは共通市場（オンライン市場）のときだけです';
+    // 乗れないときは理由を言わず「電源が入っていない」（オーナーの指示 2026-12-02。乗れるのは共通市場で、営業データを送ってから次の日を始めるまで）
+    if (!host || !mp || !(host instanceof MarketHost)) return ELEVATOR_OFF;
     const s = host.state;
-    if (s.phase !== 'closed' || mp.session.committedDay !== s.day || mp.session.hasPending()) return '地下へ行けるのは、その日の営業を送ったあと（閉店後）だけです';
+    if (s.phase !== 'closed' || mp.session.committedDay !== s.day || mp.session.hasPending()) return ELEVATOR_OFF;
     return null;
   }
 
@@ -1375,10 +1386,21 @@ export class App {
     this.lastPhase = s.phase;
     if (s.phase === 'closed') {
       this.controls?.releaseAll();
-      // 営業中の知らせ（客が帰った など）は、結果の画面にかぶらないように消す
+      // 営業中の知らせ（客が帰った など）は消す
       for (const t of Array.from(this.root.querySelectorAll('.toasts'))) t.replaceChildren();
-      if (prev !== 'closed' || initial) this.autosave('dayEnd');
-      this.showResults();
+      if (prev !== 'closed' || initial) {
+        this.autosave('dayEnd');
+        this.reportSeen = false;
+      }
+      // オーナーの指示 2026-12-02: 営業が終わっても営業報告の画面は自動で出さず、店に残る（共通市場は営業データだけ先にサーバーへ送る）。
+      // 下の「お店を閉める」で営業報告の画面へ。練習の日（チュートリアル）は精算の説明があるので今までどおりすぐ出す
+      if (s.tutorial?.kind === 'basics') this.showResults();
+      else {
+        this.reportOpen = false;
+        this.sendStatusEl = null;
+        this.show(null);
+        if (this.marketPlay) void this.finalizeAndSend();
+      }
     } else if (s.phase === 'bankrupt' && this.marketPlay) {
       // 共通市場: 破産の日はサーバーへ送ってから市場の画面へ（commitMarketDay が知らせる）
       this.controls?.releaseAll();
@@ -1438,8 +1460,12 @@ export class App {
         },
         onManage: () => this.openManage(),
         saveTitleLabel: this.marketPlay ? '市場の画面へ' : undefined,
-        // 共通市場: 結果の画面を閉じて店の外を歩ける（閉店後に地下へのエレベーターへ。地下の計画 2026-12-01）
-        onWalk: this.marketPlay ? () => this.show(null) : undefined,
+        // 店に戻る（オーナーの指示 2026-12-02。下の「営業報告へ」でまた開ける）
+        onBackToShop: () => {
+          this.reportOpen = false;
+          this.sendStatusEl = null;
+          this.show(null);
+        },
         onSaveTitle: () => {
           if (this.marketPlay) {
             void this.returnToTitle();
@@ -1457,6 +1483,8 @@ export class App {
       else screenEl.prepend(st);
       this.sendStatusEl = st;
     } else this.sendStatusEl = null;
+    this.reportOpen = true;
+    this.reportSeen = true;
     this.show(screenEl);
     if (this.marketPlay) void this.finalizeAndSend();
   }
@@ -1539,8 +1567,8 @@ export class App {
   closeManage(): void {
     this.manage?.close();
     this.screenEl?.classList.remove('behind');
-    // 閉店後の結果画面に戻る
-    if (this.host?.state.phase === 'closed') this.showResults();
+    // 営業報告の画面から開いたときは、営業報告の画面に戻る（店にいたときは店に戻る）
+    if (this.host?.state.phase === 'closed' && this.reportOpen) this.showResults();
   }
 
   private openEditor(): void {

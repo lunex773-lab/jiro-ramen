@@ -21,6 +21,7 @@ import {
   type Employee,
   type GameState,
   type Task,
+  type DayReport,
 } from '../src';
 import { addSoloBot, newGame, run, runDay } from './helpers';
 
@@ -92,6 +93,16 @@ describe('仕込みの目安を「人前」で見る', () => {
     runDay(s, ctx);
     const r = s.history.at(-1)!;
     if (r.served > 0 && (r.usedItems?.yasai ?? 0) > 0) expect(prepPerBowl(s, 'yasai')).toBeCloseTo(r.usedItems!.yasai! / r.served, 5);
+  });
+
+  it('自動営業の日（生の材料で数える日）は1人前に入れない（209人前で豚190枚のように少なく出ていた。オーナーの指摘 2026-12-02）', () => {
+    const { s } = newGame(305);
+    const base = { ...s.today, day: 1, served: 100 } as unknown as DayReport;
+    // 自分で営業した日: 豚 340 枚 ÷ 100 杯 = 3.4 枚
+    s.history.push({ ...base, day: 1, usedItems: { buta: 340 } });
+    // 自動営業の日: 仕込み品（豚）は数えず、生の材料（pork_raw）で数える
+    for (let d = 2; d <= 6; d++) s.history.push({ ...base, day: d, usedItems: { pork_raw: 16 }, managed: 'manager' });
+    expect(prepPerBowl(s, 'buta')).toBeCloseTo(3.4, 5);
   });
 });
 

@@ -94,7 +94,7 @@ test('設備を見ると操作ボタンが出て、丼を取って並べられ�
   await shot(page, '04-assembly');
 });
 
-test('地下へのエレベーター: 店の右隣の建物の側面にあり、ひとりプレイでは乗れない（共通市場だけ。地下の計画 2026-12-01）', async ({ page }) => {
+test('地下へのエレベーター: 店の右隣の建物の側面にあり、ひとりプレイでは乗れない（共通市場だけ。乗れないときは「電源が入っていない」）', async ({ page }) => {
   await startNewGame(page);
   expect(await page.evaluate(() => (window as unknown as { __jiro: Jiro }).__jiro.debugFace('elevator'))).toBe(true);
   await expect(page.locator('.focus-label')).toContainText('エレベーター');
@@ -102,7 +102,7 @@ test('地下へのエレベーター: 店の右隣の建物の側面にあり、
   await expect(ride).toBeVisible();
   await shot(page, 'elevator');
   await press(ride);
-  await expect(page.locator('.toast').filter({ hasText: '共通市場' })).toBeVisible();
+  await expect(page.locator('.toast').filter({ hasText: '電源が入っていない' })).toBeVisible();
 });
 
 test('隠し扉と武器庫: 店の外の横の壁を押すと開き、武器を持つと出る「撃つ」ボタンで照準の先の客を撃つと血を流して死に、ほかの客は逃げ、等速に戻り、警察が来て逮捕され、暗くなってその日の営業が終わる（じろ1 5.12・2026-11-11）', async ({ page }) => {
@@ -1720,7 +1720,8 @@ test('会社: 12席・評判★4.0以上の店になると「会社」の画面�
     return { ok: r.ok, id: e.id };
   });
   expect(hired.ok).toBe(true);
-  // 閉店後で今日の日報がない日は「次の日へ」の画面が出る（そこから経営メニューを開く）
+  // 閉店後で今日の日報がない日は、「お店を閉める」で「次の日へ」の画面が出る（そこから経営メニューを開く）
+  await page.locator('[data-open-results]').click();
   await page.getByRole('button', { name: /経営メニュー/ }).click();
   const tab = page.getByRole('button', { name: '会社', exact: true });
   await expect(tab).toBeVisible();
@@ -1860,6 +1861,8 @@ test('期限を過ぎた未払金を払えず次の日に進めないとき、�
       await app.host.act({ type: 'openShop' });
       for (let i = 0; i < 20000 && app.host.state.phase !== 'closed'; i++) app.host.tick(0.5);
     });
+    // 営業が終わると店に残る。「お店を閉める」で営業報告の画面へ（オーナーの指示 2026-12-02）
+    await page.locator('[data-open-results]').click();
     await expect(page.getByRole('button', { name: '翌日の仕込みへ →' })).toBeVisible();
     await page.evaluate(() => {
       const s = (window as unknown as OD).__jiro.host.state;

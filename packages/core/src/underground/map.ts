@@ -212,6 +212,22 @@ export function ugWalkable(p: Vec2, radius: number): boolean {
   return !UG_MAP.obstacles.some((o) => inside(p, o, radius));
 }
 
+/**
+ * 歩けない所（台・椅子の位置にめり込んだ。ゲームの席を立った直後など）から、いちばん近い歩ける所へ出す（歩ければそのまま）。
+ * 0.1m 刻みで 2m まで、16 方向を探す。見つからなければそのまま
+ */
+export function ugEscape(p: Vec2, radius: number): Vec2 {
+  if (ugWalkable(p, radius)) return p;
+  for (let r = 0.1; r <= 2.0001; r += 0.1) {
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2;
+      const q = { x: p.x + Math.sin(a) * r, z: p.z + Math.cos(a) * r };
+      if (ugWalkable(q, radius)) return q;
+    }
+  }
+  return p;
+}
+
 /** ぶつかりを考えて動く（軸ごとに試して壁沿いに滑る。大きく動くときは細かく刻む） */
 export function ugMove(from: Vec2, dx: number, dz: number, radius: number): Vec2 {
   const len = Math.hypot(dx, dz);

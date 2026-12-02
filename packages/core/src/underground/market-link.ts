@@ -18,7 +18,8 @@ export function ugEnter(m: MarketState, ownerId: string, now: number): UgEnterRe
   if (!c) return { ok: false, reason: 'この市場に会社がありません' };
   if (c.status !== 'active') return { ok: false, reason: c.status === 'bankrupt' ? '破産した会社は地下に入れません' : '営業していない会社は地下に入れません' };
   if (syncPending(m, now)) return { ok: false, reason: '0時の計算中です。終わってからもう一度お試しください' };
-  if (!releaseUnstartedDay(c)) return { ok: false, reason: '地下へ行けるのは、その日の営業を送ったあと（閉店後）だけです' };
+  // 次の日をもう始めている: エレベーターは「電源が入っていない」（オーナーの指示 2026-12-02）
+  if (!releaseUnstartedDay(c)) return { ok: false, reason: '電源が入っていない' };
   c.underground = { until: now + UG_LEASE_MS };
   return { ok: true, companyId: c.id, companyName: c.name, money: c.state.money, armory: armorySummary(c.state) };
 }

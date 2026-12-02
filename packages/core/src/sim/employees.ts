@@ -132,7 +132,8 @@ export function prepUseRate(s: GameState, itemId: string): number {
   let n = 0;
   for (let i = s.history.length - 1; i >= 0 && n < BALANCE.prepPlan.days; i--) {
     const r = s.history[i]!;
-    if (r.day === s.day || r.served === 0) continue;
+    // 自動営業の日は仕込み品の使用量がない（生の材料で数える）ので使わない
+    if (r.day === s.day || r.served === 0 || r.managed) continue;
     n += 1;
     const short = (r.stockoutItems?.[itemId] ?? 0) + (r.stockoutItems?.[`menu:${itemId}`] ?? 0) >= 2;
     best = Math.max(best, ((r.usedItems?.[itemId] ?? 0) / D) * (short ? BALANCE.prepPlan.stockoutBoost : 1));
@@ -200,14 +201,18 @@ export function setPrepTarget(s: GameState, itemId: string, qty: number | null):
 /** 1杯にふつう使う量（日報がまだないときの目安。じろ2: 仕込みの目安を「○人前」で見る） */
 const DEFAULT_PER_BOWL: Record<string, number> = { buta: 3, yasai: 250, garlic: 10, abura: 25, homemade_noodle: 330 };
 
-/** 仕込み品の1人前（1杯に使う量）。最近の営業日の使用量 ÷ 杯数。日報がなければ目安 */
+/**
+ * 仕込み品の1人前（1杯に使う量）。最近の営業日の使用量 ÷ 杯数。日報がなければ目安。
+ * 自動営業の日（店長・0時の自動営業。managed）は仕込み品ではなく生の材料で数えるので使わない
+ * （入れると豚が1杯あたり約0.9枚のように少なく出て、仕込みの量が足りなくなっていた。オーナーの指摘 2026-12-02）
+ */
 export function prepPerBowl(s: GameState, itemId: string): number {
   let used = 0;
   let served = 0;
   let n = 0;
   for (let i = s.history.length - 1; i >= 0 && n < 7; i--) {
     const r = s.history[i]!;
-    if (r.served <= 0) continue;
+    if (r.served <= 0 || r.managed) continue;
     n += 1;
     used += r.usedItems?.[itemId] ?? 0;
     served += r.served;
@@ -948,7 +953,8 @@ export function updateEmployees(s: GameState, dt: number, ctx: SimCtx): void {
     const isManager = actingId === e.id;
     let best: Task | null = null;
     let bestScore = -Infinity;
-    for (const t of tasks) {
+    for (const t0 of tasks) {
+      const t = mopVariant(s, e, t0);
       if (!canTake(s, e, t)) continue;
       if (reservedBy(s, t.key, e.id)) continue;
       if (t.steps.some((x) => busyTargets.has(x.targetId))) continue;
@@ -980,6 +986,19 @@ export function updateEmployees(s: GameState, dt: number, ctx: SimCtx): void {
       e.ai.note = '待機中';
     }
   }
+}
+
+/**
+ * 床の掃除の仕事（モップを取る → 掃除 → 片付ける）を、その人に合わせる。モップを持っていれば取りに行かない。
+ * 清掃担当は掃除のたびに片付けず、汚れが残っている間はモップを持ったまま続けて掃除する（汚れがなくなると、手をあける仕事で 1 回だけ片付ける。
+ * オーナーの指示 2026-12-02）。ほかの担当は今までどおり 1 か所ごとに片付ける（接客などで手がふさがらないように）
+ */
+function mopVariant(s: GameState, e: Employee, t: Task): Task {
+  if (t.kind !== 'mop' && t.kind !== 'spill') return t;
+  let steps = t.steps;
+  if (e.hand.kind === 'mop' && steps[0]?.verb === 'mop_take') steps = steps.slice(1);
+  if (roleOn(e, s.day) === 'cleaner' && steps[steps.length - 1]?.verb === 'mop_return') steps = steps.slice(0, -1);
+  return steps === t.steps ? t : { ...t, steps };
 }
 
 function finishTask(e: Employee): void {

@@ -382,8 +382,8 @@ export class Sky {
    * 通りの街灯を地域に合わせて置き直す（都会ほど多く・田舎はわずか）。front: 店の前の歩道の z、far: 通りの向こうの歩道の z。
    * x0〜x1: 通りの範囲
    */
-  setStreet(kind: string, x0: number, x1: number, front = -4.25, far = -13.75): void {
-    const key = `${kind}:${x0}:${x1}`;
+  setStreet(kind: string, x0: number, x1: number, front = -4.25, far = -13.75, extra: { x: number; z: number; dx: number; dz: number }[] = []): void {
+    const key = `${kind}:${x0}:${x1}:${extra.map((e) => `${e.x.toFixed(1)},${e.z.toFixed(1)}`).join(';')}`;
     if (key === this.lampKey) return;
     this.lampKey = key;
     for (const c of [...this.lamps.children]) {
@@ -417,6 +417,23 @@ export class Sky {
     for (let x = x0 + step / 2; x < x1; x += step) {
       place(x, front, -1);
       if (bothSides) place(x + step / 2, far, 1);
+    }
+    // 店の区画の周り（左・右・裏の通り）の街灯（オーナーの指示 2026-12-02: 店の周りも少し明るく）。dx・dz は腕の向き
+    for (const e of extra) {
+      const p = new THREE.Mesh(pole, poleMat);
+      p.position.set(e.x, 2.3, e.z);
+      const a = new THREE.Mesh(arm, poleMat);
+      a.position.set(e.x + e.dx * 0.4, 4.55, e.z + e.dz * 0.4);
+      a.rotation.y = Math.atan2(e.dz, e.dx) === 0 ? 0 : -Math.atan2(e.dz, e.dx);
+      const h = new THREE.Mesh(head, this.lampHead);
+      h.position.set(e.x + e.dx * 0.8, 4.48, e.z + e.dz * 0.8);
+      const g = new THREE.Sprite(this.lampGlow);
+      g.position.copy(h.position);
+      g.scale.set(2.4, 2.4, 1);
+      const pl = new THREE.Mesh(pool, this.lampPool);
+      pl.rotation.x = -Math.PI / 2;
+      pl.position.set(e.x + e.dx * 0.8, 0.02, e.z + e.dz * 0.8);
+      this.lamps.add(p, a, h, g, pl);
     }
     this.street.userData.x0 = x0;
     this.street.userData.x1 = x1;

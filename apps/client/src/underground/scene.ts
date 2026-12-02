@@ -207,13 +207,39 @@ function wallMatAt(x: number, z: number): THREE.Material {
   return f && (f.area === 'hall' || f.area === 'lobby' || f.area === 'lounge') ? M.brick() : M.concrete();
 }
 
+type Rect = { x0: number; z0: number; x1: number; z1: number };
+
+/** 長方形 a から b を除いた残り（最大 4 つの長方形） */
+function subtractRect(a: Rect, b: Rect): Rect[] {
+  if (b.x1 <= a.x0 || b.x0 >= a.x1 || b.z1 <= a.z0 || b.z0 >= a.z1) return [a];
+  const out: Rect[] = [];
+  if (b.z0 > a.z0) out.push({ x0: a.x0, z0: a.z0, x1: a.x1, z1: b.z0 });
+  if (b.z1 < a.z1) out.push({ x0: a.x0, z0: b.z1, x1: a.x1, z1: a.z1 });
+  const z0 = Math.max(a.z0, b.z0);
+  const z1 = Math.min(a.z1, b.z1);
+  if (b.x0 > a.x0) out.push({ x0: a.x0, z0, x1: b.x0, z1 });
+  if (b.x1 < a.x1) out.push({ x0: b.x1, z0, x1: a.x1, z1 });
+  return out.filter((r) => r.x1 - r.x0 > 0.01 && r.z1 - r.z0 > 0.01);
+}
+
+/** 床の重なる所を描かない順（部屋が先、通路はあと。先に置いた床の所はあとの床から切り取る） */
+const FLOOR_ORDER = ['hall', 'casino', 'mahjong', 'market', 'lobby', 'lounge'];
+
 /** 部屋の形（床・天井・壁・間接照明の帯）を作る */
 function buildShell(b: GeoBuilder): void {
-  for (const f of UG_MAP.floors) {
-    const w = f.x1 - f.x0;
-    const d = f.z1 - f.z0;
-    b.box(floorMat(f), w, 0.04, d, { x: (f.x0 + f.x1) / 2, y: -0.02, z: (f.z0 + f.z1) / 2, uv: 1.6 });
-    b.box(M.ceiling(), w, 0.04, d, { x: (f.x0 + f.x1) / 2, y: f.h + 0.02, z: (f.z0 + f.z1) / 2 });
+  // 床どうしが同じ高さで重なると、ちらついて見える（オーナーの指摘 2026-12-02: 地下の床がバグって見える）。重なる所は 1 枚だけにする
+  const floors = [...UG_MAP.floors].sort((p, q) => (FLOOR_ORDER.indexOf(p.id) + 99) % 99 - ((FLOOR_ORDER.indexOf(q.id) + 99) % 99));
+  const placed: Rect[] = [];
+  for (const f of floors) {
+    let pieces: Rect[] = [{ x0: f.x0, z0: f.z0, x1: f.x1, z1: f.z1 }];
+    for (const p of placed) pieces = pieces.flatMap((r) => subtractRect(r, p));
+    for (const r of pieces) {
+      const w = r.x1 - r.x0;
+      const d = r.z1 - r.z0;
+      b.box(floorMat(f), w, 0.04, d, { x: (r.x0 + r.x1) / 2, y: -0.02, z: (r.z0 + r.z1) / 2, uv: 1.6 });
+      b.box(M.ceiling(), w, 0.04, d, { x: (r.x0 + r.x1) / 2, y: f.h + 0.02, z: (r.z0 + r.z1) / 2 });
+    }
+    placed.push({ x0: f.x0, z0: f.z0, x1: f.x1, z1: f.z1 });
   }
   const T = 0.2;
   for (const wl of ugWalls()) {

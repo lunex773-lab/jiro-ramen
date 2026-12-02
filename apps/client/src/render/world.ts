@@ -19,6 +19,8 @@ import { MissileFx } from './missile-fx';
 import {
   activeStore,
   arrestOf,
+  BLOCK_WALK,
+  blockRect,
   CELL,
   BALANCE,
   EQUIPMENT,
@@ -247,6 +249,12 @@ export class World {
     this.hemi.color.copy(L.hemiSky).lerp(NIGHT_FILL_SKY, fill);
     this.hemi.groundColor.copy(L.hemiGround).lerp(NIGHT_FILL_GROUND, fill);
     this.hemi.intensity = L.hemiIntensity + (Math.max(L.hemiIntensity, NIGHT_FILL_INTENSITY) - L.hemiIntensity) * fill;
+    // 店の外（区画の周りの通り）も夜は少しだけ明るく（街灯の明かり。オーナーの指示 2026-12-02）
+    const out = L.night * (1 - inside) * OUTSIDE_NIGHT_FILL;
+    if (out > 0) {
+      this.hemi.color.lerp(NIGHT_FILL_SKY, out);
+      this.hemi.intensity += (Math.max(L.hemiIntensity, NIGHT_FILL_INTENSITY) - L.hemiIntensity) * out;
+    }
     this.sun.color.copy(L.sunColor);
     this.sun.intensity = L.sunIntensity;
     this.sun.target.position.set(cx, 0, cz);
@@ -504,8 +512,8 @@ export class World {
       }
     });
     this.nightMats = [...mats];
-    // 通りの街灯（地域に合わせて）
-    this.sky.setStreet(surr, -30, stage.w * CELL + 30);
+    // 通りの街灯（地域に合わせて）と、店の区画の周り（左・右・裏の通り）の街灯
+    this.sky.setStreet(surr, -30, stage.w * CELL + 30, -4.25, -13.75, blockLamps(stage));
     const spots = (this.shell as ShopShell & { lightSpots?: THREE.Vector3[] }).lightSpots ?? [];
     const maxLights = this.quality === 'low' ? 2 : 4;
     // 天井の照明の位置から、店全体（客席と厨房、左右）に散らばるように選ぶ（前は並びの順に間引いていたので、片側に寄ることがあった）
@@ -1390,6 +1398,25 @@ function handheldFilming(s: GameState, cu: Customer): boolean {
 const NIGHT_FILL_SKY = new THREE.Color('#fff0dc');
 const NIGHT_FILL_GROUND = new THREE.Color('#7a6650');
 const NIGHT_FILL_INTENSITY = 0.95;
+/** 夜の店の外の明るさ（店の中の明かりの何割か。少しだけ） */
+const OUTSIDE_NIGHT_FILL = 0.3;
+
+/** 店の区画の周り（左・右・裏の通り）の街灯の場所（区画の角と、およそ 8m おき。腕は区画の方へ） */
+function blockLamps(stage: Parameters<typeof blockRect>[0]): { x: number; z: number; dx: number; dz: number }[] {
+  const b = blockRect(stage);
+  const edge = BLOCK_WALK - 0.25;
+  const out: { x: number; z: number; dx: number; dz: number }[] = [];
+  const along = (z0: number, z1: number) => {
+    const n = Math.max(1, Math.round((z1 - z0) / 8));
+    return Array.from({ length: n + 1 }, (_, i) => z0 + ((z1 - z0) * i) / n);
+  };
+  for (const z of along(1.5, b.z1 + 1)) {
+    out.push({ x: b.x0 - edge, z, dx: 1, dz: 0 });
+    out.push({ x: b.x1 + edge, z, dx: -1, dz: 0 });
+  }
+  for (const x of along(b.x0 + 2, b.x1 - 2)) out.push({ x, z: b.z1 + edge, dx: 0, dz: -1 });
+  return out;
+}
 
 /** 点の中から、互いにできるだけ離れた n 個を選ぶ（いちばん遠い点を順に足す） */
 function spreadSpots(spots: THREE.Vector3[], n: number): THREE.Vector3[] {

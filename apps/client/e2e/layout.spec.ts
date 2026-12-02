@@ -340,6 +340,8 @@ async function walk(page: Page, p: Profile): Promise<{ issues: Issue[]; shots: s
     h.speed = 3;
     for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
   });
+  // 営業が終わると店に残る。「お店を閉める」で営業報告の画面へ（オーナーの指示 2026-12-02）
+  await page.locator('[data-open-results]').click();
   await expect(page.locator('.screen.results')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('.hud')).toBeHidden();
   await expect(page.locator('.toasts .toast')).toHaveCount(0);

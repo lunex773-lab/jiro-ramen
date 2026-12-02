@@ -408,9 +408,23 @@ test('共通市場: 市場を作り、端末で1日を営業して送ると受�
   expect(me().progress.manualProgressDays).toBe(1);
   expect(me().state.phase).toBe('closed');
   expect(me().state.finalizedDay).toBe(1);
+  // 営業が終わっても営業報告の画面は自動で出ず、店に残る（オーナーの指示 2026-12-02）。データだけ先に送り、知らせる
+  await expect(page.locator('.screen.results')).toHaveCount(0);
+  await expect(page.locator('.toast').filter({ hasText: '営業データを市場に送りました' })).toBeVisible();
+  const closeBtn = page.locator('[data-open-results]');
+  await expect(closeBtn).toHaveText('🔒 お店を閉める');
+  // 「お店を閉める」で営業報告の画面へ（送信の状態は確定済み。地下へのエレベーターのボタンはない）
+  await closeBtn.click();
   await expect(page.locator('[data-send-status]')).toHaveAttribute('data-send-status', 'done');
   await expect(page.locator('[data-send-status]')).toContainText('確定済み');
+  await expect(page.locator('[data-walk-out]')).toHaveCount(0);
   await shot(page, '61a-market-sent');
+  // 「店舗に戻る」で店に戻ると、下のボタンは「営業報告へ」
+  await page.locator('[data-back-shop]').click();
+  await expect(page.locator('.screen.results')).toHaveCount(0);
+  await expect(closeBtn).toHaveText('📋 営業報告へ');
+  await closeBtn.click();
+  await expect(mock.commits).toHaveLength(1);
   // 送ったあと、2日目の条件をもらう。「翌日の仕込みへ」で端末の2日目へ（もう一度は送らない）
   await expect.poll(() => me().openDay?.gameDate ?? null).toBe(2);
   await page.getByRole('button', { name: '翌日の仕込みへ →' }).click();
@@ -519,6 +533,9 @@ test('共通市場: 営業の終わりに送れないときは送信待ちとし
     h.speed = 3;
     for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
   });
+  // 店に残っている間は送れないことを知らせる。「お店を閉める」で営業報告の画面へ（送信待ちの状態が出る）
+  await expect(page.locator('.toast').filter({ hasText: '送信待ち' }).first()).toBeVisible();
+  await page.locator('[data-open-results]').click();
   const status = page.locator('[data-send-status]');
   await expect(status).toHaveAttribute('data-send-status', 'pending');
   await expect(status).toContainText('送信待ち');
@@ -960,7 +977,7 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   const ride = page.locator('.act[aria-label^="エレベーターに乗る"]');
   await expect(ride).toBeVisible();
   await ride.click();
-  await expect(page.locator('.toast').filter({ hasText: '閉店後' })).toBeVisible();
+  await expect(page.locator('.toast').filter({ hasText: '電源が入っていない' })).toBeVisible();
   // 1日を早送りして送る
   await page.evaluate(async () => {
     const h = (window as unknown as { __jiro: App }).__jiro.host;
@@ -969,14 +986,12 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
     for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
   });
   await expect.poll(() => mock.commits.length).toBe(1);
-  await expect(page.locator('[data-send-status]')).toHaveAttribute('data-send-status', 'done');
-  // 精算の画面を閉じて、エレベーターに乗る（前もってもらった次の日の条件は、地下に入るとき取り消される）
+  // 営業が終わると店に残る（営業報告の画面は「お店を閉める」で）。そのままエレベーターに乗れる（前もってもらった次の日の条件は、地下に入るとき取り消される）
   await expect.poll(() => playerCompany(mock.market!, 'u1')!.openDay?.gameDate ?? null).toBe(2);
   playerCompany(mock.market!, 'u1')!.state.money = 700_000_000;
   // 取引の相手（同じ市場のライバル亭）
   expect(joinMarketCore(mock.market!, 'u2', 'ライバル亭', mock.now()).ok).toBe(true);
-  await page.locator('[data-walk-out]').click();
-  await expect(page.locator('[data-open-results]')).toBeVisible();
+  await expect(page.locator('[data-open-results]')).toHaveText('🔒 お店を閉める');
   expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('elevator'))).toBe(true);
   await expect(ride).toBeVisible();
   await ride.click();

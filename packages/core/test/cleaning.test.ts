@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyAction, BALANCE, seatCounterPoint, step, type GameState } from '../src';
+import { addDirt, applyAction, BALANCE, seatCounterPoint, seatPos, step, type GameState } from '../src';
 import { addBot, newGame, run } from './helpers';
 
 /** 食べ終わった後の席（汚れた丼が置いてある）を作る */
@@ -63,5 +63,32 @@ describe('片付け: カウンターを拭いてから丼を下げる', () => {
     expect(b.seat.bowlId).toBeNull();
     expect(a.seat.dirt).toBeLessThan(BALANCE.cleaning.counterCleanBelow);
     expect(b.seat.dirt).toBeLessThan(BALANCE.cleaning.counterCleanBelow);
+  });
+
+  it('清掃担当は、汚れが残っている間はモップを持ったまま続けて掃除し、汚れがなくなったら1回だけ片付ける（オーナーの指示 2026-12-02）', () => {
+    const { s, ctx } = newGame(11);
+    const e = addBot(s, 'cleaner');
+    applyAction(s, 'p1', { type: 'openShop' }, ctx);
+    s.customers = [];
+    // 客席の前の床に 3 か所の汚れ
+    for (const i of [0, 2, 4]) {
+      const seat = s.seats[i]!;
+      const sp = seatPos(s, seat);
+      addDirt(s, { x: sp.x, z: sp.z - 0.6 }, 'grime', 'dining');
+    }
+    expect(s.dirt).toHaveLength(3);
+    let returns = 0;
+    let takes = 0;
+    let prevHand = e.hand.kind;
+    for (let i = 0; i < 3000 && (s.dirt.length > 0 || e.hand.kind === 'mop'); i++) {
+      step(s, 0.1, ctx);
+      if (prevHand !== 'mop' && e.hand.kind === 'mop') takes += 1;
+      if (prevHand === 'mop' && e.hand.kind !== 'mop') returns += 1;
+      prevHand = e.hand.kind;
+    }
+    expect(s.dirt).toHaveLength(0);
+    expect(e.hand.kind).toBe('none');
+    expect(takes).toBe(1);
+    expect(returns).toBe(1);
   });
 });

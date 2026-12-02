@@ -56,8 +56,10 @@ export interface HudCallbacks {
   onFire?(): void;
   /** 地下へのエレベーターに乗る（地下の計画 2026-12-01。乗れるかは画面が決める） */
   onElevator?(): void;
-  /** 閉店後に結果の画面を閉じて歩いているとき、結果の画面（日報と翌日の仕込みへ）をもう一度開く */
+  /** 閉店後（店に残っている間）: 「お店を閉める」で営業報告の画面を開く（オーナーの指示 2026-12-02） */
   onResults?(): void;
+  /** そのボタンの文字（まだ開いていない日は「お店を閉める」、開いたあと店に戻ったら「営業報告へ」） */
+  resultsLabel?(): string;
   /** 共通市場: 保管庫から核ミサイルを撃つ（地下の計画 2026-12-01） */
   onLaunchMissile?: LaunchMissile;
 }
@@ -611,7 +613,7 @@ export class Hud {
   private updateCta(s: GameState): void {
     // チュートリアル中は「開店」の手順になるまで開店ボタンを出さない
     const tutStep = s.tutorial && !s.tutorial.finished ? currentTutorialStep(s)?.id ?? '' : '';
-    const key = `${s.phase}|${this.host.isHost}|${s.paused}|${tutStep}|${s.sessionIdx ?? 0}|${s.breakPending ? 1 : 0}`;
+    const key = `${s.phase}|${this.host.isHost}|${s.paused}|${tutStep}|${s.sessionIdx ?? 0}|${s.breakPending ? 1 : 0}|${s.phase === 'closed' ? (this.cb.resultsLabel?.() ?? '') : ''}`;
     if (key === this.lastCtaKey) return;
     this.lastCtaKey = key;
     if (s.paused) {
@@ -642,8 +644,8 @@ export class Hud {
         ),
       );
     } else if (s.phase === 'closed' && this.cb.onResults) {
-      // 閉店後に店の外を歩いている（共通市場で地下へ行くとき）: 日報と翌日の仕込みへ戻るボタン
-      replace(this.cta, h('button', { class: 'btn big primary', 'data-open-results': '', onclick: () => this.cb.onResults?.() }, '📋 日報・翌日の仕込みへ'));
+      // 閉店後は店に残る（オーナーの指示 2026-12-02）: 「お店を閉める」で営業報告の画面へ（開いたあと店に戻ったら「営業報告へ」）
+      replace(this.cta, h('button', { class: 'btn big primary', 'data-open-results': '', onclick: () => this.cb.onResults?.() }, this.cb.resultsLabel?.() ?? '🔒 お店を閉める'));
     } else {
       replace(this.cta);
     }
