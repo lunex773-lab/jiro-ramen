@@ -5,7 +5,6 @@
 import * as THREE from 'three';
 import {
   BALANCE,
-  MJ,
   blackMarketItems,
   tableRect,
   UG_GESTURE_IDS,
@@ -269,7 +268,7 @@ export class UndergroundMode {
       const ok = await confirmDialog(
         this.o.root,
         t.name,
-        `預かり金 ${yenStr(MJ.deposit)} を会社のお金から預けて座ります。4人そろうと始まり、終局で点数を精算して残りを返します（1,000点 = ¥1,000）。負けが預かり金を超えたら、超えた分は会社のお金から払います。対局の前なら席を立つと全額返ります。`,
+        `預かり金 ${yenStr((t.mjRate ?? 1000) * 100)} を会社のお金から預けて座ります。4人そろうと始まり、終局で点数を精算して残りを返します（1,000点 = ${yenStr(t.mjRate ?? 1000)}）。負けが預かり金を超えたら、超えた分は会社のお金から払います。対局の前なら席を立つと全額返ります。`,
         '預けて座る',
       );
       if (!ok) return;
@@ -307,6 +306,7 @@ export class UndergroundMode {
         sit: () => void this.mjAgain(id),
         leave: () => void this.mjLeave(id),
         close: () => this.standUp(),
+        money: () => this.money,
       });
       this.tableUi = { el: ui.el, update: (v) => v.game === 'mahjong' && ui.update(v), tick: () => ui.tick() };
     } else if (def?.game === 'holdem') {
@@ -619,7 +619,7 @@ export class UndergroundMode {
         h('div', { class: 'ug-card-title' }, info.title),
         h('div', { class: 'ug-card-seats' }, `参加 ${this.tables.get(tbl.id)?.seats.filter((x) => x).length ?? 0} / ${tbl.seats.length} 人`),
         ...info.lines.map((l) => h('div', { class: 'ug-card-line' }, l)),
-        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr(MJ.deposit)} を預けて座ります` : '「参加」で席に座ります'),
+        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : '「参加」で席に座ります'),
       );
       this.card.hidden = false;
     }

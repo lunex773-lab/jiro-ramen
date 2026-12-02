@@ -1,6 +1,7 @@
 // 地下のカジノの台の画面（オーナーの指示 2026-12-02: かぶっているところがないように）: 6 人のポーカー（長い名前・チップ・吹き出し・
 // 自分の番・ショーダウン）とブラックジャック（スプリット・結果）を偽の様子で描き、文字・カード・ボタンどうしが重ならないこと、
-// 安全な範囲（切り欠き・ホームバー）からはみ出さないことを確かめる。名前の札に重ねている頭文字の丸は数えない
+// 安全な範囲（切り欠き・ホームバー）からはみ出さないことを確かめる。名前の札に重ねている頭文字の丸は数えない。
+// 麻雀（オーナーの指示 2026-12-02: 写真の形の画面）も、打牌・鳴き・和了・順位・流局・終局・待ちの画面で同じように確かめる
 import { expect, test } from './fixtures';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -130,5 +131,125 @@ for (const [label, kind, make] of SCENES) {
     // 頭文字の丸は名前の札の左の端に重ねている（わざと）
     const real = overlaps.filter((o) => !/^cas-av@\d+:.* × (pk-plate|bjx-plate)@/.test(o));
     expect(real, real.join('\n')).toEqual([]);
+  });
+}
+
+/** 麻雀の偽の様子（長い名前・長い河・鳴き・リーチ） */
+function mjView(kind: string): any {
+  const T = (k: number, n = 0) => k * 4 + n;
+  const names = long.slice(0, 4);
+  const now = Date.now();
+  const river = (start: number, n: number) => Array.from({ length: n }, (_, i) => ({ tile: T((start + i * 5) % 34, i % 4), riichi: i === 7, called: i === 3 }));
+  const seats = names.map((name, i) => ({
+    pid: i === 0 ? 'me' : `p${i}`,
+    name,
+    points: [16_900, 30_200, 27_900, 25_000][i],
+    wind: 27 + ((i + 3) % 4),
+    handCount: i === 1 ? 10 : 13,
+    hand: null,
+    melds: i === 1 ? [{ type: 'pon', kind: 31, tiles: [T(31, 0), T(31, 1), T(31, 2)], from: 2, called: T(31, 1) }] : [],
+    river: river(i * 3, [22, 15, 24, 21][i]!),
+    riichi: i === 2,
+    away: i === 3,
+    leaving: false,
+  }));
+  const myHand = [T(6), T(9), T(10), T(11, 1), T(12, 1), T(13, 0), T(19), T(20), T(21), T(29), T(32), T(32, 1), T(32, 2)];
+  const base = {
+    id: 'mj1', game: 'mahjong', length: 'tonpu', rate: 1000, deposit: 100_000,
+    phase: 'turn', deadline: now + 18_000, round: 0, hand: 1, honba: 1, riichiSticks: 1, dealer: 1, turn: 0, wallLeft: 42,
+    doraIndicators: [T(14, 2)], seats, myHand, drawn: T(24, 3),
+    turnOptions: { tsumo: false, riichi: [T(29)], ankan: [], kakan: [], kyuushu: false, discardable: [...myHand, T(24, 3)] },
+    callOption: null, pendingTile: null, result: null, final: null, log: [], extended: false,
+  };
+  if (kind === 'call') return { ...base, phase: 'call', turn: 3, drawn: null, turnOptions: null, callOption: { ron: true, pon: true, kan: false, chi: [[T(10), T(11, 1)], [T(11, 1), T(12, 1)]] }, pendingTile: T(12, 2) };
+  if (kind === 'win' || kind === 'rank') {
+    const result = {
+      kind: 'win', reason: null, tenpai: [], deltas: [-2900, 0, 3900, 0],
+      winners: [{ seat: 2, tsumo: false, from: 0, points: 3900, winTile: T(4, 0), hand: [T(2), T(3), T(4, 0), T(5), T(6), T(7), T(18), T(19), T(20), T(23), T(24), T(25), T(1), T(1, 1)], melds: [], result: { yaku: [{ name: '立直', han: 1 }, { name: '断幺九', han: 1 }, { name: '赤ドラ', han: 1 }, { name: 'ドラ', han: 2 }, { name: '一発', han: 1 }], han: 6, fu: 30, yakuman: 0, base: 3000, limit: '跳満' } }],
+      doraIndicators: [T(14, 2)], uraIndicators: [T(8, 1)],
+    };
+    // 順位の画面は結果の締め切りの 4 秒前から
+    return { ...base, phase: 'result', deadline: now + (kind === 'rank' ? 3000 : 9000), turnOptions: null, drawn: null, result };
+  }
+  if (kind === 'draw') {
+    const s2 = seats.map((x, i) => (i === 1 || i === 2 ? { ...x, hand: [T(2), T(3), T(4, 1), T(5), T(6), T(7), T(18), T(19), T(20), T(23), T(24), T(1), T(1, 1)] } : x));
+    return { ...base, seats: s2, phase: 'result', deadline: now + 9000, turnOptions: null, drawn: null, result: { kind: 'draw', reason: '荒牌流局', tenpai: [1, 2], deltas: [-1500, 1500, 1500, -1500], winners: [], doraIndicators: [T(14, 2)], uraIndicators: [] } };
+  }
+  if (kind === 'final') {
+    return {
+      ...base, phase: 'waiting', seats: [null, null, null, null], turnOptions: null, drawn: null, myHand: null,
+      final: [
+        { seat: 1, pid: 'p1', name: names[1], points: 42_000, rank: 1, score: 52, yen: 52_000 },
+        { seat: 0, pid: 'me', name: names[0], points: 30_200, rank: 2, score: 10.2, yen: 10_200 },
+        { seat: 2, pid: 'p2', name: names[2], points: 18_000, rank: 3, score: -22, yen: -22_000 },
+        { seat: 3, pid: 'p3', name: names[3], points: 9800, rank: 4, score: -40.2, yen: -40_200 },
+      ],
+      log: names.map((n, i) => `精算 ${n}: ${['+¥52,000', '+¥10,200', '−¥22,000', '−¥40,200'][i]}`),
+    };
+  }
+  if (kind === 'wait') return { ...base, phase: 'waiting', seats: [{ ...seats[0], river: [] }, { ...seats[1], river: [], melds: [] }, null, null], turnOptions: null, drawn: null, myHand: null };
+  return base;
+}
+
+const MJ_SCENES: [string, string][] = [
+  ['麻雀 自分の番', 'turn'],
+  ['麻雀 鳴き（ロン・ポン・チー）', 'call'],
+  ['麻雀 和了', 'win'],
+  ['麻雀 順位', 'rank'],
+  ['麻雀 流局', 'draw'],
+  ['麻雀 終局', 'final'],
+  ['麻雀 待ち', 'wait'],
+];
+
+for (const [label, kind] of MJ_SCENES) {
+  test(`カジノの画面が重ならない: ${label}`, async ({ page }) => {
+    await page.goto('/');
+    await page.waitForSelector('.app');
+    const view = mjView(kind);
+    const overlaps = await page.evaluate(async ({ view }: { view: any }) => {
+      document.querySelectorAll('.cas').forEach((e) => e.remove());
+      const app = document.querySelector('.app')!;
+      const holder = document.createElement('div');
+      holder.className = 'ug-ui';
+      app.appendChild(holder);
+      const { MahjongUi } = await import(/* @vite-ignore */ '/src/underground/mahjong-ui.ts' as string);
+      const ui = new MahjongUi('me', { act() {}, sit() {}, leave() {}, close() {}, money: () => 1_542_007 });
+      holder.appendChild(ui.el);
+      ui.update(view);
+      ui.tick();
+      await new Promise((r) => setTimeout(r, 200));
+      const sel =
+        '.mjx-riv-row, .mjx-pl-top, .mjx-dora, .mjx-auto, .mjx-acts, .mjx-hand, .cas-right, .mjx-hid-top, .mjx-pl-melds, .mjx-riichi, .mjx-cp, .mjx-hid, .mjx-wait, .mjx-res-who, .mjx-res-hand, .mjx-res-dora, .mjx-res-yaku, .mjx-res-pts, .mjx-ok, .mjx-rank-pl, .mjx-rank-round, .mjx-final-row, .mjx-settle, .mjx-final-btns, .mjx-res-title, .mjx-res-tenpai, .mjx-deltas';
+      // 結果・順位・終局の画面が出ているときは、その中だけを調べる（下の卓は隠れている）
+      const overlay = (ui.el as HTMLElement).querySelector('.mjx-res, .mjx-rank, .mjx-final');
+      const root = overlay ?? (ui.el as HTMLElement);
+      const els = [...root.querySelectorAll<HTMLElement>(sel)].filter((e) => {
+        const r = e.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && (overlay || !e.closest('.mjx-res, .mjx-rank, .mjx-final'));
+      });
+      // 同じ河の段どうしは、卓を傾けているので箱が少し重なって見える（実際は重ならない）
+      const sameRiver = (a: Element, b: Element) => a.classList.contains('mjx-riv-row') && b.classList.contains('mjx-riv-row') && a.parentElement === b.parentElement;
+      const name = (e: Element) => `${e.className.split(' ').slice(0, 2).join('.')}:${(e.textContent || '').slice(0, 10)}`;
+      const res: string[] = [];
+      for (let i = 0; i < els.length; i++) {
+        for (let j = i + 1; j < els.length; j++) {
+          const a = els[i]!, b = els[j]!;
+          if (a.contains(b) || b.contains(a) || sameRiver(a, b)) continue;
+          const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+          const ox = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
+          const oy = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
+          if (ox > 2 && oy > 2) res.push(`${name(a)} × ${name(b)} (${Math.round(ox)}×${Math.round(oy)})`);
+        }
+      }
+      const cs = getComputedStyle(document.querySelector('.app')!);
+      const sal = parseFloat(cs.getPropertyValue('--sal')) || 0, sar = parseFloat(cs.getPropertyValue('--sar')) || 0, sab = parseFloat(cs.getPropertyValue('--sab')) || 0;
+      for (const e of els) {
+        if (e.closest('.mjx-stage')) continue;
+        const r = e.getBoundingClientRect();
+        if (r.left < sal - 1 || r.right > innerWidth - sar + 1 || r.bottom > innerHeight - sab + 1 || r.top < -1) res.push(`OUT ${name(e)} [${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.right)},${Math.round(r.bottom)}]`);
+      }
+      return res;
+    }, { view });
+    expect(overlaps, overlaps.join('\n')).toEqual([]);
   });
 }

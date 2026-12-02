@@ -681,7 +681,8 @@ export function tableInfo(t: UgTableDef): { title: string; lines: string[] } {
     const [sb, bb] = t.blinds ?? [0, 0];
     return { title: t.name, lines: ['テキサスホールデム（ポットリミット）・最大6人', `ブラインド ¥${sb.toLocaleString('ja-JP')} / ¥${bb.toLocaleString('ja-JP')}`, `持ち込み ¥${(bb * 20).toLocaleString('ja-JP')} 以上（上限なし）・2人そろえば始まる`] };
   }
-  return { title: t.name, lines: ['人間4人で打つ（赤ドラ・裏ドラあり）', '25,000点持ち・30,000点返し・ウマ10-20', '1,000点 = ¥1,000（参加に預かり金 ¥100,000）'] };
+  const rate = t.mjRate ?? 1000;
+  return { title: t.name, lines: [`${t.length === 'hanchan' ? '半荘戦' : '東風戦'}・人間4人で打つ（赤ドラ・裏ドラあり）`, '25,000点持ち・30,000点返し・ウマ10-20', `1,000点 = ¥${rate.toLocaleString('ja-JP')}（参加に預かり金 ¥${(rate * 100).toLocaleString('ja-JP')}）`] };
 }
 
 export { UG_GESTURES };

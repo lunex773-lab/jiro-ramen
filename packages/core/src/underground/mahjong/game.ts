@@ -17,8 +17,9 @@ export const MJ = {
   returnPoints: 30_000,
   /** ウマ（千点。1 位〜4 位） */
   uma: [20, 10, -10, -20],
-  /** 1 点 = 1 円（1,000 点 = ¥1,000） */
+  /** 1 点 = 1 円（1,000 点 = ¥1,000）。卓のレートの決まりの値（rate が 1,000 の卓） */
   yenPerPoint: 1,
+  /** レートが 1,000（1,000 点 = ¥1,000）の卓の預かり金。預かり金はレートの 100 倍（mjDeposit） */
   deposit: 100_000,
   turnSec: 20,
   callSec: 8,
@@ -79,6 +80,8 @@ export interface MjHandResult {
 export interface MjTable {
   id: string;
   length: 'tonpu' | 'hanchan';
+  /** レート: 1,000 点あたりの円（オーナーの指示 2026-12-02: 卓ごとに固定。前の保存にはないので 1,000） */
+  rate?: number;
   phase: MjPhase;
   seats: (MjPlayer | null)[];
   /** 起家（最初の親）の席 */
@@ -132,10 +135,21 @@ export interface MjCallOption {
 
 // ───────────────────────── 卓・席 ─────────────────────────
 
-export function mjNewTable(id: string, length: 'tonpu' | 'hanchan'): MjTable {
+/** 卓のレート（1,000 点あたりの円） */
+export function mjRate(t: Pick<MjTable, 'rate'>): number {
+  return t.rate ?? 1000;
+}
+
+/** 卓の預かり金（レートの 100 倍。1,000 点 = ¥1,000 なら ¥100,000） */
+export function mjDeposit(t: Pick<MjTable, 'rate'>): number {
+  return mjRate(t) * 100;
+}
+
+export function mjNewTable(id: string, length: 'tonpu' | 'hanchan', rate = 1000): MjTable {
   return {
     id,
     length,
+    rate,
     phase: 'waiting',
     seats: [null, null, null, null],
     firstDealer: 0,
@@ -847,7 +861,7 @@ function finishGame(t: MjTable): void {
   t.final = order.map((seat, rank) => {
     const p = P(t, seat);
     const score = (p.points - MJ.returnPoints) / 1000 + MJ.uma[rank]! + (rank === 0 ? oka : 0);
-    return { seat, pid: p.pid, name: p.name, points: p.points, rank: rank + 1, score: Math.round(score * 10) / 10, yen: Math.round(score * 1000 * MJ.yenPerPoint) };
+    return { seat, pid: p.pid, name: p.name, points: p.points, rank: rank + 1, score: Math.round(score * 10) / 10, yen: Math.round(score * mjRate(t)) };
   });
   t.phase = 'ended';
   t.log = t.final.map((f) => `${f.rank}位 ${f.name}: ${f.points.toLocaleString('ja-JP')}点（${f.score > 0 ? '+' : ''}${f.score}）`);
@@ -923,6 +937,9 @@ export interface MjView {
   id: string;
   game: 'mahjong';
   length: 'tonpu' | 'hanchan';
+  /** レート（1,000 点あたりの円）と預かり金 */
+  rate: number;
+  deposit: number;
   phase: MjPhase;
   deadline: number;
   round: number;
@@ -955,6 +972,8 @@ export function mjView(t: MjTable, viewer: string | null): MjView {
     id: t.id,
     game: 'mahjong',
     length: t.length,
+    rate: mjRate(t),
+    deposit: mjDeposit(t),
     phase: t.phase,
     deadline: t.deadline,
     round: t.round,

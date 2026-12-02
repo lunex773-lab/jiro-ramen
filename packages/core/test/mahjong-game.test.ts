@@ -1,6 +1,6 @@
 // 麻雀の卓の流れ（地下の計画 2026-12-01）: 配牌・ツモと打牌・鳴き・ロン（頭ハネ）・リーチの供託・流局・連荘・終局の精算
 import { describe, expect, it } from 'vitest';
-import { kindOf, mjAct, mjAway, mjNewTable, mjSit, mjTick, mjTurnOptions, mjView, MJ, type MjTable } from '../src';
+import { kindOf, mjAct, mjAway, mjDeposit, mjNewTable, mjRate, mjSit, mjTick, mjTurnOptions, mjView, MJ, UG_MAP, type MjTable } from '../src';
 
 let now = 1_000_000;
 let seed = 1;
@@ -218,5 +218,35 @@ describe('麻雀の卓', () => {
     t.seats[d]!.hand[0] = 1 * 4 + 1;
     mjAct(t, `p${d}`, { k: 'discard', tile: 1 * 4 + 1 }, now, rand);
     expect(t.options[next]?.ron ?? false).toBe(false);
+  });
+
+  it('レート（オーナーの指示 2026-12-02: 卓ごとに固定）: 1,000点あたりの円で精算し、預かり金はその100倍。東風・半荘 × ¥1,000・¥10,000・¥100,000 の6卓', () => {
+    for (const rate of [1000, 10_000, 100_000]) {
+      const t = mjNewTable('mjx', 'tonpu', rate);
+      expect(mjRate(t)).toBe(rate);
+      expect(mjDeposit(t)).toBe(rate * 100);
+      for (let i = 0; i < 4; i++) mjSit(t, `p${i}`, `P${i}`);
+      mjTick(t, now, rand);
+      const v = mjView(t, 'p0');
+      expect(v.rate).toBe(rate);
+      expect(v.deposit).toBe(rate * 100);
+      // 終局: 1位 52,000点 → +52（オカ・ウマ込み）。円はレートを掛ける
+      const pts = [52_000, 25_000, 15_000, 8_000];
+      t.seats.forEach((x, i) => (x!.points = pts[i]!));
+      t.riichiSticks = 0;
+      t.phase = 'result';
+      t.nextHand = null;
+      t.deadline = 0;
+      mjTick(t, now, rand);
+      const f = t.final!;
+      for (const x of f) expect(x.yen).toBe(Math.round(x.score * rate));
+      expect(f.find((x) => x.pid === 'p0')!.yen).toBe(62 * rate);
+      expect(f.reduce((a, x) => a + x.yen, 0)).toBe(0);
+    }
+    // レートを決めずに作った卓は ¥1,000（これまでと同じ）
+    expect(mjDeposit(mjNewTable('old', 'tonpu'))).toBe(MJ.deposit);
+    const tables = UG_MAP.tables.filter((d) => d.game === 'mahjong');
+    expect(tables.map((d) => `${d.length}:${d.mjRate}`).sort()).toEqual(['hanchan:1000', 'hanchan:10000', 'hanchan:100000', 'tonpu:1000', 'tonpu:10000', 'tonpu:100000']);
+    for (const d of tables) expect(d.name).toContain(`¥${d.mjRate!.toLocaleString('ja-JP')}`);
   });
 });

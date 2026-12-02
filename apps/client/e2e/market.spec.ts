@@ -1122,11 +1122,11 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   // 麻雀: 預かり金（¥100,000）を預けて座る → 4人そろって始まり、自分の手が見える。ツモった牌を2回タップで切る → 終局の順位と精算
   await page.evaluate(() => {
     const a = (window as unknown as { __jiro: App }).__jiro;
-    a.ug!.pos = { x: -24, z: 11.25 };
+    a.ug!.pos = { x: -25.2, z: 7.85 };
     a.controls.yaw = Math.PI;
     a.controls.pitch = -0.4;
   });
-  await expect(ug.locator('.ug-card')).toContainText('麻雀 東風戦');
+  await expect(ug.locator('.ug-card')).toContainText('麻雀 東風戦 ¥1,000');
   await expect(ug.locator('.ug-card')).toContainText('預かり金');
   const before3 = playerCompany(mock.market!, 'u1')!.state.money;
   await ug.locator('.ug-act[aria-label="参加"]').click();
@@ -1136,14 +1136,14 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(before3 - MJ.deposit);
   await expect(mjp.locator('[data-mj-hand] .mj-hand-tile')).toHaveCount(14);
   await expect(mjp.locator('[data-mj-round]')).toContainText('東');
-  await expect(mjp.locator('.mj-seat')).toHaveCount(4);
-  const riverBefore = await mjp.locator('[data-mj-seat="0"] .mj-river .mj-tile').count();
+  await expect(mjp.locator('.mjx-pl[data-mj-seat]')).toHaveCount(4);
+  const riverBefore = await mjp.locator('[data-mj-river="0"] .mt').count();
   const drawn = mjp.locator('.mj-hand-tile.drawn');
   await drawn.click();
   await expect(drawn).toHaveClass(/sel/);
   await shot(page, '83-ug-mahjong');
   await drawn.click();
-  await expect(mjp.locator('[data-mj-seat="0"] .mj-river .mj-tile')).not.toHaveCount(riverBefore);
+  await expect(mjp.locator('[data-mj-river="0"] .mt')).not.toHaveCount(riverBefore);
   await expect(mjp.locator('[data-mj-hand] .mj-hand-tile')).toHaveCount(14);
   finishMj();
   await expect(mjp.locator('[data-mj-final]')).toContainText('1位');

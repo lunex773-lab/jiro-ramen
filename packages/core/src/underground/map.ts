@@ -50,6 +50,8 @@ export interface UgTableDef {
   blinds?: [number, number];
   /** 麻雀: 東風戦か半荘戦 */
   length?: 'tonpu' | 'hanchan';
+  /** 麻雀: レート（1,000 点あたりの円。預かり金はその 100 倍。オーナーの指示 2026-12-02: 卓ごとに固定） */
+  mjRate?: number;
 }
 
 export interface UgNpcDef {
@@ -91,10 +93,10 @@ function pokerTable(id: string, name: string, pos: Vec2, yaw: number, blinds: [n
   return { id, game: 'holdem', name, pos, yaw, w: 3.0, d: 1.5, seats, dealer: local(pos, yaw, 0, 1.15), blinds };
 }
 
-function mahjongTable(id: string, name: string, pos: Vec2, length: 'tonpu' | 'hanchan'): UgTableDef {
+function mahjongTable(id: string, name: string, pos: Vec2, length: 'tonpu' | 'hanchan', mjRate: number): UgTableDef {
   // 正方形の全自動卓。東南西北の 4 席（席の順は反時計回り）
   const seats = [local(pos, 0, 0, -0.95), local(pos, 0, 0.95, 0), local(pos, 0, 0, 0.95), local(pos, 0, -0.95, 0)];
-  return { id, game: 'mahjong', name, pos, yaw: 0, w: 1.05, d: 1.05, seats, dealer: null, length };
+  return { id, game: 'mahjong', name, pos, yaw: 0, w: 1.05, d: 1.05, seats, dealer: null, length, mjRate };
 }
 
 /** 地下の地図（1 つだけ。どの市場の地下も同じ形） */
@@ -135,8 +137,13 @@ export const UG_MAP = (() => {
     pokerTable('pk1', 'ポーカー ¥1,000/2,000', { x: 27.4, z: 4.4 }, Math.PI / 2, [1000, 2000]),
     pokerTable('pk2', 'ポーカー ¥10,000/20,000', { x: 27.4, z: 10 }, Math.PI / 2, [10_000, 20_000]),
     pokerTable('pk3', 'ポーカー ¥100,000/200,000', { x: 27.4, z: 15.6 }, Math.PI / 2, [100_000, 200_000]),
-    mahjongTable('mj1', '麻雀 東風戦', { x: -24, z: 10 }, 'tonpu'),
-    mahjongTable('mj2', '麻雀 半荘戦', { x: -18, z: 10 }, 'hanchan'),
+    // 麻雀は東風戦・半荘戦 × レート 3 段階の 6 卓（オーナーの指示 2026-12-02）。手前の列が東風戦、奥の列が半荘戦。左から ¥1,000・¥10,000・¥100,000
+    mahjongTable('mj1', '麻雀 東風戦 ¥1,000', { x: -25.2, z: 6.6 }, 'tonpu', 1000),
+    mahjongTable('mj2', '麻雀 半荘戦 ¥1,000', { x: -25.2, z: 13.4 }, 'hanchan', 1000),
+    mahjongTable('mj3', '麻雀 東風戦 ¥10,000', { x: -21, z: 6.6 }, 'tonpu', 10_000),
+    mahjongTable('mj4', '麻雀 半荘戦 ¥10,000', { x: -21, z: 13.4 }, 'hanchan', 10_000),
+    mahjongTable('mj5', '麻雀 東風戦 ¥100,000', { x: -16.8, z: 6.6 }, 'tonpu', 100_000),
+    mahjongTable('mj6', '麻雀 半荘戦 ¥100,000', { x: -16.8, z: 13.4 }, 'hanchan', 100_000),
   ];
   const npcs: UgNpcDef[] = [
     { id: 'bartender', role: 'bartender', name: 'バーテンダー', pos: { x: 0, z: 10 }, yaw: Math.PI },

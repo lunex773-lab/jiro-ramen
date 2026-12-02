@@ -38,8 +38,9 @@ import {
   heTick,
   heView,
   HE_SEATS,
-  MJ,
   mjAbortGame,
+  mjDeposit,
+  mjRate,
   mjNewTable,
   mjAct,
   mjAway,
@@ -157,12 +158,14 @@ export class UgCasino {
       if (def.game === 'blackjack') this.recs.set(def.id, old?.kind === 'bj' ? old : { kind: 'bj', t: bjNewTable(def.id, def.minBet ?? BJ.minBetDefault, cryptoRand), pending: [] });
       // 古い保存（kind のない形）も読む
       else if (def.game === 'holdem') this.recs.set(def.id, old?.kind === 'he' ? old : { kind: 'he', t: heNewTable(def.id, def.blinds![0], def.blinds![1]), pending: [] });
-      else if (def.game === 'mahjong') this.recs.set(def.id, old?.kind === 'mj' ? old : { kind: 'mj', t: mjNewTable(def.id, def.length ?? 'tonpu'), pending: [], deposits: {}, payouts: [], settle: null });
+      else if (def.game === 'mahjong') this.recs.set(def.id, old?.kind === 'mj' ? old : { kind: 'mj', t: mjNewTable(def.id, def.length ?? 'tonpu', def.mjRate ?? 1000), pending: [], deposits: {}, payouts: [], settle: null });
     }
     // ブラックジャックの掛け金の下限は地図に合わせる（台ごとに 1 桁ずつ上げた。オーナーの指示 2026-12-02）
     for (const def of UG_MAP.tables) {
       const r = this.recs.get(def.id);
       if (r?.kind === 'bj') r.t.minBet = def.minBet ?? BJ.minBetDefault;
+      // 麻雀のレートも地図に合わせる（卓ごとに固定。オーナーの指示 2026-12-02）。精算の途中の卓は、もう円で決まっているので影響しない
+      if (r?.kind === 'mj') r.t.rate = def.mjRate ?? 1000;
     }
     // ポーカーは最大 6 人になった（前の保存は 4 席）: 空席を足す
     for (const r of this.recs.values()) if (r.kind === 'he') while (r.t.seats.length < HE_SEATS) r.t.seats.push(null);
@@ -402,15 +405,16 @@ export class UgCasino {
         const bad = mjSitProblem(t, pid);
         if (bad) return { ok: false, reason: bad };
         const key = mjKey(t, pid, `deposit:${rid}`);
-        const r = await this.debit(rec, pid, MJ.deposit, key, `麻雀: 預かり金（${t.length === 'tonpu' ? '東風戦' : '半荘戦'}）`);
+        const dep = mjDeposit(t);
+        const r = await this.debit(rec, pid, dep, key, `麻雀: 預かり金（${t.length === 'tonpu' ? '東風戦' : '半荘戦'}・1,000点 = ¥${mjRate(t).toLocaleString('ja-JP')}）`);
         if (!r.ok) return r;
         // 払っている間に満席・対局が始まった: 返す
         if (mjSitProblem(t, pid)) {
-          await this.credit({ key: `late:${key}`, pid, amount: MJ.deposit, memo: '麻雀: 座れなかったので預かり金を返す' });
+          await this.credit({ key: `late:${key}`, pid, amount: dep, memo: '麻雀: 座れなかったので預かり金を返す' });
           return { ok: false, reason: '満席になりました（預かり金は返しました）' };
         }
         const seat = mjSit(t, pid, name);
-        rec.deposits[pid] = { key, amount: MJ.deposit };
+        rec.deposits[pid] = { key, amount: dep };
         this.companies.set(pid, companyId);
         this.changed(rec);
         return { ok: true, seat, money: r.money };
