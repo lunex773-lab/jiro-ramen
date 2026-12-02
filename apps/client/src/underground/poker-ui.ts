@@ -252,8 +252,8 @@ export class PokerUi {
 
     replace(
       this.body,
-      table,
-      seats.flat(),
+      // 台と席は iPhone の安全な範囲の中（横持ちのとき、左右のカメラの切り欠きの下に入らないように）
+      h('div', { class: 'cas-safe' }, table, seats.flat()),
       h(
         'div',
         { class: 'cas-top' },

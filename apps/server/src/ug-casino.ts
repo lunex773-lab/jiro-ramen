@@ -159,6 +159,11 @@ export class UgCasino {
       else if (def.game === 'holdem') this.recs.set(def.id, old?.kind === 'he' ? old : { kind: 'he', t: heNewTable(def.id, def.blinds![0], def.blinds![1]), pending: [] });
       else if (def.game === 'mahjong') this.recs.set(def.id, old?.kind === 'mj' ? old : { kind: 'mj', t: mjNewTable(def.id, def.length ?? 'tonpu'), pending: [], deposits: {}, payouts: [], settle: null });
     }
+    // ブラックジャックの掛け金の下限は地図に合わせる（台ごとに 1 桁ずつ上げた。オーナーの指示 2026-12-02）
+    for (const def of UG_MAP.tables) {
+      const r = this.recs.get(def.id);
+      if (r?.kind === 'bj') r.t.minBet = def.minBet ?? BJ.minBetDefault;
+    }
     // ポーカーは最大 6 人になった（前の保存は 4 席）: 空席を足す
     for (const r of this.recs.values()) if (r.kind === 'he') while (r.t.seats.length < HE_SEATS) r.t.seats.push(null);
     const legacy = saved?.tables as Record<string, { kind?: string; t: BjTable; pending: PendingDebit[] }> | undefined;

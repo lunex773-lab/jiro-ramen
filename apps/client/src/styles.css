@@ -1767,7 +1767,7 @@ details.amenities:not([open]) > :not(summary) { display: none; }
   top: calc(50% + 40px);
   transform: translateX(-50%);
   min-width: 220px;
-  max-width: min(360px, 80vw);
+  max-width: min(360px, 80cqw);
   background: rgba(12, 9, 7, 0.88);
   border: 1px solid rgba(176, 141, 87, 0.6);
   border-radius: 12px;
@@ -1819,7 +1819,7 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .ug-ui .act[hidden], .ug-ui .ug-card[hidden] { display: none; }
 /* 闇取引所（地下の計画 2026-12-01） */
 .ug-ui .ug-shop-overlay { pointer-events: auto; }
-.ug-shop { max-width: min(560px, 94vw); max-height: 86vh; display: flex; flex-direction: column; background: rgba(14, 10, 8, 0.97); border: 1px solid rgba(176, 141, 87, 0.6); }
+.ug-shop { max-width: min(560px, 94cqw); max-height: 86cqh; display: flex; flex-direction: column; background: rgba(14, 10, 8, 0.97); border: 1px solid rgba(176, 141, 87, 0.6); }
 .ug-shop-head { display: flex; align-items: center; gap: 10px; }
 .ug-shop-head h3 { margin: 0; color: #ffd98a; }
 .ug-shop-money { margin-left: auto; color: #ffe08a; font-weight: 800; }
@@ -1845,8 +1845,8 @@ details.amenities:not([open]) > :not(summary) { display: none; }
   left: 50%;
   bottom: calc(var(--sab) + 8px);
   transform: translateX(-50%);
-  width: min(760px, calc(100vw - var(--sal) - var(--sar) - 120px));
-  max-height: 62vh;
+  width: min(760px, calc(100cqw - var(--sal) - var(--sar) - 120px));
+  max-height: 62cqh;
   overflow-y: auto;
   background: rgba(10, 24, 16, 0.92);
   border: 1px solid rgba(176, 141, 87, 0.7);
@@ -1885,8 +1885,8 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .bj-log { margin-top: 6px; color: #ffe9b8; }
 .bj-seat.folded { opacity: 0.55; }
 /* 横向きのスマホ（高さが低い）: 台の画面を小さく */
-@media (max-height: 430px) {
-  .bj-panel { max-height: 74vh; font-size: 11px; padding: 6px 8px; }
+@container app (max-height: 500px) {
+  .bj-panel { max-height: 74cqh; font-size: 11px; padding: 6px 8px; }
   .bj-card { min-width: 22px; padding: 2px 3px; }
   .bj-seats { gap: 4px; }
   .bj-bet-row, .bj-act-row { margin-top: 5px; gap: 4px; }
@@ -1896,8 +1896,10 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 /* ───────── 地下のカジノの台の画面（オーナーの指示 2026-12-02: 写真を参考に全画面。ブラックジャックは緑の羅紗、ポーカーは紫の部屋に緑の楕円の台） ───────── */
 .cas { position: absolute; inset: 0; z-index: 20; pointer-events: auto; color: #fff; overflow: hidden; user-select: none; -webkit-user-select: none; }
 .cas-body { position: absolute; inset: 0; }
+/* カード・席を置く範囲（iPhone の安全な範囲の中。横持ちのとき左右のカメラの切り欠き、下のホームバーを避ける） */
+.cas-safe { position: absolute; top: var(--sat); bottom: var(--sab); left: var(--sal); right: var(--sar); }
 /* トランプ */
-.pc { --cw: clamp(30px, 9vh, 62px); position: relative; flex: none; width: var(--cw); height: calc(var(--cw) * 1.4); border-radius: calc(var(--cw) * 0.09); background: linear-gradient(#ffffff, #f1efe8); color: #15151a; box-shadow: 0 1px 0 #bdb7a6, 0 3px 8px rgba(0, 0, 0, 0.45); }
+.pc { --cw: clamp(30px, 9cqh, 62px); position: relative; flex: none; width: var(--cw); height: calc(var(--cw) * 1.4); border-radius: calc(var(--cw) * 0.09); background: linear-gradient(#ffffff, #f1efe8); color: #15151a; box-shadow: 0 1px 0 #bdb7a6, 0 3px 8px rgba(0, 0, 0, 0.45); }
 .pc.red { color: #d0202a; }
 .pc-c { position: absolute; top: 5%; left: 8%; display: flex; flex-direction: column; align-items: center; line-height: 0.95; }
 .pc-c b { font-size: calc(var(--cw) * 0.34); font-weight: 900; letter-spacing: -0.04em; }
@@ -1906,14 +1908,14 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .pc.back { background: #a3202b; border: calc(var(--cw) * 0.06) solid #fff; }
 .pc.back .pc-pat { position: absolute; inset: 6%; border-radius: 4px; background: repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.22) 0 2px, transparent 2px 6px), repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.16) 0 2px, transparent 2px 6px); }
 .pc.ghost, .pc.slot { background: rgba(255, 255, 255, 0.06); border: 2px dashed rgba(255, 255, 255, 0.22); box-shadow: none; }
-.pc.sm { --cw: clamp(16px, 5vh, 30px); }
-.pc.mid { --cw: clamp(28px, 9.5vh, 60px); }
-.pc.big { --cw: clamp(38px, 13vh, 82px); }
+.pc.sm { --cw: clamp(16px, 5cqh, 30px); }
+.pc.mid { --cw: clamp(28px, 9.5cqh, 60px); }
+.pc.big { --cw: clamp(38px, 13cqh, 82px); }
 /* 顔の代わりの丸いアイコン・チップ・合計の吹き出し */
-.cas-av { --av: clamp(26px, 8vh, 44px); flex: none; width: var(--av); height: var(--av); border-radius: 50%; display: grid; place-items: center; font-weight: 900; font-size: calc(var(--av) * 0.48); color: #fff; background: radial-gradient(circle at 35% 30%, hsl(var(--av-h) 60% 58%), hsl(var(--av-h) 55% 32%)); border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5); }
+.cas-av { --av: clamp(26px, 8cqh, 44px); flex: none; width: var(--av); height: var(--av); border-radius: 50%; display: grid; place-items: center; font-weight: 900; font-size: calc(var(--av) * 0.48); color: #fff; background: radial-gradient(circle at 35% 30%, hsl(var(--av-h) 60% 58%), hsl(var(--av-h) 55% 32%)); border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5); }
 .cas-chip { display: inline-flex; gap: 4px; align-items: center; background: rgba(0, 0, 0, 0.6); border-radius: 999px; padding: 1px 8px 1px 2px; font-weight: 900; font-size: 11px; white-space: nowrap; }
 .cas-chip-dot { width: 14px; height: 14px; border-radius: 50%; background: radial-gradient(circle, #fff 0 22%, #2747c9 23% 58%, #fff 59% 68%, #2747c9 69%); }
-.cas-total { min-width: 2.2em; text-align: center; background: rgba(28, 52, 74, 0.82); border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 999px; padding: 0 10px; font-weight: 900; font-size: clamp(12px, 3.8vh, 22px); line-height: 1.35; }
+.cas-total { min-width: 2.2em; text-align: center; background: rgba(28, 52, 74, 0.82); border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 999px; padding: 0 10px; font-weight: 900; font-size: clamp(12px, 3.8cqh, 22px); line-height: 1.35; }
 .cas-total.gold { color: #ffd84a; }
 .cas-total.bust { color: #ff9a9a; }
 /* 上の情報・所持金・ボタン */
@@ -1949,10 +1951,10 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .cas-controls > * { pointer-events: auto; }
 .cas-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.6); border-radius: 14px; padding: 6px 10px; max-width: 100%; }
 .cas-bar-label { font-size: 12px; color: #f2ead8; font-weight: 700; }
-.cas-log { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); background: rgba(0, 0, 0, 0.78); border: 1px solid rgba(255, 213, 74, 0.55); border-radius: 12px; padding: 8px 14px; font-weight: 800; color: #ffe9b8; pointer-events: none; max-width: 80vw; font-size: 13px; text-align: center; z-index: 3; }
+.cas-log { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); background: rgba(0, 0, 0, 0.78); border: 1px solid rgba(255, 213, 74, 0.55); border-radius: 12px; padding: 8px 14px; font-weight: 800; color: #ffe9b8; pointer-events: none; max-width: 80cqw; font-size: 13px; text-align: center; z-index: 3; }
 /* ブラックジャック（緑の羅紗の半円の台。上にディーラー、手前の弧に 4 席） */
 .cas-bj { background: radial-gradient(ellipse at 50% 0%, #2c1d13 0%, #140d08 70%); }
-.bjx-felt { position: absolute; left: -7%; right: -7%; top: -2%; height: 97%; background: radial-gradient(ellipse at 50% 8%, #2f9354 0%, #1d703c 45%, #0e4524 100%); border-radius: 0 0 50% 50% / 0 0 52% 52%; border: clamp(8px, 2.6vh, 16px) solid #4b2c14; border-top: none; box-shadow: inset 0 -10px 30px rgba(0, 0, 0, 0.45), 0 8px 24px rgba(0, 0, 0, 0.7); }
+.bjx-felt { position: absolute; left: -7%; right: -7%; top: -2%; height: 97%; background: radial-gradient(ellipse at 50% 8%, #2f9354 0%, #1d703c 45%, #0e4524 100%); border-radius: 0 0 50% 50% / 0 0 52% 52%; border: clamp(8px, 2.6cqh, 16px) solid #4b2c14; border-top: none; box-shadow: inset 0 -10px 30px rgba(0, 0, 0, 0.45), 0 8px 24px rgba(0, 0, 0, 0.7); }
 .bjx-arc { position: absolute; left: 22%; width: 56%; top: 24%; aspect-ratio: 1000 / 260; pointer-events: none; overflow: visible; }
 .bjx-arc-line { fill: none; stroke: rgba(255, 255, 255, 0.38); stroke-width: 4; }
 .bjx-arc-big { fill: rgba(255, 255, 255, 0.5); font: 900 46px Georgia, 'Times New Roman', serif; letter-spacing: 4px; }
@@ -1960,18 +1962,18 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .bjx-shoe, .bjx-tray { position: absolute; top: 15%; padding: 6px; border-radius: 6px; background: linear-gradient(rgba(220, 235, 255, 0.35), rgba(160, 190, 220, 0.18)); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.5), 0 4px 10px rgba(0, 0, 0, 0.5); }
 .bjx-shoe { right: 12%; transform: rotate(-10deg); }
 .bjx-tray { left: 12%; transform: rotate(8deg); }
-.bjx-shoe .pc, .bjx-tray .pc { --cw: clamp(22px, 7vh, 42px); }
-.bjx-dealer-spot { position: absolute; left: 50%; top: 7%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.bjx-shoe .pc, .bjx-tray .pc { --cw: clamp(22px, 7cqh, 42px); }
+.bjx-dealer-spot { position: absolute; left: 50%; top: 9%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 3px; }
 .bjx-cards { display: flex; }
 .bjx-cards.fan > .pc + .pc { margin-left: calc(var(--cw) * -0.5); }
 .bjx-spot { position: absolute; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px; width: 24%; }
 .bjx-spot.empty { opacity: 0.6; font-size: 11px; }
-.bjx-ring { width: clamp(38px, 12vh, 66px); height: clamp(38px, 12vh, 66px); border: 2px solid rgba(255, 255, 255, 0.4); border-radius: 50%; display: grid; place-items: center; }
+.bjx-ring { width: clamp(38px, 12cqh, 66px); height: clamp(38px, 12cqh, 66px); border: 2px solid rgba(255, 255, 255, 0.4); border-radius: 50%; display: grid; place-items: center; }
 .bjx-hands { display: flex; gap: 6px; align-items: flex-end; }
-.bjx-hands.n2 .pc, .bjx-hands.n3 .pc, .bjx-hands.n4 .pc { --cw: clamp(20px, 6.5vh, 42px); }
+.bjx-hands.n2 .pc, .bjx-hands.n3 .pc, .bjx-hands.n4 .pc { --cw: clamp(20px, 6.5cqh, 42px); }
 .bjx-hand { display: flex; flex-direction: column; align-items: center; gap: 2px; border-radius: 8px; padding: 2px; }
 .bjx-hand.active { box-shadow: 0 0 0 2px #ffd54a, 0 0 14px rgba(255, 213, 74, 0.6); }
-.bjx-res { font: 900 clamp(15px, 5.6vh, 34px) / 1 Arial, sans-serif; letter-spacing: 1px; color: #fff; text-shadow: 0 2px 0 #1b3f72, 0 0 10px rgba(0, 0, 0, 0.6); white-space: nowrap; text-align: center; }
+.bjx-res { font: 900 clamp(15px, 5.6cqh, 34px) / 1 Arial, sans-serif; letter-spacing: 1px; color: #fff; text-shadow: 0 2px 0 #1b3f72, 0 0 10px rgba(0, 0, 0, 0.6); white-space: nowrap; text-align: center; }
 .bjx-res small { display: block; font-size: 11px; letter-spacing: 0; font-weight: 800; }
 .bjx-res.win { color: #fffbe0; text-shadow: 0 2px 0 #8a5a00, 0 0 12px rgba(255, 210, 60, 0.8); }
 .bjx-res.lose { color: #e8eef8; }
@@ -1986,9 +1988,9 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 /* ポーカー（紫の部屋・緑の楕円の台・6 席） */
 .cas-pk { background: radial-gradient(ellipse at 50% 42%, #43207e 0%, #220e48 52%, #0c0522 100%); }
 .cas-pk::before { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(60deg, rgba(255, 60, 180, 0.07) 0 2px, transparent 2px 46px), repeating-linear-gradient(-60deg, rgba(80, 140, 255, 0.07) 0 2px, transparent 2px 46px); pointer-events: none; }
-.pk-table { position: absolute; left: 50%; top: 44%; width: 72%; height: 58%; transform: translate(-50%, -50%); border-radius: 50%; background: radial-gradient(ellipse at 50% 42%, #22a066 0%, #13704a 55%, #0a4a2e 100%); border: clamp(8px, 2.8vh, 18px) solid #17171e; box-shadow: 0 0 0 3px #3c3c4c, 0 12px 40px rgba(0, 0, 0, 0.75), inset 0 0 30px rgba(0, 0, 0, 0.45); }
+.pk-table { position: absolute; left: 50%; top: 44%; width: 72%; height: 58%; transform: translate(-50%, -50%); border-radius: 50%; background: radial-gradient(ellipse at 50% 42%, #22a066 0%, #13704a 55%, #0a4a2e 100%); border: clamp(8px, 2.8cqh, 18px) solid #17171e; box-shadow: 0 0 0 3px #3c3c4c, 0 12px 40px rgba(0, 0, 0, 0.75), inset 0 0 30px rgba(0, 0, 0, 0.45); }
 .pk-rim { position: absolute; inset: 7%; border: 2px solid rgba(255, 255, 255, 0.14); border-radius: 50%; pointer-events: none; }
-.pk-pot { position: absolute; left: 50%; top: 18%; transform: translateX(-50%); background: rgba(0, 0, 0, 0.42); border-radius: 999px; padding: 2px 28px; font-weight: 900; font-size: clamp(12px, 3.8vh, 20px); white-space: nowrap; }
+.pk-pot { position: absolute; left: 50%; top: 18%; transform: translateX(-50%); background: rgba(0, 0, 0, 0.42); border-radius: 999px; padding: 2px 28px; font-weight: 900; font-size: clamp(12px, 3.8cqh, 20px); white-space: nowrap; }
 .pk-board { position: absolute; left: 50%; top: 52%; transform: translate(-50%, -50%); display: flex; gap: 4px; }
 .pk-wait { position: absolute; left: 50%; top: 78%; transform: translateX(-50%); font-weight: 800; font-size: 12px; color: rgba(255, 255, 255, 0.8); white-space: nowrap; }
 .pk-seat { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 2px; z-index: 2; }
@@ -2035,7 +2037,7 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .pk-pre.on { background: linear-gradient(#ffe44f, #f2b300); color: #222; }
 .pk-add { position: absolute; top: calc(var(--sat) + 44px); right: calc(var(--sar) + 8px); background: rgba(0, 0, 0, 0.85); border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 10px; padding: 6px 8px; display: flex; gap: 6px; align-items: center; font-size: 12px; z-index: 5; }
 /* 横向きのスマホ（高さが低い） */
-@media (max-height: 430px) {
+@container app (max-height: 500px) {
   .cas-info { font-size: 11px; padding: 3px 8px; }
   .cas-btn { min-height: 34px; padding: 4px 10px; font-size: 13px; }
   .cas-btn.big { min-width: 84px; font-size: 14px; }
@@ -2047,12 +2049,12 @@ details.amenities:not([open]) > :not(summary) { display: none; }
   .pk-size { gap: 2px; padding: 3px 5px; }
   .pk-table { top: 40%; height: 50%; width: 64%; }
   .pk-seat.mine { top: 71% !important; }
-  .pc.big { --cw: clamp(30px, 11vh, 60px); }
+  .pc.big { --cw: clamp(30px, 11cqh, 60px); }
   .pk-plate { min-width: 64px; padding: 1px 8px 1px 12px; }
   .pk-stack { font-size: 12px; }
 }
 /* 麻雀（地下の計画 2026-12-01）: 画面の大きな板。牌は白い札（萬 赤・筒 青・索 緑、赤ドラは赤い数字に印） */
-.mj-panel { width: min(1000px, calc(100vw - var(--sal) - var(--sar) - 24px)); max-height: calc(100vh - var(--sat) - var(--sab) - 64px); bottom: calc(var(--sab) + 6px); }
+.mj-panel { width: min(1000px, calc(100cqw - var(--sal) - var(--sar) - 24px)); max-height: calc(100cqh - var(--sat) - var(--sab) - 64px); bottom: calc(var(--sab) + 6px); }
 .mj-panel .bj-head { flex-wrap: wrap; row-gap: 3px; }
 .mj-round { font-weight: 800; }
 .mj-wall { color: #cfe3c4; }
@@ -2116,11 +2118,11 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .mj-final-table th, .mj-final-table td { padding: 2px 4px; text-align: left; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
 .mj-final-table tr.mine td { color: #ffd98a; font-weight: 800; }
 .mj-note { margin-top: 8px; color: rgba(255, 255, 255, 0.7); }
-@media (max-width: 640px) {
+@container app (max-width: 640px) {
   .mj-seats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-height: 430px) {
-  .mj-panel { max-height: calc(100vh - var(--sat) - var(--sab) - 44px); }
+@container app (max-height: 500px) {
+  .mj-panel { max-height: calc(100cqh - var(--sat) - var(--sab) - 44px); }
   .mj-hand { margin-top: 4px; }
   .mj-hand-tile .mj-tile { width: 28px; height: 38px; }
   .mj-hand-tile .mj-tile b { font-size: 15px; }
@@ -2136,8 +2138,8 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .ug-trade-now { color: #9fd08a; font-weight: 800; font-size: 12px; }
 .ug-trade-check { display: flex; gap: 6px; align-items: center; font-size: 12px; flex-wrap: wrap; }
 .ug-trade .note { font-size: 11px; margin: 4px 0; }
-.ug-trade .ug-trade-cols { max-height: 50vh; }
-@media (max-height: 430px) {
-  .ug-trade .ug-trade-cols { max-height: 44vh; }
+.ug-trade .ug-trade-cols { max-height: 50cqh; }
+@container app (max-height: 500px) {
+  .ug-trade .ug-trade-cols { max-height: 44cqh; }
   .ug-trade .ug-shop-head h3 { font-size: 15px; }
 }

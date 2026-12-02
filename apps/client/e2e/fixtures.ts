@@ -11,6 +11,20 @@ export const test = base.extend({
         // 使えないときは何もしない
       }
     });
+    // iPhone の安全な範囲（切り欠き・ホームバー）を真似る: SAFE_AREA="上,右,下,左"（px）。env(safe-area-inset-*) はブラウザでは 0 なので、変数を上書きする
+    const sa = process.env.SAFE_AREA;
+    if (sa) {
+      const [t, r, b, l] = sa.split(',').map((x) => Number(x) || 0);
+      await page.addInitScript((css) => {
+        const add = () => {
+          const st = document.createElement('style');
+          st.textContent = css;
+          document.head.appendChild(st);
+        };
+        if (document.head) add();
+        else document.addEventListener('DOMContentLoaded', add);
+      }, `:root, .app { --sat: ${t}px !important; --sar: ${r}px !important; --sab: ${b}px !important; --sal: ${l}px !important; }`);
+    }
     await use(page);
   },
 });

@@ -9,7 +9,8 @@ import type { MjAction, MjView } from './mahjong/game';
 import type { TradeGive } from './trade';
 
 /** 地下の通信の版（合わない端末は入れない） */
-export const UG_PROTOCOL = 1;
+// 2: 生きている知らせ（hb）・カジノの台の画面の作り直し（2026-12-02）。古い端末は「アプリを最新にしてください」で入れない
+export const UG_PROTOCOL = 2;
 /** 地下に同時にいられる人数（オーナーの設計書 4-1） */
 export const UG_MAX_MEMBERS = 16;
 /** 位置を送る・配る間隔（秒） */

@@ -98,9 +98,11 @@ export class BlackjackUi {
       h('div', { class: 'bjx-cards fan' }, v.dealer.length > 0 ? v.dealer.map((c) => cardOf(c)) : h('div', { class: 'pc ghost' })),
       v.dealerTotal !== null ? h('div', { class: 'cas-total', 'data-bj-dealer-total': '' }, String(v.dealerTotal)) : null,
     );
-    const felt = h(
+    // 羅紗は画面いっぱい（飾り）。カード・席は iPhone の安全な範囲の中（横持ちのとき、左右のカメラの切り欠きの下に入らないように）
+    const felt = h('div', { class: 'bjx-felt' });
+    const stage = h(
       'div',
-      { class: 'bjx-felt' },
+      { class: 'cas-safe' },
       h('div', { class: 'bjx-shoe' }, h('div', { class: 'pc back' })),
       h('div', { class: 'bjx-tray' }, h('div', { class: 'pc back' })),
       arcText(),
@@ -176,6 +178,7 @@ export class BlackjackUi {
     replace(
       this.body,
       felt,
+      stage,
       h(
         'div',
         { class: 'cas-top' },

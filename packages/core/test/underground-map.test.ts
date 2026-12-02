@@ -91,4 +91,12 @@ describe('地下の地図', () => {
       }
     }
   });
+
+  it('掛け金の下限は台ごとに 1 桁ずつ上がる（オーナーの指示 2026-12-02）: ブラックジャック ¥1,000・¥10,000、ポーカー BB ¥2,000・¥20,000・¥200,000', () => {
+    const bj = UG_MAP.tables.filter((t) => t.game === 'blackjack').map((t) => t.minBet);
+    expect(bj).toEqual([1000, 10_000]);
+    const pk = UG_MAP.tables.filter((t) => t.game === 'holdem').map((t) => t.blinds![1]);
+    expect(pk).toEqual([2000, 20_000, 200_000]);
+    expect(UG_MAP.tables.find((t) => t.id === 'bj2')!.name).toContain('¥10,000');
+  });
 });
