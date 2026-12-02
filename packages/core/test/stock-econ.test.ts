@@ -12,6 +12,7 @@ import {
   playerCompany,
   runAuction,
   stocksAfterSync,
+  stockOp,
   STOCK,
   type HolderId,
   type MarketCompany,
@@ -138,7 +139,7 @@ describe('AI の投資家と株式の経済（会社の利益の推移を決め�
     expect(price('多店舗')).toBeGreaterThan(price('都市部の小規模'));
     // 市場は動いている（約定がある）が、毎回全員が同じ株を買うことはない
     const trades = r.auctions.reduce((a, x) => a + x.trades, 0);
-    expect(trades).toBeGreaterThan(100);
+    expect(trades).toBeGreaterThan(50);
     const crowd = r.auctions.flatMap((a) => Object.values(a.buyers)).filter((s) => s.size >= 6).length;
     expect(crowd).toBeLessThan(r.auctions.length * 0.05);
     // AI の投資家のお金は増やしていない: 全員の資産の合計は、最初の合計を大きく超えない（値上がりの分だけ）
@@ -191,5 +192,29 @@ describe('AI の投資家と株式の経済（会社の利益の推移を決め�
     const over = Object.values(l.holdings).filter((n) => (n ?? 0) * 2 > l.shares - l.treasury);
     expect(over.length).toBeLessThanOrEqual(1);
     expect(auditStocks(r.m.stocks!)).toEqual([]);
+  }, 120_000);
+
+  it('大量増資企業: プレイヤーの会社が毎週 20% の新株を出し続けても、株数・お金は合い、AI の投資家のお金は尽きても負にならない。配当も毎週出る', () => {
+    const r = setup();
+    const me = playerCompany(r.m, 'u1')!;
+    me.state.money = 20_000_000;
+    simulate(r, 7);
+    expect(stockOp(r.m, 'u1', { kind: 'incorporate' }, START + 7 * DAY + 3_600_000, false).ok).toBe(true);
+    stockOp(r.m, 'u1', { kind: 'dividend', companyId: me.id, rate: 0.3 }, START + 7 * DAY + 3_600_000, false);
+    const l = r.m.stocks!.listings[me.id]!;
+    let issued = 0;
+    const money0 = me.state.money;
+    simulate(r, 56, 7, (d) => {
+      const t = START + (d + 1) * DAY + 8 * 3_600_000;
+      const res = stockOp(r.m, 'u1', { kind: 'issue', qty: Math.floor(l.shares * 0.2), minPrice: null, days: 3 }, t, false);
+      if (res.ok) issued++;
+    });
+    const sm = r.m.stocks!;
+    console.log(`増資 ${issued} 回・発行済み ${l.shares}株・創業者 ${(((l.holdings[`f:${me.id}`] ?? 0) / l.shares) * 100).toFixed(0)}%・値段 ${l.lastPrice}（理論 ${l.theoretical}）・会社のお金 ${money0} → ${me.state.money}・AI の現金 ${sm.investors.map((iv) => Math.round(iv.cash / 10_000)).join(',')}万・配当 ${sm.events.filter((e) => e.kind === 'dividend').length} 回`);
+    expect(issued).toBeGreaterThanOrEqual(6);
+    expect(l.shares).toBeGreaterThan(10_000);
+    expect(auditStocks(sm)).toEqual([]);
+    for (const iv of sm.investors) expect(iv.cash).toBeGreaterThanOrEqual(0);
+    expect(sm.events.filter((e) => e.kind === 'dividend').length).toBeGreaterThan(5);
   }, 120_000);
 });

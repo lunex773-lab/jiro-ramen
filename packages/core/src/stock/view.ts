@@ -4,7 +4,9 @@
 import type { MarketState } from '../market';
 import { STOCK, holdingOf, parentOf, ratioOf, votingShares, type Candle, type HolderId, type InvestorKind, type StockEvent } from './model';
 import { companyValue, earningsConfidence, valuation } from './value';
-import { priceBand } from './orders';
+import { freeShares, priceBand } from './orders';
+import { buybackLimit, dividendDecider, parentInfo } from './corp';
+import type { MarketCompany } from '../market';
 import { nextAuctionAt } from './clock';
 import { holderName, incorporateProblem, INVESTOR_KIND_LABEL } from './setup';
 
@@ -67,6 +69,10 @@ export interface StockView {
   trades: MyTradeView[];
   /** 自分の会社が端末で営業中（買い注文のお金は届け物で預かる） */
   busy: boolean;
+  /** 経営権・配当・新株・自社株買い・子会社・公開買付け（自分の会社から見た） */
+  corp: CorpView | null;
+  /** 競争期間が終わって株式市場を閉じた */
+  closed: boolean;
   nextAuctionAt: number;
   lastAuctionAt: number;
   serverNow: number;
@@ -94,6 +100,33 @@ export interface PortfolioView {
   dividends: number;
   /** 投資に使える会社のお金（買い注文で預けている分を除く） */
   cash: number;
+}
+
+export interface CorpView {
+  /** 自分の会社の株（株式会社なら） */
+  mine: {
+    dividendRate: number;
+    /** 配当の割合を自分で決められる（独立なら自分、子会社なら親が決める） */
+    canSetDividend: boolean;
+    /** 新株: 1 回に出せる株数・次に出せる時刻（すぐ出せれば null）・親の承認が要る・承認待ち */
+    issueMax: number;
+    issueReadyAt: number | null;
+    needApproval: boolean;
+    pendingIssue: { qty: number; minPrice: number } | null;
+    /** 自社株買いに使えるお金 */
+    buybackLimit: number;
+    treasury: number;
+    /** 新株・自社株買いの注文が出ている */
+    corpOrder: boolean;
+  } | null;
+  /** 自分の会社が親の会社（子会社） */
+  subsidiaries: { companyId: string; name: string; kind: 'player' | 'ai'; ratio: number; dividendRate: number; strategy: string | null }[];
+  /** 子会社からの新株の承認待ち */
+  approvals: { id: string; companyId: string; name: string; qty: number; minPrice: number; at: number; theoretical: number }[];
+  /** 出ている公開買付け */
+  tobs: { id: string; bidder: string; mine: boolean; companyId: string; name: string; price: number; qty: number; until: number; state: 'pending' | 'open'; myTender: number; myFree: number }[];
+  /** 経営権の移り変わり（新しい順） */
+  control: StockEvent[];
 }
 
 export interface MyOrderView {
@@ -209,10 +242,63 @@ export function stockView(m: MarketState, ownerId: string | null, now: number): 
       .reverse()
       .map((t) => ({ at: t.at, companyId: t.companyId, name: nameOf(t.companyId), side: t.buyer === myHolder ? ('buy' as const) : ('sell' as const), price: t.price, qty: t.qty })),
     busy: !!me && me.openDay !== null,
+    corp: me && sm ? corpOf(m, me, now) : null,
+    closed: !!sm?.closed,
     nextAuctionAt: nextAuctionAt(now),
     lastAuctionAt: sm?.lastAuctionAt ?? 0,
     serverNow: now,
   };
+}
+
+/** 経営権・配当・新株・自社株買い・子会社・公開買付け（自分の会社から見た） */
+export function corpOf(m: MarketState, me: MarketCompany, now: number): CorpView {
+  const sm = m.stocks!;
+  const my: HolderId = `c:${me.id}`;
+  const l = sm.listings[me.id];
+  const nameOf = (id: string) => m.companies.find((c) => c.id === id)?.name ?? '';
+  const mine =
+    l && !l.delisted
+      ? {
+          dividendRate: l.dividendRate,
+          canSetDividend: dividendDecider(m, l) === me.id,
+          issueMax: Math.floor(l.shares * STOCK.issueMaxRatio),
+          issueReadyAt: l.lastIssueAt !== null && now - l.lastIssueAt < STOCK.issueCooldownMs ? l.lastIssueAt + STOCK.issueCooldownMs : null,
+          needApproval: !!parentInfo(m, l)?.player,
+          pendingIssue: (() => {
+            const a = sm.approvals.find((x) => x.companyId === me.id);
+            return a ? { qty: a.qty, minPrice: a.minPrice } : null;
+          })(),
+          buybackLimit: buybackLimit(me),
+          treasury: l.treasury,
+          corpOrder: sm.orders.some((o) => o.companyId === me.id && !!o.purpose),
+        }
+      : null;
+  const subsidiaries = Object.values(sm.listings)
+    .filter((x) => !x.delisted && parentOf(x) === my)
+    .map((x) => {
+      const c = m.companies.find((y) => y.id === x.companyId)!;
+      return { companyId: x.companyId, name: c.name, kind: c.kind, ratio: ratioOf(x, my), dividendRate: x.dividendRate, strategy: c.kind === 'ai' ? (c.strategy ?? null) : null };
+    });
+  const approvals = sm.approvals
+    .filter((a) => parentOf(sm.listings[a.companyId]!) === my)
+    .map((a) => ({ id: a.id, companyId: a.companyId, name: nameOf(a.companyId), qty: a.qty, minPrice: a.minPrice, at: a.at, theoretical: sm.listings[a.companyId]!.theoretical }));
+  const tobs = sm.tobs.map((t) => {
+    const tl = sm.listings[t.companyId]!;
+    return {
+      id: t.id,
+      bidder: nameOf(t.bidder),
+      mine: t.bidder === me.id,
+      companyId: t.companyId,
+      name: nameOf(t.companyId),
+      price: t.price,
+      qty: t.qty,
+      until: t.until,
+      state: t.state,
+      myTender: t.tenders[my] ?? 0,
+      myFree: t.bidder === me.id ? 0 : Math.max(0, freeShares(sm, tl, my)),
+    };
+  });
+  return { mine, subsidiaries, approvals, tobs, control: sm.events.filter((e) => e.kind === 'control').slice(-20).reverse() };
 }
 
 /** 会社のポートフォリオ（持っている他社株と成績） */

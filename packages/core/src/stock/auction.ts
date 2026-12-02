@@ -11,8 +11,10 @@
 import type { MarketState } from '../market';
 import { jstDateKey } from '../jst';
 import { payInCompany } from '../credit';
-import { STOCK, controllerOf, holdingOf, moveShares, nextStockId, stockEvent, type HolderId, type Listing, type StockBook, type StockOrder, type StockMarket, type Trade } from './model';
+import { STOCK, controllerOf, holdingOf, issueTo, moveShares, nextStockId, stockEvent, toTreasury, type HolderId, type Listing, type StockBook, type StockOrder, type StockMarket, type Trade } from './model';
 import { investorsDecide, marketLive } from './investors';
+import { settleTobs } from './tob';
+import { aiParentPolicy, expireApprovals } from './corp';
 import { closeStockOrder, companyOf, feeFor, investorOf, priceBand } from './orders';
 import { latestAuctionAt } from './clock';
 import { holderName } from './setup';
@@ -53,6 +55,9 @@ export function runAuction(m: MarketState, now: number, opts: { investors?: bool
     const l = sm.listings[o.companyId];
     if (o.until < at || !l || l.delisted) closeStockOrder(m, o, now);
   }
+  // 締める時刻の公開買付け（AI の株主はここで応募を決める）・期限の過ぎた新株の承認待ち
+  settleTobs(m, at, now);
+  expireApprovals(m, now);
   // AI の投資家が注文を出し直す（市場が動いているときだけ）
   if (opts.investors !== false && marketLive(m, now)) investorsDecide(m, at);
   for (const l of Object.values(sm.listings)) {
@@ -82,6 +87,7 @@ function recordControl(m: MarketState, sm: StockMarket, l: Listing, to: HolderId
   if (!independent(to)) text = `${holderName(m, to!)}が${name}の株の 50% を超えて持ち、${name}は子会社になりました`;
   else if (!independent(from)) text = `${holderName(m, from!)}の持ち株が 50% 以下になり、${name}は独立しました`;
   else text = to ? `${holderName(m, to)}が${name}の経営権を持ちました` : `${name}の株の 50% を超えて持つ者はいなくなりました`;
+  aiParentPolicy(l);
   stockEvent(sm, { at: now, companyId: l.companyId, kind: 'control', text });
   m.decisions.push({ day: m.commonMarketDate, companyId: l.companyId, text });
   if (m.decisions.length > 300) m.decisions.splice(0, m.decisions.length - 300);
@@ -123,8 +129,8 @@ function matchListing(m: MarketState, sm: StockMarket, l: Listing, at: number, n
       const px = Math.min(o.limit ?? hi, hi, affordable(o));
       if (px >= lo) buys.push({ o, px, rem });
     } else {
-      // 売れる株（念のため持ち株で抑える）
-      const have = holdingOf(l, o.holder);
+      // 売れる株（念のため持ち株で抑える。新株の発行は、まだない株を作って売る）
+      const have = o.purpose === 'issue' ? rem : holdingOf(l, o.holder);
       const r = Math.min(rem, have);
       const px = Math.max(o.limit ?? lo, lo);
       if (r > 0 && px <= hi) sells.push({ o, px, rem: r });
@@ -165,7 +171,10 @@ function matchListing(m: MarketState, sm: StockMarket, l: Listing, at: number, n
     const b = bq[i]!;
     const s = sq[j]!;
     const q = Math.min(left, b.rem, s.rem);
-    moveShares(l, s.o.holder, b.o.holder, q);
+    if (s.o.purpose === 'issue') issueTo(l, b.o.holder, q);
+    else moveShares(l, s.o.holder, b.o.holder, q);
+    // 自社株買い: 買った株は自己株式（議決権・配当なし）
+    if (b.o.purpose === 'buyback') toTreasury(l, b.o.holder, q);
     trades.push({ id: nextStockId(sm, 't'), at, companyId: l.companyId, price: P, qty: q, buyer: b.o.holder, seller: s.o.holder });
     fills.set(b.o, (fills.get(b.o) ?? 0) + q);
     fills.set(s.o, (fills.get(s.o) ?? 0) + q);
@@ -236,7 +245,7 @@ function settle(m: MarketState, sm: StockMarket, o: StockOrder, q: number, P: nu
       iv.avgCost[o.companyId] = Math.round((held * avg + amt) / Math.max(1, held + q));
       iv.trades += 1;
     }
-    const bc = companyOf(m, o.holder);
+    const bc = o.purpose === 'buyback' ? null : companyOf(m, o.holder);
     if (bc) {
       const bk = bookOf(sm, bc.id);
       const avg = bk.avgCost[o.companyId] ?? P;
@@ -257,6 +266,11 @@ function settle(m: MarketState, sm: StockMarket, o: StockOrder, q: number, P: nu
     return fee;
   }
   const c = companyOf(m, o.holder);
+  if (c && o.purpose === 'issue') {
+    // 新株の代金は会社へ（手数料を引いた額）
+    if (net > 0) payInCompany(m, c, net, 'shareIssue', `新株の代金（${q.toLocaleString('ja-JP')}株 × ¥${P.toLocaleString('ja-JP')}）`, `stk:${o.id}:${at}`, now);
+    return fee;
+  }
   if (c) {
     const bk = bookOf(sm, c.id);
     bk.realized += Math.round((P - (bk.avgCost[o.companyId] ?? P)) * q) - fee;

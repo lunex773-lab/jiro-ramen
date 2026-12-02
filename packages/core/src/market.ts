@@ -35,7 +35,7 @@ import { planManagerDay, runManagerDay, standaloneArrivals } from './sim/manager
 import { makeCtx, type SimCtx } from './sim/notices';
 import { cleanStoreName, openStoreProblem, runAbsentStores, storeStatus } from './sim/stores';
 import { locationLabel, locationProblem, MARKET_SCOPE_LABEL, MARKET_SCOPES } from './sim/location';
-import { ensureStocks, stocksAfterSync, type StockMarket } from './stock';
+import { ensureStocks, stockExit, stocksAfterSync, type StockMarket } from './stock';
 import { ackDeliveries, creditOp, creditsFor, exitCredits, flushCredits, inboxOf, settleCredits, type CompanyCredit, type CreditDelivery, type CreditOp, type CreditResult, type DeliveryView, type PendingCredit } from './credit';
 
 export const MARKET_SCHEMA = 2;
@@ -493,11 +493,15 @@ export function joinMarket(m: MarketState, ownerId: string, companyName: string,
   const problem = joinProblem(m, ownerId);
   if (problem) return { ok: false, reason: problem };
   if (activeCompanies(m).length >= m.settings.maxCompanies) {
-    const ai = activeCompanies(m)
+    // ほかの会社が株を持っている AI 企業は、入れ替えの対象にしない（全部に株主がいれば、いちばん弱い会社。株は時価で精算）
+    const owned = (c: MarketCompany) => Object.keys(m.stocks?.listings[c.id]?.holdings ?? {}).some((h) => h.startsWith('c:'));
+    const ais = activeCompanies(m)
       .filter((c) => c.kind === 'ai')
-      .sort((a, b) => marketShare(m, a.id) - marketShare(m, b.id) || b.joinedDay - a.joinedDay)[0]!;
+      .sort((a, b) => Number(owned(a)) - Number(owned(b)) || marketShare(m, a.id) - marketShare(m, b.id) || b.joinedDay - a.joinedDay);
+    const ai = ais[0]!;
     ai.status = 'retired';
     ai.bankruptDay = ai.progress.lastProcessedGameDate;
+    stockExit(m, ai, now ?? 0, 'replace');
     log(m, ai.id, `新しい企業の参加で市場から撤退しました（市場シェア ${(marketShare(m, ai.id) * 100).toFixed(1)}%）`);
   }
   const c = addCompany(m, 'player', cleanName(companyName), ownerId, null);
@@ -563,12 +567,15 @@ export function updateMarketSettings(m: MarketState, patch: MarketSettingsPatch,
   }
   // 多すぎる AI 企業は撤退する（市場シェアの小さい順）
   while (activeCompanies(m).length > st.maxCompanies) {
+    // ほかの会社が株を持っている AI 企業は、あとに回す（株は時価で精算）
+    const owned = (c: MarketCompany) => Object.keys(m.stocks?.listings[c.id]?.holdings ?? {}).some((h) => h.startsWith('c:'));
     const ai = activeCompanies(m)
       .filter((c) => c.kind === 'ai')
-      .sort((a, b) => marketShare(m, a.id) - marketShare(m, b.id) || b.joinedDay - a.joinedDay)[0];
+      .sort((a, b) => Number(owned(a)) - Number(owned(b)) || marketShare(m, a.id) - marketShare(m, b.id) || b.joinedDay - a.joinedDay)[0];
     if (!ai) break;
     ai.status = 'retired';
     ai.bankruptDay = ai.progress.lastProcessedGameDate;
+    stockExit(m, ai, meta?.now ?? 0, 'replace');
     log(m, ai.id, `市場の会社の数の上限が${st.maxCompanies}社になり、市場から撤退しました`);
   }
   // AI で埋める: 空いた枠に、まだいない AI 企業が参加する
@@ -1450,11 +1457,15 @@ export function importCompany(m: MarketState, ownerId: string, exp: ExportedComp
   const problem = joinProblem(m, ownerId);
   if (problem) return { ok: false, reason: problem };
   if (activeCompanies(m).length >= m.settings.maxCompanies) {
-    const ai = activeCompanies(m)
+    // ほかの会社が株を持っている AI 企業は、入れ替えの対象にしない（全部に株主がいれば、いちばん弱い会社。株は時価で精算）
+    const owned = (c: MarketCompany) => Object.keys(m.stocks?.listings[c.id]?.holdings ?? {}).some((h) => h.startsWith('c:'));
+    const ais = activeCompanies(m)
       .filter((c) => c.kind === 'ai')
-      .sort((a, b) => marketShare(m, a.id) - marketShare(m, b.id) || b.joinedDay - a.joinedDay)[0]!;
+      .sort((a, b) => Number(owned(a)) - Number(owned(b)) || marketShare(m, a.id) - marketShare(m, b.id) || b.joinedDay - a.joinedDay);
+    const ai = ais[0]!;
     ai.status = 'retired';
     ai.bankruptDay = ai.progress.lastProcessedGameDate;
+    stockExit(m, ai, now, 'replace');
     log(m, ai.id, `新しい企業の参加で市場から撤退しました（市場シェア ${(marketShare(m, ai.id) * 100).toFixed(1)}%）`);
   }
   const s = exp.state;
@@ -1506,6 +1517,8 @@ export function retireCompany(m: MarketState, ownerId: string, now: number): { o
   c.status = 'retired';
   if (wasActive) c.bankruptDay = c.progress.lastProcessedGameDate;
   exitCredits(m, c, now, wasActive ? '市場を抜けた' : '破産した');
+  // 株式: 引退した会社の株は時価で精算し、持っていた他社株は発行した会社が買い取る（破産していた会社はお金なし）
+  stockExit(m, c, now, wasActive ? 'retire' : 'bankrupt');
   log(m, c.id, wasActive && !isEnded(m, now) ? `${c.name}は市場を抜けて引退しました（記録と順位は残ります。店は市場から消えました）` : `${c.name}は引退しました（記録は残ります）`);
   return { ok: true };
 }

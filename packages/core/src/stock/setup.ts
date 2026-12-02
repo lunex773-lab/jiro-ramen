@@ -9,6 +9,8 @@ import { hashString } from '../util';
 import { STOCK, STOCK_SCHEMA, controllerOf, stockEvent, type AiInvestor, type HolderId, type InvestorKind, type Listing, type StockMarket } from './model';
 import { companyValue, priceFromValue, revalueListing, valuation } from './value';
 import { rollStockDay } from './auction';
+import { weeklyPayouts } from './corp';
+import { closeStockMarket, stockExit } from './exit';
 
 interface InvestorDef {
   kind: InvestorKind;
@@ -44,6 +46,9 @@ export const INVESTOR_KIND_LABEL: Record<InvestorKind, string> = {
   long: '長期保有型',
 };
 
+/** AI 企業（独立）と、AI が親の会社の配当の割合 */
+export const AI_DIVIDEND = 0.3;
+
 function newInvestor(d: InvestorDef, i: number): AiInvestor {
   return {
     id: `i${i + 1}`,
@@ -77,7 +82,7 @@ export function orderStockKeys(sm: StockMarket): StockMarket {
 }
 
 export function newStockMarket(): StockMarket {
-  return { schema: STOCK_SCHEMA, seq: 0, listings: {}, investors: INVESTOR_DEFS.map(newInvestor), orders: [], trades: [], closeDay: null, books: {}, candles: {}, events: [], lastAuctionAt: 0, valuedPeriod: null };
+  return { schema: STOCK_SCHEMA, seq: 0, listings: {}, investors: INVESTOR_DEFS.map(newInvestor), orders: [], trades: [], closeDay: null, books: {}, approvals: [], tobs: [], paidWeek: null, closed: false, candles: {}, events: [], lastAuctionAt: 0, valuedPeriod: null };
 }
 
 function newListing(companyId: string, now: number): Listing {
@@ -90,6 +95,7 @@ function newListing(companyId: string, now: number): Listing {
  */
 function listAi(m: MarketState, sm: StockMarket, c: MarketCompany, now: number): void {
   const l = newListing(c.id, now);
+  l.dividendRate = AI_DIVIDEND;
   const family = Math.round(STOCK.shares * STOCK.aiFounderShare);
   l.holdings[`h:${c.id}`] = family;
   const rest = STOCK.shares - family;
@@ -133,6 +139,10 @@ export function ensureStocks(m: MarketState, now: number): boolean {
   sm.candles ??= {};
   sm.events ??= [];
   sm.books ??= {};
+  sm.approvals ??= [];
+  sm.tobs ??= [];
+  if (sm.paidWeek === undefined) sm.paidWeek = null;
+  if (sm.closed === undefined) sm.closed = false;
   if (sm.closeDay === undefined) sm.closeDay = null;
   // 版 1 の市場: AI の投資家の最初のお金を「AI 企業 1 社あたり 1,000 万円」にそろえて足す（オーナーの判断 2026-12-02）
   if (sm.schema < 2) {
@@ -147,6 +157,12 @@ export function ensureStocks(m: MarketState, now: number): boolean {
         iv.startCash += add;
       });
     }
+    sm.schema = 2;
+    changed = true;
+  }
+  // 版 2 の市場: 独立した AI 企業の配当を 30% に
+  if (sm.schema < 3) {
+    for (const l of Object.values(sm.listings)) if (l.holdings[`h:${l.companyId}`] && l.dividendRate === 0) l.dividendRate = AI_DIVIDEND;
     sm.schema = STOCK_SCHEMA;
     changed = true;
   }
@@ -195,17 +211,20 @@ export function incorporate(m: MarketState, c: MarketCompany | null, now: number
 export function stocksAfterSync(m: MarketState, periodId: string, now: number): boolean {
   const sm = m.stocks;
   if (!sm || sm.valuedPeriod === periodId) return false;
-  for (const l of Object.values(sm.listings)) {
-    const c = m.companies.find((x) => x.id === l.companyId);
-    if (!l.delisted && c?.status === 'bankrupt') {
-      l.delisted = 'bankrupt';
-      stockEvent(sm, { at: now, companyId: l.companyId, kind: 'delist', text: `${c.name}が破産し、株の価値は 0 になりました` });
-      continue;
-    }
-    revalueListing(m, l);
+  // 破産した会社（株は紙くず・持っていた他社株は発行した会社の自己株式に）
+  for (const c of m.companies) {
+    if (c.status !== 'bankrupt') continue;
+    const l = sm.listings[c.id];
+    const holds = Object.values(sm.listings).some((x) => !x.delisted && (x.holdings[`c:${c.id}`] ?? 0) > 0);
+    if ((l && !l.delisted) || holds || sm.orders.some((o) => o.holder === `c:${c.id}`)) stockExit(m, c, now, 'bankrupt');
   }
+  for (const l of Object.values(sm.listings)) revalueListing(m, l);
   // 新しい日の値幅の基準（その日のはじめの成立でも同じことをする。二度目は何もしない）
   rollStockDay(sm, now);
+  // 月曜0時: 前の週の配当と経営指導料
+  weeklyPayouts(m, now);
+  // 競争期間が終わった: すべて精算して株式市場を閉じる
+  if (m.settings.endsAt !== null && now >= m.settings.endsAt) closeStockMarket(m, now);
   sm.valuedPeriod = periodId;
   return true;
 }

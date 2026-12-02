@@ -52,6 +52,8 @@ export interface StockOrderInput {
   qty: number;
   /** 指値の期限（1〜5 日。成行は無視） */
   days?: number;
+  /** 新株の発行・自社株買い（corp.ts だけが使う。決まりは corp.ts で確かめる） */
+  purpose?: 'issue' | 'buyback';
 }
 
 export type StockOrderResult = { ok: true; order: StockOrder } | { ok: false; reason: string };
@@ -69,9 +71,10 @@ export function placeStockOrder(m: MarketState, holder: HolderId, input: StockOr
   if (mine.length >= STOCK.maxOpenOrders) return { ok: false, reason: `注文は ${STOCK.maxOpenOrders} 件までです` };
   if (mine.some((o) => o.companyId === l.companyId && o.side !== input.side)) return { ok: false, reason: '同じ銘柄に、買いと売りを同時には出せません（先に取り消してください）' };
   const c = companyOf(m, holder);
+  if (m.stocks?.closed) return { ok: false, reason: '競争期間が終わり、株式市場は閉じました' };
   if (holder.startsWith('c:')) {
     if (!c || c.status !== 'active') return { ok: false, reason: '営業している会社だけが売買できます' };
-    if (input.side === 'buy' && c.id === l.companyId) return { ok: false, reason: '自分の会社の株は、自社株買いで買います' };
+    if (input.side === 'buy' && c.id === l.companyId && input.purpose !== 'buyback') return { ok: false, reason: '自分の会社の株は、自社株買いで買います' };
     const own = sm.listings[c.id];
     if (input.side === 'buy' && own && parentOf(own) === `c:${l.companyId}`) return { ok: false, reason: '子会社は親会社の株を買えません' };
   }
@@ -93,9 +96,10 @@ export function placeStockOrder(m: MarketState, holder: HolderId, input: StockOr
     until: orderUntil(now, input.limit === null ? null : (input.days ?? 1)),
     at: now,
     state: 'open',
+    ...(input.purpose ? { purpose: input.purpose } : {}),
   };
   if (input.side === 'sell') {
-    if (freeShares(sm, l, holder) < input.qty) return { ok: false, reason: `売れる株が足りません（売りに出せるのは ${Math.max(0, freeShares(sm, l, holder)).toLocaleString('ja-JP')} 株）` };
+    if (input.purpose !== 'issue' && freeShares(sm, l, holder) < input.qty) return { ok: false, reason: `売れる株が足りません（売りに出せるのは ${Math.max(0, freeShares(sm, l, holder)).toLocaleString('ja-JP')} 株）` };
     sm.orders.push(order);
     return { ok: true, order };
   }
@@ -110,7 +114,8 @@ export function placeStockOrder(m: MarketState, holder: HolderId, input: StockOr
     return { ok: true, order };
   }
   const name = m.companies.find((x) => x.id === l.companyId)?.name ?? '';
-  const r = payOutCompany(m, c!, need, 'stock', `株の買い注文の預かり（${name} ${input.qty.toLocaleString('ja-JP')}株）`, `stk:${id}:esc`, `stk:${id}`, now);
+  const what = input.purpose === 'buyback' ? '自社株買い' : '株の買い注文';
+  const r = payOutCompany(m, c!, need, 'stock', `${what}の預かり（${name} ${input.qty.toLocaleString('ja-JP')}株）`, `stk:${id}:esc`, `stk:${id}`, now);
   if (r === 'short') return { ok: false, reason: `お金が足りません（${yen(need)} 要ります）` };
   order.state = r === 'pending' ? 'pending' : 'open';
   sm.orders.push(order);
@@ -121,6 +126,16 @@ export function placeStockOrder(m: MarketState, holder: HolderId, input: StockOr
 export function closeStockOrder(m: MarketState, o: StockOrder, now: number): void {
   const sm = m.stocks!;
   sm.orders = sm.orders.filter((x) => x !== o);
+  // 新株の発行・自社株買いは、終わったときに結果を記録する
+  if (o.purpose && o.filled > 0) {
+    const name = m.companies.find((x) => x.id === o.companyId)?.name ?? '';
+    const avg = Math.round(o.amount / o.filled);
+    const text =
+      o.purpose === 'issue'
+        ? `${name}が新株を ${o.filled.toLocaleString('ja-JP')}株 発行しました（平均 ${yen(avg)}・調達 ${yen(o.amount - o.fee)}）`
+        : `${name}が自社株を ${o.filled.toLocaleString('ja-JP')}株 買いました（平均 ${yen(avg)}。自己株式になり、議決権・配当はありません）`;
+    stockEvent(sm, { at: now, companyId: o.companyId, kind: o.purpose, text, amount: o.amount, shares: o.filled });
+  }
   if (o.side !== 'buy' || o.escrow <= 0 || o.state === 'pending') return;
   const back = o.escrow;
   o.escrow = 0;

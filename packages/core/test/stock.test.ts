@@ -189,7 +189,7 @@ describe('AI 企業の上場と AI の投資家', () => {
     sm.schema = 1;
     for (const iv of sm.investors) iv.cash = iv.startCash = 1000;
     expect(ensureStocks(m, T0)).toBe(true);
-    expect(sm.schema).toBe(2);
+    expect(sm.schema).toBe(3);
     const total = sm.investors.reduce((a, iv) => a + iv.cash, 0);
     expect(Math.abs(total - 7000 - 5 * 10_000_000)).toBeLessThanOrEqual(10);
     expect(ensureStocks(m, T0)).toBe(false);

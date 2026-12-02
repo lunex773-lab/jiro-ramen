@@ -572,7 +572,7 @@ export class MarketRoom extends DurableObject<Env> {
   private auctionWanted(now = this.now()): boolean {
     const m = this.market;
     if (!m?.stocks) return false;
-    return m.stocks.orders.length > 0 || (m.stocks.investors.length > 0 && marketLive(m, now));
+    return m.stocks.orders.length > 0 || m.stocks.tobs.length > 0 || (m.stocks.investors.length > 0 && marketLive(m, now));
   }
 
   /**

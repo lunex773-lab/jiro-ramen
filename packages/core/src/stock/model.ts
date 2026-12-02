@@ -129,7 +129,7 @@ export interface StockEvent {
   id: string;
   at: number;
   companyId: Id;
-  kind: 'list' | 'incorporate' | 'issue' | 'dividend' | 'mgmtFee' | 'buyback' | 'control' | 'tob' | 'delist' | 'audit';
+  kind: 'list' | 'incorporate' | 'issue' | 'dividend' | 'mgmtFee' | 'buyback' | 'control' | 'tob' | 'delist' | 'settle' | 'policy' | 'audit';
   text: string;
   amount?: number;
   shares?: number;
@@ -158,6 +158,38 @@ export interface StockOrder {
   at: number;
   /** pending: 営業中の端末でお金を預かるのを待っている（成立には出さない） */
   state: 'pending' | 'open';
+  /** 新株の発行（会社の売り。約定した分だけ株を作り、代金は会社に入る）・自社株買い（会社の買い。買った株は自己株式） */
+  purpose?: 'issue' | 'buyback';
+}
+
+/** 子会社の新株の発行の承認待ち（親がプレイヤーの会社のとき） */
+export interface IssueRequest {
+  id: string;
+  companyId: Id;
+  qty: number;
+  minPrice: number;
+  days: number;
+  at: number;
+}
+
+/** 公開買付け（TOB。設計書 11-2） */
+export interface TakeoverOffer {
+  id: string;
+  /** 買う会社 */
+  bidder: Id;
+  /** 対象の会社 */
+  companyId: Id;
+  price: number;
+  qty: number;
+  /** この時刻の成立のときに締める */
+  until: number;
+  at: number;
+  /** 預かっているお金（数量 × 値段 ＋ 手数料） */
+  escrow: number;
+  /** pending: 営業中の端末でお金を預かるのを待っている */
+  state: 'pending' | 'open';
+  /** 応募（株主 → 株数。プレイヤーの会社が画面で応募する。AI は締めるときに決める） */
+  tenders: Partial<Record<HolderId, number>>;
 }
 
 /** 約定（設計書 4-3 の記録） */
@@ -193,6 +225,13 @@ export interface StockMarket {
   closeDay: string | null;
   /** 会社ごとの株の成績（会社の id） */
   books: Record<string, StockBook>;
+  /** 子会社の新株の承認待ち・公開買付け */
+  approvals: IssueRequest[];
+  tobs: TakeoverOffer[];
+  /** 配当・経営指導料を払った週（その週の月曜日の日本時間の日付） */
+  paidWeek: string | null;
+  /** 競争期間が終わって精算した（もう売買しない） */
+  closed: boolean;
   /** 日足（会社ごと。最大 keepCandleDays 日）。売買の成立の時刻だけ書き換わるので、保存は別の塊にする */
   candles: Record<Id, Candle[]>;
   events: StockEvent[];
@@ -202,7 +241,8 @@ export interface StockMarket {
 }
 
 /** 2: AI の投資家の最初の現金を「AI 企業 1 社あたり 1,000 万円」に（1 の市場には足す） */
-export const STOCK_SCHEMA = 2;
+/** 3: AI 企業（独立）の配当を 30% に */
+export const STOCK_SCHEMA = 3;
 
 export const holderCompany = (h: HolderId): string | null => (h.startsWith('c:') ? h.slice(2) : null);
 

@@ -5,11 +5,21 @@ import type { MarketState } from '../market';
 import { incorporate } from './setup';
 import { cancelStockOrder, placeStockOrder } from './orders';
 import type { HolderId } from './model';
+import type { AiStrategy } from '../data/market';
+import { decideIssue, requestBuyback, requestIssue, setAiStrategy, setDividend } from './corp';
+import { launchTob, tenderTob } from './tob';
 
 export type StockOp =
   | { kind: 'incorporate' }
   | { kind: 'order'; companyId: string; side: 'buy' | 'sell'; limit: number | null; qty: number; days: number }
-  | { kind: 'cancel'; orderId: string };
+  | { kind: 'cancel'; orderId: string }
+  | { kind: 'dividend'; companyId: string; rate: number }
+  | { kind: 'strategy'; companyId: string; strategy: AiStrategy }
+  | { kind: 'issue'; qty: number; minPrice: number | null; days: number }
+  | { kind: 'approveIssue'; requestId: string; approve: boolean }
+  | { kind: 'buyback'; qty: number; limit: number; days: number }
+  | { kind: 'tob'; companyId: string; price: number; qty: number; days: number }
+  | { kind: 'tender'; tobId: string; qty: number };
 
 export type StockOpResult = { ok: true; text: string } | { ok: false; reason: string };
 
@@ -29,6 +39,17 @@ export function parseStockOp(v: unknown): StockOp | null {
     return { kind: 'order', companyId: o.companyId, side: o.side, limit: o.limit as number | null, qty: o.qty, days };
   }
   if (o.kind === 'cancel') return isId(o.orderId) ? { kind: 'cancel', orderId: o.orderId } : null;
+  const days = o.days === undefined ? 1 : o.days;
+  if (o.kind === 'dividend') return isId(o.companyId) && typeof o.rate === 'number' && Number.isFinite(o.rate) ? { kind: 'dividend', companyId: o.companyId, rate: o.rate } : null;
+  if (o.kind === 'strategy') return isId(o.companyId) && (o.strategy === 'budget' || o.strategy === 'standard' || o.strategy === 'premium') ? { kind: 'strategy', companyId: o.companyId, strategy: o.strategy } : null;
+  if (o.kind === 'issue') {
+    if (!isInt(o.qty, 1, 1_000_000) || !isInt(days, 1, 5) || (o.minPrice !== null && o.minPrice !== undefined && !isInt(o.minPrice, 1, 1_000_000_000))) return null;
+    return { kind: 'issue', qty: o.qty, minPrice: (o.minPrice as number | null | undefined) ?? null, days };
+  }
+  if (o.kind === 'approveIssue') return isId(o.requestId) && typeof o.approve === 'boolean' ? { kind: 'approveIssue', requestId: o.requestId, approve: o.approve } : null;
+  if (o.kind === 'buyback') return isInt(o.qty, 1, 1_000_000) && isInt(o.limit, 1, 1_000_000_000) && isInt(days, 1, 5) ? { kind: 'buyback', qty: o.qty, limit: o.limit, days } : null;
+  if (o.kind === 'tob') return isId(o.companyId) && isInt(o.price, 1, 1_000_000_000) && isInt(o.qty, 1, 1_000_000) && isInt(days, 1, 3) ? { kind: 'tob', companyId: o.companyId, price: o.price, qty: o.qty, days } : null;
+  if (o.kind === 'tender') return isId(o.tobId) && isInt(o.qty, 0, 1_000_000) ? { kind: 'tender', tobId: o.tobId, qty: o.qty } : null;
   return null;
 }
 
@@ -56,5 +77,23 @@ export function stockOp(m: MarketState, ownerId: string, op: StockOp, now: numbe
       const r = cancelStockOrder(m, `c:${me.id}` as HolderId, op.orderId, now);
       return r.ok ? { ok: true, text: '注文を取り消しました' } : r;
     }
+  }
+  if (!me) return { ok: false, reason: 'この市場に会社がありません' };
+  if (m.stocks?.closed) return { ok: false, reason: '競争期間が終わり、株式市場は閉じました' };
+  switch (op.kind) {
+    case 'dividend':
+      return setDividend(m, me, op.companyId, op.rate, now);
+    case 'strategy':
+      return setAiStrategy(m, me, op.companyId, op.strategy);
+    case 'issue':
+      return requestIssue(m, me, op.qty, op.minPrice, op.days, now);
+    case 'approveIssue':
+      return decideIssue(m, me, op.requestId, op.approve, now);
+    case 'buyback':
+      return requestBuyback(m, me, op.qty, op.limit, op.days, now);
+    case 'tob':
+      return launchTob(m, me, op.companyId, op.price, op.qty, op.days, now);
+    case 'tender':
+      return tenderTob(m, me, op.tobId, op.qty);
   }
 }
