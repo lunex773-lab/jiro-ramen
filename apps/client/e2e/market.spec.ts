@@ -42,6 +42,14 @@ import {
   bjTick,
   bjView,
   casinoMoney,
+  heAct,
+  heCashoutsDone,
+  heLeave,
+  heNewTable,
+  heOptions,
+  heSit,
+  heTick,
+  heView,
   UG_MAP,
   ugEnter,
   validCheckpoint,
@@ -723,6 +731,8 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   let left = false;
   // ブラックジャックの台（core の決まりで答える偽物の地下のサーバー。山は決めておく: あなた 10 9・ディーラー 10 7）
   const bj = bjNewTable('bj1', 1000, (n) => Math.floor(Math.random() * n));
+  // ホールデムの卓（ライバル亭が座っている。番が来たらチェックかコール）
+  const he = heNewTable('pk1', 1000, 2000);
   await page.routeWebSocket(/\/underground\/ws/, (ws) => {
     const tableView = () => ws.send(JSON.stringify({ t: 'table', view: bjView(bj) }));
     const settle = () => {
@@ -741,6 +751,43 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
     ws.onMessage((raw) => {
       const m = JSON.parse(String(raw)) as { t: string; [k: string]: unknown };
       sent.push(m);
+      if (m.t === 'table' && (m as { table?: string }).table === 'pk1') {
+        const o = m as unknown as { rid: string; table: string; op: { k: string; amount?: number; action?: string } };
+        const res = (r: Record<string, unknown>) => ws.send(JSON.stringify({ t: 'res', rid: o.rid, ...r }));
+        const heSend = () => ws.send(JSON.stringify({ t: 'table', view: heView(he, 'u1') }));
+        const rivalPlays = () => {
+          for (let i = 0; i < 10 && he.toAct !== null && he.seats[he.toAct]?.pid === 'u2'; i++) {
+            const op = heOptions(he, 'u2')!;
+            heAct(he, 'u2', op.canCheck ? 'check' : 'call', Date.now());
+          }
+        };
+        if (o.op.k === 'sit') {
+          const r = casinoMoney(mock.market!, 'u1', -(o.op.amount ?? 0), `he:buyin:${o.rid}`, 'ホールデム: 持ち込み', mock.now());
+          if (!r.ok) return res({ ok: false, reason: r.reason });
+          heSit(he, 'u1', '地下の亭', o.op.amount ?? 0);
+          heSit(he, 'u2', 'ライバル亭', 80_000);
+          heTick(he, Date.now(), () => 0);
+          rivalPlays();
+          res({ ok: true, seat: 0, money: r.money });
+          heSend();
+        } else if (o.op.k === 'act') {
+          const err = heAct(he, 'u1', o.op.action as 'fold', Date.now(), o.op.amount ?? 0);
+          rivalPlays();
+          res(err ? { ok: false, reason: err } : { ok: true });
+          heSend();
+        } else if (o.op.k === 'leave') {
+          heLeave(he, 'u1');
+          for (const c of he.cashouts) {
+            if (c.pid !== 'u1') continue;
+            const r = casinoMoney(mock.market!, 'u1', c.amount, c.key, c.memo, mock.now());
+            if (r.ok) ws.send(JSON.stringify({ t: 'money', money: r.money }));
+          }
+          heCashoutsDone(he, he.cashouts.map((c) => c.key));
+          res({ ok: true });
+          heSend();
+        }
+        return;
+      }
       if (m.t === 'table') {
         const o = m as unknown as { rid: string; table: string; op: { k: string; amount?: number; action?: string } };
         const res = (r: Record<string, unknown>) => ws.send(JSON.stringify({ t: 'res', rid: o.rid, ...r }));
@@ -764,9 +811,10 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
           res({ ok: true });
           settle();
         } else if (o.op.k === 'leave') {
+          // 本物のサーバーと同じく、台の様子を先に送ってから答える
           bjStand(bj, 'u1', Date.now());
-          res({ ok: true });
           tableView();
+          res({ ok: true });
         }
         return;
       }
@@ -919,6 +967,34 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await shot(page, '80-ug-blackjack-win');
   await bjp.locator('[data-bj-leave]').click();
   await expect(bjp).toHaveCount(0);
+  // テキサスホールデム: 持ち込みの額を決めて座る → 手が始まり、自分のホールカードが見える。降りると相手が取る。席を立つとチップが戻る
+  await page.evaluate(() => {
+    const a = (window as unknown as { __jiro: App }).__jiro;
+    a.ug!.pos = { x: 26, z: 4.4 };
+    a.controls.yaw = Math.PI / 2;
+    a.controls.pitch = -0.35;
+  });
+  await expect(ug.locator('.ug-card')).toContainText('ホールデム ¥1,000/2,000');
+  const before2 = playerCompany(mock.market!, 'u1')!.state.money;
+  await ug.locator('.ug-act[aria-label="参加"]').click();
+  await page.locator('[data-he-buyin]').fill('100000');
+  await page.locator('[data-he-buyin-ok]').click();
+  const hep = page.locator('[data-he-panel]');
+  await expect(hep).toBeVisible();
+  expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(before2 - 100_000);
+  await expect(hep.locator('[data-he-seat="0"] .bj-card:not(.back)')).toHaveCount(2);
+  await expect(hep.locator('[data-he-seat="1"] .bj-card.back')).toHaveCount(2);
+  await shot(page, '81-ug-holdem');
+  // 自分の番まで待って降りる（ライバル亭はチェックかコール）
+  await expect(hep.locator('[data-he-act="fold"]')).toBeVisible();
+  await hep.locator('[data-he-act="fold"]').click();
+  await expect(hep.locator('[data-he-phase="showdown"]')).toBeVisible();
+  await hep.locator('[data-he-leave]').click();
+  await expect(hep).toHaveCount(0);
+  // 持ち込み 100,000 から出したブラインドの分だけ減って戻る
+  const after2 = playerCompany(mock.market!, 'u1')!.state.money;
+  expect(after2).toBeLessThan(before2);
+  expect(after2).toBeGreaterThanOrEqual(before2 - 2000);
   // 闇取引所: 商人に話しかけて、拳銃と核ミサイルを買う（買った物は地上の保管庫に入る）
   await page.evaluate(() => {
     const a = (window as unknown as { __jiro: App }).__jiro;

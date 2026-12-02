@@ -4,6 +4,7 @@
 
 import type { ArmorySummary } from './blackmarket';
 import type { BjAction, BjView } from './blackjack';
+import type { HeAction, HeView } from './holdem';
 
 /** 地下の通信の版（合わない端末は入れない） */
 export const UG_PROTOCOL = 1;
@@ -78,7 +79,15 @@ export type UgByeCode = 'full' | 'replaced' | 'version' | 'left' | 'closed';
 export const UG_CLOSE = { replaced: 4000, version: 4001, full: 4003, left: 1000, closed: 4004, rateLimited: 4008 } as const;
 
 /** ゲーム台の操作 */
-export type UgTableOp = { k: 'sit' } | { k: 'leave' } | { k: 'bet'; amount: number } | { k: 'act'; action: BjAction; amount?: number };
+export type UgTableOp =
+  /** 座る（ホールデムは持ち込みの額） */
+  | { k: 'sit'; amount?: number }
+  | { k: 'leave' }
+  /** ブラックジャックの賭け */
+  | { k: 'bet'; amount: number }
+  /** ホールデムの足しチップ（手の合間） */
+  | { k: 'add'; amount: number }
+  | { k: 'act'; action: BjAction | HeAction; amount?: number };
 
-/** ゲーム台の様子（ブラックジャック。ホールデム・麻雀は後で足す） */
-export type UgTableView = BjView;
+/** ゲーム台の様子（ホールデムは見る人ごと。麻雀は後で足す） */
+export type UgTableView = BjView | HeView;

@@ -81,3 +81,4 @@ export * from './underground/protocol';
 export * from './underground/market-link';
 export * from './underground/blackmarket';
 export * from './underground/blackjack';
+export * from './underground/holdem';

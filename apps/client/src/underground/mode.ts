@@ -28,6 +28,7 @@ import { confirmDialog, h, replace, toast, yenStr } from '../ui/dom';
 import { UgConnection } from './net';
 import { tableInfo, UgScene } from './scene';
 import { BlackjackUi } from './blackjack-ui';
+import { HoldemUi } from './holdem-ui';
 
 type TargetKind = 'elevator' | 'table' | 'merchant' | 'bartender';
 
@@ -113,7 +114,7 @@ export class UndergroundMode {
   private tables = new Map<string, UgTableView>();
   /** 座っている台 */
   private seated: string | null = null;
-  private bjUi: BlackjackUi | null = null;
+  private tableUi: { el: HTMLElement; update(v: UgTableView): void; tick(): void } | null = null;
   private ridSeq = 0;
 
   constructor(private o: UgModeOptions) {
@@ -228,7 +229,7 @@ export class UndergroundMode {
     const mine = v.seats.some((x) => x?.pid === this.myId);
     if (mine && this.seated !== v.id) this.sitDown(v.id);
     if (!mine && this.seated === v.id) this.standUp();
-    if (this.seated === v.id) this.bjUi?.update(v);
+    if (this.seated === v.id) this.tableUi?.update(v);
     if (this.cardFor === v.id) this.cardFor = null;
   }
 
@@ -248,11 +249,19 @@ export class UndergroundMode {
   }
 
   private async joinTable(t: UgTableDef): Promise<void> {
-    if (t.game !== 'blackjack') {
+    if (t.game === 'mahjong') {
       toast(this.o.root, `${t.name}は準備中です（まもなく遊べるようになります）`, 'info', 2600);
       return;
     }
-    const r = await this.requestTable(t.id, { k: 'sit' });
+    let amount: number | undefined;
+    if (t.game === 'holdem') {
+      const bb = t.blinds![1];
+      const pick = await buyInDialog(this.o.root, t.name, bb * 20, bb * 50, this.money);
+      if (pick === null) return;
+      amount = pick;
+    }
+    const r = await this.requestTable(t.id, amount === undefined ? { k: 'sit' } : { k: 'sit', amount });
+    if (r.ok && typeof r.money === 'number') this.setMoney(r.money);
     if (!r.ok) {
       toast(this.o.root, r.reason ?? '座れませんでした', 'warn', 3000);
       return;
@@ -270,22 +279,32 @@ export class UndergroundMode {
       this.o.controls.pitch = -0.45;
     }
     this.o.controls.releaseAll();
-    this.bjUi?.el.remove();
-    this.bjUi = new BlackjackUi(this.myId, {
-      bet: (amount) => void this.tableOp(id, { k: 'bet', amount }),
-      act: (action, amount) => void this.tableOp(id, { k: 'act', action, amount }),
-      leave: () => void this.tableOp(id, { k: 'leave' }),
-    });
-    this.el.append(this.bjUi.el);
+    this.tableUi?.el.remove();
+    if (def?.game === 'holdem') {
+      const ui = new HoldemUi(this.myId, {
+        act: (action, amount) => void this.tableOp(id, { k: 'act', action, amount }),
+        add: (amount) => void this.tableOp(id, { k: 'add', amount }),
+        leave: () => void this.tableOp(id, { k: 'leave' }),
+      });
+      this.tableUi = { el: ui.el, update: (v) => v.game === 'holdem' && ui.update(v), tick: () => ui.tick() };
+    } else {
+      const ui = new BlackjackUi(this.myId, {
+        bet: (amount) => void this.tableOp(id, { k: 'bet', amount }),
+        act: (action, amount) => void this.tableOp(id, { k: 'act', action, amount }),
+        leave: () => void this.tableOp(id, { k: 'leave' }),
+      });
+      this.tableUi = { el: ui.el, update: (v) => v.game === 'blackjack' && ui.update(v), tick: () => ui.tick() };
+    }
+    this.el.append(this.tableUi.el);
     this.el.classList.add('ug-seated');
     const v = this.tables.get(id);
-    if (v) this.bjUi.update(v);
+    if (v) this.tableUi.update(v);
   }
 
   private standUp(): void {
     this.seated = null;
-    this.bjUi?.el.remove();
-    this.bjUi = null;
+    this.tableUi?.el.remove();
+    this.tableUi = null;
     this.el.classList.remove('ug-seated');
     this.o.controls.pitch = 0;
   }
@@ -293,6 +312,7 @@ export class UndergroundMode {
   private async tableOp(id: string, op: UgTableOp): Promise<void> {
     const r = await this.requestTable(id, op);
     if (!r.ok) toast(this.o.root, r.reason ?? 'できませんでした', 'warn', 3000);
+    if (r.ok && typeof r.money === 'number') this.setMoney(r.money);
     // 立った（勝負の途中でなければすぐ）
     if (r.ok && op.k === 'leave') {
       const v = this.tables.get(id);
@@ -391,7 +411,7 @@ export class UndergroundMode {
       if (this.doorTimer <= 0) this.scene.elevatorOpen = false;
     }
     this.scene.setCamera(this.pos.x, this.pos.z, c.yaw, c.pitch, moving, dt, this.seated ? 1.22 : undefined);
-    this.bjUi?.tick();
+    this.tableUi?.tick();
     this.scene.update(t, dt);
     this.scene.render();
     // 注視している物（1 秒に 10 回）
@@ -451,7 +471,7 @@ export class UndergroundMode {
         h('div', { class: 'ug-card-title' }, info.title),
         h('div', { class: 'ug-card-seats' }, `参加 ${this.tables.get(tbl.id)?.seats.filter((x) => x).length ?? 0} / 4 人`),
         ...info.lines.map((l) => h('div', { class: 'ug-card-line' }, l)),
-        tbl.game === 'blackjack' ? h('div', { class: 'ug-card-note' }, '「参加」で席に座ります') : h('div', { class: 'ug-card-note' }, '準備中（まもなく遊べるようになります）'),
+        tbl.game !== 'mahjong' ? h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : '「参加」で席に座ります') : h('div', { class: 'ug-card-note' }, '準備中（まもなく遊べるようになります）'),
       );
       this.card.hidden = false;
     }
@@ -556,4 +576,33 @@ export class UndergroundMode {
     this.el.remove();
     this.o.root.classList.remove('ug-mode');
   }
+}
+
+/** ホールデムの持ち込みの額を選ぶ（最低 20BB・上限なし。選ばなければ null） */
+function buyInDialog(root: HTMLElement, name: string, min: number, def: number, money: number): Promise<number | null> {
+  return new Promise((resolve) => {
+    let amount = Math.min(Math.max(min, def), Math.max(min, money));
+    const input = h('input', { class: 'bj-amount', type: 'number', min: String(min), step: String(min / 20), value: String(amount), 'data-he-buyin': '', oninput: (ev: Event) => (amount = Math.floor(Number((ev.target as HTMLInputElement).value) || 0)) }) as HTMLInputElement;
+    const set = (n: number) => {
+      amount = n;
+      input.value = String(n);
+    };
+    const done = (v: number | null) => {
+      overlay.remove();
+      resolve(v);
+    };
+    const overlay = h(
+      'div',
+      { class: 'modal-overlay' },
+      h(
+        'div',
+        { class: 'modal' },
+        h('h3', null, `♠ ${name}`),
+        h('p', { class: 'modal-body' }, `持ち込むチップの額（会社のお金から。最低 ${yenStr(min)}・上限なし）。席を立つと、残ったチップは会社のお金に戻ります。所持金 ${yenStr(money)}`),
+        h('div', { class: 'row wrap' }, input, h('button', { class: 'mini', onclick: () => set(min) }, '20BB'), h('button', { class: 'mini', onclick: () => set((min / 20) * 50) }, '50BB'), h('button', { class: 'mini', onclick: () => set((min / 20) * 100) }, '100BB')),
+        h('div', { class: 'row end wrap' }, h('button', { class: 'btn ghost', onclick: () => done(null) }, 'やめる'), h('button', { class: 'btn primary', 'data-he-buyin-ok': '', onclick: () => done(amount) }, '座る')),
+      ),
+    );
+    root.appendChild(overlay);
+  });
 }

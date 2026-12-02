@@ -91,7 +91,15 @@ export class UndergroundRoom extends DurableObject<Env> {
     }
     this.casino = new UgCasino(ctx.storage, {
       money: (pid, delta, key, memo, ifKey) => this.marketMoney(pid, delta, key, memo, ifKey),
-      onTable: (view) => this.broadcast({ t: 'table', view }),
+      // 台の様子は見る人ごと（ホールデムのホールカードは本人だけ）
+      onTable: (id) => {
+        for (const ws of this.ctx.getWebSockets()) {
+          const a = this.att(ws);
+          if (!a?.hello) continue;
+          const view = this.casino.viewFor(id, a.pid);
+          if (view) this.send(ws, { t: 'table', view });
+        }
+      },
       onMoney: (pid, money) => {
         for (const ws of this.ctx.getWebSockets(pid)) this.send(ws, { t: 'money', money });
       },
@@ -298,7 +306,10 @@ export class UndergroundRoom extends DurableObject<Env> {
       m.g = 'sit';
     }
     this.send(ws, { t: 'welcome', you: a.pid, name: a.name, members: [...this.members.values()].map(view), spawn: { x: a.x, z: a.z, yaw: a.yaw } });
-    for (const v of this.casino.views()) this.send(ws, { t: 'table', view: v });
+    for (const id of this.casino.ids()) {
+      const v = this.casino.viewFor(id, a.pid);
+      if (v) this.send(ws, { t: 'table', view: v });
+    }
     this.startLoop();
   }
 
@@ -510,18 +521,22 @@ export function parseUgMsg(v: unknown): UgClientMsg | null {
   }
 }
 
-const BJ_ACTIONS = new Set(['hit', 'stand', 'double', 'split', 'surrender', 'insurance', 'noInsurance']);
+const TABLE_ACTIONS = new Set(['hit', 'stand', 'double', 'split', 'surrender', 'insurance', 'noInsurance', 'fold', 'check', 'call', 'raise', 'allin']);
+const isAmount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= 1e13;
 
 function parseTableOp(o: Record<string, unknown>): UgTableOp | null {
   switch (o.k) {
     case 'sit':
-      return { k: 'sit' };
+      if (o.amount !== undefined && !isAmount(o.amount)) return null;
+      return { k: 'sit', amount: o.amount as number | undefined };
     case 'leave':
       return { k: 'leave' };
     case 'bet':
-      return typeof o.amount === 'number' && Number.isInteger(o.amount) && o.amount > 0 && o.amount <= 1e13 ? { k: 'bet', amount: o.amount } : null;
+      return isAmount(o.amount) ? { k: 'bet', amount: o.amount } : null;
+    case 'add':
+      return isAmount(o.amount) ? { k: 'add', amount: o.amount } : null;
     case 'act':
-      if (typeof o.action !== 'string' || !BJ_ACTIONS.has(o.action)) return null;
+      if (typeof o.action !== 'string' || !TABLE_ACTIONS.has(o.action)) return null;
       if (o.amount !== undefined && !(typeof o.amount === 'number' && Number.isInteger(o.amount) && o.amount >= 0 && o.amount <= 1e13)) return null;
       return { k: 'act', action: o.action as Extract<UgTableOp, { k: 'act' }>['action'], amount: o.amount as number | undefined };
     default:

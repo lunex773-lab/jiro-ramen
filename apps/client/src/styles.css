@@ -1883,3 +1883,13 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .bj-bet-row, .bj-act-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
 .bj-amount { width: 120px; font-size: 14px; padding: 4px 6px; }
 .bj-log { margin-top: 6px; color: #ffe9b8; }
+.bj-seat.folded { opacity: 0.55; }
+/* 横向きのスマホ（高さが低い）: 台の画面を小さく */
+@media (max-height: 430px) {
+  .bj-panel { max-height: 74vh; font-size: 11px; padding: 6px 8px; }
+  .bj-card { min-width: 22px; padding: 2px 3px; }
+  .bj-seats { gap: 4px; }
+  .bj-bet-row, .bj-act-row { margin-top: 5px; gap: 4px; }
+  .bj-panel .btn { padding: 6px 10px; font-size: 12px; }
+}
+.he-panel .bj-amount { width: 96px; }
