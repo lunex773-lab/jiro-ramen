@@ -21,6 +21,8 @@ export class MarketHost extends LocalHost {
     playerId: string,
     readonly session: MarketSession,
   ) {
+    // 共通市場の会社: 武器は保管庫では買えず、地下の闇取引所で買う（地下の計画 2026-12-01）
+    state.onlineMarket = true;
     super(state, playerId);
   }
 

@@ -75,6 +75,11 @@ export class UgConnection {
     this.lastSent = { x, z, yaw: this.lastSent?.yaw ?? 0, mv: false };
   }
 
+  /** 闇取引所で買う（rid は送り直しても一度だけ買う鍵） */
+  buy(rid: string, item: string, qty: number): void {
+    this.send({ t: 'buy', rid, item, qty });
+  }
+
   gesture(g: UgGesture): void {
     this.send({ t: 'gesture', g });
   }

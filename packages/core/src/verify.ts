@@ -219,6 +219,21 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
   if (next.money !== prev.money + sum) reject.push(`お金が取引の記録と合わない（${prev.money} + ${sum} ≠ ${next.money}）`);
   const newStores = [...nextStores].filter((id) => !prevStores.has(id)).length;
   if (newStores > flows.count('store')) reject.push('出店の取引がない店舗がある');
+  // 武器（地下の計画 2026-12-01）: 共通市場の会社は武器・弾・爆弾・核ミサイルを地下の闇取引所でしか買えない（市場のサーバーが入れる）。
+  // 端末の1日で保管庫に増えることはない（使うと減るだけ）
+  {
+    if (flows.out('weapon') < 0 || flows.count('weapon') > 0) reject.push('武器は地下の闇取引所でしか買えません');
+    if (flows.count('blackmarket') > 0) reject.push('闇取引所の取引は端末ではできません');
+    const pa = prev.armory;
+    const na = next.armory;
+    const owned = new Set(pa?.owned ?? []);
+    if ((na?.owned ?? []).some((id) => !owned.has(id))) reject.push('買っていない武器が保管庫にある');
+    for (const [id, n] of Object.entries(na?.ammo ?? {})) if (n > (pa?.ammo?.[id] ?? 0)) reject.push('買っていない弾が保管庫にある');
+    // 爆弾は手に持って戻すと数が戻るので、その日のはじめの数＋手に持っていた分まで
+    const heldBombs = (prev.players ?? []).filter((p) => p.hand.kind === 'weapon' && p.hand.weaponId === 'bomb').length;
+    if ((na?.bombStock ?? 0) > (pa?.bombStock ?? 0) + heldBombs) reject.push('買っていない爆弾が保管庫にある');
+    if ((na?.missiles ?? 0) !== (pa?.missiles ?? 0)) reject.push('核ミサイルの数が変わっている');
+  }
   // 核シェルター（じろ8）: 新しく備えたシェルターは支払いがある。起動したシェルターはその日の核ミサイルで起動したもの
   {
     const price = BALANCE.missile.shelterPrice;

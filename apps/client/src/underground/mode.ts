@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import {
   BALANCE,
+  blackMarketItems,
   tableRect,
   UG_GESTURE_IDS,
   UG_GESTURES,
@@ -14,12 +15,14 @@ import {
   type UgGesture,
   type UgMemberView,
   type UgServerMsg,
+  type ArmorySummary,
+  type BlackItem,
   type UgTableDef,
   type Vec2,
 } from '@jiro/core';
 import type { Controls } from '../game/controls';
 import { rayBox, type Box } from '../game/targeting';
-import { h, toast } from '../ui/dom';
+import { confirmDialog, h, replace, toast, yenStr } from '../ui/dom';
 import { UgConnection } from './net';
 import { tableInfo, UgScene } from './scene';
 
@@ -67,8 +70,10 @@ export interface UgModeOptions {
   url: string;
   companyName: string;
   money: number;
-  /** 地上へ戻る（reason は出された理由。自分で戻ったときは null） */
-  onExit(reason: string | null): void;
+  /** 保管庫の中身（闇取引所で持っている物を出すため） */
+  armory: ArmorySummary;
+  /** 地上へ戻る（reason は出された理由。自分で戻ったときは null）。bought は闇取引所で買った後の所持金と保管庫（買わなければ null） */
+  onExit(reason: string | null, bought: { money: number; armory: ArmorySummary } | null): void;
 }
 
 export class UndergroundMode {
@@ -95,9 +100,19 @@ export class UndergroundMode {
   private focusAcc = 0;
   private readonly targets = targets();
   private cardFor: string | null = null;
+  private money: number;
+  private moneyEl: HTMLElement;
+  private armory: ArmorySummary;
+  private bought = false;
+  private shop: HTMLElement | null = null;
+  private pending = new Map<string, (r: Extract<UgServerMsg, { t: 'res' }>) => void>();
+  private ridSeq = 0;
 
   constructor(private o: UgModeOptions) {
     this.scene = new UgScene(o.renderer);
+    this.money = o.money;
+    this.armory = o.armory;
+    this.moneyEl = h('span', { class: 'ug-money', 'data-ug-money': '' }, `¥${o.money.toLocaleString('ja-JP')}`);
     o.controls.yaw = UG_MAP.elevator.yaw;
     o.controls.pitch = 0;
     this.topCount = h('span', { class: 'ug-count' }, `👥 1/${UG_MAX_MEMBERS}`);
@@ -126,7 +141,7 @@ export class UndergroundMode {
         { class: 'ug-top' },
         h('span', { class: 'ug-title' }, `🥃 地下 · ${o.companyName}`),
         this.topCount,
-        h('span', { class: 'ug-money' }, `¥${o.money.toLocaleString('ja-JP')}`),
+        this.moneyEl,
       ),
       this.crosshair,
       this.focusLabel,
@@ -167,6 +182,20 @@ export class UndergroundMode {
         this.pos = { x: m.x, z: m.z };
         this.conn.corrected(m.x, m.z);
         break;
+      case 'res': {
+        const f = this.pending.get(m.rid);
+        this.pending.delete(m.rid);
+        if (m.ok && typeof m.money === 'number') {
+          this.money = m.money;
+          this.moneyEl.textContent = `¥${m.money.toLocaleString('ja-JP')}`;
+        }
+        if (m.ok && m.armory) {
+          this.armory = m.armory;
+          this.bought = true;
+        }
+        f?.(m);
+        break;
+      }
       case 'bye':
         // 理由は onClosed で出す
         break;
@@ -190,7 +219,7 @@ export class UndergroundMode {
   private finish(reason: string | null): void {
     if (this.exited) return;
     this.exited = true;
-    this.o.onExit(reason);
+    this.o.onExit(reason, this.bought ? { money: this.money, armory: this.armory } : null);
   }
 
   /** エレベーターで地上へ戻る（暗くしてから） */
@@ -230,7 +259,7 @@ export class UndergroundMode {
         toast(this.o.root, `${t.name}は準備中です（まもなく遊べるようになります）`, 'info', 2600);
         return;
       case 'merchant':
-        toast(this.o.root, '商人「……闇取引所は準備中だ。また来な」', 'info', 2800);
+        this.openShop();
         return;
       case 'bartender':
         toast(this.o.root, 'バーテンダー「いらっしゃいませ。ごゆっくりどうぞ」', 'info', 2600);
@@ -240,7 +269,7 @@ export class UndergroundMode {
 
   frame(dt: number, t: number): void {
     const c = this.o.controls;
-    c.enabled = this.welcomed && !this.leaving;
+    c.enabled = this.welcomed && !this.leaving && !this.shop;
     c.update();
     let moving = false;
     if (c.enabled) {
@@ -325,6 +354,99 @@ export class UndergroundMode {
       );
       this.card.hidden = false;
     }
+  }
+
+  // ───────────── 闇取引所（地下の計画 2026-12-01） ─────────────
+
+  private request(item: string, qty: number): Promise<Extract<UgServerMsg, { t: 'res' }>> {
+    const rid = `b${Date.now().toString(36)}${(++this.ridSeq).toString(36)}`;
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        this.pending.delete(rid);
+        resolve({ t: 'res', rid, ok: false, reason: '応答がありません。通信を確かめてください（買えていれば、もう一度開くと保管庫に出ます）' });
+      }, 10_000);
+      this.pending.set(rid, (r) => {
+        window.clearTimeout(timer);
+        resolve(r);
+      });
+      this.conn.buy(rid, item, qty);
+    });
+  }
+
+  /** 持っている数・状態 */
+  private have(it: BlackItem): string {
+    const a = this.armory;
+    switch (it.kind) {
+      case 'weapon':
+        return a.owned.includes(it.id) ? '持っている' : '';
+      case 'ammo':
+        return `保管庫に ${a.ammo[it.weaponId!] ?? 0}発`;
+      case 'bomb':
+        return `保管庫に ${a.bombs}個`;
+      case 'missile':
+        return `保管庫に ${a.missiles}発`;
+    }
+  }
+
+  private openShop(): void {
+    if (this.shop) return;
+    this.o.controls.releaseAll();
+    const list = h('div', { class: 'ug-shop-list' });
+    const money = h('span', { class: 'ug-shop-money' });
+    const close = () => {
+      this.shop?.remove();
+      this.shop = null;
+    };
+    const render = () => {
+      money.textContent = `所持金 ${yenStr(this.money)}`;
+      replace(
+        list,
+        blackMarketItems().map((it) => {
+          const owned = it.kind === 'weapon' && this.armory.owned.includes(it.id);
+          const needGun = it.kind === 'ammo' && !this.armory.owned.includes(it.weaponId!);
+          let qty = 1;
+          const qtyEl =
+            it.maxQty > 1
+              ? (h(
+                  'select',
+                  { class: 'ug-shop-qty', 'data-ug-qty': it.id, onchange: (ev: Event) => (qty = Number((ev.target as HTMLSelectElement).value) || 1) },
+                  [1, 2, 3, 5, 10, 20, 50, 99].filter((n) => n <= it.maxQty).map((n) => h('option', { value: String(n) }, `${n}`)),
+                ) as HTMLSelectElement)
+              : null;
+          const why = owned ? 'もう持っています' : needGun ? `${it.name.replace(/の弾$/, '')}を持っていません` : this.money < it.price ? 'お金が足りません' : null;
+          return h(
+            'div',
+            { class: 'ug-shop-row', 'data-ug-item': it.id },
+            h('span', { class: 'ug-shop-icon' }, it.icon),
+            h('div', { class: 'ug-shop-main' }, h('b', null, it.name), h('small', null, it.desc), h('small', { class: 'ug-shop-have' }, this.have(it))),
+            h('div', { class: 'ug-shop-buy' }, h('b', null, yenStr(it.price)), qtyEl, h('button', { class: 'mini danger', disabled: !!why, title: why ?? '', 'data-ug-buy': it.id, onclick: () => void buy(it, () => qty) }, why && owned ? '持っている' : '買う')),
+          );
+        }),
+      );
+    };
+    const buy = async (it: BlackItem, getQty: () => number) => {
+      const qty = getQty();
+      const total = it.price * qty;
+      const ok = await confirmDialog(this.o.root, '闇取引所で買う', `${it.name}${qty > 1 ? `を${qty}${it.kind === 'ammo' || it.kind === 'missile' ? '発' : '個'}` : 'を'} ${yenStr(total)}で買います。買った物は地上の保管庫（エレベーターの横）に入ります。`, '買う', true);
+      if (!ok) return;
+      const r = await this.request(it.id, qty);
+      if (!r.ok) toast(this.o.root, r.reason ?? '買えませんでした', 'warn', 3500);
+      else toast(this.o.root, `商人「毎度。${it.name}は保管庫に届けておいた」`, 'good', 3000);
+      if (this.shop) render();
+    };
+    this.shop = h(
+      'div',
+      { class: 'modal-overlay ug-shop-overlay', 'data-ug-shop': '' },
+      h(
+        'div',
+        { class: 'modal ug-shop' },
+        h('div', { class: 'ug-shop-head' }, h('h3', null, '💼 闇取引所'), money, h('button', { class: 'btn ghost', 'data-ug-shop-close': '', onclick: close }, '閉じる')),
+        h('p', { class: 'note' }, '商人「……見ていきな。品はここに並べてある分だけじゃない。金さえあれば、いくらでも」'),
+        list,
+      ),
+    );
+    render();
+    this.el.append(this.shop);
   }
 
   dispose(): void {

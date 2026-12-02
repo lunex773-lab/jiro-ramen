@@ -44,7 +44,7 @@ import {
 import type { GameHost } from '../game/host';
 import { targetName, type FocusResult } from '../game/targeting';
 import { h, replace, stars, toast, yenStr } from './dom';
-import { openArmoryPanel } from './armory-panel';
+import { openArmoryPanel, type LaunchMissile } from './armory-panel';
 import { showRoomCode } from './room-code';
 import { verbFace } from './verb-face';
 
@@ -58,6 +58,8 @@ export interface HudCallbacks {
   onElevator?(): void;
   /** 閉店後に結果の画面を閉じて歩いているとき、結果の画面（日報と翌日の仕込みへ）をもう一度開く */
   onResults?(): void;
+  /** 共通市場: 保管庫から核ミサイルを撃つ（地下の計画 2026-12-01） */
+  onLaunchMissile?: LaunchMissile;
 }
 
 export function clockText(s: GameState): string {
@@ -518,7 +520,7 @@ export class Hud {
       // 武器の棚を見る: 棚の一覧を開く（買う・持つはそこで。じろ2）
       if (v.verb === 'armory_look') {
         const me = this.me();
-        if (me) openArmoryPanel(this.root, this.host, me.id);
+        if (me) openArmoryPanel(this.root, this.host, me.id, this.cb.onLaunchMissile);
         return;
       }
       if (v.verb === 'elevator') {

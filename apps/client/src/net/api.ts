@@ -1,6 +1,6 @@
 // バックエンド（Cloudflare Workers）の HTTP API クライアント（設計書 18.1）。
 
-import type { Action, ActionResult, CheckpointMeta, CommitResult, CreditOp, DayTicket, DeliveryView, GameState, SaveFile } from '@jiro/core';
+import type { Action, ActionResult, ArmorySummary, CheckpointMeta, CommitResult, CreditOp, DayTicket, DeliveryView, GameState, SaveFile } from '@jiro/core';
 import { bodyOf, packJson, type PackedBody } from './packed';
 
 const URL_KEY = 'jiro.serverUrl';
@@ -200,8 +200,9 @@ export class Api {
   }
 
   /** 核ミサイル（じろ8）: ライバル企業の店を選んで撃つ（その都道府県の店すべてが対象） */
-  missileMarket(token: string, marketId: string, targetCompanyId: string, targetStoreId: string): Promise<{ ok: boolean; reason?: string; prefName?: string; targets?: number }> {
-    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/missile`, { method: 'POST', token, body: JSON.stringify({ targetCompanyId, targetStoreId }) });
+  /** 核ミサイルを撃つ（保管庫の核ミサイルで、着弾させる都道府県を選ぶ。地下の計画 2026-12-01） */
+  missileMarket(token: string, marketId: string, pref: string): Promise<{ ok: boolean; reason?: string; prefName?: string; targets?: number; missiles?: number }> {
+    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/missile`, { method: 'POST', token, body: JSON.stringify({ pref }) });
   }
 
   /** 月間ラーメン大賞（じろ8）: 出品（メニューの設定）・投票 */
@@ -268,7 +269,7 @@ export class Api {
   }
 
   /** 地下に入る（地下の計画 2026-12-01。共通市場の会社・閉店後だけ。地下の WebSocket のトークンが返る） */
-  undergroundEnter(token: string, marketId: string): Promise<{ ok: boolean; token: string; companyId: string; companyName: string; money: number }> {
+  undergroundEnter(token: string, marketId: string): Promise<{ ok: boolean; token: string; companyId: string; companyName: string; money: number; armory?: ArmorySummary }> {
     return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/underground/enter`, { method: 'POST', token, body: '{}' });
   }
 

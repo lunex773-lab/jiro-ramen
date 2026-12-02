@@ -1802,7 +1802,8 @@ export interface MarketCompanyView {
   kind: 'player' | 'ai';
   strategy: string | null;
   homeArea: string;
-  stores: { name: string; area: string; seats: number; reputation: number }[];
+  /** 店舗の数（どこに出店しているかは出さない。オーナーの判断 2026-12-01） */
+  storeCount: number;
   share: number;
   /** 全社がそろった最後の日の純売上・営業利益 */
   netSales: number;
@@ -1852,6 +1853,7 @@ export interface MarketView {
   /** 出店先の地域ごとの空いている物件の数（市場の街） */
   freeSlots: Record<string, number>;
   /** 全社の店の場所と物件（市区町村ごとの空きを数える。じろ1 Q11） */
+  /** 市場の街の中の全社の店（出店の見込みに使う。街の外の店は出さない） */
   sites: { location: string; propertyId: string }[];
   /** 見ている人のこの市場での会社の状態（移った・引退した会社も。参加していなければ null） */
   myStatus: CompanyStatus | null;
@@ -1882,12 +1884,7 @@ export function marketView(m: MarketState, ownerId: string | null, now?: number)
         kind: c.kind,
         strategy: c.strategy,
         homeArea: areaName(c.homeArea),
-        stores: c.state.company.stores.map((entry) => {
-          const st = storeStatus(c.state, entry);
-          const loc = storeLocationIn(m, entry);
-          const where = loc && loc !== m.settings.cityCode ? `${locationLabel(loc)} ` : '';
-          return { name: entry.name, area: `${where}${areaName(storeArea(c, entry))}`, seats: STAGES[st.stage]?.seats.length ?? 8, reputation: Math.round(st.reputation * 100) / 100 };
-        }),
+        storeCount: c.state.company.stores.length,
         share: marketShare(m, c.id),
         netSales: line?.netSales ?? 0,
         operatingProfit: line?.operatingProfit ?? 0,
@@ -1930,7 +1927,12 @@ export function marketView(m: MarketState, ownerId: string | null, now?: number)
       : null,
     settingsLog: (m.settingsLog ?? []).slice().reverse(),
     freeSlots: free,
-    sites: live.flatMap((c) => c.state.company.stores.filter((x) => x.propertyId !== 'home').map((x) => ({ location: storeLocationIn(m, x), propertyId: x.propertyId }))),
+    // 出店先の見込みの競合（市場の街の中だけ。市場の街の外は、ほかの会社がどこに出店しているかを見せない。オーナーの判断 2026-12-01）
+    sites: live.flatMap((c) =>
+      c.state.company.stores
+        .filter((x) => x.propertyId !== 'home' && storeLocationIn(m, x) === m.settings.cityCode)
+        .map((x) => ({ location: storeLocationIn(m, x), propertyId: x.propertyId })),
+    ),
     myStatus: me?.status ?? (ownerId ? ([...m.companies].reverse().find((c) => c.kind === 'player' && c.ownerId === ownerId)?.status ?? null) : null),
     ended: now !== undefined ? isEnded(m, now) : undefined,
     sync: m.sync && m.sync.status !== 'done' ? m.sync : null,

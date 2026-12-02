@@ -2,6 +2,8 @@
 // 位置は動いているときだけ 4Hz で送り、サーバーはまとめて 4Hz で配る（16 人でも通信を増やしすぎない）。
 // チャットはない（オーナーの判断）。ジェスチャーは基本の動きだけ。
 
+import type { ArmorySummary } from './blackmarket';
+
 /** 地下の通信の版（合わない端末は入れない） */
 export const UG_PROTOCOL = 1;
 /** 地下に同時にいられる人数（オーナーの設計書 4-1） */
@@ -48,6 +50,8 @@ export type UgClientMsg =
   | { t: 'hello'; v: number }
   | { t: 'pos'; x: number; z: number; yaw: number; mv: boolean }
   | { t: 'gesture'; g: UgGesture }
+  /** 闇取引所で買う（rid: 二重に送っても一度だけ買う鍵） */
+  | { t: 'buy'; rid: string; item: string; qty: number }
   | { t: 'leave' };
 
 export type UgServerMsg =
@@ -56,6 +60,8 @@ export type UgServerMsg =
   | { t: 'part'; pid: string }
   /** 動いてはいけない所・速すぎる動きだった。この位置に戻す */
   | { t: 'correct'; x: number; z: number }
+  /** 操作（買う など）の答え。money と armory は会社の今の所持金と保管庫 */
+  | { t: 'res'; rid: string; ok: boolean; reason?: string; money?: number; armory?: ArmorySummary }
   /** 地下から出される（理由つき） */
   | { t: 'bye'; code: UgByeCode; message: string };
 

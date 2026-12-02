@@ -1739,7 +1739,7 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 
 /* ───────── 地下（地下の計画 2026-12-01） ───────── */
 /* 地下にいる間はお店の画面（HUD）を隠す（スティックとお知らせは残す） */
-.ui-layer.ug-mode > :not(.ug-ui):not(.joy):not(.toasts) { display: none !important; }
+.ui-layer.ug-mode > :not(.ug-ui):not(.joy):not(.toasts):not(.modal-overlay) { display: none !important; }
 .ug-ui { position: absolute; inset: 0; pointer-events: none; }
 .ug-top {
   position: absolute;
@@ -1817,3 +1817,24 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .ug-fade[hidden] { display: none; }
 /* .act の display:flex が hidden を上書きしないように */
 .ug-ui .act[hidden], .ug-ui .ug-card[hidden] { display: none; }
+/* 闇取引所（地下の計画 2026-12-01） */
+.ug-ui .ug-shop-overlay { pointer-events: auto; }
+.ug-shop { max-width: min(560px, 94vw); max-height: 86vh; display: flex; flex-direction: column; background: rgba(14, 10, 8, 0.97); border: 1px solid rgba(176, 141, 87, 0.6); }
+.ug-shop-head { display: flex; align-items: center; gap: 10px; }
+.ug-shop-head h3 { margin: 0; color: #ffd98a; }
+.ug-shop-money { margin-left: auto; color: #ffe08a; font-weight: 800; }
+.ug-shop-list { overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 4px; }
+.ug-shop-row { display: flex; gap: 10px; align-items: center; padding: 6px 8px; border: 1px solid rgba(176, 141, 87, 0.25); border-radius: 10px; background: rgba(40, 28, 20, 0.6); }
+.ug-shop-icon { font-size: 28px; width: 40px; text-align: center; flex: 0 0 auto; }
+.ug-shop-main { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; }
+.ug-shop-main small { color: #c9b59a; font-size: 11px; line-height: 1.35; }
+.ug-shop-main .ug-shop-have { color: #9fd08a; }
+.ug-shop-buy { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: 0 0 auto; }
+.ug-shop-qty { font-size: 12px; }
+.armory-missile { display: flex; gap: 10px; align-items: center; margin-top: 8px; padding: 6px 8px; border: 1px solid rgba(231, 76, 60, 0.5); border-radius: 10px; }
+.armory-missile[hidden] { display: none; }
+.armory-missile small { flex: 1 1 auto; }
+/* 核ミサイルの知らせ（市場の画面の上） */
+.strike-banner { margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: linear-gradient(90deg, rgba(120, 16, 10, 0.9), rgba(60, 8, 6, 0.9)); border: 1px solid #e74c3c; color: #ffe9e4; font-weight: 700; }
+.strike-banner p { margin: 2px 0; font-size: 13px; line-height: 1.45; }
+.strike-banner .strike-alert { color: #ffd54a; }

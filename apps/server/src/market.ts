@@ -41,6 +41,7 @@ import {
   runSync,
   startDay,
   syncPending,
+  blackMarketBuy,
   ugEnter,
   ugLeave,
   ugRenew,
@@ -494,12 +495,13 @@ export class MarketRoom extends DurableObject<Env> {
     if (url.pathname === '/internal/missile' && req.method === 'POST') {
       if (this.syncBusy) return json({ error: 'market_syncing', message: '0時の計算中です。少しあとでもう一度お試しください' }, 409);
       const body = safeJsonParse(await req.text());
-      if (!isObj(body) || typeof body.targetCompanyId !== 'string' || typeof body.targetStoreId !== 'string') return json({ error: 'bad_request', message: '形式が不正です' }, 400);
-      const r = launchMissile(m, playerId, body.targetCompanyId, body.targetStoreId, now);
+      if (!isObj(body) || typeof body.pref !== 'string') return json({ error: 'bad_request', message: '形式が不正です' }, 400);
+      const r = launchMissile(m, playerId, body.pref, now);
       if (!r.ok) return json({ ok: false, reason: r.reason });
       this.markAll();
       this.save();
-      return json({ ok: true, strikeId: r.strike.id, prefName: r.strike.prefName, targets: Object.keys(r.strike.schedule).length });
+      const me = playerCompany(m, playerId);
+      return json({ ok: true, strikeId: r.strike.id, prefName: r.strike.prefName, targets: Object.keys(r.strike.schedule).length, missiles: me?.state.armory?.missiles ?? 0, stateVersion: me?.progress.stateVersion ?? null });
     }
     // 月間ラーメン大賞（じろ8）: 出品（会社の今の値段で）・投票（プレイヤー1人1票）
     if (url.pathname === '/internal/contest' && req.method === 'POST') {
@@ -532,6 +534,19 @@ export class MarketRoom extends DurableObject<Env> {
       for (const id of ids) this.dirtyCompanies.add(id);
       this.save();
       return json({ ok: true });
+    }
+    // 闇取引所で買う（地下の DO から。会社は地下にいる札の付いた会社。key で二重に払わない）
+    if (url.pathname === '/internal/underground/buy' && req.method === 'POST') {
+      if (this.syncBusy) return json({ ok: false, reason: '0時の計算中です。少しあとでもう一度お試しください' });
+      const body = safeJsonParse(await req.text());
+      if (!isObj(body) || typeof body.ownerId !== 'string' || typeof body.item !== 'string' || typeof body.qty !== 'number' || typeof body.key !== 'string') return json({ error: 'bad_request', message: '形式が不正です' }, 400);
+      const r = blackMarketBuy(m, body.ownerId, body.item, body.qty, body.key, now);
+      const c = playerCompany(m, body.ownerId);
+      if (r.ok && !r.duplicate && c) {
+        this.dirtyCompanies.add(c.id);
+        this.save();
+      }
+      return json(r);
     }
     if (url.pathname === '/internal/underground/leave' && req.method === 'POST') {
       const body = safeJsonParse(await req.text());

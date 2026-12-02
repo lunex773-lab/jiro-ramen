@@ -31,6 +31,7 @@ import {
   runSync,
   startDay,
   syncPending,
+  blackMarketBuy,
   ugEnter,
   validCheckpoint,
   type Action,
@@ -101,6 +102,7 @@ function mockMarket(page: Page) {
     get market() {
       return market;
     },
+    now,
     acts,
     commits,
     checkpoints,
@@ -201,9 +203,10 @@ function mockMarket(page: Page) {
         }
         // 核ミサイル（じろ8）
         if (p === '/api/v1/market/mk1/missile') {
-          const b = JSON.parse(req.postData() ?? '{}') as { targetCompanyId: string; targetStoreId: string };
-          const r = launchMissile(market!, 'u1', b.targetCompanyId, b.targetStoreId, now());
-          return send(r.ok ? { ok: true, prefName: r.strike.prefName, targets: Object.keys(r.strike.schedule).length } : { ok: false, reason: r.reason });
+          const b = JSON.parse(req.postData() ?? '{}') as { pref: string };
+          const r = launchMissile(market!, 'u1', b.pref, now());
+          const me = playerCompany(market!, 'u1');
+          return send(r.ok ? { ok: true, prefName: r.strike.prefName, targets: Object.keys(r.strike.schedule).length, missiles: me?.state.armory?.missiles ?? 0 } : { ok: false, reason: r.reason });
         }
         // 月間ラーメン大賞（じろ8）
         if (p === '/api/v1/market/mk1/contest') {
@@ -306,7 +309,9 @@ test('共通市場: 市場を作り、端末で1日を営業して送ると受�
   // 出店の範囲（じろ1 Q13）: はじめは市場の街の中だけ
   await expect(siteMap).toContainText('出店の範囲: 市場の街');
   await siteMap.locator('[data-map-site="station"] button').click();
-  await expect(siteMap.locator('[data-map-site="station"]')).toContainText('空き');
+  // 空きの件数は出さない（ほかの会社の出店場所を見せない。オーナーの判断 2026-12-01）。市場の街の中は見込みを出す
+  await expect(siteMap.locator('[data-map-site="station"]')).toContainText('初期費用');
+  await expect(siteMap.locator('[data-map-site="station"]')).not.toContainText('空き');
   await expect(siteMap.locator('[data-map-site="station"]')).toContainText('競合 同じ場所');
   await expect(siteMap.locator('[data-map-confirm]')).toBeDisabled();
   await siteMap.locator('[data-map-close]').click();
@@ -663,7 +668,7 @@ test('共通市場: 月間ラーメン大賞に出品する（じろ8。AI 企�
   }
 });
 
-test('共通市場: 核ミサイルの画面（じろ8）: ライバルの店を選んで撃つと、警報と最近の発射に出る', async ({ page }) => {
+test('共通市場: 核ミサイルの知らせ（地下の計画 2026-12-01）: 「☢ 核」欄はなく、誰かが撃つと市場の画面の上に撃った会社と都道府県が出る。ほかの会社の出店場所は出さない', async ({ page }) => {
   const mock = mockMarket(page);
   await mock.install();
   await page.goto('/');
@@ -677,22 +682,26 @@ test('共通市場: 核ミサイルの画面（じろ8）: ライバルの店を
   await lobby.locator('input[placeholder="会社（店）の名前"]').fill('核の亭');
   await lobby.locator('[data-create-market]').click();
   const screen = page.locator('.screen.market');
-  await expect(screen.locator('[data-market-tab="missile"]')).toBeVisible();
-  // 市場の街を東京の区にして、撃てるお金を持たせる
+  await expect(screen.locator('.market-standings .trow.mine')).toBeVisible();
+  // 「☢ 核」欄はない。会社の一覧は店舗の数だけ
+  await expect(screen.locator('[data-market-tab="missile"]')).toHaveCount(0);
+  await expect(screen.locator('.market-standings .trow.mine')).toContainText('店舗 1店');
+  await expect(screen.locator('[data-strike-banner]')).toHaveCount(0);
+  // 保管庫の核ミサイルで東京都へ撃った（市場の街を東京の区にして、自分の店も巻き込まれる）
   const me = mock.market!.companies.find((c) => c.kind === 'player')!;
   mock.market!.settings.cityCode = '13101';
-  me.state.money = 1_000_000_000;
-  await screen.locator('[data-market-tab="missile"]').click();
-  await expect(screen.locator('[data-missile-targets] [data-missile-launch]')).not.toHaveCount(0);
-  await expect(screen.locator('[data-shelters] [data-shelter]')).toHaveCount(1);
-  await screen.locator('[data-missile-targets] [data-missile-launch]').first().click();
-  const dlg = page.locator('.modal');
-  await expect(dlg).toContainText('東京都の店すべてが対象');
-  await expect(dlg).toContainText('あなたの店');
-  await dlg.getByRole('button', { name: '撃つ' }).click();
-  await expect(screen.locator('[data-strike-alerts]')).toContainText('核の亭が東京都に撃った核ミサイル');
-  await expect(screen.locator('[data-missile-news]')).toContainText('核の亭');
-  expect(me.state.money).toBe(1_000_000_000 - 500_000_000);
+  for (const st of me.state.company.stores) st.location = '13101';
+  me.state.armory = { doorOpen: false, bombs: [], missiles: 1 };
+  const r = launchMissile(mock.market!, 'u1', '13', mock.now());
+  expect(r.ok).toBe(true);
+  // 市場の画面は、見えるようになったとき（8秒以上たっていれば）読み直す
+  await page.waitForTimeout(8300);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const banner = screen.locator('[data-strike-banner]');
+  await expect(banner).toBeVisible();
+  await expect(banner.locator('[data-missile-news]')).toContainText('核の亭が東京都に核ミサイルを発射');
+  await expect(banner.locator('[data-strike-alerts]')).toContainText('核の亭が東京都に撃った核ミサイル');
+  await shot(page, '62-missile-banner');
 });
 
 test('地下（地下の計画 2026-12-01）: その日を送ったあとエレベーターで地下へ降り、ほかの会社が見え、歩いて位置を送り、ジェスチャーをし、台の案内が出て、エレベーターで地上へ戻る', async ({ page }) => {
@@ -719,6 +728,11 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
           }),
         );
         ws.send(JSON.stringify({ t: 'members', m: [{ pid: 'u2', name: 'ライバル亭', x: 1.2, z: -1.5, yaw: Math.PI, mv: false, g: 'wave', gs: 1 }] }));
+      }
+      if (m.t === 'buy') {
+        const b = m as unknown as { rid: string; item: string; qty: number };
+        const r = blackMarketBuy(mock.market!, 'u1', b.item, b.qty, `u1:${b.rid}`, mock.now());
+        ws.send(JSON.stringify({ t: 'res', rid: b.rid, ...r }));
       }
       if (m.t === 'leave') {
         left = true;
@@ -757,6 +771,7 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await expect(page.locator('[data-send-status]')).toHaveAttribute('data-send-status', 'done');
   // 精算の画面を閉じて、エレベーターに乗る（前もってもらった次の日の条件は、地下に入るとき取り消される）
   await expect.poll(() => playerCompany(mock.market!, 'u1')!.openDay?.gameDate ?? null).toBe(2);
+  playerCompany(mock.market!, 'u1')!.state.money = 700_000_000;
   await page.locator('[data-walk-out]').click();
   await expect(page.locator('[data-open-results]')).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('elevator'))).toBe(true);
@@ -822,6 +837,31 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
       await shot(page, name);
     }
   }
+  // 闇取引所: 商人に話しかけて、拳銃と核ミサイルを買う（買った物は地上の保管庫に入る）
+  await page.evaluate(() => {
+    const a = (window as unknown as { __jiro: App }).__jiro;
+    a.ug!.pos = { x: 0, z: 31.9 };
+    a.controls.yaw = 0;
+    a.controls.pitch = -0.15;
+  });
+  const trade = ug.locator('.ug-act[aria-label="取引"]');
+  await expect(trade).toBeVisible();
+  await trade.click();
+  const shop = page.locator('[data-ug-shop]');
+  await expect(shop).toBeVisible();
+  await expect(shop.locator('[data-ug-item]')).toHaveCount(10);
+  await expect(shop.locator('[data-ug-buy="ammo:pistol"]')).toBeDisabled();
+  await shot(page, '78-ug-black-market');
+  await shop.locator('[data-ug-buy="pistol"]').click();
+  await page.locator('.modal').last().getByRole('button', { name: '買う' }).click();
+  await expect(shop.locator('[data-ug-item="pistol"]')).toContainText('持っている');
+  await shop.locator('[data-ug-buy="missile"]').click();
+  await page.locator('.modal').last().getByRole('button', { name: '買う' }).click();
+  await expect(shop.locator('[data-ug-item="missile"]')).toContainText('保管庫に 1発');
+  expect(playerCompany(mock.market!, 'u1')!.state.armory?.missiles).toBe(1);
+  expect(playerCompany(mock.market!, 'u1')!.state.armory?.owned).toContain('pistol');
+  await expect(ug.locator('[data-ug-money]')).toHaveText(`¥${playerCompany(mock.market!, 'u1')!.state.money.toLocaleString('ja-JP')}`);
+  await shop.locator('[data-ug-shop-close]').click();
   // エレベーターの前で「地上へ」
   await page.evaluate(() => {
     const a = (window as unknown as { __jiro: App }).__jiro;
@@ -838,6 +878,27 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   // エレベーターの扉の前に戻っている
   const me = await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.host.state.players[0]!.pos);
   expect(me.x).toBeGreaterThan(15);
+  // 地上の保管庫: 買った拳銃と核ミサイルが入っている。共通市場では保管庫で買えない。核ミサイルを都道府県を選んで撃つ
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('armory_door'))).toBe(true);
+  await page.locator('.act[aria-label^="壁を押す"]').click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.host.state.armory?.doorOpen ?? false)).toBe(true);
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('armory_rack'))).toBe(true);
+  await page.locator('.act[aria-label^="武器の棚を見る"]').click();
+  const panel = page.locator('[data-armory-panel]');
+  await expect(panel).toBeVisible();
+  await expect(panel.locator('[data-armory-weapon="pistol"]')).toContainText('持っている');
+  await expect(panel.locator('[data-armory-verb^="buy_"]')).toHaveCount(0);
+  await expect(panel).toContainText('地下の闇取引所で買えます');
+  await expect(panel.locator('[data-armory-missile]')).toContainText('保管庫に 1発');
+  await panel.locator('[data-missile-launch]').click();
+  await page.locator('[data-missile-pref]').selectOption('13');
+  await page.locator('[data-missile-pref-ok]').click();
+  await page.locator('.modal').last().getByRole('button', { name: '撃つ' }).click();
+  await expect(page.locator('.toast').filter({ hasText: '東京都に核ミサイルを撃ちました' })).toBeVisible();
+  expect(mock.market!.strikes?.length).toBe(1);
+  expect(playerCompany(mock.market!, 'u1')!.state.armory?.missiles).toBe(0);
+  await expect(panel.locator('[data-armory-missile]')).toContainText('まだない');
+  await panel.locator('[data-armory-close]').click();
   // 日報・翌日の仕込みへ
   await page.locator('[data-open-results]').click();
   await expect(page.getByRole('button', { name: '翌日の仕込みへ →' })).toBeVisible();

@@ -1,0 +1,133 @@
+// 地下の闇取引所（地下の計画 2026-12-01。オーナーの判断）: 商人から、今の武器 7 種・銃の弾・爆弾を今の値段で、
+// 核ミサイルを 5 億円で買える。在庫・購入の制限はない。買った物は会社の保管庫（武器庫）に入る。
+// 共通市場の会社だけ。お金は市場のサーバーが持つ会社の状態から払う（地下にいて、営業中の日がないとき。サーバーだけが動かす）
+
+import { BALANCE } from '../data/balance';
+import { WEAPONS, WEAPON_IDS } from '../data/weapons';
+import type { MarketCompany, MarketState } from '../market';
+import { playerCompany } from '../market';
+import { cash, recordPL } from '../sim/economy';
+import type { ArmoryState, GameState } from '../types';
+import { ugInside } from './market-link';
+
+export type BlackItemKind = 'weapon' | 'ammo' | 'bomb' | 'missile';
+
+/** 闇取引所の商品（後から足せる・値段を変えられる形） */
+export interface BlackItem {
+  id: string;
+  kind: BlackItemKind;
+  name: string;
+  /** 商品の絵（画面に出す。絵文字） */
+  icon: string;
+  desc: string;
+  /** 1 つの値段 */
+  price: number;
+  /** 武器・弾の元の武器 */
+  weaponId?: string;
+  /** 一度に買える数の上限（1 回の取引の大きさ。在庫や購入の制限ではない） */
+  maxQty: number;
+}
+
+const ICONS: Record<string, string> = { katana: '🗡️', knife: '🔪', bat: '🏏', pipe: '🔧', pistol: '🔫', shotgun: '🔫', bomb: '💣' };
+const DESCS: Record<string, string> = {
+  katana: '斬る。手の届く距離が長い',
+  knife: '刺す。目立たない',
+  bat: '殴る',
+  pipe: '殴る',
+  pistol: '撃つ。離れていても狙える。弾は別売り（1発ずつ）',
+  shotgun: '撃つ。狙った相手のまわりにも当たる。弾は別売り（1発ずつ）',
+  bomb: '投げると少しあとに爆発する。投げるとなくなる',
+};
+
+/** 商品の一覧 */
+export function blackMarketItems(): BlackItem[] {
+  const out: BlackItem[] = [];
+  for (const id of WEAPON_IDS) {
+    const w = WEAPONS[id]!;
+    if (w.consumable) out.push({ id, kind: 'bomb', name: w.name, icon: ICONS[id] ?? '💣', desc: DESCS[id] ?? '', price: w.price, weaponId: id, maxQty: 20 });
+    else out.push({ id, kind: 'weapon', name: w.name, icon: ICONS[id] ?? '🗡️', desc: DESCS[id] ?? '', price: w.price, weaponId: id, maxQty: 1 });
+  }
+  for (const id of WEAPON_IDS) {
+    const w = WEAPONS[id]!;
+    if (w.kind === 'gun' && w.ammoPrice) out.push({ id: `ammo:${id}`, kind: 'ammo', name: `${w.name}の弾`, icon: '🟡', desc: `${w.name}の弾（1発）。${w.name}を持っていないと買えない`, price: w.ammoPrice, weaponId: id, maxQty: 99 });
+  }
+  out.push({
+    id: 'missile',
+    kind: 'missile',
+    name: '核ミサイル',
+    icon: '☢️',
+    desc: `保管庫から、着弾させる都道府県を選んで撃つ。その都道府県に店がある会社すべて（自分の店も）に、各社の${BALANCE.missile.delayDays}営業日後に着弾する`,
+    price: BALANCE.missile.price,
+    maxQty: 5,
+  });
+  return out;
+}
+
+export function blackMarketItem(id: string): BlackItem | undefined {
+  return blackMarketItems().find((x) => x.id === id);
+}
+
+/** 保管庫の中身（画面に出す形） */
+export interface ArmorySummary {
+  owned: string[];
+  ammo: Record<string, number>;
+  bombs: number;
+  missiles: number;
+}
+
+export function armorySummary(s: GameState): ArmorySummary {
+  const a = s.armory;
+  return { owned: [...(a?.owned ?? [])], ammo: { ...(a?.ammo ?? {}) }, bombs: a?.bombStock ?? 0, missiles: a?.missiles ?? 0 };
+}
+
+/** 買えない理由（買えるなら null） */
+export function blackMarketProblem(c: MarketCompany | null, item: BlackItem | undefined, qty: number, now: number): string | null {
+  if (!c || c.status !== 'active') return '市場で営業している会社だけが買えます';
+  if (!ugInside(c, now)) return '地下にいるときだけ買えます';
+  if (c.openDay) return '営業中の日があるときは買えません';
+  if (!item) return 'その品物はありません';
+  if (!Number.isInteger(qty) || qty < 1 || qty > item.maxQty) return `数は1〜${item.maxQty}で選んでください`;
+  const a = c.state.armory;
+  if (item.kind === 'weapon' && (a?.owned ?? []).includes(item.id)) return 'もう持っています';
+  if (item.kind === 'ammo' && !(a?.owned ?? []).includes(item.weaponId!)) return `${WEAPONS[item.weaponId!]?.name ?? '銃'}を持っていません`;
+  const total = item.price * qty;
+  if (c.state.money < total) return `お金が足りません（¥${total.toLocaleString('ja-JP')}）`;
+  return null;
+}
+
+export type BlackBuyResult = { ok: true; money: number; armory: ArmorySummary; duplicate?: boolean } | { ok: false; reason: string };
+
+/**
+ * 闇取引所で買う（市場のサーバーが呼ぶ）。key は同じ買い物を二度しないための鍵（同じ鍵は一度だけ。届き直しても二重に払わない）。
+ * 買った物は会社の保管庫に入り、会社の状態の版が進む（端末は次の日を始めるとき読み直す）
+ */
+export function blackMarketBuy(m: MarketState, ownerId: string, itemId: string, qty: number, key: string, now: number): BlackBuyResult {
+  const c = playerCompany(m, ownerId);
+  const s = c?.state;
+  const txKey = `bm:${key}`;
+  if (s && s.transactions.some((t) => t.key === txKey)) return { ok: true, money: s.money, armory: armorySummary(s), duplicate: true };
+  const item = blackMarketItem(itemId);
+  const bad = blackMarketProblem(c, item, qty, now);
+  if (bad || !c || !s || !item) return { ok: false, reason: bad ?? '買えません' };
+  const total = item.price * qty;
+  const label = qty > 1 ? `${item.name}×${qty}` : item.name;
+  if (!cash(s, 'blackmarket', -total, `闇取引所: ${label}`, txKey)) return { ok: false, reason: 'お金が足りません' };
+  recordPL(s, 'capex', total);
+  const a: ArmoryState = (s.armory ??= { doorOpen: false, bombs: [] });
+  switch (item.kind) {
+    case 'weapon':
+      a.owned = [...(a.owned ?? []), item.id];
+      break;
+    case 'ammo':
+      a.ammo = { ...(a.ammo ?? {}), [item.weaponId!]: (a.ammo?.[item.weaponId!] ?? 0) + qty };
+      break;
+    case 'bomb':
+      a.bombStock = (a.bombStock ?? 0) + qty;
+      break;
+    case 'missile':
+      a.missiles = (a.missiles ?? 0) + qty;
+      break;
+  }
+  c.progress.stateVersion += 1;
+  return { ok: true, money: s.money, armory: armorySummary(s) };
+}

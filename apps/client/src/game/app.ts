@@ -10,6 +10,7 @@ import {
   policeCarDoor,
   policeCarSeat,
   elevatorDoorPos,
+  type ArmorySummary,
   stageOf,
   CELL,
   locationProblem,
@@ -737,6 +738,8 @@ export class App {
       onFire: () => this.fireWeapon(),
       onElevator: () => this.rideElevator(),
       onResults: () => this.showResults(),
+      // 共通市場の会社だけ保管庫に出る（市場の営業はゲームを始めたあとにつなぐので、押したときに確かめる）
+      onLaunchMissile: (pref) => this.launchMissile(pref),
     });
     this.hud.attachHint(this.hintEl);
     this.tutorial = new TutorialPanel(this.uiLayer, host, {
@@ -1025,7 +1028,8 @@ export class App {
         url: mp.api.undergroundWsUrl(mp.marketId, r.token),
         companyName: r.companyName,
         money: r.money,
-        onExit: (reason) => this.ascend(reason),
+        armory: r.armory ?? { owned: [], ammo: {}, bombs: 0, missiles: 0 },
+        onExit: (reason, bought) => this.ascend(reason, bought),
       });
     } catch (e) {
       toast(this.uiLayer, e instanceof Error ? e.message : '地下に入れませんでした', 'warn', 4000);
@@ -1035,8 +1039,30 @@ export class App {
     }
   }
 
+  /**
+   * 保管庫から核ミサイルを撃つ（共通市場・閉店後。地下の計画 2026-12-01）。撃つのは市場のサーバーで、会社の状態の版が進むので、
+   * 次の日を始めるときに読み直す。前もってもらった次の日の条件はサーバーが取り消す。手元の保管庫の数はすぐ減らす
+   */
+  private async launchMissile(pref: string): Promise<{ ok: boolean; reason?: string; prefName?: string; targets?: number }> {
+    const mp = this.marketPlay;
+    const host = this.host;
+    if (!mp || !host) return { ok: false, reason: '共通市場だけで撃てます' };
+    if (host.state.phase !== 'closed' || mp.session.committedDay !== host.state.day || mp.session.hasPending()) return { ok: false, reason: '撃てるのは、その日の営業を送ったあと（閉店後）だけです' };
+    try {
+      const r = await mp.api.missileMarket(mp.auth.token, mp.marketId, pref);
+      if (r.ok) {
+        mp.session.ticket = null;
+        const a = (host.state.armory ??= { doorOpen: false, bombs: [] });
+        a.missiles = r.missiles ?? Math.max(0, (a.missiles ?? 0) - 1);
+      }
+      return r;
+    } catch (e) {
+      return { ok: false, reason: e instanceof Error ? e.message : '撃てませんでした' };
+    }
+  }
+
   /** 地上へ戻る: エレベーターの扉の前に出て、扉が閉まる */
-  private ascend(reason: string | null): void {
+  private ascend(reason: string | null, bought: { money: number; armory: ArmorySummary } | null = null): void {
     const ug = this.ug;
     if (!ug) return;
     ug.dispose();
@@ -1044,6 +1070,17 @@ export class App {
     const host = this.host;
     const world = this.world;
     const c = this.controls;
+    // 闇取引所で買った物は、市場のサーバーの会社の状態に入っている（版が進んだので、次の日を始めるとき読み直す）。
+    // 手元の閉店後の状態にも同じ所持金と保管庫を入れて、地上の保管庫ですぐ取り出せるようにする
+    if (host && bought) {
+      const s = host.state;
+      s.money = bought.money;
+      const a = (s.armory ??= { doorOpen: false, bombs: [] });
+      a.owned = [...bought.armory.owned];
+      a.ammo = { ...bought.armory.ammo };
+      a.bombStock = bought.armory.bombs;
+      a.missiles = bought.armory.missiles;
+    }
     if (host && world && c) {
       const d = elevatorDoorPos(stageOf(host.state));
       this.localPos = { x: d.x + 0.9, z: d.z };

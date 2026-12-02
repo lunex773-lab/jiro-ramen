@@ -1,12 +1,13 @@
 // 核ミサイルと核シェルター: 共通市場の側（じろ8。docs/JIRO8_PLAN.md。店の側は sim/missile.ts）。
 // オーナーの判断: ミサイル5億円。ライバル企業の店を選ぶと、その都道府県の店すべてが対象（撃った会社の店も巻き込まれる）。
+// 地下の計画 2026-12-01（オーナーの判断）: 核ミサイルは地下の闇取引所で買い、地上の保管庫から都道府県（47 すべてから）を選んで撃つ。会社は指定しない。
 // 対象の会社それぞれの営業日で5日後、その日の営業中のランダムな時刻に着弾する。発射が決まった時点で対象の会社に知らせる
 // （撃った会社の名前を出す）。AI 企業も狙え、AI 企業はお金が足りれば対象の店にシェルターを買う。
 
 import { BALANCE } from './data/balance';
 import { PREFECTURES } from './data/municipalities';
 import { log, playerCompany, storeLocationIn, syncPending, type MarketCompany, type MarketState } from './market';
-import { cash, recordPL } from './sim/economy';
+import { releaseUnstartedDay } from './underground/market-link';
 import { applyStrike, buyShelter, shelterState } from './sim/missile';
 import { storeDisplayName } from './sim/stores';
 import { makeCtx } from './sim/notices';
@@ -52,50 +53,42 @@ function nextDay(c: MarketCompany): number {
   return c.openDay ? c.openDay.gameDate : c.progress.lastProcessedGameDate + 1;
 }
 
-/** 撃てない理由（撃てるなら null） */
-export function launchProblem(m: MarketState, ownerId: string, targetCompanyId: string, targetStoreId: string, now: number): string | null {
+/** 撃てない理由（撃てるなら null）。核ミサイルは地下の闇取引所で買って保管庫に入れておく（地下の計画 2026-12-01） */
+export function launchProblem(m: MarketState, ownerId: string, pref: string, now: number): string | null {
   const me = playerCompany(m, ownerId);
   if (!me || me.status !== 'active') return '市場で営業している会社だけが撃てます';
-  if (me.openDay) return '営業中は撃てません（その日の営業データを送ってから、市場の画面で撃てます）';
   if (syncPending(m, now)) return '0時の計算中です。終わってから撃てます';
-  if (targetCompanyId === me.id) return 'ライバル企業の店を選んでください';
-  const t = m.companies.find((c) => c.id === targetCompanyId && c.status === 'active');
-  const entry = t?.state.company.stores.find((e) => e.id === targetStoreId);
-  if (!t || !entry) return '狙う店が見つかりません';
-  const pref = storeLocationIn(m, entry).slice(0, 2);
-  if (!PREFECTURES[pref]) return '狙う店の場所がわかりません';
-  if (me.state.money < X().price) return `資金が足りません（¥${X().price.toLocaleString('ja-JP')}）`;
+  if (!PREFECTURES[pref]) return '着弾させる都道府県を選んでください';
+  if ((me.state.armory?.missiles ?? 0) < 1) return '保管庫に核ミサイルがありません（地下の闇取引所で買えます）';
+  // 始めていない次の日の条件は取り消す。始めている日があるときは撃てない
+  const o = me.openDay;
+  if (o && (o.baseVersion !== me.progress.stateVersion || (!!me.checkpoint && me.checkpoint.token === o.token))) return '営業中は撃てません（その日の営業データを送ってから撃てます）';
   return null;
 }
 
 /** 撃ったら巻き込まれる自分の店（確かめの画面に出す） */
-export function ownStoresInTarget(m: MarketState, ownerId: string, targetCompanyId: string, targetStoreId: string): string[] {
+export function ownStoresInPref(m: MarketState, ownerId: string, pref: string): string[] {
   const me = playerCompany(m, ownerId);
-  const t = m.companies.find((c) => c.id === targetCompanyId);
-  const entry = t?.state.company.stores.find((e) => e.id === targetStoreId);
-  if (!me || !entry) return [];
-  const pref = storeLocationIn(m, entry).slice(0, 2);
+  if (!me) return [];
   return me.state.company.stores.filter((e) => storeLocationIn(m, e).slice(0, 2) === pref).map((e) => storeDisplayName(me.state, e));
 }
 
 /**
- * 核ミサイルを撃つ（市場の画面から。撃った会社のお金を5億円減らし、その都道府県に店がある会社すべてに着弾の予定を作る）。
+ * 核ミサイルを撃つ（地上の保管庫から。オーナーの判断 2026-12-01）: 保管庫の核ミサイルを 1 発使い、選んだ都道府県に店がある会社すべて
+ * （撃った会社・AI 企業も）に着弾の予定を作る。特定の会社は狙わない。店のない都道府県なら誰にも当たらない。
  * AI 企業は、お金が足りれば対象の店にシェルターを買う
  */
-export function launchMissile(m: MarketState, ownerId: string, targetCompanyId: string, targetStoreId: string, now: number): { ok: true; strike: MissileStrike } | { ok: false; reason: string } {
-  const bad = launchProblem(m, ownerId, targetCompanyId, targetStoreId, now);
+export function launchMissile(m: MarketState, ownerId: string, pref: string, now: number): { ok: true; strike: MissileStrike } | { ok: false; reason: string } {
+  const bad = launchProblem(m, ownerId, pref, now);
   if (bad) return { ok: false, reason: bad };
   const me = playerCompany(m, ownerId)!;
-  const target = m.companies.find((c) => c.id === targetCompanyId)!;
-  const entry = target.state.company.stores.find((e) => e.id === targetStoreId)!;
-  const pref = storeLocationIn(m, entry).slice(0, 2);
+  releaseUnstartedDay(me);
   const prefName = PREFECTURES[pref] ?? pref;
   const id = `ms${(m.strikeSeq = (m.strikeSeq ?? 0) + 1)}`;
   const ctx = makeCtx();
-  if (!cash(me.state, 'weapon', -X().price, `核ミサイル（${prefName}へ）`, `missile:${m.id}:${id}`)) return { ok: false, reason: '資金が足りません' };
-  recordPL(me.state, 'capex', X().price);
+  me.state.armory!.missiles = (me.state.armory!.missiles ?? 0) - 1;
   me.progress.stateVersion += 1;
-  const strike: MissileStrike = { id, attackerId: me.id, attackerName: me.name, pref, prefName, targetCompanyId, targetStoreName: storeDisplayName(target.state, entry), launchedAt: now, schedule: {} };
+  const strike: MissileStrike = { id, attackerId: me.id, attackerName: me.name, pref, prefName, targetCompanyId: '', targetStoreName: '', launchedAt: now, schedule: {} };
   for (const c of m.companies) {
     if (c.status !== 'active') continue;
     const stores = storesIn(m, c, pref);
@@ -121,7 +114,7 @@ export function launchMissile(m: MarketState, ownerId: string, targetCompanyId: 
   }
   (m.strikes ??= []).push(strike);
   if (m.strikes.length > 40) m.strikes.splice(0, m.strikes.length - 40);
-  log(m, me.id, `☢ ${me.name}が${prefName}の${strike.targetStoreName}を狙って核ミサイルを発射しました（${prefName}の店すべてが対象・各社の${X().delayDays}営業日後に着弾）`);
+  log(m, me.id, `☢ ${me.name}が${prefName}に核ミサイルを発射しました（${prefName}に店がある会社すべてが対象・各社の${X().delayDays}営業日後に着弾）`);
   return { ok: true, strike };
 }
 
@@ -165,40 +158,32 @@ export function applyAutoStrike(m: MarketState, c: MarketCompany, s: GameState, 
   return order.id;
 }
 
-/** 市場の画面に出す核ミサイルの様子 */
+/** 市場の画面に出す核ミサイルの様子（ほかの会社の店の場所は出さない。地下の計画 2026-12-01） */
 export interface StrikeView {
   price: number;
   shelterPrice: number;
   delayDays: number;
   closeDays: number;
-  /** 最近の発射（新しい順） */
-  news: { id: Id; attackerName: string; prefName: string; targetStoreName: string; launchedAt: number }[];
+  /** 最近の発射（新しい順。撃った会社と都道府県） */
+  news: { id: Id; attackerName: string; prefName: string; launchedAt: number }[];
   /** 自分の会社に向かっているもの */
   incoming: StrikeAlert[];
-  /** 狙える店（ほかの会社の店） */
-  targets: { companyId: Id; companyName: string; kind: string; storeId: Id; storeName: string; pref: string; prefName: string; shelter: 'none' | 'ready' | 'active' }[];
   /** 自分の店の都道府県（撃つと巻き込まれるかの確かめに使う） */
   myPrefs: string[];
+  /** 保管庫の核ミサイルの数 */
+  missiles: number;
 }
 
 export function strikeView(m: MarketState, ownerId: string | null): StrikeView {
   const me = ownerId ? playerCompany(m, ownerId) : null;
-  const targets: StrikeView['targets'] = [];
-  for (const c of m.companies) {
-    if (c.status !== 'active' || c === me) continue;
-    for (const e of c.state.company.stores) {
-      const pref = storeLocationIn(m, e).slice(0, 2);
-      targets.push({ companyId: c.id, companyName: c.name, kind: c.kind, storeId: e.id, storeName: storeDisplayName(c.state, e), pref, prefName: PREFECTURES[pref] ?? '', shelter: shelterState(e, c.state.day) });
-    }
-  }
   return {
     price: X().price,
     shelterPrice: X().shelterPrice,
     delayDays: X().delayDays,
     closeDays: X().closeDays,
-    news: [...(m.strikes ?? [])].reverse().slice(0, 10).map((x) => ({ id: x.id, attackerName: x.attackerName, prefName: x.prefName, targetStoreName: x.targetStoreName, launchedAt: x.launchedAt })),
+    news: [...(m.strikes ?? [])].reverse().slice(0, 10).map((x) => ({ id: x.id, attackerName: x.attackerName, prefName: x.prefName, launchedAt: x.launchedAt })),
     incoming: me ? strikeAlertsFor(m, me) : [],
-    targets,
     myPrefs: me ? [...new Set(me.state.company.stores.map((e) => storeLocationIn(m, e).slice(0, 2)))] : [],
+    missiles: me?.state.armory?.missiles ?? 0,
   };
 }

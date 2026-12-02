@@ -1127,10 +1127,12 @@ const VERBS: VerbDef[] = [
       match: (t) => t.kind === 'fixture' && t.id === ARMORY_RACK_ID,
       phases: ALL_PHASES,
       skill: 'general',
-      visible: (s) => armoryOf(s).doorOpen && (id === 'bomb' || !weaponOwned(s, id)),
+      // 共通市場の会社は保管庫では買えない（地下の闇取引所で買う。地下の計画 2026-12-01）
+      visible: (s) => !s.onlineMarket && armoryOf(s).doorOpen && (id === 'bomb' || !weaponOwned(s, id)),
       plan: (s, a) => {
         const w = WEAPONS[id]!;
         const label = `${w.name}を買う（¥${w.price.toLocaleString('ja-JP')}${w.consumable ? '・1個' : ''}）`;
+        if (s.onlineMarket) return no(label, '共通市場では、武器は地下の闇取引所で買えます');
         if (!armoryOf(s).doorOpen) return no(label, '扉が閉まっています');
         const why = armoryDoorProblem(s, a);
         if (why) return no(label, why);
@@ -1150,10 +1152,11 @@ const VERBS: VerbDef[] = [
       match: (t) => t.kind === 'fixture' && t.id === ARMORY_RACK_ID,
       phases: ALL_PHASES,
       skill: 'general',
-      visible: (s) => armoryOf(s).doorOpen && weaponOwned(s, id),
+      visible: (s) => !s.onlineMarket && armoryOf(s).doorOpen && weaponOwned(s, id),
       plan: (s, a) => {
         const w = WEAPONS[id]!;
         const label = `${w.name}の弾を買う（1発 ¥${(w.ammoPrice ?? 0).toLocaleString('ja-JP')}・今${ammoOf(s, id)}発）`;
+        if (s.onlineMarket) return no(label, '共通市場では、弾は地下の闇取引所で買えます');
         const why = armoryDoorProblem(s, a);
         if (why) return no(label, why);
         if (s.money < (w.ammoPrice ?? 0)) return no(label, 'お金が足りません');

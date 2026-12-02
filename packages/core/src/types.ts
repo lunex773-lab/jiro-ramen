@@ -494,6 +494,8 @@ export interface ArmoryState {
   ammo?: Record<string, number>;
   /** 爆弾の数（武器庫にある分） */
   bombStock?: number;
+  /** 核ミサイルの数（地下の闇取引所で買って保管庫に入る。保管庫から地域を選んで撃つ。共通市場だけ。地下の計画 2026-12-01） */
+  missiles?: number;
   /** 人ごとに最後に武器を使った営業の秒（連続で使える間隔） */
   lastUse?: Record<Id, number>;
 }
@@ -926,8 +928,10 @@ export type TxnType =
   | 'advertising'
   /** 店の周りの集客施設（じろ8） */
   | 'amenity'
-  /** 核シェルター（じろ8。核ミサイルは 'weapon'） */
+  /** 核シェルター（じろ8） */
   | 'shelter'
+  /** 地下の闇取引所で買った武器・弾・爆弾・核ミサイル（地下の計画 2026-12-01。市場のサーバーだけが動かす） */
+  | 'blackmarket'
   /** 企業間の貸し借り（共通市場。サーバーだけが動かす。じろ2: 改修設計書04）: 借りた・貸した・返した・返してもらった */
   | 'companyLoan'
   | 'companyLend'
@@ -1760,6 +1764,8 @@ export interface GameState {
    * ひとりプレイ・共同経営では null（倍率なし）
    */
   marketDemand?: Record<string, number> | null;
+  /** 共通市場の会社（端末が市場の営業を始めるとき付ける）。武器は保管庫では買えず、地下の闇取引所で買う（地下の計画 2026-12-01） */
+  onlineMarket?: boolean;
   /**
    * 新しく借りられない理由（共通市場で企業間の借金を返さず債務不履行になった会社。サーバーが決める。じろ2: 改修設計書04）。
    * ひとりプレイ・共同経営ではない

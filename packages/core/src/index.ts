@@ -79,3 +79,4 @@ export * from './net';
 export * from './underground/map';
 export * from './underground/protocol';
 export * from './underground/market-link';
+export * from './underground/blackmarket';

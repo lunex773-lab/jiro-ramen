@@ -53,7 +53,7 @@ import { cardHead, kpi, kpiRow, meterBar, yenSigned } from './kit';
 import { loanControl, loanSummary } from './loan';
 import { creditCard } from './market-credit';
 import { contestCard } from './market-contest';
-import { missileCards } from './market-missile';
+import { strikeBanner } from './market-missile';
 import { forecastLines } from './site-lines';
 import { storeDaysCard } from './store-days';
 import { amenitiesCard } from './amenities-card';
@@ -75,14 +75,13 @@ export type MarketScreenView = MarketView & {
 const PERIOD_LABEL = (d: number | null) => (d === null ? '無期限' : `${d}日`);
 
 /** 市場の画面の上の切り替え（じろ6: 改修設計書06。1枚の長いページをやめる） */
-type MarketSub = 'rank' | 'mine' | 'grow' | 'credit' | 'contest' | 'missile' | 'settings';
+type MarketSub = 'rank' | 'mine' | 'grow' | 'credit' | 'contest' | 'settings';
 const MARKET_TABS: [MarketSub, string][] = [
   ['rank', '📊 順位'],
   ['mine', '🏢 自社'],
   ['grow', '🗾 出店と採用'],
   ['credit', '🤝 貸し借り'],
   ['contest', '🏆 大賞'],
-  ['missile', '☢ 核'],
   ['settings', '⚙ 設定'],
 ];
 
@@ -630,6 +629,8 @@ export class MarketScreen {
         stat('同期', { 'data-sync': v.ended ? 'ended' : v.clock.syncPending ? 'pending' : 'idle' }, syncText, v.clock.syncPending ? 'warn' : ''),
         stat('自動営業', { 'data-auto-status': v.sync ? v.sync.status : 'idle' }, autoStatusText(v)),
       ),
+      // 核ミサイルの知らせ（誰かが撃ったら目立つ所に。地下の計画 2026-12-01）
+      strikeBanner(v.strikes, v.clock.serverNow ?? Date.now()),
       lastEvent ? h('p', { class: 'note market-event', 'data-market-event': '' }, `📣 市場の出来事（${lastEvent.day}日目）: ${names.get(lastEvent.companyId) ?? ''} ${lastEvent.text}`) : null,
       v.ended
         ? h(
@@ -695,9 +696,7 @@ export class MarketScreen {
               ? [bankrupt ? h('section', { class: 'card wide' }, h('p', { class: 'note' }, '企業間の貸し借りは、市場で営業している会社だけができます')) : creditCard(this.root, v, { op: (op, okMsg) => this.credit(op, okMsg) })]
               : this.sub === 'contest'
                 ? [contestCard(v.contest, bankrupt ? null : (v.mine?.state ?? null), v.mine?.companyId ?? null, { enter: (menuId, call, comment) => this.contest({ kind: 'enter', menuId, call, comment }, '出品しました'), vote: (companyId) => this.contest({ kind: 'vote', companyId }, '投票しました') })]
-                : this.sub === 'missile'
-                  ? missileCards(this.root, v.strikes, bankrupt ? null : (v.mine?.state ?? null), v.settings.cityCode ?? null, { launch: (companyId, storeId) => this.missile(companyId, storeId), shelter: (storeId) => this.act({ type: 'buyShelter', storeId }, '核シェルターを備えました') })
-                  : this.settingsCards(v);
+                : this.settingsCards(v);
     replace(this.body, h('div', { class: 'grid2', 'data-market-sub': this.sub }, content));
     this.body.scrollTop = scroll;
   }
@@ -719,7 +718,7 @@ export class MarketScreen {
               'div',
               { class: 'tname' },
               `${c.name}${c.mine ? '（あなた）' : ''}`,
-              h('small', null, `${c.kind === 'ai' ? `AI・${AI_STRATEGY_LABEL[(c.strategy ?? 'standard') as AiStrategy] ?? ''}` : 'プレイヤー'}・${c.stores.map((s) => `${s.area}${s.seats}席★${s.reputation.toFixed(1)}`).join('／')}${c.bankrupt ? '・撤退' : ''}`),
+              h('small', null, `${c.kind === 'ai' ? `AI・${AI_STRATEGY_LABEL[(c.strategy ?? 'standard') as AiStrategy] ?? ''}` : 'プレイヤー'}・店舗 ${c.storeCount}店${c.bankrupt ? '・撤退' : ''}`),
             ),
             h('div', { class: 'tsub share-cell' }, meterBar(c.share, c.mine ? 'accent' : c.kind === 'ai' ? 'info' : 'good', `シェア ${pct(c.share)}`), h('span', null, `シェア ${pct(c.share)}`)),
             h('div', { class: 'tsub', 'data-progress': String(c.lastDay) }, `${c.lastDay}日目まで${c.manualDays > 0 ? `（今日 手動${c.manualDays}日）` : ''}${c.playing ? '・営業中' : ''}`),
@@ -858,20 +857,6 @@ export class MarketScreen {
   }
 
   /** 企業間の貸し借りの操作（同じ操作の ID は一度だけ） */
-  /** 核ミサイルを撃つ（じろ8） */
-  private async missile(companyId: string, storeId: string): Promise<void> {
-    await this.once(`missile:${storeId}`, async () => {
-      try {
-        const r = await this.api.missileMarket(this.auth.token, this.marketId, companyId, storeId);
-        if (!r.ok) toast(this.root, r.reason ?? '撃てませんでした', 'warn', 5000);
-        else toast(this.root, `☢ ${r.prefName ?? ''}に核ミサイルを撃ちました（${r.targets ?? 0}社が対象）`, 'warn', 5000);
-      } catch (e) {
-        toast(this.root, `送れませんでした: ${errText(e)}（通信を確かめて、もう一度押してください）`, 'warn', 5000);
-      }
-      await this.refresh();
-    });
-  }
-
   /** 月間ラーメン大賞の出品・投票（じろ8） */
   private async contest(op: Parameters<Api['contestMarket']>[2], okMsg: string): Promise<void> {
     await this.once(`contest:${JSON.stringify(op)}`, async () => {
@@ -963,19 +948,21 @@ export class MarketScreen {
       rangeProblem: (pref) => prefRangeProblem(s, pref),
       siteInfo: (code, pid) => {
         const p = PROPERTIES[pid]!;
-        const free = Math.max(0, (BALANCE.market.branchSlots[pid] ?? 0) - used(code, pid));
+        // 空きの件数と競合の店の数は出さない（ほかの会社がどこに出店しているかを見せない。オーナーの判断 2026-12-01）。
+        // 市場の街の中だけ、見込み（競合を数える）を出し、空いていなければ出店できないと出す
+        const inCity = code === city;
+        const full = inCity && (BALANCE.market.branchSlots[pid] ?? 0) - used(code, pid) <= 0;
         const has = s.company.stores.some((x) => x.propertyId === pid && (x.location ?? city) === code);
         const l = locationInfo(code);
         const rent = Math.round((STAGES[p.stage]?.rent ?? 0) * p.rentMult * (l?.rent ?? 1));
         return {
           lines: [
-            `空き ${free}件・初期費用 ${yenStr(p.initialCost)}・家賃 ${yenStr(rent)}/日・準備 ${p.openingDays}日${code === city ? '' : '（市場の街の外: この市区町村の店どうしで客を取り合う）'}`,
-            // 見込み（全社の店の場所で競合を数える。自分の店も v.sites に入っている）
-            ...forecastLines(s, code, pid, v.sites ?? [], false),
+            `初期費用 ${yenStr(p.initialCost)}・家賃 ${yenStr(rent)}/日・準備 ${p.openingDays}日${inCity ? '' : '（市場の街の外: この市区町村の店どうしで客を取り合う）'}`,
+            ...(inCity ? forecastLines(s, code, pid, v.sites ?? [], false) : ['見込み: 市場の街の外は、ほかの会社の出店がわからないため出せません（物件が空いていなければ、出店のときに知らせます）']),
           ],
           problem: has
             ? 'この場所のこの物件にはもう出店しています'
-            : free <= 0
+            : full
               ? '物件が空いていません（ほかの企業が出店しています）'
               : !managerId
                 ? '店長にする社員がいません'

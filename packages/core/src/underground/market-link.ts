@@ -7,8 +7,9 @@
 import type { MarketCompany, MarketState } from '../market';
 import { playerCompany, syncPending } from '../market';
 import { UG_LEASE_MS } from './protocol';
+import { armorySummary, type ArmorySummary } from './blackmarket';
 
-export type UgEnterResult = { ok: true; companyId: string; companyName: string; money: number } | { ok: false; reason: string };
+export type UgEnterResult = { ok: true; companyId: string; companyName: string; money: number; armory: ArmorySummary } | { ok: false; reason: string };
 
 /** 地下に入る（札を付ける） */
 export function ugEnter(m: MarketState, ownerId: string, now: number): UgEnterResult {
@@ -16,17 +17,9 @@ export function ugEnter(m: MarketState, ownerId: string, now: number): UgEnterRe
   if (!c) return { ok: false, reason: 'この市場に会社がありません' };
   if (c.status !== 'active') return { ok: false, reason: c.status === 'bankrupt' ? '破産した会社は地下に入れません' : '営業していない会社は地下に入れません' };
   if (syncPending(m, now)) return { ok: false, reason: '0時の計算中です。終わってからもう一度お試しください' };
-  if (c.openDay) {
-    // 端末は日を送ったあと、すぐ次の日の条件をもらっておく。まだ始めていない（途中のセーブがなく、状態の版も同じ）なら取り消す
-    // （地上に戻って次の日を始めるとき、もう一度もらう）。始めている日があるなら入れない
-    const o = c.openDay;
-    const started = o.baseVersion !== c.progress.stateVersion || (!!c.checkpoint && c.checkpoint.token === o.token);
-    if (started) return { ok: false, reason: '地下へ行けるのは、その日の営業を送ったあと（閉店後）だけです' };
-    c.openDay = null;
-    c.progress.synchronizationStatus = 'idle';
-  }
+  if (!releaseUnstartedDay(c)) return { ok: false, reason: '地下へ行けるのは、その日の営業を送ったあと（閉店後）だけです' };
   c.underground = { until: now + UG_LEASE_MS };
-  return { ok: true, companyId: c.id, companyName: c.name, money: c.state.money };
+  return { ok: true, companyId: c.id, companyName: c.name, money: c.state.money, armory: armorySummary(c.state) };
 }
 
 /** 地下にいる会社の札を延ばす（地下の DO が定期的に呼ぶ） */
@@ -46,4 +39,19 @@ export function ugLeave(m: MarketState, companyId: string): void {
 /** 地下にいる（札の期限の中）か */
 export function ugInside(c: MarketCompany, now: number): boolean {
   return !!c.underground && c.underground.until > now;
+}
+
+/**
+ * 端末は日を送ったあと、すぐ次の日の条件をもらっておく。その日をまだ始めていない（途中のセーブがなく、状態の版も同じ）なら取り消す
+ * （次の日を始めるとき、もう一度もらう）。営業中の日がない・取り消したなら true、始めている日があるなら false。
+ * サーバーが会社の状態を動かす前（地下に入る・核ミサイルを撃つ）に呼ぶ
+ */
+export function releaseUnstartedDay(c: MarketCompany): boolean {
+  const o = c.openDay;
+  if (!o) return true;
+  const started = o.baseVersion !== c.progress.stateVersion || (!!c.checkpoint && c.checkpoint.token === o.token);
+  if (started) return false;
+  c.openDay = null;
+  c.progress.synchronizationStatus = 'idle';
+  return true;
 }

@@ -630,7 +630,8 @@ export async function contestMarketApi(req: Request, env: Env, player: AuthedPla
 export async function missileMarketApi(req: Request, env: Env, ctx: ExecutionContext, player: AuthedPlayer, marketId: string): Promise<Response> {
   if (!isUuid(marketId)) throw new HttpError(404, 'market_not_found', '市場が見つかりません');
   const body = await readJson(req, MARKET_BODY_LIMIT);
-  if (!isObj(body) || typeof body.targetCompanyId !== 'string' || body.targetCompanyId.length > 64 || typeof body.targetStoreId !== 'string' || body.targetStoreId.length > 64) {
+  // 着弾させる都道府県（2桁のコード）。地下の計画 2026-12-01: 会社は指定しない。核ミサイルは保管庫のもの
+  if (!isObj(body) || typeof body.pref !== 'string' || !/^\d{2}$/.test(body.pref)) {
     throw new HttpError(400, 'bad_missile', '核ミサイルの指定の形式が不正です');
   }
   await requireMember(env, marketId, player.id);
@@ -638,10 +639,10 @@ export async function missileMarketApi(req: Request, env: Env, ctx: ExecutionCon
     await stub(env, marketId).fetch('https://market/internal/missile', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...identity(player) },
-      body: JSON.stringify({ targetCompanyId: body.targetCompanyId, targetStoreId: body.targetStoreId }),
+      body: JSON.stringify({ pref: body.pref }),
     }),
   );
-  if (r.ok === true) ctx.waitUntil(audit(env.DB, { kind: 'market_missile', playerId: player.id, detail: { marketId, targetCompanyId: body.targetCompanyId, prefName: r.prefName ?? null } }));
+  if (r.ok === true) ctx.waitUntil(audit(env.DB, { kind: 'market_missile', playerId: player.id, detail: { marketId, pref: body.pref, prefName: r.prefName ?? null } }));
   return json(r);
 }
 
@@ -659,7 +660,7 @@ export async function undergroundEnterApi(env: Env, ctx: ExecutionContext, playe
   const companyName = String(b.companyName);
   const { token, exp } = await signJoinToken(env, { roomId: `ug:${marketId}:${companyId}`, playerId: player.id, name: companyName, host: false });
   ctx.waitUntil(audit(env.DB, { kind: 'underground_enter', playerId: player.id, detail: { marketId, companyId } }));
-  return json({ ok: true, token, expiresAt: exp * 1000, companyId, companyName, money: b.money });
+  return json({ ok: true, token, expiresAt: exp * 1000, companyId, companyName, money: b.money, armory: b.armory });
 }
 
 /** 地下の WebSocket: GET /api/v1/market/:id/underground/ws?token=…（トークンは undergroundEnterApi が出したもの） */

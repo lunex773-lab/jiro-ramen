@@ -17,6 +17,7 @@ import {
   UG_PROTOCOL,
   UG_RENEW_MS,
   ugWalkable,
+  type ArmorySummary,
   type UgByeCode,
   type UgClientMsg,
   type UgGesture,
@@ -177,6 +178,12 @@ export class UndergroundRoom extends DurableObject<Env> {
         const sec = UG_GESTURES[msg.g].sec;
         me.gUntil = sec > 0 ? now + sec * 1000 : 0;
         me.dirty = true;
+        return;
+      }
+      case 'buy': {
+        // 闇取引所（地下の計画 2026-12-01）: お金と保管庫は市場の DO が動かす（同じ rid は一度だけ）
+        const r = await this.marketBuy(a.pid, msg.item, msg.qty, `${a.pid}:${msg.rid}`);
+        this.send(ws, { t: 'res', rid: msg.rid, ...r });
         return;
       }
       case 'leave':
@@ -349,6 +356,24 @@ export class UndergroundRoom extends DurableObject<Env> {
     }
   }
 
+  private async marketBuy(ownerId: string, item: string, qty: number, key: string): Promise<{ ok: boolean; reason?: string; money?: number; armory?: ArmorySummary }> {
+    const st = this.market();
+    if (!st) return { ok: false, reason: '市場につながりません' };
+    try {
+      const res = await st.fetch('https://market/internal/underground/buy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [MARKET_IDENTITY.playerId]: 'underground' },
+        body: JSON.stringify({ ownerId, item, qty, key }),
+      });
+      const b = (await res.json()) as { ok?: boolean; reason?: string; message?: string; money?: number; armory?: ArmorySummary };
+      if (b.ok === true) return { ok: true, money: b.money, armory: b.armory };
+      return { ok: false, reason: b.reason ?? b.message ?? '買えませんでした' };
+    } catch (e) {
+      log('warn', 'ug_buy_failed', { error: String(e) });
+      return { ok: false, reason: '市場につながりませんでした。もう一度お試しください' };
+    }
+  }
+
   private async leaveMarket(companyId: string): Promise<void> {
     const st = this.market();
     if (!st) return;
@@ -382,6 +407,10 @@ export function parseUgMsg(v: unknown): UgClientMsg | null {
       return isNum(v.x, 200) && isNum(v.z, 200) && isNum(v.yaw, 100) && typeof v.mv === 'boolean' ? { t: 'pos', x: v.x, z: v.z, yaw: v.yaw, mv: v.mv } : null;
     case 'gesture':
       return typeof v.g === 'string' && Object.prototype.hasOwnProperty.call(UG_GESTURES, v.g) ? { t: 'gesture', g: v.g as UgGesture } : null;
+    case 'buy':
+      return typeof v.rid === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v.rid) && typeof v.item === 'string' && v.item.length <= 40 && typeof v.qty === 'number' && Number.isInteger(v.qty) && v.qty >= 1 && v.qty <= 100
+        ? { t: 'buy', rid: v.rid, item: v.item, qty: v.qty }
+        : null;
     case 'leave':
       return { t: 'leave' };
     default:

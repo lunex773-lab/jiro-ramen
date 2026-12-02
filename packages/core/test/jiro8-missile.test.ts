@@ -55,18 +55,23 @@ function setup() {
   const a = playerCompany(m, 'u1')!;
   const b = playerCompany(m, 'u2')!;
   a.state.money = 800_000_000;
+  // 核ミサイルは地下の闇取引所で買って保管庫に入れておく（地下の計画 2026-12-01）
+  a.state.armory = { doorOpen: false, bombs: [], missiles: 2 };
   return { m, a, b };
 }
 
 describe('核ミサイル', () => {
-  it('5億円で撃つと、その都道府県の店がある会社すべて（撃った会社も）に、各社の5営業日後の着弾の予定ができる。撃った会社の名前で知らせる', () => {
+  it('保管庫の核ミサイルで都道府県を選んで撃つと、その都道府県に店がある会社すべて（撃った会社も）に、各社の5営業日後の着弾の予定ができる。撃った会社の名前で知らせる', () => {
     const { m, a, b } = setup();
-    const target = b.state.company.stores[0]!;
     const before = a.state.money;
-    const r = launchMissile(m, 'u1', b.id, target.id, T0);
+    const v0 = a.progress.stateVersion;
+    const r = launchMissile(m, 'u1', '13', T0);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(a.state.money).toBe(before - X.price);
+    // お金は払わない（買ったときに払っている）。保管庫の核ミサイルが1発減り、会社の状態の版が進む
+    expect(a.state.money).toBe(before);
+    expect(a.state.armory?.missiles).toBe(1);
+    expect(a.progress.stateVersion).toBe(v0 + 1);
     expect(r.strike.prefName).toBe('東京都');
     // 撃った会社も巻き込まれる・AI 企業も対象
     expect(Object.keys(r.strike.schedule)).toEqual(expect.arrayContaining([a.id, b.id]));
@@ -74,15 +79,27 @@ describe('核ミサイル', () => {
     const v = strikeView(m, 'u2');
     expect(v.incoming[0]).toMatchObject({ attackerName: '撃つ亭', prefName: '東京都', daysLeft: X.delayDays - 1 });
     expect(v.news[0]?.attackerName).toBe('撃つ亭');
-    // 自分の会社は狙えない・お金が足りなければ撃てない
-    expect(launchMissile(m, 'u1', a.id, a.state.company.stores[0]!.id, T0).ok).toBe(false);
-    a.state.money = 1000;
-    expect(launchMissile(m, 'u1', b.id, target.id, T0).ok).toBe(false);
+    // 店のない都道府県へも撃てる（誰にも当たらない）
+    const r2 = launchMissile(m, 'u1', '47', T0);
+    expect(r2.ok).toBe(true);
+    if (r2.ok) expect(Object.keys(r2.strike.schedule)).toHaveLength(0);
+    // 核ミサイルがなければ撃てない・都道府県が不正なら撃てない
+    expect(launchMissile(m, 'u1', '13', T0).ok).toBe(false);
+    a.state.armory!.missiles = 1;
+    expect(launchMissile(m, 'u1', '99', T0).ok).toBe(false);
+    // 営業中（始めている日がある）は撃てない。まだ始めていない次の日の条件は取り消して撃てる
+    const t = startDay(m, 'u1', T0, 'tokx', a.progress.stateVersion);
+    expect(t.ok).toBe(true);
+    a.checkpoint = { rev: 1, baseVersion: a.progress.stateVersion, token: 'tokx', savedAt: T0, day: 1, phase: 'open', sum: 'x', length: 1, slot: 0 };
+    expect(launchMissile(m, 'u1', '13', T0).ok).toBe(false);
+    a.checkpoint = null;
+    expect(launchMissile(m, 'u1', '13', T0).ok).toBe(true);
+    expect(a.openDay).toBeNull();
   });
 
   it('着弾の日: 営業中に当たり、店は吹き飛んで営業が終わり、設備は壊れ、次の日から7営業日休業。サーバーは受け取る（当てていない日は受け取らない）', { timeout: 180_000 }, () => {
     const { m, a, b } = setup();
-    expect(launchMissile(m, 'u1', b.id, b.state.company.stores[0]!.id, T0).ok).toBe(true);
+    expect(launchMissile(m, 'u1', '13', T0).ok).toBe(true);
     let now = T0;
     // 4日はふつうに営業（着弾なし）
     for (let i = 0; i < X.delayDays - 1; i++) {
@@ -120,7 +137,7 @@ describe('核ミサイル', () => {
     b.state.money = 300_000_000;
     // 開店前に市場の画面からシェルターを買う
     const sid = b.state.company.stores[0]!.id;
-    expect(launchMissile(m, 'u1', b.id, sid, T0).ok).toBe(true);
+    expect(launchMissile(m, 'u1', '13', T0).ok).toBe(true);
     let now = T0;
     for (let i = 0; i < X.delayDays - 1; i++) {
       now += 3_600_000;
@@ -165,7 +182,7 @@ describe('核ミサイル', () => {
     const { m, a, b } = setup();
     const ai = m.companies.find((c) => c.kind === 'ai' && c.status === 'active')!;
     ai.state.money = X.shelterPrice + X.aiReserve + 1;
-    expect(launchMissile(m, 'u1', b.id, b.state.company.stores[0]!.id, T0).ok).toBe(true);
+    expect(launchMissile(m, 'u1', '13', T0).ok).toBe(true);
     expect(shelterState(ai.state.company.stores[0], ai.state.day)).toBe('ready');
     // b の自動営業: 着弾の日に当たる
     const s = clone(b.state);

@@ -1,8 +1,10 @@
 // 地下（地下の計画 2026-12-01。UndergroundRoom Durable Object と API）:
 // 共通市場の会社だけが閉店後に入れ、同じ市場の人の位置とジェスチャーが届き、壁抜けや速すぎる動きは戻され、
 // 地下にいる間は次の日を始められない（出れば始められる）
-import { UG_MAP, UG_PROTOCOL, type UgServerMsg } from '@jiro/core';
-import { SELF } from 'cloudflare:test';
+import { playerCompany, UG_MAP, UG_PROTOCOL, WEAPONS, type UgServerMsg } from '@jiro/core';
+import { runInDurableObject, SELF } from 'cloudflare:test';
+import { env } from 'cloudflare:workers';
+import type { MarketRoom } from '../src/market';
 import { describe, expect, it } from 'vitest';
 import { BASE, callJson, freshIp, newPlayer, sleep, type TestPlayer } from './helpers';
 
@@ -114,5 +116,44 @@ describe('地下', () => {
     w.send({ t: 'hello', v: UG_PROTOCOL + 99 });
     const bye = await w.next('bye');
     expect(bye.code).toBe('version');
+  });
+
+  it('闇取引所: 地下で買うと会社のお金が減り、保管庫に入る。同じ rid を送り直しても二重に払わない', async () => {
+    const a = await newPlayer('お');
+    const m = await market(a);
+    const ea = await enter(a, m.marketId);
+    const stub = env.MARKETS.get(env.MARKETS.idFromName(m.marketId));
+    await runInDurableObject(stub, (x: MarketRoom) => {
+      const mm = (x as unknown as { market: Parameters<typeof playerCompany>[0] }).market;
+      playerCompany(mm, a.playerId)!.state.money = 10_000_000;
+    });
+    const w = await UgClient.open(m.marketId, ea.body.token);
+    w.send({ t: 'hello', v: UG_PROTOCOL });
+    await w.next('welcome');
+    w.send({ t: 'buy', rid: 'b1', item: 'pistol', qty: 1 });
+    const r1 = await w.next('res', (x) => x.rid === 'b1');
+    expect(r1.ok, JSON.stringify(r1)).toBe(true);
+    expect(r1.money).toBe(10_000_000 - WEAPONS.pistol!.price);
+    expect(r1.armory?.owned).toContain('pistol');
+    w.send({ t: 'buy', rid: 'b1', item: 'pistol', qty: 1 });
+    const r2 = await w.next('res', (x) => x.rid === 'b1');
+    expect(r2.ok).toBe(true);
+    expect(r2.money).toBe(10_000_000 - WEAPONS.pistol!.price);
+    // 持っている武器はもう買えない
+    w.send({ t: 'buy', rid: 'b2', item: 'pistol', qty: 1 });
+    const r3 = await w.next('res', (x) => x.rid === 'b2');
+    expect(r3.ok).toBe(false);
+    expect(r3.reason).toContain('もう持っています');
+    // 弾をまとめて買う
+    w.send({ t: 'buy', rid: 'b3', item: 'ammo:pistol', qty: 5 });
+    const r4 = await w.next('res', (x) => x.rid === 'b3');
+    expect(r4.armory?.ammo.pistol).toBe(5);
+    // 市場の会社の状態にも入っている
+    await runInDurableObject(stub, (x: MarketRoom) => {
+      const mm = (x as unknown as { market: Parameters<typeof playerCompany>[0] }).market;
+      const s = playerCompany(mm, a.playerId)!.state;
+      expect(s.money).toBe(10_000_000 - WEAPONS.pistol!.price - WEAPONS.pistol!.ammoPrice! * 5);
+      expect(s.armory?.ammo?.pistol).toBe(5);
+    });
   });
 });

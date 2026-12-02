@@ -556,31 +556,32 @@ describe('共通市場: 月間ラーメン大賞（じろ8）', () => {
   });
 });
 
-describe('共通市場: 核ミサイル（じろ8）', () => {
-  it('ライバル企業の店を狙って撃つと、お金が減り、狙われた会社の画面に撃った会社の名前で警報が出る。お金が足りなければ撃てない', async () => {
+describe('共通市場: 核ミサイル（じろ8・地下の計画 2026-12-01）', () => {
+  it('保管庫の核ミサイルで都道府県を選んで撃つと、その都道府県に店がある会社の画面に撃った会社の名前で警報が出る。持っていなければ撃てない', async () => {
     const a = await newPlayer('撃つ人');
     const b = await newPlayer('狙われる人');
     const m = await create(a, '撃つ亭', { cityCode: '13101' });
     const code = (await view(a, m.marketId)).body.code;
     expect((await callJson('/api/v1/market/join', { token: b.token, body: { code, companyName: '狙われ亭' } })).status).toBe(200);
-    const vb = await view(b, m.marketId);
-    const targetCompany = vb.body.mine!.companyId;
-    const targetStore = vb.body.mine!.state.company.stores[0]!.id;
-    const fire = () => callJson<{ ok: boolean; reason?: string; prefName?: string }>(`/api/v1/market/${m.marketId}/missile`, { token: a.token, body: { targetCompanyId: targetCompany, targetStoreId: targetStore } });
-    const poor = await fire();
-    expect(poor.body.ok).toBe(false);
-    expect(poor.body.reason).toContain('資金');
+    const fire = (pref: unknown) => callJson<{ ok: boolean; reason?: string; prefName?: string; missiles?: number }>(`/api/v1/market/${m.marketId}/missile`, { token: a.token, body: { pref } });
+    const none = await fire('13');
+    expect(none.body.ok).toBe(false);
+    expect(none.body.reason).toContain('核ミサイルがありません');
     await inMarket(m.marketId, (x) => {
       const c = x.market!.companies.find((y) => y.kind === 'player' && y.ownerId === a.playerId)!;
-      c.state.money = 600_000_000;
+      c.state.armory = { doorOpen: false, bombs: [], missiles: 1 };
     });
-    const r = await fire();
+    const r = await fire('13');
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body.ok, JSON.stringify(r.body)).toBe(true);
     expect(r.body.prefName).toBe('東京都');
-    const after = (await view(b, m.marketId)).body as unknown as { strikes: { incoming: { attackerName: string }[] } };
+    expect(r.body.missiles).toBe(0);
+    const after = (await view(b, m.marketId)).body as unknown as { strikes: { incoming: { attackerName: string }[]; news: { attackerName: string; prefName: string }[] }; companies: Record<string, unknown>[] };
     expect(after.strikes.incoming[0]?.attackerName).toBe('撃つ亭');
-    expect((await view(a, m.marketId)).body.mine!.state.money).toBe(100_000_000);
-    expect((await callJson(`/api/v1/market/${m.marketId}/missile`, { token: a.token, body: { targetCompanyId: 1 } })).status).toBe(400);
+    expect(after.strikes.news[0]).toMatchObject({ attackerName: '撃つ亭', prefName: '東京都' });
+    // ほかの会社の店の場所は出さない（店舗の数だけ）
+    expect(after.companies.every((c) => typeof c.storeCount === 'number' && !('stores' in c))).toBe(true);
+    expect((await callJson(`/api/v1/market/${m.marketId}/missile`, { token: a.token, body: { pref: 13 } })).status).toBe(400);
   });
 });
+
