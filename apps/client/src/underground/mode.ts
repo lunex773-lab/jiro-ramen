@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import {
   BALANCE,
+  MJ,
   blackMarketItems,
   tableRect,
   UG_GESTURE_IDS,
@@ -31,6 +32,7 @@ import { UgConnection } from './net';
 import { tableInfo, UgScene } from './scene';
 import { BlackjackUi } from './blackjack-ui';
 import { HoldemUi } from './holdem-ui';
+import { MahjongUi } from './mahjong-ui';
 import { TradeUi } from './trade-ui';
 
 type TargetKind = 'elevator' | 'table' | 'merchant' | 'bartender' | 'player';
@@ -236,9 +238,12 @@ export class UndergroundMode {
   // ───────────── ゲーム台（地下の計画 2026-12-01） ─────────────
 
   private onTable(v: UgTableView): void {
-    const mine = v.seats.some((x) => x?.pid === this.myId);
+    // 麻雀: 対局の途中で席を立った人（最後まで自動で打つ）は、座っていない扱い（歩ける）
+    const mine = v.game === 'mahjong' ? v.seats.some((x) => x?.pid === this.myId && !x.leaving) : v.seats.some((x) => x?.pid === this.myId);
+    // 麻雀の終局のあと（精算が済むと席は空く）: 順位と精算を閉じるまで見せる
+    const keep = v.game === 'mahjong' && this.seated === v.id && v.phase === 'waiting' && !!v.final?.some((f) => f.pid === this.myId);
     if (mine && this.seated !== v.id) this.sitDown(v.id);
-    if (!mine && this.seated === v.id) this.standUp();
+    if (!mine && !keep && this.seated === v.id) this.standUp();
     if (this.seated === v.id) this.tableUi?.update(v);
     if (this.cardFor === v.id) this.cardFor = null;
   }
@@ -260,8 +265,13 @@ export class UndergroundMode {
 
   private async joinTable(t: UgTableDef): Promise<void> {
     if (t.game === 'mahjong') {
-      toast(this.o.root, `${t.name}は準備中です（まもなく遊べるようになります）`, 'info', 2600);
-      return;
+      const ok = await confirmDialog(
+        this.o.root,
+        t.name,
+        `預かり金 ${yenStr(MJ.deposit)} を会社のお金から預けて座ります。4人そろうと始まり、終局で点数を精算して残りを返します（1,000点 = ¥1,000）。負けが預かり金を超えたら、超えた分は会社のお金から払います。対局の前なら席を立つと全額返ります。`,
+        '預けて座る',
+      );
+      if (!ok) return;
     }
     let amount: number | undefined;
     if (t.game === 'holdem') {
@@ -290,7 +300,15 @@ export class UndergroundMode {
     }
     this.o.controls.releaseAll();
     this.tableUi?.el.remove();
-    if (def?.game === 'holdem') {
+    if (def?.game === 'mahjong') {
+      const ui = new MahjongUi(this.myId, {
+        act: (a) => void this.tableOp(id, { k: 'mj', action: a }),
+        sit: () => void this.mjAgain(id),
+        leave: () => void this.mjLeave(id),
+        close: () => this.standUp(),
+      });
+      this.tableUi = { el: ui.el, update: (v) => v.game === 'mahjong' && ui.update(v), tick: () => ui.tick() };
+    } else if (def?.game === 'holdem') {
       const ui = new HoldemUi(this.myId, {
         act: (action, amount) => void this.tableOp(id, { k: 'act', action, amount }),
         add: (amount) => void this.tableOp(id, { k: 'add', amount }),
@@ -311,6 +329,21 @@ export class UndergroundMode {
     if (v) this.tableUi.update(v);
   }
 
+  /** 麻雀の席を立つ（対局中は確かめてから。最後まで自動で打つ） */
+  private async mjLeave(id: string): Promise<void> {
+    const v = this.tables.get(id);
+    const playing = !!v && v.phase !== 'waiting' && v.phase !== 'ended';
+    if (playing && !(await confirmDialog(this.o.root, '席を立ちますか？', '対局の途中です。終局まで自動で打ち（ツモ切り・鳴かない）、終局のときに精算します。', '席を立つ', true))) return;
+    await this.tableOp(id, { k: 'leave' });
+  }
+
+  /** 麻雀: 終局の画面から、もう一局（預かり金を払って座る） */
+  private async mjAgain(id: string): Promise<void> {
+    const r = await this.requestTable(id, { k: 'sit' });
+    if (r.ok && typeof r.money === 'number') this.setMoney(r.money);
+    if (!r.ok) toast(this.o.root, r.reason ?? '座れませんでした', 'warn', 3000);
+  }
+
   private standUp(): void {
     this.seated = null;
     this.tableUi?.el.remove();
@@ -328,7 +361,11 @@ export class UndergroundMode {
       // 台の様子が答えと前後して届くことがあるので、少し待ってから確かめる
       await new Promise((res) => window.setTimeout(res, 300));
       const v = this.tables.get(id);
-      if (!v?.seats.some((x) => x?.pid === this.myId)) this.standUp();
+      if (v?.game === 'mahjong') {
+        if (v.seats.some((x) => x?.pid === this.myId)) toast(this.o.root, '終局まで自動で打ちます（精算は終局のとき）', 'info', 3000);
+        else toast(this.o.root, '預かり金を返しました', 'info', 2200);
+        this.standUp();
+      } else if (!v?.seats.some((x) => x?.pid === this.myId)) this.standUp();
       else toast(this.o.root, 'この勝負が終わったら席を立ちます', 'info', 2500);
     }
   }
@@ -574,7 +611,7 @@ export class UndergroundMode {
         h('div', { class: 'ug-card-title' }, info.title),
         h('div', { class: 'ug-card-seats' }, `参加 ${this.tables.get(tbl.id)?.seats.filter((x) => x).length ?? 0} / 4 人`),
         ...info.lines.map((l) => h('div', { class: 'ug-card-line' }, l)),
-        tbl.game !== 'mahjong' ? h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : '「参加」で席に座ります') : h('div', { class: 'ug-card-note' }, '準備中（まもなく遊べるようになります）'),
+        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr(MJ.deposit)} を預けて座ります` : '「参加」で席に座ります'),
       );
       this.card.hidden = false;
     }

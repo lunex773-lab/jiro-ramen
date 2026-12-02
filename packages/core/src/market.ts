@@ -865,7 +865,7 @@ export function startDay(
   }
   if (baseVersion !== c.progress.stateVersion) return { ok: false, code: 'stale', reason: '会社の状態が新しくなっています。読み直してください' };
   // 地下にいる間は次の日を始められない（地下の計画 2026-12-01。地下で動かすお金と営業中の状態が食い違わないように）
-  if (c.underground && c.underground.until > now) return { ok: false, code: 'underground', reason: '地下にいる間は次の日を始められません（エレベーターで地上に戻ってください）' };
+  if (c.underground && c.underground.until > now) return { ok: false, code: 'underground', reason: '地下にいる間は次の日を始められません（エレベーターで地上に戻ってください。地下の台の勝負の途中で立ったときは、その勝負が終わるまで（麻雀は終局まで）待ってください）' };
   const day = c.progress.lastProcessedGameDate + 1;
   c.state.company.ownerStoreId = c.state.company.activeStoreId;
   recordLedger(m, c, day, true);

@@ -20,6 +20,8 @@ import {
   ugTable,
   ugWalkable,
   type ArmorySummary,
+  type MjAction,
+  type MjCall,
   type UgByeCode,
   type UgClientMsg,
   type UgGesture,
@@ -95,7 +97,7 @@ export class UndergroundRoom extends DurableObject<Env> {
       this.members.set(a.pid, this.newMember(a));
     }
     this.casino = new UgCasino(ctx.storage, {
-      money: (pid, delta, key, memo, ifKey) => this.marketMoney(pid, delta, key, memo, ifKey),
+      money: (pid, delta, key, memo, ifKey, partial) => this.marketMoney(pid, delta, key, memo, ifKey, partial),
       // 台の様子は見る人ごと（ホールデムのホールカードは本人だけ）
       onTable: (id) => {
         for (const ws of this.ctx.getWebSockets()) {
@@ -481,16 +483,16 @@ export class UndergroundRoom extends DurableObject<Env> {
     }
   }
 
-  private async marketMoney(ownerId: string, delta: number, key: string, memo: string, ifKey?: string): Promise<{ ok: boolean; reason?: string; money?: number }> {
+  private async marketMoney(ownerId: string, delta: number, key: string, memo: string, ifKey?: string, partial?: boolean): Promise<{ ok: boolean; reason?: string; money?: number; paid?: number }> {
     const st = this.market();
     if (!st) return { ok: false, reason: '市場につながりません' };
     const res = await st.fetch('https://market/internal/underground/money', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', [MARKET_IDENTITY.playerId]: 'underground' },
-      body: JSON.stringify({ ownerId, delta, key, memo, ifKey }),
+      body: JSON.stringify({ ownerId, delta, key, memo, ifKey, partial: partial === true }),
     });
-    const b = (await res.json()) as { ok?: boolean; reason?: string; message?: string; money?: number };
-    return b.ok === true ? { ok: true, money: b.money } : { ok: false, reason: b.reason ?? b.message ?? 'お金を動かせませんでした' };
+    const b = (await res.json()) as { ok?: boolean; reason?: string; message?: string; money?: number; paid?: number };
+    return b.ok === true ? { ok: true, money: b.money, paid: b.paid } : { ok: false, reason: b.reason ?? b.message ?? 'お金を動かせませんでした' };
   }
 
   private async marketTrade(a: string, aGive: TradeGive, b: string, bGive: TradeGive, key: string): Promise<TradeExecResult> {
@@ -581,6 +583,36 @@ function parseTableOp(o: Record<string, unknown>): UgTableOp | null {
       if (typeof o.action !== 'string' || !TABLE_ACTIONS.has(o.action)) return null;
       if (o.amount !== undefined && !(typeof o.amount === 'number' && Number.isInteger(o.amount) && o.amount >= 0 && o.amount <= 1e13)) return null;
       return { k: 'act', action: o.action as Extract<UgTableOp, { k: 'act' }>['action'], amount: o.amount as number | undefined };
+    case 'mj': {
+      const a = isObj(o.action) ? parseMjAction(o.action) : null;
+      return a ? { k: 'mj', action: a } : null;
+    }
+    default:
+      return null;
+  }
+}
+
+const isTile = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 136;
+const isKind = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 34;
+const MJ_CALLS = new Set(['ron', 'pon', 'kan', 'chi', 'pass']);
+
+function parseMjAction(o: Record<string, unknown>): MjAction | null {
+  switch (o.k) {
+    case 'discard':
+    case 'riichi':
+      return isTile(o.tile) ? { k: o.k, tile: o.tile } : null;
+    case 'tsumo':
+    case 'kyuushu':
+      return { k: o.k };
+    case 'ankan':
+    case 'kakan':
+      return isKind(o.kind) ? { k: o.k, kind: o.kind } : null;
+    case 'call': {
+      if (typeof o.call !== 'string' || !MJ_CALLS.has(o.call)) return null;
+      if (o.tiles === undefined) return { k: 'call', call: o.call as MjCall };
+      if (!Array.isArray(o.tiles) || o.tiles.length !== 2 || !o.tiles.every(isTile)) return null;
+      return { k: 'call', call: o.call as MjCall, tiles: [o.tiles[0] as number, o.tiles[1] as number] };
+    }
     default:
       return null;
   }

@@ -1,7 +1,7 @@
 // 地下（地下の計画 2026-12-01。UndergroundRoom Durable Object と API）:
 // 共通市場の会社だけが閉店後に入れ、同じ市場の人の位置とジェスチャーが届き、壁抜けや速すぎる動きは戻され、
 // 地下にいる間は次の日を始められない（出れば始められる）
-import { playerCompany, UG_MAP, UG_PROTOCOL, WEAPONS, type BjView, type HeView, type UgServerMsg } from '@jiro/core';
+import { MJ, playerCompany, UG_MAP, UG_PROTOCOL, WEAPONS, type BjView, type HeView, type MjTable, type MjView, type UgServerMsg } from '@jiro/core';
 import { runInDurableObject, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import type { MarketRoom } from '../src/market';
@@ -275,6 +275,94 @@ describe('地下', () => {
       if (i === 59) throw new Error(`チップが戻らない: ${total}`);
       await sleep(200);
     }
+  });
+
+  it('麻雀: 座ると預かり金（¥100,000）を払い、対局の前に立てば返す。4人そろうと始まり、手は本人だけ。終局の精算は預かり金から。超えた負けは払える分だけで、勝った人は割合で減る', async () => {
+    const ps = [await newPlayer('ま'), await newPlayer('み'), await newPlayer('む'), await newPlayer('め')];
+    const m = await market(ps[0]!);
+    for (const [i, p] of ps.slice(1).entries()) expect((await callJson(`/api/v1/market/join`, { token: p.token, body: { code: m.code, companyName: `${i + 2}号店` } })).status).toBe(200);
+    const mstub = env.MARKETS.get(env.MARKETS.idFromName(m.marketId));
+    const money = async () => {
+      const out: number[] = [];
+      await runInDurableObject(mstub, (x: MarketRoom) => {
+        const mm = (x as unknown as { market: Parameters<typeof playerCompany>[0] }).market;
+        for (const p of ps) out.push(playerCompany(mm, p.playerId)!.state.money);
+      });
+      return out;
+    };
+    await runInDurableObject(mstub, (x: MarketRoom) => {
+      const mm = (x as unknown as { market: Parameters<typeof playerCompany>[0] }).market;
+      for (const p of ps) playerCompany(mm, p.playerId)!.state.money = 1_000_000;
+    });
+    const ws: UgClient[] = [];
+    const ids: string[] = [];
+    for (const p of ps) {
+      const e = await enter(p, m.marketId);
+      const w = await UgClient.open(m.marketId, e.body.token);
+      w.send({ t: 'hello', v: UG_PROTOCOL });
+      ids.push((await w.next('welcome')).you);
+      ws.push(w);
+    }
+    const ug = env.UNDERGROUND.get(env.UNDERGROUND.idFromName(m.marketId));
+    const def = UG_MAP.tables.find((t) => t.id === 'mj1')!;
+    await runInDurableObject(ug, (x: unknown) => {
+      const r = x as { members: Map<string, { x: number; z: number }> };
+      for (const id of ids) {
+        const me = r.members.get(id)!;
+        me.x = def.pos.x;
+        me.z = def.pos.z + 1.5;
+      }
+    });
+    // 座る → 立つ（対局の前）: 預かり金が戻る
+    ws[0]!.send({ t: 'table', rid: 'a1', table: 'mj1', op: { k: 'sit' } });
+    const s1 = await ws[0]!.next('res', (x) => x.rid === 'a1');
+    expect(s1.ok, JSON.stringify(s1)).toBe(true);
+    expect(s1.money).toBe(1_000_000 - MJ.deposit);
+    ws[0]!.send({ t: 'table', rid: 'a2', table: 'mj1', op: { k: 'leave' } });
+    expect((await ws[0]!.next('res', (x) => x.rid === 'a2')).ok).toBe(true);
+    for (let i = 0; i < 50 && (await money())[0] !== 1_000_000; i++) await sleep(100);
+    expect((await money())[0]).toBe(1_000_000);
+    // 4人座ると始まる
+    for (const [i, w] of ws.entries()) {
+      w.send({ t: 'table', rid: `s${i}`, table: 'mj1', op: { k: 'sit' } });
+      const r = await w.next('res', (x) => x.rid === `s${i}`);
+      expect(r.ok, JSON.stringify(r)).toBe(true);
+    }
+    const started = (await ws[1]!.next('table', (x) => x.view.id === 'mj1' && x.view.phase === 'turn', 8000)).view as MjView;
+    expect(started.myHand!.length).toBeGreaterThanOrEqual(13);
+    expect(started.seats.every((s) => s!.hand === null)).toBe(true);
+    // 親が 1 枚切る（操作はサーバーで確かめる。持っていない牌は切れない）
+    const dealer = started.seats[started.dealer]!.pid;
+    const wd = ws[ids.indexOf(dealer)]!;
+    const dv = (await wd.next('table', (x) => x.view.id === 'mj1' && x.view.phase === 'turn' && (x.view as MjView).drawn !== null, 8000)).view as MjView;
+    const notMine = [...Array(136).keys()].find((k) => !dv.myHand!.includes(k) && k !== dv.drawn)!;
+    wd.send({ t: 'table', rid: 'd0', table: 'mj1', op: { k: 'mj', action: { k: 'discard', tile: notMine } } });
+    expect((await wd.next('res', (x) => x.rid === 'd0')).ok).toBe(false);
+    wd.send({ t: 'table', rid: 'd1', table: 'mj1', op: { k: 'mj', action: { k: 'discard', tile: dv.drawn } } });
+    const d1 = await wd.next('res', (x) => x.rid === 'd1');
+    expect(d1.ok, JSON.stringify(d1)).toBe(true);
+    // 終局にする: 1位 120,000点・2位 30,000点・3位 10,000点・4位 −60,000点（4位の負け ¥110,000 は預かり金を超える。会社には ¥4,000 しかない）
+    const order = [ids[0]!, ids[1]!, ids[2]!, ids[3]!];
+    await runInDurableObject(mstub, (x: MarketRoom) => {
+      const mm = (x as unknown as { market: Parameters<typeof playerCompany>[0] }).market;
+      playerCompany(mm, ps[3]!.playerId)!.state.money = 4_000;
+    });
+    await runInDurableObject(ug, (x: unknown) => {
+      const c = (x as { casino: { recs: Map<string, { t: MjTable }> } }).casino;
+      const t = c.recs.get('mj1')!.t;
+      const pts = [120_000, 30_000, 10_000, -60_000];
+      for (const s of t.seats) s!.points = pts[order.indexOf(s!.pid)]!;
+      t.riichiSticks = 0;
+      t.phase = 'result';
+      t.nextHand = null;
+      t.deadline = 0;
+    });
+    const ended = (await ws[0]!.next('table', (x) => x.view.id === 'mj1' && x.view.phase === 'waiting' && (x.view as MjView).log.some((l) => l.startsWith('精算')), 8000)).view as MjView;
+    expect(ended.final!.map((f) => f.yen)).toEqual([130_000, 10_000, -30_000, -110_000]);
+    expect(ended.seats.every((s) => s === null)).toBe(true);
+    // 集まったのは 30,000 + 104,000 = 134,000。勝ちの 140,000 に足りないので割合で（端数はトップ）
+    expect(await money()).toEqual([1_000_000 + 124_429, 1_000_000 + 9_571, 1_000_000 - 30_000, 0]);
+    expect(ended.log.join('\n')).toContain('減額');
   });
 
   it('プレイヤー間取引: 申し込み → 受ける → 渡す物を決める → 双方が承認すると、両方の会社のお金と保管庫が動く。中身を変えると承認はやり直し', async () => {

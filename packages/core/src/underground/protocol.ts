@@ -5,6 +5,7 @@
 import type { ArmorySummary } from './blackmarket';
 import type { BjAction, BjView } from './blackjack';
 import type { HeAction, HeView } from './holdem';
+import type { MjAction, MjView } from './mahjong/game';
 import type { TradeGive } from './trade';
 
 /** 地下の通信の版（合わない端末は入れない） */
@@ -92,10 +93,12 @@ export type UgTableOp =
   | { k: 'bet'; amount: number }
   /** ホールデムの足しチップ（手の合間） */
   | { k: 'add'; amount: number }
-  | { k: 'act'; action: BjAction | HeAction; amount?: number };
+  | { k: 'act'; action: BjAction | HeAction; amount?: number }
+  /** 麻雀の操作（打牌・リーチ・ツモ・カン・九種九牌・鳴き/ロン/見送り） */
+  | { k: 'mj'; action: MjAction };
 
-/** ゲーム台の様子（ホールデムは見る人ごと。麻雀は後で足す） */
-export type UgTableView = BjView | HeView;
+/** ゲーム台の様子（ホールデム・麻雀は見る人ごと。手は本人だけ） */
+export type UgTableView = BjView | HeView | MjView;
 
 /** プレイヤー間取引の操作 */
 export type UgTradeOp =

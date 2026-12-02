@@ -3,6 +3,9 @@
 //   ・賭け金・配当・持ち込み・チップの戻しは市場の DO の会社のお金で動かす（鍵つきで一度だけ）。払う前に「払う途中」を保存し、
 //     DO が途中で止まったら、勝負を中止して賭けた分・チップを返し、払う途中だったものは「本当に払っていたら戻す」で取り消す
 //   ・時間切れの自動の操作（切れている人も）・配当とチップの戻し
+//   ・麻雀: 座るときに預かり金（¥100,000）を払い、終局で精算する。負けが預かり金を超えた分は会社のお金から払える分だけ取り、
+//     集まった分を勝った人に分ける（オーナーの判断）。精算は「集める」→「払う」の順に保存しながら進める（止まっても続きから）。
+//     対局の途中で止まったら、対局は中止して預かり金を全員に返す
 
 import {
   BJ,
@@ -34,6 +37,19 @@ import {
   heSitProblem,
   heTick,
   heView,
+  MJ,
+  mjAbortGame,
+  mjNewTable,
+  mjAct,
+  mjAway,
+  mjKey,
+  mjLeave,
+  mjReset,
+  mjSeatOf,
+  mjSit,
+  mjSitProblem,
+  mjTick,
+  mjView,
   UG_MAP,
   ugTable,
   type BjAction,
@@ -41,6 +57,7 @@ import {
   type BjTable,
   type HeAction,
   type HeTable,
+  type MjTable,
   type Rand,
   type UgTableOp,
   type UgTableView,
@@ -64,7 +81,38 @@ interface PendingDebit {
   amount: number;
 }
 
-type TableRec = { kind: 'bj'; t: BjTable; pending: PendingDebit[] } | { kind: 'he'; t: HeTable; pending: PendingDebit[] };
+/** 麻雀の精算の 1 人分（yen は順位とウマ・オカで決まった額。collected は負けた人から実際に集めた額、share は勝った人に払う額） */
+interface MjSettleRow {
+  pid: string;
+  name: string;
+  yen: number;
+  deposit: number;
+  depositKey: string;
+  collected?: number;
+  share?: number;
+  done?: boolean;
+}
+
+interface MjSettle {
+  stage: 'collect' | 'pay';
+  rows: MjSettleRow[];
+}
+
+type MjRec = {
+  kind: 'mj';
+  t: MjTable;
+  pending: PendingDebit[];
+  /** 預かり金（人 → 鍵と額） */
+  deposits: Record<string, { key: string; amount: number }>;
+  /** 返すお金（席を立った人の預かり金・中止の返金。入れられたものから消す） */
+  payouts: BjMoney[];
+  settle: MjSettle | null;
+};
+
+type TableRec = { kind: 'bj'; t: BjTable; pending: PendingDebit[] } | { kind: 'he'; t: HeTable; pending: PendingDebit[] } | MjRec;
+
+/** 対局の前に座ったまま切れた人を立たせる（預かり金を返す）までの時間 */
+const MJ_WAIT_AWAY_MS = 60_000;
 
 interface Saved {
   tables: Record<string, TableRec>;
@@ -74,7 +122,7 @@ interface Saved {
 
 export interface CasinoHooks {
   /** 会社のお金を動かす（市場の DO。負は払う） */
-  money(pid: string, delta: number, key: string, memo: string, ifKey?: string): Promise<{ ok: boolean; reason?: string; money?: number }>;
+  money(pid: string, delta: number, key: string, memo: string, ifKey?: string, partial?: boolean): Promise<{ ok: boolean; reason?: string; money?: number; paid?: number }>;
   /** 台の様子が変わった（見る人ごとの形は viewFor で作る） */
   onTable(id: string): void;
   /** その人の所持金が変わった */
@@ -87,6 +135,7 @@ export type TableOpResult = { ok: boolean; reason?: string; money?: number; seat
 
 const BJ_ACTIONS: readonly string[] = ['hit', 'stand', 'double', 'split', 'surrender', 'insurance', 'noInsurance'];
 const HE_ACTIONS: readonly string[] = ['fold', 'check', 'call', 'raise', 'allin'];
+const yenStr = (n: number) => `¥${Math.abs(n).toLocaleString('ja-JP')}`;
 
 export class UgCasino {
   private recs = new Map<string, TableRec>();
@@ -107,6 +156,7 @@ export class UgCasino {
       if (def.game === 'blackjack') this.recs.set(def.id, old?.kind === 'bj' ? old : { kind: 'bj', t: bjNewTable(def.id, def.minBet ?? BJ.minBetDefault, cryptoRand), pending: [] });
       // 古い保存（kind のない形）も読む
       else if (def.game === 'holdem') this.recs.set(def.id, old?.kind === 'he' ? old : { kind: 'he', t: heNewTable(def.id, def.blinds![0], def.blinds![1]), pending: [] });
+      else if (def.game === 'mahjong') this.recs.set(def.id, old?.kind === 'mj' ? old : { kind: 'mj', t: mjNewTable(def.id, def.length ?? 'tonpu'), pending: [], deposits: {}, payouts: [], settle: null });
     }
     const legacy = saved?.tables as Record<string, { kind?: string; t: BjTable; pending: PendingDebit[] }> | undefined;
     for (const [id, r] of Object.entries(legacy ?? {})) if (!r.kind && this.recs.get(id)?.kind === 'bj') this.recs.set(id, { kind: 'bj', t: r.t, pending: r.pending });
@@ -119,9 +169,13 @@ export class UgCasino {
       if (rec.kind === 'bj') {
         // 勝負の途中: 中止して、賭けた分をすべて返す
         for (const m of bjRefundAll(rec.t, now)) await this.credit(m);
-      } else {
+      } else if (rec.kind === 'he') {
         // 手を中止し、全員を立たせてチップを会社に戻す
         heCloseAll(rec.t, now);
+      } else if (rec.t.phase !== 'ended') {
+        // 麻雀: 終局して精算の途中なら続きから（tick）。対局の前・途中なら中止して預かり金を全員に返す
+        mjAbortGame(rec.t);
+        this.refundDeposits(rec, Object.keys(rec.deposits), '麻雀: 対局の中止で預かり金を返す');
       }
       await this.payOut(rec);
     }
@@ -145,7 +199,7 @@ export class UgCasino {
   viewFor(id: string, pid: string | null): UgTableView | null {
     const r = this.recs.get(id);
     if (!r) return null;
-    return r.kind === 'bj' ? bjView(r.t) : heView(r.t, pid);
+    return r.kind === 'bj' ? bjView(r.t) : r.kind === 'he' ? heView(r.t, pid) : mjView(r.t, pid);
   }
 
   seatedCompanies(): string[] {
@@ -153,7 +207,7 @@ export class UgCasino {
   }
 
   private seatOf(r: TableRec, pid: string): number {
-    return r.kind === 'bj' ? bjSeatOf(r.t, pid) : heSeatOf(r.t, pid);
+    return r.kind === 'bj' ? bjSeatOf(r.t, pid) : r.kind === 'he' ? heSeatOf(r.t, pid) : mjSeatOf(r.t, pid);
   }
 
   isSeated(pid: string): boolean {
@@ -165,7 +219,8 @@ export class UgCasino {
     for (const r of this.recs.values()) {
       if (this.seatOf(r, pid) < 0) continue;
       if (r.kind === 'bj') bjAway(r.t, pid, away, now);
-      else heAway(r.t, pid, away, now);
+      else if (r.kind === 'he') heAway(r.t, pid, away, now);
+      else mjAway(r.t, pid, away, now);
       this.changed(r);
     }
   }
@@ -179,6 +234,7 @@ export class UgCasino {
       if (!near) return { ok: false, reason: '台に近づいてください' };
       if ([...this.recs.values()].some((r) => r !== rec && this.seatOf(r, pid) >= 0)) return { ok: false, reason: 'ほかの台に座っています' };
     }
+    if (rec.kind === 'mj') return this.mjOp(rec, pid, name, companyId, rid, op, now);
     return rec.kind === 'bj' ? this.bjOp(rec, pid, name, companyId, rid, def.name, op, now) : this.heOp(rec, pid, name, companyId, rid, op, now);
   }
 
@@ -213,6 +269,7 @@ export class UgCasino {
         return { ok: true, money: r.money };
       }
       case 'add':
+      case 'mj':
         return { ok: false, reason: 'ブラックジャックにはありません' };
       case 'act': {
         if (!BJ_ACTIONS.includes(op.action)) return { ok: false, reason: 'できない操作です' };
@@ -281,6 +338,7 @@ export class UgCasino {
         this.unseatCheck();
         return { ok: true };
       case 'bet':
+      case 'mj':
         return { ok: false, reason: 'ホールデムにはありません' };
       case 'act': {
         if (!HE_ACTIONS.includes(op.action)) return { ok: false, reason: 'できない操作です' };
@@ -292,11 +350,173 @@ export class UgCasino {
     }
   }
 
+  private async mjOp(rec: MjRec, pid: string, name: string, companyId: string, rid: string, op: UgTableOp, now: () => number): Promise<TableOpResult> {
+    const t = rec.t;
+    switch (op.k) {
+      case 'sit': {
+        const bad = mjSitProblem(t, pid);
+        if (bad) return { ok: false, reason: bad };
+        const key = mjKey(t, pid, `deposit:${rid}`);
+        const r = await this.debit(rec, pid, MJ.deposit, key, `麻雀: 預かり金（${t.length === 'tonpu' ? '東風戦' : '半荘戦'}）`);
+        if (!r.ok) return r;
+        // 払っている間に満席・対局が始まった: 返す
+        if (mjSitProblem(t, pid)) {
+          await this.credit({ key: `late:${key}`, pid, amount: MJ.deposit, memo: '麻雀: 座れなかったので預かり金を返す' });
+          return { ok: false, reason: '満席になりました（預かり金は返しました）' };
+        }
+        const seat = mjSit(t, pid, name);
+        rec.deposits[pid] = { key, amount: MJ.deposit };
+        this.companies.set(pid, companyId);
+        this.changed(rec);
+        return { ok: true, seat, money: r.money };
+      }
+      case 'leave': {
+        // 対局の前: 立って預かり金を返す。対局中: 最後まで自動で打つ（精算は終局のとき）
+        if (mjLeave(t, pid)) {
+          this.refundDeposits(rec, [pid], '麻雀: 席を立ったので預かり金を返す');
+          await this.payOut(rec);
+        }
+        this.changed(rec);
+        this.unseatCheck();
+        return { ok: true };
+      }
+      case 'mj': {
+        const err = mjAct(t, pid, op.action, now(), cryptoRand);
+        if (err) return { ok: false, reason: err };
+        this.changed(rec);
+        return { ok: true };
+      }
+      default:
+        return { ok: false, reason: '麻雀にはありません' };
+    }
+  }
+
+  /** 預かり金を返す（返すお金の列に積む。入れるのは payOut） */
+  private refundDeposits(rec: MjRec, pids: string[], memo: string): void {
+    for (const pid of pids) {
+      const d = rec.deposits[pid];
+      if (!d) continue;
+      delete rec.deposits[pid];
+      rec.payouts.push({ key: `${d.key}:back`, pid, amount: d.amount, memo });
+    }
+    this.dirty = true;
+  }
+
+  /** 麻雀: 対局の前に座ったまま切れて戻らない人を立たせる */
+  private mjWaitAway(rec: MjRec, now: number): void {
+    const t = rec.t;
+    if (t.phase !== 'waiting') return;
+    for (const s of t.seats) {
+      if (!s || s.awaySince === null || now - s.awaySince < MJ_WAIT_AWAY_MS) continue;
+      mjLeave(t, s.pid);
+      this.refundDeposits(rec, [s.pid], '麻雀: 対局の前に戻らなかったので預かり金を返す');
+      this.changed(rec);
+    }
+  }
+
+  /**
+   * 麻雀の精算（終局のあと）。集める: 負けた人の預かり金から負け分を取り、残りを返す。超えた分は会社のお金から払える分だけ。
+   * 払う: 集まった額が足りなければ、勝った人の取り分を勝ち額の割合で減らす（端数はトップへ）。預かり金と取り分を入れる。
+   * 1 人ずつ保存しながら進める（鍵つきなので、止まってやり直しても二重にならない）
+   */
+  private async mjSettle(rec: MjRec): Promise<void> {
+    const t = rec.t;
+    if (t.phase !== 'ended' || !t.final) return;
+    const lock = `settle:${t.id}`;
+    if (this.paying.has(lock)) return;
+    this.paying.add(lock);
+    try {
+      if (!rec.settle) {
+        rec.settle = {
+          stage: 'collect',
+          rows: t.final.map((f) => {
+            const d = rec.deposits[f.pid] ?? { key: mjKey(t, f.pid, 'deposit:none'), amount: 0 };
+            return { pid: f.pid, name: f.name, yen: f.yen, deposit: d.amount, depositKey: d.key };
+          }),
+        };
+        this.dirty = true;
+        await this.save();
+      }
+      const st = rec.settle;
+      // 市場の DO に頼む。つながらなければ次の tick でやり直す（null）。断られた（会社がない など）ときは、やり直さずに進める
+      const move = async (pid: string, delta: number, key: string, memo: string, partial = false): Promise<number | null> => {
+        try {
+          const r = await this.hooks.money(pid, delta, key, memo, undefined, partial);
+          if (!r.ok) {
+            log('warn', 'ug_mj_settle_refused', { key, reason: r.reason ?? '' });
+            return 0;
+          }
+          if (typeof r.money === 'number') this.hooks.onMoney(pid, r.money);
+          return partial ? (r.paid ?? 0) : Math.abs(delta);
+        } catch (e) {
+          log('warn', 'ug_mj_settle_failed', { key, error: String(e) });
+          return null;
+        }
+      };
+      if (st.stage === 'collect') {
+        for (const row of st.rows) {
+          if (row.done || row.yen >= 0) continue;
+          const loss = -row.yen;
+          const fromDeposit = Math.min(loss, row.deposit);
+          const back = row.deposit - fromDeposit;
+          if (back > 0 && (await move(row.pid, back, `${row.depositKey}:back`, '麻雀: 預かり金の残りを返す')) === null) return;
+          let extra = 0;
+          if (loss > fromDeposit) {
+            const paid = await move(row.pid, -(loss - fromDeposit), `${row.depositKey}:extra`, '麻雀: 預かり金を超えた負け（払える分だけ）', true);
+            if (paid === null) return;
+            extra = paid;
+          }
+          row.collected = fromDeposit + extra;
+          row.done = true;
+          this.dirty = true;
+          await this.save();
+        }
+        const collected = st.rows.reduce((a, r) => a + (r.collected ?? 0), 0);
+        const winners = st.rows.filter((r) => r.yen >= 0);
+        const owed = winners.reduce((a, r) => a + r.yen, 0);
+        for (const w of winners) w.share = owed <= collected ? w.yen : Math.floor((w.yen * collected) / owed);
+        const rest = Math.min(collected, owed) - winners.reduce((a, r) => a + r.share!, 0);
+        if (rest > 0 && winners[0]) winners[0].share! += rest;
+        st.stage = 'pay';
+        this.dirty = true;
+        await this.save();
+      }
+      for (const row of st.rows) {
+        if (row.done) continue;
+        const amount = row.deposit + (row.share ?? 0);
+        if (amount > 0 && (await move(row.pid, amount, `${row.depositKey}:win`, '麻雀: 預かり金と勝ち分')) === null) return;
+        row.done = true;
+        this.dirty = true;
+        await this.save();
+      }
+      // 精算の記録（実際に動いたお金）を残して、席を空ける
+      t.log = [
+        ...st.rows.map((r) => {
+          const net = r.yen >= 0 ? (r.share ?? 0) : -(r.collected ?? 0);
+          const short = r.yen >= 0 ? (r.share ?? 0) < r.yen : (r.collected ?? 0) < -r.yen;
+          return `精算 ${r.name}: ${net > 0 ? '+' : net < 0 ? '−' : '±'}${yenStr(net)}${short ? (r.yen >= 0 ? '（負けた人のお金が足りず減額）' : '（払えた分だけ）') : ''}`;
+        }),
+      ];
+      rec.deposits = {};
+      rec.settle = null;
+      mjReset(t);
+      this.changed(rec);
+      this.unseatCheck();
+      await this.save();
+    } finally {
+      this.paying.delete(lock);
+    }
+  }
+
   /** 0.25 秒ごと: 締め切り・ディーラー・精算・チップの戻し */
   async tick(now: number): Promise<void> {
     for (const rec of this.recs.values()) {
-      const changed = rec.kind === 'bj' ? bjTick(rec.t, now, cryptoRand) : heTick(rec.t, now, cryptoRand);
+      const changed = rec.kind === 'bj' ? bjTick(rec.t, now, cryptoRand) : rec.kind === 'he' ? heTick(rec.t, now, cryptoRand) : mjTick(rec.t, now, cryptoRand);
       if (changed) this.changed(rec);
+      if (rec.kind === 'mj') {
+        this.mjWaitAway(rec, now);
+        await this.mjSettle(rec);
+      }
       await this.payOut(rec);
     }
     this.unseatCheck();
@@ -356,7 +576,7 @@ export class UgCasino {
 
   /** 配当・チップの戻しを会社に入れる（入れられたものから消す。入れられなければ次の tick でもう一度） */
   private async payOut(rec: TableRec): Promise<void> {
-    const list = rec.kind === 'bj' ? rec.t.payouts : rec.t.cashouts;
+    const list = rec.kind === 'bj' ? rec.t.payouts : rec.kind === 'he' ? rec.t.cashouts : rec.payouts;
     if (list.length === 0 || this.paying.has(rec.t.id)) return;
     this.paying.add(rec.t.id);
     try {
@@ -364,7 +584,8 @@ export class UgCasino {
       for (const p of [...list]) if (await this.credit(p)) done.push(p.key);
       if (done.length > 0) {
         if (rec.kind === 'bj') bjPayoutsDone(rec.t, done);
-        else heCashoutsDone(rec.t, done);
+        else if (rec.kind === 'he') heCashoutsDone(rec.t, done);
+        else rec.payouts = rec.payouts.filter((p) => !done.includes(p.key));
         this.changed(rec);
         await this.save();
       }

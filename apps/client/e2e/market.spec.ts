@@ -50,6 +50,16 @@ import {
   heSit,
   heTick,
   heView,
+  MJ,
+  mjAct,
+  mjAway,
+  mjNewTable,
+  mjReset,
+  mjSeatOf,
+  mjSit,
+  mjTick,
+  mjView,
+  type MjAction,
   joinMarket as joinMarketCore,
   tradeExecute,
   ugEnter as ugEnterCore,
@@ -737,6 +747,32 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   const trade = { a: { pid: 'u1', name: '地下の亭', give: { money: 0, weapons: [] as string[], ammo: {}, bombs: 0 }, approved: false }, b: { pid: 'u2', name: 'ライバル亭', give: { money: 0, weapons: [] as string[], ammo: {}, bombs: 0 }, approved: false } };
   // ホールデムの卓（ライバル亭が座っている。番が来たらチェックかコール）
   const he = heNewTable('pk1', 1000, 2000);
+  // 麻雀の卓（ほかの3人は自動でツモ切り。時計は偽物で進める）
+  const mj = mjNewTable('mj1', 'tonpu');
+  let mjNow = Date.now();
+  let mjSeed = 7;
+  const mjRand = (n: number) => {
+    mjSeed = (mjSeed * 1103515245 + 12345) % 2147483648;
+    return mjSeed % n;
+  };
+  let mjSend: (() => void) | null = null;
+  let mjMoney: ((money: number) => void) | null = null;
+  /** 終局にして精算する（1位 52,000点 → +62 → ¥62,000。預かり金と合わせて返す） */
+  const finishMj = () => {
+    const pts = [52_000, 25_000, 15_000, 8_000];
+    mj.seats.forEach((x, i) => (x!.points = pts[i]!));
+    mj.riichiSticks = 0;
+    mj.phase = 'result';
+    mj.nextHand = null;
+    mj.deadline = 0;
+    mjTick(mj, mjNow, mjRand);
+    const f = mj.final!.find((x) => x.pid === 'u1')!;
+    const r = casinoMoney(mock.market!, 'u1', MJ.deposit + f.yen, 'mj:win', '麻雀: 預かり金と勝ち分', mock.now());
+    if (r.ok) mjMoney?.(r.money);
+    mj.log = mj.final!.map((x) => `精算 ${x.name}: ${x.yen > 0 ? '+' : '−'}¥${Math.abs(x.yen).toLocaleString('ja-JP')}`);
+    mjReset(mj);
+    mjSend?.();
+  };
   await page.routeWebSocket(/\/underground\/ws/, (ws) => {
     const tableView = () => ws.send(JSON.stringify({ t: 'table', view: bjView(bj) }));
     const settle = () => {
@@ -776,6 +812,39 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
           const r = tradeExecute(mock.market!, 'u1', trade.a.give, 'u2', trade.b.give, 'tr1', mock.now());
           if (r.ok) ws.send(JSON.stringify({ t: 'trade', view: { id: 'tr1', status: 'done', a: trade.a, b: trade.b, money: r.a.money, armory: r.a.armory } }));
           else ws.send(JSON.stringify({ t: 'trade', view: { id: 'tr1', status: 'open', a: trade.a, b: trade.b, reason: r.reason } }));
+        }
+        return;
+      }
+      if (m.t === 'table' && (m as { table?: string }).table === 'mj1') {
+        const o = m as unknown as { rid: string; op: { k: string; action?: MjAction } };
+        const res = (r: Record<string, unknown>) => ws.send(JSON.stringify({ t: 'res', rid: o.rid, ...r }));
+        mjSend = () => ws.send(JSON.stringify({ t: 'table', view: mjView(mj, 'u1') }));
+        mjMoney = (money) => ws.send(JSON.stringify({ t: 'money', money }));
+        // ほかの3人が打つ（あなたの番まで。鳴き・ロンの待ちは締め切りで見送り）
+        const others = () => {
+          for (let i = 0; i < 600 && mj.phase !== 'ended' && !(mj.phase === 'turn' && mj.turn === mjSeatOf(mj, 'u1')); i++) {
+            mjNow += 1100;
+            if (mj.phase === 'result') mjNow += MJ.resultSec * 1000;
+            mjTick(mj, mjNow, mjRand);
+          }
+        };
+        if (o.op.k === 'sit') {
+          const r = casinoMoney(mock.market!, 'u1', -MJ.deposit, `mj:dep:${o.rid}`, '麻雀: 預かり金', mock.now());
+          if (!r.ok) return res({ ok: false, reason: r.reason });
+          mjSit(mj, 'u1', '地下の亭');
+          for (const [pid, name] of [['b1', '東の亭'], ['b2', '南の亭'], ['b3', '西の亭']] as const) {
+            mjSit(mj, pid, name);
+            mjAway(mj, pid, true, mjNow);
+          }
+          mjTick(mj, mjNow, mjRand);
+          others();
+          res({ ok: true, seat: 0, money: r.money });
+          mjSend();
+        } else if (o.op.k === 'mj') {
+          const err = mjAct(mj, 'u1', o.op.action!, mjNow, mjRand);
+          if (!err) others();
+          res(err ? { ok: false, reason: err } : { ok: true });
+          mjSend();
         }
         return;
       }
@@ -1025,6 +1094,41 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   const after2 = playerCompany(mock.market!, 'u1')!.state.money;
   expect(after2).toBeLessThan(before2);
   expect(after2).toBeGreaterThanOrEqual(before2 - 2000);
+  // 麻雀: 預かり金（¥100,000）を預けて座る → 4人そろって始まり、自分の手が見える。ツモった牌を2回タップで切る → 終局の順位と精算
+  await page.evaluate(() => {
+    const a = (window as unknown as { __jiro: App }).__jiro;
+    a.ug!.pos = { x: -24, z: 11.25 };
+    a.controls.yaw = Math.PI;
+    a.controls.pitch = -0.4;
+  });
+  await expect(ug.locator('.ug-card')).toContainText('麻雀 東風戦');
+  await expect(ug.locator('.ug-card')).toContainText('預かり金');
+  const before3 = playerCompany(mock.market!, 'u1')!.state.money;
+  await ug.locator('.ug-act[aria-label="参加"]').click();
+  await page.locator('.modal').last().getByRole('button', { name: '預けて座る' }).click();
+  const mjp = page.locator('[data-mj-panel]');
+  await expect(mjp).toBeVisible();
+  expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(before3 - MJ.deposit);
+  await expect(mjp.locator('[data-mj-hand] .mj-hand-tile')).toHaveCount(14);
+  await expect(mjp.locator('[data-mj-round]')).toContainText('東');
+  await expect(mjp.locator('.mj-seat')).toHaveCount(4);
+  const riverBefore = await mjp.locator('[data-mj-seat="0"] .mj-river .mj-tile').count();
+  const drawn = mjp.locator('.mj-hand-tile.drawn');
+  await drawn.click();
+  await expect(drawn).toHaveClass(/sel/);
+  await shot(page, '83-ug-mahjong');
+  await drawn.click();
+  await expect(mjp.locator('[data-mj-seat="0"] .mj-river .mj-tile')).not.toHaveCount(riverBefore);
+  await expect(mjp.locator('[data-mj-hand] .mj-hand-tile')).toHaveCount(14);
+  finishMj();
+  await expect(mjp.locator('[data-mj-final]')).toContainText('1位');
+  await expect(mjp.locator('[data-mj-final]')).toContainText('+¥62,000');
+  await expect(mjp.locator('[data-mj-settle]')).toContainText('精算 地下の亭: +¥62,000');
+  expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(before3 + 62_000);
+  await expect(ug.locator('[data-ug-money]')).toHaveText(`¥${(before3 + 62_000).toLocaleString('ja-JP')}`);
+  await shot(page, '84-ug-mahjong-final');
+  await mjp.locator('[data-mj-close]').click();
+  await expect(mjp).toHaveCount(0);
   // プレイヤー間取引: ライバル亭を見て「取引を申し込む」→ 渡す物（お金）を決めて承認 → 成立して所持金が減り、相手に入る
   await page.evaluate(() => {
     const a = (window as unknown as { __jiro: App }).__jiro;

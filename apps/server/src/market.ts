@@ -543,7 +543,7 @@ export class MarketRoom extends DurableObject<Env> {
     if (url.pathname === '/internal/underground/money' && req.method === 'POST') {
       const body = safeJsonParse(await req.text());
       if (!isObj(body) || typeof body.ownerId !== 'string' || typeof body.delta !== 'number' || typeof body.key !== 'string' || typeof body.memo !== 'string') return json({ error: 'bad_request', message: '形式が不正です' }, 400);
-      const r = casinoMoney(m, body.ownerId, body.delta, body.key, body.memo.slice(0, 80), now, typeof body.ifKey === 'string' ? body.ifKey : undefined);
+      const r = casinoMoney(m, body.ownerId, body.delta, body.key, body.memo.slice(0, 80), now, typeof body.ifKey === 'string' ? body.ifKey : undefined, body.partial === true);
       const c = playerCompany(m, body.ownerId);
       if (r.ok && !r.duplicate && c) {
         this.dirtyCompanies.add(c.id);
