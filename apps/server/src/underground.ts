@@ -2,9 +2,13 @@
 //
 // ■ 役目（この段）: 最大 16 人の入室・位置とジェスチャーの同期・地上へ戻る
 //   - 端末は動いているときだけ 4Hz で位置を送る。ここで床の上か・速すぎないかを確かめ、だめなら戻す（correct）
-//   - 変わった人だけを 4Hz でまとめて配る（誰もいなければループを止め、休止できる）
+//   - 変わった人だけを 4Hz でまとめて配る
 //   - 入っている会社の「地下にいる」札（次の日を始められない）を市場の DO で延ばし続け、出たら外す
 // ■ WebSocket は Hibernation API。休止から戻ったら、接続の添え書き（attachment）から人を作り直す
+// ■ 無料枠の稼働時間を抑える（2026-12-02）: 4Hz のループは「動いている人・ジェスチャー・台の勝負・払うお金・取引」が
+//   あるときだけ回す。何もなければループを止め、アラーム（30 秒ごと）で札の延長と途切れた人の片付けだけをする。
+//   その間はサーバーは休止できる（タイマーが残っていると休止できない）。生きている知らせ（hb）はサーバーを起こさない
+//   自動応答で返し、届いた時刻は自動応答の記録から読む。台の席に人がいる間は休止しない（戻ると途中の勝負を中止するため）
 
 import { DurableObject } from 'cloudflare:workers';
 import {
@@ -53,6 +57,11 @@ const MSG_RATE = 12;
 const MSG_BURST = 30;
 /** hello を送らない接続を切るまで */
 const HELLO_TIMEOUT_MS = 15_000;
+/** 生きている知らせ（端末が送る文字列そのもの）と、自動で返す文字列 */
+const HB_REQUEST = JSON.stringify({ t: 'hb' });
+const HB_RESPONSE = JSON.stringify({ t: 'hbok' });
+/** 添え書きの「最後に届いた時刻」を書き直す間隔（毎回は書かない） */
+const SEEN_WRITE_MS = 5000;
 
 interface Attachment {
   pid: string;
@@ -65,6 +74,11 @@ interface Attachment {
   x: number;
   z: number;
   yaw: number;
+  /** 最後に何か届いた時刻（休止から戻ったときに使う。生きている知らせは自動応答の記録で見る） */
+  seen?: number;
+  /** 続けているジェスチャー（座る など。休止から戻ったときに使う） */
+  g?: UgGesture | null;
+  gs?: number;
 }
 
 interface Member extends UgMemberView {
@@ -93,12 +107,21 @@ export class UndergroundRoom extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    // 生きている知らせには自動で答える（サーバーを起こさない。無料枠の稼働時間・リクエストを使わない）
+    this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(HB_REQUEST, HB_RESPONSE));
     // 休止から戻ったとき: 挨拶の済んだ接続から人を作り直す
     for (const ws of this.ctx.getWebSockets()) {
       const a = this.att(ws);
       if (!a?.hello) continue;
       this.marketId = a.marketId;
-      this.members.set(a.pid, this.newMember(a));
+      const m = this.newMember(a);
+      // 最後に届いた時刻は添え書きから（作り直すたびに「今」にすると、途切れた人をいつまでも出せない）
+      m.lastSeen = a.seen ?? a.at;
+      m.g = a.g ?? null;
+      m.gs = a.gs ?? 0;
+      m.dirty = false;
+      this.gestureSeq = Math.max(this.gestureSeq, m.gs);
+      this.members.set(a.pid, m);
     }
     this.casino = new UgCasino(ctx.storage, {
       money: (pid, delta, key, memo, ifKey, partial) => this.marketMoney(pid, delta, key, memo, ifKey, partial),
@@ -137,8 +160,11 @@ export class UndergroundRoom extends DurableObject<Env> {
     void ctx.blockConcurrencyWhile(async () => {
       this.marketId = (await ctx.storage.get<string>('marketId')) ?? this.marketId;
       await this.casino.load(Date.now());
+      // 台で勝負・払うお金があればループを回す。人がいるだけなら、届いたもの・アラームで動く
+      if (this.active(Date.now())) this.startLoop();
+      // 再起動したとき（ループが回っていてアラームがなかった）: 見回りのアラームがなければかける（札が切れないように）
+      else if ((this.members.size > 0 || this.casino.seatedCompanies().length > 0) && (await ctx.storage.getAlarm()) === null) await ctx.storage.setAlarm(Date.now() + UG_RENEW_MS);
     });
-    if (this.members.size > 0 || this.casino.busy()) this.startLoop();
   }
 
   override async fetch(req: Request): Promise<Response> {
@@ -210,6 +236,11 @@ export class UndergroundRoom extends DurableObject<Env> {
     if (!me) return;
     const now = Date.now();
     me.lastSeen = now;
+    if (now - (a.seen ?? 0) >= SEEN_WRITE_MS) {
+      a.seen = now;
+      ws.serializeAttachment(a);
+    }
+    // 生きている知らせは自動応答で返す（ここには来ない。古い形で届いたときだけ）
     if (msg.t === 'hb') return;
     switch (msg.t) {
       case 'pos': {
@@ -233,7 +264,9 @@ export class UndergroundRoom extends DurableObject<Env> {
         a.x = p.x;
         a.z = p.z;
         a.yaw = msg.yaw;
+        a.g = me.g;
         ws.serializeAttachment(a);
+        this.startLoop();
         return;
       }
       case 'gesture': {
@@ -242,6 +275,10 @@ export class UndergroundRoom extends DurableObject<Env> {
         const sec = UG_GESTURES[msg.g].sec;
         me.gUntil = sec > 0 ? now + sec * 1000 : 0;
         me.dirty = true;
+        a.g = sec > 0 ? null : me.g;
+        a.gs = me.gs;
+        ws.serializeAttachment(a);
+        this.startLoop();
         return;
       }
       case 'buy': {
@@ -280,6 +317,8 @@ export class UndergroundRoom extends DurableObject<Env> {
       case 'trade': {
         const r = await this.trades.op(a.pid, msg.op);
         this.send(ws, { t: 'res', rid: msg.rid, ok: r.ok, reason: r.reason });
+        // 取引の途中は休止しない（取引はメモリにだけある）
+        this.startLoop();
         return;
       }
       case 'leave':
@@ -303,6 +342,15 @@ export class UndergroundRoom extends DurableObject<Env> {
       const a = this.att(ws);
       if (a && !a.hello && now - a.at > HELLO_TIMEOUT_MS) this.close(ws, 4010, 'hello timeout');
     }
+    // 休んでいる間の見回り: 途切れた人を出し、札を延ばす（ループが回っていれば、ループがする）
+    if (this.loop) return;
+    this.reap(now);
+    if (now - this.lastRenew >= UG_RENEW_MS - 2000) {
+      this.lastRenew = now;
+      await this.renewMarket();
+    }
+    if (this.active(Date.now())) this.startLoop();
+    else await this.scheduleAlarm(Date.now());
   }
 
   // ───────────────────────── 入る・出る ─────────────────────────
@@ -365,7 +413,7 @@ export class UndergroundRoom extends DurableObject<Env> {
       if (this.casino.isSeated(a.pid)) this.casino.away(a.pid, true, Date.now());
       else await this.leaveMarket(a.companyId);
     }
-    if (this.members.size === 0 && !this.casino.busy()) this.stopLoop();
+    if (!this.active(Date.now())) this.idle();
   }
 
   private bye(ws: WebSocket, code: UgByeCode, message: string, closeCode: number): void {
@@ -392,6 +440,28 @@ export class UndergroundRoom extends DurableObject<Env> {
   private stopLoop(): void {
     if (this.loop) clearInterval(this.loop);
     this.loop = null;
+  }
+
+  /** 4Hz で回す必要がある（動いている人・ジェスチャーの終わり・台の勝負や席・払うお金・取引） */
+  private active(now: number): boolean {
+    if (this.casino.busy() || this.casino.owes() || this.trades.busy()) return true;
+    for (const m of this.members.values()) if (m.dirty || m.mv || (m.gUntil > 0 && m.gUntil > now - 1000)) return true;
+    return false;
+  }
+
+  /** ループを止めて休めるようにする。人がいれば、次の見回りのアラームをかける */
+  private idle(): void {
+    this.stopLoop();
+    void this.scheduleAlarm(Date.now());
+  }
+
+  /** 次の見回り（札の延長・途切れた人）のアラーム。もっと早いアラームがあればそのまま（アラームをかけるのも書き込みになる） */
+  private async scheduleAlarm(now: number): Promise<void> {
+    if (this.members.size === 0 && this.casino.seatedCompanies().length === 0) return;
+    const at = Math.max(now + 5000, this.lastRenew + UG_RENEW_MS);
+    const cur = await this.ctx.storage.getAlarm();
+    if (cur !== null && cur <= at && cur > now) return;
+    await this.ctx.storage.setAlarm(at);
   }
 
   private tick(): void {
@@ -428,7 +498,7 @@ export class UndergroundRoom extends DurableObject<Env> {
         .catch((e) => log('warn', 'ug_casino_tick', { error: String(e) }))
         .finally(() => {
           this.ticking = false;
-          if (this.members.size === 0 && !this.casino.busy()) this.stopLoop();
+          if (this.loop && !this.active(Date.now())) this.idle();
         });
     }
   }
@@ -528,6 +598,16 @@ export class UndergroundRoom extends DurableObject<Env> {
     }
   }
 
+  /** 最後に何か届いた時刻（生きている知らせは自動応答の記録から） */
+  private seenAt(m: Member): number {
+    let t = m.lastSeen;
+    for (const ws of this.ctx.getWebSockets(m.pid)) {
+      const d = this.ctx.getWebSocketAutoResponseTimestamp(ws);
+      if (d && d.getTime() > t) t = d.getTime();
+    }
+    return t;
+  }
+
   /**
    * 通信が途切れた人を出す（オーナーの報告 2026-12-02: 地上に戻ったのに地下にいる扱いのまま、次の日を始められなくなった）。
    * ・UG_IDLE_MS なにも届かない人（生きている知らせも来ない）は、切れたものとして出す（切れたことが届かないと、札を延ばし続けていた）
@@ -535,7 +615,7 @@ export class UndergroundRoom extends DurableObject<Env> {
    */
   private reap(now: number): void {
     for (const m of [...this.members.values()]) {
-      if (now - m.lastSeen < UG_IDLE_MS) continue;
+      if (now - this.seenAt(m) < UG_IDLE_MS) continue;
       const sockets = this.ctx.getWebSockets(m.pid);
       for (const ws of sockets) this.bye(ws, 'idle', '通信が途切れたため、地上に戻りました', UG_CLOSE.idle);
       // 接続が残っていなくても人は消す

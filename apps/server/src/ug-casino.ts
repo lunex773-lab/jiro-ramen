@@ -139,11 +139,39 @@ const BJ_ACTIONS: readonly string[] = ['hit', 'stand', 'double', 'split', 'surre
 const HE_ACTIONS: readonly string[] = ['fold', 'check', 'call', 'raise', 'allin'];
 const yenStr = (n: number) => `¥${Math.abs(n).toLocaleString('ja-JP')}`;
 
+/** お金を動かせなかったときに、もう一度試すまでの時間（失敗が続くほど長く。前は 0.25 秒ごとに試し続けていた） */
+const RETRY_MIN_MS = 1000;
+const RETRY_MAX_MS = 60_000;
+/** 入れても無駄な断り（会社がもうない など）。やり直さずに捨てて記録だけ残す */
+const PERMANENT_REFUSALS: readonly string[] = ['この市場に会社がありません', '金額が不正です'];
+
+/**
+ * 保存が要る中身（お金・席・勝負の区切り）だけを並べたもの。これが変わったときだけ保存する（無料枠の書き込みを抑える）。
+ * 勝負の途中の様子（配った札・打った牌・番）は保存しない: 地下のサーバーが止まって戻ったときは、途中の勝負を中止して返金する決まりなので要らない
+ */
+function tableSig(r: TableRec): unknown {
+  if (r.kind === 'bj') {
+    const t = r.t;
+    return ['bj', t.phase === 'idle' ? 0 : 1, t.round, t.seats.map((s) => s && [s.pid, s.bet, s.insurance, s.leaving, s.hands.map((h) => [h.bet, h.surrendered, h.result ?? null, h.payout ?? 0])]), t.payouts.map((p) => p.key), r.pending];
+  }
+  if (r.kind === 'he') {
+    const t = r.t;
+    // 手の途中は、賭けたチップが手元から場へ動くだけ（合わせた額は変わらない）。手の終わり・持ち込み・戻しで変わる
+    return ['he', t.seats.map((s) => s && [s.pid, s.stack + s.committed, s.leaving]), t.cashouts.map((p) => p.key), r.pending];
+  }
+  const t = r.t;
+  return ['mj', t.phase === 'waiting' ? 0 : t.phase === 'ended' ? 2 : 1, t.game, t.seats.map((s) => s?.pid ?? null), r.deposits, r.payouts.map((p) => p.key), r.settle, t.final, r.pending];
+}
+
 export class UgCasino {
   private recs = new Map<string, TableRec>();
   private companies = new Map<string, string>();
   private paying = new Set<string>();
   private dirty = false;
+  /** 最後に保存した中身（tableSig）。同じなら書かない */
+  private lastSig = '';
+  /** お金を動かせなかった台: 次に試す時刻と、続けて失敗した回数 */
+  private retry = new Map<string, { at: number; n: number }>();
 
   constructor(
     private storage: DurableObjectStorage,
@@ -173,6 +201,8 @@ export class UgCasino {
     for (const [id, r] of Object.entries(legacy ?? {})) if (!r.kind && this.recs.get(id)?.kind === 'bj') this.recs.set(id, { kind: 'bj', t: r.t, pending: r.pending });
     for (const [pid, cid] of Object.entries(saved?.companies ?? {})) this.companies.set(pid, cid);
     if (!saved) return;
+    // 読んだままの中身。中止・返金で変わらなければ、書き直さない（休止から戻るたびに書かないように）
+    this.lastSig = this.sig();
     for (const rec of this.recs.values()) {
       // 払う途中だったもの: 本当に払っていたら戻す
       for (const p of rec.pending) await this.hooks.money(p.pid, p.amount, `undo:${p.key}`, 'カジノ: 取り消し（払う途中で止まった）', p.key);
@@ -180,6 +210,10 @@ export class UgCasino {
       if (rec.kind === 'bj') {
         // 勝負の途中: 中止して、賭けた分をすべて返す
         for (const m of bjRefundAll(rec.t, now)) await this.credit(m);
+        // 山は切り直す（勝負の途中は保存していないので、保存した山は配ったあとの札を覚えている人がいるかもしれない）
+        const fresh = bjNewTable(rec.t.id, rec.t.minBet, cryptoRand);
+        rec.t.shoe = fresh.shoe;
+        rec.t.shoeSize = fresh.shoeSize;
       } else if (rec.kind === 'he') {
         // 手を中止し、全員を立たせてチップを会社に戻す
         heCloseAll(rec.t, now);
@@ -194,12 +228,37 @@ export class UgCasino {
     await this.save();
   }
 
+  /** 保存が要る中身を 1 つの文字列にする */
+  private sig(): string {
+    return JSON.stringify([[...this.recs.values()].map(tableSig), [...this.companies.entries()].sort()]);
+  }
+
+  /** お金・席・勝負の区切りが変わったときだけ保存する（勝負の途中の様子が変わっただけなら書かない） */
   async save(): Promise<void> {
     if (!this.dirty) return;
     this.dirty = false;
+    const sig = this.sig();
+    if (sig === this.lastSig) return;
     const tables: Record<string, TableRec> = {};
     for (const [id, r] of this.recs) tables[id] = r;
     await this.storage.put('casino', { tables, companies: Object.fromEntries(this.companies) } satisfies Saved);
+    this.lastSig = sig;
+  }
+
+  /** 会社に入れるお金が残っている（入れ終わるまで tick を続ける） */
+  owes(): boolean {
+    return [...this.recs.values()].some((r) => (r.kind === 'bj' ? r.t.payouts.length > 0 : r.kind === 'he' ? r.t.cashouts.length > 0 : r.payouts.length > 0 || r.settle !== null || r.t.phase === 'ended'));
+  }
+
+  /** お金を動かせなかった台は、少し待ってから試す */
+  private waiting(id: string, now: number): boolean {
+    const r = this.retry.get(id);
+    return !!r && now < r.at;
+  }
+
+  private failed(id: string, now: number): void {
+    const n = (this.retry.get(id)?.n ?? 0) + 1;
+    this.retry.set(id, { at: now + Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** (n - 1)), n });
   }
 
   ids(): string[] {
@@ -468,12 +527,14 @@ export class UgCasino {
    * 払う: 集まった額が足りなければ、勝った人の取り分を勝ち額の割合で減らす（端数はトップへ）。預かり金と取り分を入れる。
    * 1 人ずつ保存しながら進める（鍵つきなので、止まってやり直しても二重にならない）
    */
-  private async mjSettle(rec: MjRec): Promise<void> {
+  private async mjSettle(rec: MjRec, now = Date.now()): Promise<void> {
     const t = rec.t;
     if (t.phase !== 'ended' || !t.final) return;
     const lock = `settle:${t.id}`;
-    if (this.paying.has(lock)) return;
+    if (this.paying.has(lock) || this.waiting(lock, now)) return;
     this.paying.add(lock);
+    // つながらずに途中で止めたら、少し待ってから続きを試す
+    let stopped = true;
     try {
       if (!rec.settle) {
         rec.settle = {
@@ -552,8 +613,11 @@ export class UgCasino {
       this.changed(rec);
       this.unseatCheck();
       await this.save();
+      stopped = false;
     } finally {
       this.paying.delete(lock);
+      if (stopped) this.failed(lock, now);
+      else this.retry.delete(lock);
     }
   }
 
@@ -562,11 +626,11 @@ export class UgCasino {
     for (const rec of this.recs.values()) {
       const changed = rec.kind === 'bj' ? bjTick(rec.t, now, cryptoRand) : rec.kind === 'he' ? heTick(rec.t, now, cryptoRand) : mjTick(rec.t, now, cryptoRand);
       if (changed) this.changed(rec);
-      if (rec.kind === 'mj') {
-        this.mjWaitAway(rec, now);
-        await this.mjSettle(rec);
-      }
-      await this.payOut(rec);
+      if (rec.kind === 'mj') this.mjWaitAway(rec, now);
+      // 払うものができたら、払う前に保存する（払ったあとで止まっても、二重に払わない・消えない）
+      await this.save();
+      if (rec.kind === 'mj') await this.mjSettle(rec, now);
+      await this.payOut(rec, now);
     }
     this.unseatCheck();
     await this.save();
@@ -612,10 +676,15 @@ export class UgCasino {
     return r;
   }
 
+  /** 会社にお金を入れる。入れた・入れても無駄（会社がもうない など。記録を残して捨てる）は true。つながらないなどは false（あとで試す） */
   private async credit(m: BjMoney): Promise<boolean> {
     try {
       const r = await this.hooks.money(m.pid, m.amount, m.key, m.memo);
       if (r.ok && typeof r.money === 'number') this.hooks.onMoney(m.pid, r.money);
+      if (!r.ok && PERMANENT_REFUSALS.includes(r.reason ?? '')) {
+        log('error', 'ug_credit_dropped', { key: m.key, pid: m.pid, amount: m.amount, reason: r.reason ?? '' });
+        return true;
+      }
       return r.ok;
     } catch (e) {
       log('warn', 'ug_credit_failed', { error: String(e) });
@@ -624,13 +693,15 @@ export class UgCasino {
   }
 
   /** 配当・チップの戻しを会社に入れる（入れられたものから消す。入れられなければ次の tick でもう一度） */
-  private async payOut(rec: TableRec): Promise<void> {
+  private async payOut(rec: TableRec, now = Date.now()): Promise<void> {
     const list = rec.kind === 'bj' ? rec.t.payouts : rec.kind === 'he' ? rec.t.cashouts : rec.payouts;
-    if (list.length === 0 || this.paying.has(rec.t.id)) return;
+    if (list.length === 0 || this.paying.has(rec.t.id) || this.waiting(`pay:${rec.t.id}`, now)) return;
     this.paying.add(rec.t.id);
     try {
       const done: string[] = [];
       for (const p of [...list]) if (await this.credit(p)) done.push(p.key);
+      if (done.length < list.length) this.failed(`pay:${rec.t.id}`, now);
+      else this.retry.delete(`pay:${rec.t.id}`);
       if (done.length > 0) {
         if (rec.kind === 'bj') bjPayoutsDone(rec.t, done);
         else if (rec.kind === 'he') heCashoutsDone(rec.t, done);

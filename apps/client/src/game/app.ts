@@ -61,6 +61,9 @@ import { installRotatedScroll } from '../ui/rotated-scroll';
 export const VERSION = '0.9.0';
 
 /** localStorage を SaveStore として使う（使えない環境ではメモリ） */
+/** 届け物（企業間の貸し借りのお金）を確かめる間隔 */
+const CREDIT_POLL_MS = 60_000;
+
 export class BrowserStore implements SaveStore {
   private mem = new Map<string, string>();
   get(key: string): string | null {
@@ -186,6 +189,8 @@ export class App {
       this.world?.resize();
     });
     document.addEventListener('visibilitychange', () => {
+      // 画面に戻ってきたら、届け物をすぐ確かめる（隠れている間は確かめない）
+      if (document.visibilityState === 'visible') this.syncCreditsNow();
       if (document.visibilityState !== 'hidden') return;
       this.autosave('hidden');
       // 共通市場: 画面を閉じる・切り替えるときに途中のセーブ（じろ7 4）
@@ -426,10 +431,12 @@ export class App {
         else toast(this.uiLayer, r.amount > 0 ? `💴 ${r.memo}: ${yen} が入りました` : `💴 ${r.memo}: ${yen} を払いました`, r.amount > 0 ? 'good' : 'info', 3500);
       }
     };
+    // 届け物（企業間の貸し借りのお金）の確認は 60 秒ごと。経営の画面を開いたとき・画面に戻ったときもすぐ確かめる
+    // （2026-12-02: 前は 5 秒ごとで、遊んでいる間ずっとサーバーを起こし続け、Cloudflare の無料枠を使っていた）
     if (this.creditTimer !== null) clearInterval(this.creditTimer);
     this.creditTimer = window.setInterval(() => {
-      if (this.marketPlay?.session === session && this.host) void session.syncCredits(this.host.state);
-    }, 5000);
+      if (this.marketPlay?.session === session && this.host && !document.hidden) void session.syncCredits(this.host.state);
+    }, CREDIT_POLL_MS);
     session.onStale = () => {
       if (this.marketPlay?.session !== session) return;
       toast(this.uiLayer, 'サーバーの会社の状態が新しくなっていたため、読み直します（企業間の貸し借りのお金など）', 'info', 4000);
@@ -1580,6 +1587,16 @@ export class App {
     this.controls?.releaseAll();
     this.screenEl?.classList.add('behind');
     this.manage.open(tab);
+    this.syncCreditsNow();
+  }
+
+  /** 届け物（企業間の貸し借りのお金）をすぐ確かめる（経営の画面を開いたとき・画面に戻ったとき。続けて呼ばれても 10 秒に 1 回） */
+  private lastCreditSync = 0;
+  private syncCreditsNow(): void {
+    const mp = this.marketPlay;
+    if (!mp || !this.host || Date.now() - this.lastCreditSync < 10_000) return;
+    this.lastCreditSync = Date.now();
+    void mp.session.syncCredits(this.host.state);
   }
 
   closeManage(): void {

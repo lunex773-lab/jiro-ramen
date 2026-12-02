@@ -73,6 +73,8 @@ export type UgClientMsg =
   | { t: 'leave' };
 
 export type UgServerMsg =
+  // 生きている知らせ（hb）への自動の返事（サーバーを起こさずに返す。端末は読み捨てる）
+  | { t: 'hbok' }
   | { t: 'welcome'; you: string; name: string; members: UgMemberView[]; spawn: { x: number; z: number; yaw: number } }
   | { t: 'members'; m: UgMemberView[] }
   | { t: 'part'; pid: string }

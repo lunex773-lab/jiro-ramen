@@ -28,6 +28,11 @@ export class UgTrades {
 
   constructor(private hooks: TradeHooks) {}
 
+  /** 取引の途中（休止すると取引が消えるので、地下のサーバーを休ませない） */
+  busy(): boolean {
+    return this.sessions.size > 0;
+  }
+
   private of(pid: string): Session | null {
     for (const s of this.sessions.values()) if (s.a.pid === pid || s.b.pid === pid) return s;
     return null;

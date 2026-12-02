@@ -2,7 +2,7 @@
 // 共通市場の会社だけが閉店後に入れ、同じ市場の人の位置とジェスチャーが届き、壁抜けや速すぎる動きは戻され、
 // 地下にいる間は次の日を始められない（出れば始められる）
 import { MJ, playerCompany, UG_MAP, UG_PROTOCOL, WEAPONS, type BjView, type HeView, type MjTable, type MjView, type UgServerMsg } from '@jiro/core';
-import { runInDurableObject, SELF } from 'cloudflare:test';
+import { runDurableObjectAlarm, runInDurableObject, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import type { MarketRoom } from '../src/market';
 import { describe, expect, it } from 'vitest';
@@ -126,20 +126,39 @@ describe('地下', () => {
     expect(out.body.seated).toBeNull();
     await wa.next('bye');
     expect((await start('tok-kick-2')).status).toBe(200);
-    // もう一度入る（取り消される次の日の条件はまだ始めていない）→ 生きている知らせも何も届かないまま 45 秒たった扱い → 出され、札が外れる
+    // もう一度入る（取り消される次の日の条件はまだ始めていない）
     const eb = await enter(a, m.marketId);
     expect(eb.status, JSON.stringify(eb.body)).toBe(200);
     const wb = await UgClient.open(m.marketId, eb.body.token);
     wb.send({ t: 'hello', v: UG_PROTOCOL });
     await wb.next('welcome');
+    // 生きている知らせ（hb）には、サーバーを起こさない自動応答が返る（無料枠の稼働時間を使わない）
     wb.send({ t: 'hb' });
-    await sleep(100);
+    await wb.next('hbok');
     const ug = env.UNDERGROUND.get(env.UNDERGROUND.idFromName(m.marketId));
-    await runInDurableObject(ug, (x: unknown) => {
-      const r = x as { members: Map<string, { lastSeen: number }> };
-      r.members.get(wel.you)!.lastSeen = Date.now() - 60_000;
-    });
-    const bye = await wb.next('bye', () => true, 5000);
+    const oldSeen = () =>
+      runInDurableObject(ug, (x: unknown) => {
+        const r = x as { members: Map<string, { lastSeen: number }> };
+        r.members.get(wel.you)!.lastSeen = Date.now() - 60_000;
+      });
+    const isMember = () => runInDurableObject(ug, (x: unknown) => (x as { members: Map<string, unknown> }).members.has(wel.you));
+    // 誰も動かず台にも座っていないので、4Hz のループは止まり、アラームの見回りだけになる（休止できる）
+    await sleep(600);
+    expect(await runInDurableObject(ug, (x: unknown) => (x as { loop: unknown }).loop)).toBeNull();
+    // ほかに何も届いていなくても、知らせが自動応答で届いていれば出さない
+    await oldSeen();
+    expect(await runDurableObjectAlarm(ug)).toBe(true);
+    expect(await isMember()).toBe(true);
+    // 入り直して（前の接続は閉じる）、何も送らないまま 45 秒たった扱い → 見回りで出され、札が外れる
+    const ec = await enter(a, m.marketId);
+    expect(ec.status, JSON.stringify(ec.body)).toBe(200);
+    const wc = await UgClient.open(m.marketId, ec.body.token);
+    wc.send({ t: 'hello', v: UG_PROTOCOL });
+    await wc.next('welcome');
+    await sleep(600);
+    await oldSeen();
+    expect(await runDurableObjectAlarm(ug)).toBe(true);
+    const bye = await wc.next('bye', () => true, 5000);
     expect(bye.code).toBe('idle');
     for (let i = 0; i < 60; i++) {
       const s = await start(`tok-kick-3-${i}`);
