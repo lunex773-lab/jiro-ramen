@@ -26,17 +26,18 @@ const PHASE_LABEL: Record<HeView['phase'], string> = {
 
 const ACT_LABEL: Record<string, string> = { fold: 'フォールド', check: 'チェック', call: 'コール', bet: 'ベット', raise: 'レイズ', allin: 'オールイン' };
 
-/** 自分から見た席の場所（0 = 自分・手前のまん中、時計回り）。[左 %, 上 %] */
-const SPOTS6: [number, number][] = [
-  [50, 78],
-  [11, 60],
-  [19, 20],
-  [50, 9],
-  [81, 20],
-  [89, 60],
+/**
+ * 自分から見た席の場所（0 = 自分・手前のまん中、時計回り）。重ならないように、上の段の 3 席は上の帯の下に上の端をそろえ、
+ * 左右の 2 席は画面の内側の端をそろえる（名前が長くても安全な範囲からはみ出さない。オーナーの指示 2026-12-02）
+ */
+const SEAT_POS: string[] = [
+  'pos-me',
+  'pos-left',
+  'pos-top pos-tl',
+  'pos-top pos-tc',
+  'pos-top pos-tr',
+  'pos-right',
 ];
-/** 台の中心（チップを置く向き） */
-const CENTER: [number, number] = [50, 45];
 
 const cardOf = (c: number | null, extra = '') => playingCard(c === null ? null : heCardLabel(c), extra);
 
@@ -117,36 +118,46 @@ export class PokerUi {
       v.phase === 'waiting' ? h('div', { class: 'pk-wait' }, live < 2 && v.seats.filter((s) => s).length < 2 ? '2人そろうと始まります' : '次の手を配ります…') : null,
     );
 
-    // 席
+    // 席（出したチップ・D／SB／BB の印は、その席の中に出す。ほかの席や台の上のものと重ならないように）
     const seats = v.seats.map((s, i) => {
       const r = (i - base + n) % n;
-      const [x, y] = SPOTS6[r] ?? [50, 50];
-      const style = `left:${x}%;top:${y}%`;
-      if (!s) return h('div', { class: 'pk-seat empty', style }, h('div', { class: 'pk-empty' }, '空席'));
+      const pos = SEAT_POS[r] ?? 'pos-top pos-tc';
+      if (!s) return h('div', { class: `pk-seat empty ${pos}` }, h('div', { class: 'pk-empty' }, '空席'));
       const mine = i === mineIdx;
       const acting = v.toAct === i;
-      const bx = x + (CENTER[0] - x) * (mine ? 0.6 : 0.38);
-      const by = y + (CENTER[1] - y) * (mine ? 0.6 : 0.38);
-      return [
-        h(
+      const marks = [
+        i === v.button && v.phase !== 'waiting' ? h('span', { class: 'pk-d' }, 'D') : null,
+        s.blind ? h('span', { class: `pk-blind ${s.blind}` }, s.blind.toUpperCase()) : null,
+        s.allIn ? h('span', { class: 'pk-blind allin' }, 'ALL IN') : null,
+        s.leaving ? h('span', { class: 'pk-blind' }, 'この手で立つ') : null,
+      ].filter((x) => x);
+      const hole = s.inHand || s.hole.some((c) => c !== null) ? h('div', { class: `pk-hole${mine ? ' big' : ''}` }, s.hole.map((c) => cardOf(c, mine ? ' big' : ' sm'))) : null;
+      const who = h(
+        'div',
+        { class: 'pk-who' },
+        h('div', { class: 'pk-avwrap' }, avatar(s.name), acting ? h('div', { class: 'pk-timer' }, this.timer) : null),
+        h('div', { class: 'pk-plate' }, h('b', { class: 'pk-stack' }, yenShort(s.stack)), h('span', { class: 'pk-name' }, `${s.name}${s.away ? '（切断中）' : ''}`)),
+        mine ? null : hole,
+      );
+      const info = h(
+        'div',
+        { class: 'pk-info' },
+        marks,
+        s.bet > 0 ? h('div', { class: 'pk-bet' }, chipTag(s.bet)) : null,
+        !mine && s.handName ? h('div', { class: 'pk-handname' }, s.handName) : null,
+        s.won > 0 ? h('div', { class: 'pk-won' }, `+${yenShort(s.won)}`) : null,
+      );
+      const act = s.act ? h('div', { class: `pk-act ${s.act}` }, ACT_LABEL[s.act] ?? s.act) : null;
+      if (mine) {
+        // 自分: 左に大きいカードと今の役、右に名前の札。操作の吹き出し・印・チップは名前の札の上
+        return h(
           'div',
-          { class: `pk-seat${mine ? ' mine' : ''}${acting ? ' acting' : ''}${s.folded ? ' folded' : ''}`, style, 'data-he-seat': String(i) },
-          s.act ? h('div', { class: `pk-act ${s.act}` }, ACT_LABEL[s.act] ?? s.act) : null,
-          h(
-            'div',
-            { class: 'pk-who' },
-            h('div', { class: 'pk-avwrap' }, avatar(s.name), acting ? h('div', { class: 'pk-timer' }, this.timer) : null),
-            h('div', { class: 'pk-plate' }, h('b', { class: 'pk-stack' }, yenShort(s.stack)), h('span', { class: 'pk-name' }, `${s.name}${s.away ? '（切断中）' : ''}`)),
-          ),
-          s.inHand || s.hole.some((c) => c !== null)
-            ? h('div', { class: `pk-hole${mine ? ' big' : ''}` }, s.hole.map((c) => cardOf(c, mine ? ' big' : ' sm')))
-            : null,
-          mine && v.myHand ? h('div', { class: 'pk-handname', 'data-he-myhand': '' }, v.myHand) : !mine && s.handName ? h('div', { class: 'pk-handname' }, s.handName) : null,
-          s.won > 0 ? h('div', { class: 'pk-won' }, `+${yenShort(s.won)}`) : null,
-          h('div', { class: 'pk-marks' }, i === v.button && v.phase !== 'waiting' ? h('span', { class: 'pk-d' }, 'D') : null, s.blind ? h('span', { class: `pk-blind ${s.blind}` }, s.blind.toUpperCase()) : null, s.allIn ? h('span', { class: 'pk-blind allin' }, 'ALL IN') : null, s.leaving ? h('span', { class: 'pk-blind' }, 'この手で立つ') : null),
-        ),
-        s.bet > 0 ? h('div', { class: 'pk-bet', style: `left:${bx}%;top:${by}%` }, chipTag(s.bet)) : null,
-      ];
+          { class: `pk-seat mine ${pos}${acting ? ' acting' : ''}${s.folded ? ' folded' : ''}`, 'data-he-seat': String(i) },
+          h('div', { class: 'pk-mycards' }, hole, v.myHand ? h('div', { class: 'pk-handname', 'data-he-myhand': '' }, v.myHand) : null),
+          h('div', { class: 'pk-myside' }, act, info, who),
+        );
+      }
+      return h('div', { class: `pk-seat ${pos}${acting ? ' acting' : ''}${s.folded ? ' folded' : ''}`, 'data-he-seat': String(i) }, act, who, info);
     });
 
     // 操作
@@ -253,7 +264,7 @@ export class PokerUi {
     replace(
       this.body,
       // 台と席は iPhone の安全な範囲の中（横持ちのとき、左右のカメラの切り欠きの下に入らないように）
-      h('div', { class: 'cas-safe' }, table, seats.flat()),
+      h('div', { class: 'cas-safe' }, table, seats),
       h(
         'div',
         { class: 'cas-top' },
@@ -275,8 +286,8 @@ export class PokerUi {
             h('button', { class: 'cas-btn yellow small', 'data-he-add': '', onclick: () => ((this.addOpen = false), this.ops.add(this.addAmount)) }, '足す'),
           )
         : null,
-      v.phase === 'showdown' && v.log.length > 0 ? h('div', { class: 'cas-log', 'data-he-log': '' }, v.log.map((l) => h('div', null, l))) : null,
-      h('div', { class: 'cas-controls pk-bar' }, bar),
+      // ショーダウンの結果は下の帯に（台のカードにかぶらないように）
+      h('div', { class: 'cas-controls pk-bar' }, v.phase === 'showdown' && v.log.length > 0 ? h('div', { class: 'cas-bar cas-log-bar', 'data-he-log': '' }, v.log.map((l) => h('div', null, l))) : null, bar),
     );
     this.tick();
   }

@@ -34,10 +34,10 @@ const RESULT_BIG: Record<string, [string, string, string]> = {
 
 /** 4 席の場所（台の手前の弧。左から 0〜3） */
 const SPOTS: [number, number][] = [
-  [13, 44],
-  [37, 55],
-  [63, 55],
-  [87, 44],
+  [12, 39],
+  [37, 46],
+  [63, 46],
+  [88, 39],
 ];
 
 const cardOf = (c: number | null) => playingCard(c === null ? null : cardLabel(c));
@@ -185,8 +185,8 @@ export class BlackjackUi {
         h('div', { class: 'cas-info' }, h('b', null, '🃏 ブラックジャック'), h('span', null, `最低 ${yenShort(v.minBet)}`), h('span', { class: 'cas-phase', 'data-bj-phase': v.phase }, PHASE_LABEL[v.phase]), this.timer),
         h('div', { class: 'cas-right' }, this.moneyEl, h('button', { class: 'cas-btn small ghost', 'data-bj-leave': '', onclick: () => this.ops.leave() }, me?.leaving ? 'この勝負で立ちます' : '席を立つ')),
       ),
-      v.phase === 'settle' && v.log.length > 0 ? h('div', { class: 'cas-log', 'data-bj-log': '' }, v.log.map((l) => h('div', null, l))) : null,
-      h('div', { class: 'cas-controls' }, controls),
+      // 精算の結果は下の帯に（席の結果の文字にかぶらないように）
+      h('div', { class: 'cas-controls' }, v.phase === 'settle' && v.log.length > 0 ? h('div', { class: 'cas-bar cas-log-bar one', 'data-bj-log': '', title: v.log.join('\n') }, v.log.join(' ／ ')) : null, controls),
     );
     this.tick();
   }
@@ -210,7 +210,7 @@ export class BlackjackUi {
               return h(
                 'div',
                 { class: `bjx-hand${v.turn?.seat === i && v.turn.hand === k ? ' active' : ''}` },
-                r ? h('div', { class: `bjx-res ${r[2]}` }, r[0], r[1] ? h('small', null, r[1]) : null) : null,
+                r ? h('div', { class: `bjx-res ${r[2]}${r[0].length > 5 ? ' long' : ''}` }, r[0], r[1] ? h('small', null, r[1]) : null) : null,
                 h('div', { class: `cas-total${hd.total > 21 ? ' bust' : hd.total === 21 ? ' gold' : ''}` }, `${hd.soft && hd.total <= 21 ? 'S' : ''}${hd.total}`),
                 h('div', { class: 'bjx-cards fan' }, hd.cards.map((c) => cardOf(c))),
                 hd.doubled ? h('small', { class: 'bjx-tag' }, 'ダブル') : null,
