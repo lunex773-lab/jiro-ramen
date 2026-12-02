@@ -1,7 +1,7 @@
 // 地下（地下の計画 2026-12-01）の通信: 地下の Durable Object との WebSocket。
 // 位置は動いているときだけ 4Hz で送る。切れたら知らせる（地下ではつなぎ直さず、地上に戻す）
 
-import { UG_POS_INTERVAL, UG_PROTOCOL, type UgClientMsg, type UgGesture, type UgServerMsg, type UgTableOp, type UgTradeOp } from '@jiro/core';
+import { UG_HEARTBEAT_MS, UG_POS_INTERVAL, UG_PROTOCOL, type UgClientMsg, type UgGesture, type UgServerMsg, type UgTableOp, type UgTradeOp } from '@jiro/core';
 
 export interface UgHandlers {
   onMessage(m: UgServerMsg): void;
@@ -15,6 +15,7 @@ export class UgConnection {
   private lastSent: { x: number; z: number; yaw: number; mv: boolean } | null = null;
   private byeText: string | null = null;
   private done = false;
+  private hb: number | null = null;
 
   constructor(
     private url: string,
@@ -30,7 +31,11 @@ export class UgConnection {
       return;
     }
     this.ws = ws;
-    ws.addEventListener('open', () => this.send({ t: 'hello', v: UG_PROTOCOL }));
+    ws.addEventListener('open', () => {
+      this.send({ t: 'hello', v: UG_PROTOCOL });
+      // 動いていなくても生きていることを知らせる（届かないと、地下のサーバーは通信が途切れたものとして出す）
+      this.hb = window.setInterval(() => this.send({ t: 'hb' }), UG_HEARTBEAT_MS);
+    });
     ws.addEventListener('message', (ev) => {
       let m: UgServerMsg;
       try {
@@ -48,6 +53,8 @@ export class UgConnection {
   }
 
   private finish(reason: string | null): void {
+    if (this.hb !== null) window.clearInterval(this.hb);
+    this.hb = null;
     if (this.done) return;
     this.done = true;
     this.h.onClosed(reason);
@@ -109,6 +116,8 @@ export class UgConnection {
 
   close(): void {
     this.done = true;
+    if (this.hb !== null) window.clearInterval(this.hb);
+    this.hb = null;
     try {
       this.ws?.close(1000, 'close');
     } catch {

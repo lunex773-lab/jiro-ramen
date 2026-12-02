@@ -18,6 +18,13 @@ export const UG_POS_INTERVAL = 0.25;
 export const UG_LEASE_MS = 90_000;
 /** 札を延ばす間隔 */
 export const UG_RENEW_MS = 30_000;
+/** 端末が生きていることを知らせる間隔（動いていなくても送る） */
+export const UG_HEARTBEAT_MS = 10_000;
+/**
+ * この時間なにも届かない人は、通信が途切れたものとして地下から出す（オーナーの報告 2026-12-02: 地上に戻ったのに地下にいる扱いのまま
+ * 次の日を始められなくなった。切れたことが地下のサーバーに届かないと、札を延ばし続けていた）
+ */
+export const UG_IDLE_MS = 45_000;
 
 /** ジェスチャー（基本の動き。オーナーの設計書 5-2。種類と動きは後から足せる） */
 export type UgGesture = 'greet' | 'clap' | 'sit' | 'wave' | 'yes' | 'no';
@@ -52,6 +59,8 @@ export interface UgMemberView {
 
 export type UgClientMsg =
   | { t: 'hello'; v: number }
+  /** 生きている知らせ（UG_HEARTBEAT_MS ごと） */
+  | { t: 'hb' }
   | { t: 'pos'; x: number; z: number; yaw: number; mv: boolean }
   | { t: 'gesture'; g: UgGesture }
   /** 闇取引所で買う（rid: 二重に送っても一度だけ買う鍵） */
@@ -79,10 +88,10 @@ export type UgServerMsg =
   /** 地下から出される（理由つき） */
   | { t: 'bye'; code: UgByeCode; message: string };
 
-export type UgByeCode = 'full' | 'replaced' | 'version' | 'left' | 'closed';
+export type UgByeCode = 'full' | 'replaced' | 'version' | 'left' | 'closed' | 'idle';
 
 /** WebSocket の close コード（理由を端末が見分けられるように） */
-export const UG_CLOSE = { replaced: 4000, version: 4001, full: 4003, left: 1000, closed: 4004, rateLimited: 4008 } as const;
+export const UG_CLOSE = { replaced: 4000, version: 4001, full: 4003, left: 1000, closed: 4004, idle: 4005, rateLimited: 4008 } as const;
 
 /** ゲーム台の操作 */
 export type UgTableOp =

@@ -6,7 +6,7 @@ import { connectRoom, createSession, joinSession, leaveSession } from './api/ses
 import { rankingsApi, rewardsApi } from './api/ranking';
 import { grantEndedCommunities, grantGlobalRewards } from './rank-store';
 import { jstDateKey } from '@jiro/core';
-import { actMarketApi, checkpointApi, commitDayApi, contestMarketApi, missileMarketApi, createMarketApi, creditBoxApi, creditMarketApi, deleteMarketApi, joinMarketApi, listMarketsApi, publicCommunitiesApi, retireCompanyApi, startDayApi, undergroundConnect, undergroundEnterApi, updateMarketSettingsApi, viewMarketApi } from './api/market';
+import { actMarketApi, checkpointApi, commitDayApi, contestMarketApi, missileMarketApi, createMarketApi, creditBoxApi, creditMarketApi, deleteMarketApi, joinMarketApi, listMarketsApi, publicCommunitiesApi, retireCompanyApi, startDayApi, undergroundConnect, undergroundEnterApi, undergroundLeaveApi, updateMarketSettingsApi, viewMarketApi } from './api/market';
 import { requirePlayer } from './auth';
 import type { Env } from './env';
 import { allowedOrigins, corsHeaders, errorResponse, HttpError, withCors } from './http';
@@ -67,6 +67,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   const marketContest = /^\/api\/v1\/market\/([^/]+)\/contest$/.exec(path);
   // 地下に入る（地下の計画 2026-12-01）
   const marketUnderground = /^\/api\/v1\/market\/([^/]+)\/underground\/enter$/.exec(path);
+  const marketUgLeave = /^\/api\/v1\/market\/([^/]+)\/underground\/leave$/.exec(path);
   // 核ミサイル（じろ8）
   const marketMissile = /^\/api\/v1\/market\/([^/]+)\/missile$/.exec(path);
   // 企業間の貸し借りの届け物（営業中の端末がすぐ受け取る）
@@ -92,6 +93,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     marketContest !== null ||
     marketMissile !== null ||
     marketUnderground !== null ||
+    marketUgLeave !== null ||
     marketCreditBox !== null ||
     marketCheckpoint !== null ||
     rankingPath;
@@ -126,6 +128,10 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (marketCreditBox && ((marketCreditBox[2] === 'inbox' && m === 'GET') || (marketCreditBox[2] === 'ack' && m === 'POST'))) {
     limit(HTTP_LIMITS.session, player.id);
     return creditBoxApi(req, env, player, decodeURIComponent(marketCreditBox[1]!), marketCreditBox[2] as 'inbox' | 'ack');
+  }
+  if (marketUgLeave && m === 'POST') {
+    limit(HTTP_LIMITS.session, player.id);
+    return undergroundLeaveApi(env, player, decodeURIComponent(marketUgLeave[1]!));
   }
   if (marketUnderground && m === 'POST') {
     limit(HTTP_LIMITS.session, player.id);

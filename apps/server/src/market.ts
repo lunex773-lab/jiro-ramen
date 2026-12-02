@@ -579,6 +579,16 @@ export class MarketRoom extends DurableObject<Env> {
       }
       return json(r);
     }
+    // 本人の「地下から出る」: その人の会社の「地下にいる」札を外す（地下の DO で席を立たせたあと）
+    if (url.pathname === '/internal/underground/release' && req.method === 'POST') {
+      const c = playerCompany(m, playerId);
+      if (c?.underground) {
+        ugLeave(m, c.id);
+        this.dirtyCompanies.add(c.id);
+        this.save();
+      }
+      return json({ ok: true });
+    }
     if (url.pathname === '/internal/underground/leave' && req.method === 'POST') {
       const body = safeJsonParse(await req.text());
       if (isObj(body) && typeof body.companyId === 'string') {

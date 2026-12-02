@@ -108,6 +108,47 @@ describe('地下', () => {
     expect(JSON.stringify(s3.body)).toContain('地下にいる間');
   });
 
+  it('地上に戻ったのに地下にいる扱いのまま（オーナーの報告 2026-12-02）: 「地下から出る」で札が外れ、次の日を始められる。何も届かない人は 45 秒で出す', async () => {
+    const a = await newPlayer('ち');
+    const m = await market(a);
+    const v = await callJson<{ mine: { progress: { stateVersion: number } } }>(`/api/v1/market/${m.marketId}`, { token: a.token });
+    const base = v.body.mine.progress.stateVersion;
+    const start = (tok: string) => callJson<{ error?: string }>(`/api/v1/market/${m.marketId}/day/start`, { token: a.token, body: { token: tok, baseVersion: base } });
+    // 地下に入ったまま（接続は開いたまま）: 次の日を始められない
+    const ea = await enter(a, m.marketId);
+    const wa = await UgClient.open(m.marketId, ea.body.token);
+    wa.send({ t: 'hello', v: UG_PROTOCOL });
+    const wel = await wa.next('welcome');
+    expect((await start('tok-kick-1')).status).toBe(409);
+    // 「地下から出る」: 接続が閉じられ、札が外れて始められる
+    const out = await callJson<{ ok: boolean; seated: string | null }>(`/api/v1/market/${m.marketId}/underground/leave`, { token: a.token, body: {} });
+    expect(out.status, JSON.stringify(out.body)).toBe(200);
+    expect(out.body.seated).toBeNull();
+    await wa.next('bye');
+    expect((await start('tok-kick-2')).status).toBe(200);
+    // もう一度入る（取り消される次の日の条件はまだ始めていない）→ 生きている知らせも何も届かないまま 45 秒たった扱い → 出され、札が外れる
+    const eb = await enter(a, m.marketId);
+    expect(eb.status, JSON.stringify(eb.body)).toBe(200);
+    const wb = await UgClient.open(m.marketId, eb.body.token);
+    wb.send({ t: 'hello', v: UG_PROTOCOL });
+    await wb.next('welcome');
+    wb.send({ t: 'hb' });
+    await sleep(100);
+    const ug = env.UNDERGROUND.get(env.UNDERGROUND.idFromName(m.marketId));
+    await runInDurableObject(ug, (x: unknown) => {
+      const r = x as { members: Map<string, { lastSeen: number }> };
+      r.members.get(wel.you)!.lastSeen = Date.now() - 60_000;
+    });
+    const bye = await wb.next('bye', () => true, 5000);
+    expect(bye.code).toBe('idle');
+    for (let i = 0; i < 60; i++) {
+      const s = await start(`tok-kick-3-${i}`);
+      if (s.status === 200) break;
+      if (i === 59) throw new Error(`札が外れない: ${JSON.stringify(s.body)}`);
+      await sleep(100);
+    }
+  });
+
   it('版の合わない端末は入れない', async () => {
     const a = await newPlayer('え');
     const m = await market(a);

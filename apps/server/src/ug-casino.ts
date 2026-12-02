@@ -217,10 +217,47 @@ export class UgCasino {
     return [...this.recs.values()].some((r) => this.seatOf(r, pid) >= 0);
   }
 
+  /** 席にいる人（どの台でも） */
+  seatedPids(): string[] {
+    const out = new Set<string>();
+    for (const r of this.recs.values()) for (const s of r.t.seats) if (s) out.add(s.pid);
+    return [...out];
+  }
+
+  /** その人の会社（席にいる間に覚えている） */
+  companyOf(pid: string): string | null {
+    return this.companies.get(pid) ?? null;
+  }
+
+  /**
+   * 地下から出す（オーナーの報告 2026-12-02: 地上に戻ったのに地下にいる扱いのままになった）: すべての台の席を立たせる。
+   * 勝負の途中のブラックジャックはその勝負の終わりで、ポーカーはその手の終わりで立つ。麻雀は対局の前なら預かり金を返して立ち、
+   * 対局中は終局まで自動で打つ。まだ席にいる台のゲームの名前（なければ null）
+   */
+  async forceLeave(pid: string, now: number): Promise<string | null> {
+    let still: string | null = null;
+    for (const rec of this.recs.values()) {
+      if (this.seatOf(rec, pid) < 0) continue;
+      if (rec.kind === 'bj') bjStand(rec.t, pid, now);
+      else if (rec.kind === 'he') heLeave(rec.t, pid);
+      else if (mjLeave(rec.t, pid)) this.refundDeposits(rec, [pid], '麻雀: 席を立ったので預かり金を返す');
+      this.changed(rec);
+      await this.payOut(rec);
+      if (this.seatOf(rec, pid) >= 0) still = rec.kind === 'bj' ? 'ブラックジャック' : rec.kind === 'he' ? 'ポーカー' : '麻雀';
+    }
+    this.unseatCheck();
+    await this.save();
+    return still;
+  }
+
   /** 切れた・戻った */
   away(pid: string, away: boolean, now: number): void {
     for (const r of this.recs.values()) {
-      if (this.seatOf(r, pid) < 0) continue;
+      const i = this.seatOf(r, pid);
+      if (i < 0) continue;
+      // もうその状態なら何もしない（地下のサーバーが毎秒確かめるので、様子を配り直さない）
+      const seat = r.t.seats[i] as { awaySince: number | null } | null;
+      if (seat && (seat.awaySince !== null) === away) continue;
       if (r.kind === 'bj') bjAway(r.t, pid, away, now);
       else if (r.kind === 'he') heAway(r.t, pid, away, now);
       else mjAway(r.t, pid, away, now);

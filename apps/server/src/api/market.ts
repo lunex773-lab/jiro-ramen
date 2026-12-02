@@ -663,6 +663,21 @@ export async function undergroundEnterApi(env: Env, ctx: ExecutionContext, playe
   return json({ ok: true, token, expiresAt: exp * 1000, companyId, companyName, money: b.money, armory: b.armory });
 }
 
+/**
+ * 地下から出る: POST /api/v1/market/:id/underground/leave（本人だけ）。地上に戻ったのに地下にいる扱いのまま次の日を始められないとき
+ * （オーナーの報告 2026-12-02）。地下の接続を閉じて台の席を立たせ、席にいなければ「地下にいる」札を外す。
+ * 勝負・対局の途中で席が残るときは seated にそのゲームの名前（終わると外れる）
+ */
+export async function undergroundLeaveApi(env: Env, player: AuthedPlayer, marketId: string): Promise<Response> {
+  if (!isUuid(marketId)) throw new HttpError(404, 'market_not_found', '市場が見つかりません');
+  await requireMember(env, marketId, player.id);
+  const res = await env.UNDERGROUND.get(env.UNDERGROUND.idFromName(marketId)).fetch('https://underground/internal/kick', { method: 'POST', body: JSON.stringify({ pid: player.id }) });
+  const b = await readBody(res);
+  const seated = typeof b.seated === 'string' ? b.seated : null;
+  if (!seated) await stub(env, marketId).fetch('https://market/internal/underground/release', { method: 'POST', headers: identity(player) });
+  return json({ ok: true, seated });
+}
+
 /** 地下の WebSocket: GET /api/v1/market/:id/underground/ws?token=…（トークンは undergroundEnterApi が出したもの） */
 export async function undergroundConnect(req: Request, env: Env, marketId: string): Promise<Response> {
   if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') throw new HttpError(426, 'upgrade_required', 'WebSocket で接続してください');

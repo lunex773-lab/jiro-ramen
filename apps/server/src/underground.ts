@@ -19,6 +19,7 @@ import {
   giveShapeProblem,
   ugTable,
   ugWalkable,
+  UG_IDLE_MS,
   type ArmorySummary,
   type MjAction,
   type MjCall,
@@ -74,6 +75,8 @@ interface Member extends UgMemberView {
   gUntil: number;
   /** 配っていない変化がある */
   dirty: boolean;
+  /** 最後に何か届いた時刻（UG_IDLE_MS 届かなければ通信が途切れたものとして出す） */
+  lastSeen: number;
 }
 
 export class UndergroundRoom extends DurableObject<Env> {
@@ -81,6 +84,7 @@ export class UndergroundRoom extends DurableObject<Env> {
   private buckets = new WeakMap<WebSocket, TokenBucket>();
   private loop: ReturnType<typeof setInterval> | null = null;
   private lastRenew = 0;
+  private lastReap = 0;
   private gestureSeq = 0;
   private marketId: string | null = null;
   private casino: UgCasino;
@@ -141,6 +145,13 @@ export class UndergroundRoom extends DurableObject<Env> {
     const url = new URL(req.url);
     if (url.pathname === '/ws') return this.accept(req);
     if (url.pathname === '/internal/count' && req.method === 'GET') return Response.json({ count: this.members.size });
+    // 地下から出す（市場の画面の「地下から出る」。本人だけ。オーナーの報告 2026-12-02）
+    if (url.pathname === '/internal/kick' && req.method === 'POST') {
+      const body = safeJsonParse(await req.text());
+      const pid = isObj(body) && typeof body.pid === 'string' ? body.pid : null;
+      if (!pid) return Response.json({ ok: false }, { status: 400 });
+      return Response.json(await this.kick(pid));
+    }
     return new Response('not found', { status: 404 });
   }
 
@@ -198,6 +209,8 @@ export class UndergroundRoom extends DurableObject<Env> {
     const me = this.members.get(a.pid);
     if (!me) return;
     const now = Date.now();
+    me.lastSeen = now;
+    if (msg.t === 'hb') return;
     switch (msg.t) {
       case 'pos': {
         // 通信の揺れで位置がまとめて届くこともあるので、送る間隔（0.25 秒）より短くは見ない
@@ -336,7 +349,7 @@ export class UndergroundRoom extends DurableObject<Env> {
   }
 
   private newMember(a: Attachment): Member {
-    return { pid: a.pid, name: a.name, x: a.x, z: a.z, yaw: a.yaw, mv: false, g: null, gs: 0, companyId: a.companyId, posAt: Date.now(), gUntil: 0, dirty: true };
+    return { pid: a.pid, name: a.name, x: a.x, z: a.z, yaw: a.yaw, mv: false, g: null, gs: 0, companyId: a.companyId, posAt: Date.now(), gUntil: 0, dirty: true, lastSeen: Date.now() };
   }
 
   private async drop(ws: WebSocket): Promise<void> {
@@ -383,6 +396,10 @@ export class UndergroundRoom extends DurableObject<Env> {
 
   private tick(): void {
     const now = Date.now();
+    if (now - this.lastReap >= 1000) {
+      this.lastReap = now;
+      this.reap(now);
+    }
     const changed: UgMemberView[] = [];
     for (const m of this.members.values()) {
       if (m.g && m.gUntil > 0 && now >= m.gUntil) {
@@ -511,6 +528,42 @@ export class UndergroundRoom extends DurableObject<Env> {
     }
   }
 
+  /**
+   * 通信が途切れた人を出す（オーナーの報告 2026-12-02: 地上に戻ったのに地下にいる扱いのまま、次の日を始められなくなった）。
+   * ・UG_IDLE_MS なにも届かない人（生きている知らせも来ない）は、切れたものとして出す（切れたことが届かないと、札を延ばし続けていた）
+   * ・台の席にいるのに地下にいない人（サーバーが止まって戻ったときなど）は「切れている」にする（台の決まりで席を立たせる）
+   */
+  private reap(now: number): void {
+    for (const m of [...this.members.values()]) {
+      if (now - m.lastSeen < UG_IDLE_MS) continue;
+      const sockets = this.ctx.getWebSockets(m.pid);
+      for (const ws of sockets) this.bye(ws, 'idle', '通信が途切れたため、地上に戻りました', UG_CLOSE.idle);
+      // 接続が残っていなくても人は消す
+      if (sockets.length === 0 && this.members.delete(m.pid)) {
+        this.broadcast({ t: 'part', pid: m.pid });
+        this.trades.drop(m.pid);
+        if (this.casino.isSeated(m.pid)) this.casino.away(m.pid, true, now);
+        else void this.leaveMarket(m.companyId);
+      }
+    }
+    for (const pid of this.casino.seatedPids()) if (!this.members.has(pid)) this.casino.away(pid, true, now);
+  }
+
+  /** 地下から出す（本人の「地下から出る」）: 接続を閉じ、台の席を立たせ、席にいなければ札を外す。まだ席にいる台のゲームの名前を返す */
+  private async kick(pid: string): Promise<{ ok: true; seated: string | null }> {
+    const m = this.members.get(pid);
+    const companyId = m?.companyId ?? this.casino.companyOf(pid);
+    for (const ws of this.ctx.getWebSockets(pid)) this.bye(ws, 'left', '地下から出ました', UG_CLOSE.left);
+    if (this.members.delete(pid)) {
+      this.broadcast({ t: 'part', pid });
+      this.trades.drop(pid);
+    }
+    const seated = this.casino.isSeated(pid) ? await this.casino.forceLeave(pid, Date.now()) : null;
+    if (seated) this.casino.away(pid, true, Date.now());
+    else if (companyId) await this.leaveMarket(companyId);
+    return { ok: true, seated };
+  }
+
   private async leaveMarket(companyId: string): Promise<void> {
     const st = this.market();
     if (!st) return;
@@ -540,6 +593,8 @@ export function parseUgMsg(v: unknown): UgClientMsg | null {
   switch (v.t) {
     case 'hello':
       return isNum(v.v, 1000) ? { t: 'hello', v: v.v } : null;
+    case 'hb':
+      return { t: 'hb' };
     case 'pos':
       return isNum(v.x, 200) && isNum(v.z, 200) && isNum(v.yaw, 100) && typeof v.mv === 'boolean' ? { t: 'pos', x: v.x, z: v.z, yaw: v.yaw, mv: v.mv } : null;
     case 'gesture':

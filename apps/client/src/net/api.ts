@@ -273,6 +273,11 @@ export class Api {
     return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/underground/enter`, { method: 'POST', token, body: '{}' });
   }
 
+  /** 地下から出る（地上に戻ったのに地下にいる扱いのままのとき。seated はまだ席が残っている台のゲーム） */
+  undergroundLeave(token: string, marketId: string): Promise<{ ok: boolean; seated: string | null }> {
+    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/underground/leave`, { method: 'POST', token, body: '{}' });
+  }
+
   undergroundWsUrl(marketId: string, ugToken: string): string {
     const u = new URL(`${this.base}/api/v1/market/${encodeURIComponent(marketId)}/underground/ws`);
     u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';

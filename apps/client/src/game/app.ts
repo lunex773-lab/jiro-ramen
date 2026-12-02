@@ -381,6 +381,24 @@ export class App {
       toast(this.uiLayer, (e as Error)?.message ?? '始められませんでした', 'danger', 5000);
       return;
     }
+    if (!r.ok && r.code === 'underground') {
+      // 地上に戻ったのに地下にいる扱いのまま（オーナーの報告 2026-12-02）: 「地下から出る」で地下の接続を閉じ、席を立たせて札を外す
+      const go = await confirmDialog(this.uiLayer, '地下にいる扱いになっています', `${r.message}　地上に戻ったのにこの知らせが出るときは、「地下から出る」を押してください（地下の台の席も立ちます。麻雀の対局中は終局まで自動で打ちます）。`, '地下から出る');
+      if (!go) return;
+      try {
+        const out = await api.undergroundLeave(auth.token, marketId);
+        if (out.seated) {
+          await alertDialog(this.uiLayer, '地下から出ました', `${out.seated}の勝負の途中です。終わると次の日を始められます（ブラックジャック・ポーカーは数十秒、麻雀は終局まで）。少し待ってから、もう一度始めてください。`, 'わかった');
+          return;
+        }
+        toast(this.uiLayer, '地下から出ました', 'good', 2500);
+      } catch (e) {
+        toast(this.uiLayer, (e as Error)?.message ?? '地下から出られませんでした', 'danger', 5000);
+        return;
+      }
+      await this.startMarketPlay(api, auth, marketId);
+      return;
+    }
     if (!r.ok) {
       const waiting = r.code === 'sync_pending' || r.code === 'syncing';
       await alertDialog(
