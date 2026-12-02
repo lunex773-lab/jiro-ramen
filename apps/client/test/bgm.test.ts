@@ -1,0 +1,211 @@
+// 地下カジノの BGM（統合演出設計書 2・9）: 曲の選び方・ゆれ防止・和音とベースと旋律の決まり・楽器の音の高さ
+import { describe, expect, it } from 'vitest';
+import { bgmSpaceFor, UgBgm } from '../src/audio/bgm/engine';
+import { INST_SR, renderAir, renderDrum, renderInst, renderPluck, renderSynthBass, mtof, seeded, type DrumId, type Inst } from '../src/audio/bgm/kit';
+import { QUALITY, chord, chordAt, chordTones, form, phrase, voicing, walkBar } from '../src/audio/bgm/theory';
+import { TRACKS } from '../src/audio/bgm/tracks';
+
+/** 自己相関で基本の周波数を測る（f の ±12% の範囲で探す） */
+function pitchOf(d: Float32Array, sr: number, f: number): number {
+  const from = Math.floor(sr * 0.08);
+  const n = Math.floor(sr * 0.12);
+  const lo = Math.floor(sr / (f * 1.12));
+  const hi = Math.ceil(sr / (f * 0.88));
+  let best = lo;
+  let bv = -Infinity;
+  const corr = (lag: number) => {
+    let s = 0;
+    for (let i = from; i < from + n; i++) s += d[i]! * d[i + lag]!;
+    return s;
+  };
+  for (let lag = lo; lag <= hi; lag++) {
+    const v = corr(lag);
+    if (v > bv) {
+      bv = v;
+      best = lag;
+    }
+  }
+  // 放物線で小数の遅れを求める
+  const a = corr(best - 1);
+  const b = corr(best);
+  const c = corr(best + 1);
+  const shift = (a - c) / (2 * (a - 2 * b + c)) || 0;
+  return sr / (best + shift);
+}
+
+const cents = (a: number, b: number) => 1200 * Math.log2(a / b);
+
+describe('曲の選び方（オーナーの判断 2026-12-02）', () => {
+  it('座っている間はその台のゲームの曲', () => {
+    expect(bgmSpaceFor('casino', 'blackjack')).toBe('blackjack');
+    expect(bgmSpaceFor('casino', 'holdem')).toBe('poker');
+    expect(bgmSpaceFor('mahjong', 'mahjong')).toBe('mahjong');
+    expect(bgmSpaceFor('slots', 'slot')).toBe('slot');
+  });
+  it('歩いている間は部屋で決める（カジノの部屋は THE SELECTION）', () => {
+    expect(bgmSpaceFor('casino', null)).toBe('selection');
+    expect(bgmSpaceFor('mahjong', null)).toBe('mahjong');
+    expect(bgmSpaceFor('slots', null)).toBe('slot');
+    for (const a of ['lobby', 'lounge', 'hall', 'corridor', 'market', null] as const) expect(bgmSpaceFor(a, null)).toBe('lounge');
+  });
+  it('6 つの空間すべてに別の曲がある', () => {
+    const titles = Object.values(TRACKS).map((t) => t.title);
+    expect(new Set(titles).size).toBe(6);
+    expect(titles).toEqual(['CASINO LOUNGE', 'THE SELECTION', 'BLACKJACK', 'POKER ROOM', 'MAHJONG ROOM', 'SLOT FLOOR']);
+  });
+});
+
+describe('部屋の境目でゆれない', () => {
+  const bgm = () => new UgBgm({ enabled: () => true, volume: () => 0.3, lowLoad: () => false });
+  it('入ったときはすぐ、部屋を移ったら 0.6 秒続いてから切り替える', () => {
+    const b = bgm();
+    b.update('lounge', 0.016);
+    expect(b.space).toBe('lounge');
+    b.update('selection', 0.016);
+    b.update('selection', 0.3);
+    expect(b.space).toBe('lounge');
+    b.update('selection', 0.35);
+    expect(b.space).toBe('selection');
+  });
+  it('境目を行ったり来たりしても切り替わらない', () => {
+    const b = bgm();
+    b.update('lounge', 0.016);
+    for (let i = 0; i < 40; i++) b.update(i % 20 < 10 ? 'selection' : 'lounge', 0.05);
+    expect(b.space).toBe('lounge');
+  });
+  it('止める（地下を出る）のはすぐ', () => {
+    const b = bgm();
+    b.update('slot', 0.016);
+    b.update(null, 0.016);
+    expect(b.space).toBe(null);
+  });
+});
+
+describe('和音・ボイシング', () => {
+  it('名前から和音', () => {
+    expect(chord('Bbm7')).toEqual({ root: 10, q: 'm7' });
+    expect(chord('F#7alt')).toEqual({ root: 6, q: '7alt' });
+    expect(chord('Eb')).toEqual({ root: 3, q: 'maj7' });
+    expect(() => chord('H7')).toThrow();
+  });
+  it('ボイシングは和音の音と 9・13 度だけで、真ん中のあたりにあり、前の和音から大きく動かない', () => {
+    const r = seeded(5);
+    let prev: number[] | null = null;
+    const names = ['Fmaj7', 'Gm7', 'C7', 'Am7', 'D7b9', 'Bbm7', 'Eb7', 'Em7b5', 'A7alt', 'G7sus', 'Cmadd9', 'Dm6'];
+    for (let i = 0; i < 200; i++) {
+      const c = chord(names[Math.floor(r() * names.length)]!);
+      const v = voicing(c, 62, prev);
+      const allowed = new Set([...QUALITY[c.q].a, ...QUALITY[c.q].b].map((x) => (c.root + x) % 12));
+      for (const m of v) expect(allowed.has(m % 12)).toBe(true);
+      const mean = v.reduce((a, b) => a + b, 0) / v.length;
+      expect(Math.abs(mean - 62)).toBeLessThanOrEqual(7);
+      if (prev) expect(Math.abs(v[0]! - prev[0]!)).toBeLessThanOrEqual(9);
+      prev = v;
+    }
+  });
+});
+
+describe('ウォーキングベース', () => {
+  const f = form(['Fmaj7', 'Fmaj7', 'Gm7', 'C7', 'Am7', 'D7b9', 'Gm7', 'C7sus C7', 'Fmaj7', 'F7', 'Bbmaj7', 'Bbm7 Eb7', 'Am7', 'D7', 'Gm7 C7', 'Fmaj7 C7']);
+  it('和音の頭は根音、次の和音の前は半音か 5 度で寄る。範囲の中', () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const r = seeded(seed);
+      let prev = 41;
+      for (let bar = 0; bar < 64; bar++) {
+        const cs = f[bar % f.length]!;
+        const next = chordAt(f, bar + 1, 0);
+        const ms = walkBar(r, cs, next, prev);
+        expect(ms).toHaveLength(4);
+        for (const m of ms) {
+          expect(m).toBeGreaterThanOrEqual(31);
+          expect(m).toBeLessThanOrEqual(50);
+        }
+        const per = 4 / cs.length;
+        cs.forEach((c, k) => {
+          expect(((ms[k * per]! % 12) + 12) % 12).toBe(c.root);
+          const nx = k + 1 < cs.length ? cs[k + 1]! : next;
+          const last = ms[k * per + per - 1]!;
+          const d = (((last - nx.root) % 12) + 12) % 12;
+          // 半音下・半音上・5 度（または同じ高さを避けた半音下）
+          expect([11, 1, 7]).toContain(d);
+        });
+        // 跳びすぎない（小節の中は 9 半音まで。和音の頭は範囲に収めるためオクターブまで）
+        for (let k = 1; k < 4; k++) expect(Math.abs(ms[k]! - ms[k - 1]!)).toBeLessThanOrEqual(k % per === 0 ? 12 : 9);
+        prev = ms[3]!;
+      }
+    }
+  });
+});
+
+describe('旋律の句', () => {
+  it('範囲の中、時間の順、最後の休みを守り、最後は和音の音', () => {
+    for (let seed = 1; seed <= 50; seed++) {
+      const r = seeded(seed);
+      const c = chord(['Cm7', 'F7', 'Bbmaj7', 'Ebmaj7'][seed % 4]!);
+      const notes = phrase(r, { bars: 4, chordAt: () => c, lo: 60, hi: 79, density: 0.4, restEnd: 2 });
+      expect(notes.length).toBeGreaterThan(2);
+      let t = -1;
+      for (const n of notes) {
+        expect(n.m).toBeGreaterThanOrEqual(60);
+        expect(n.m).toBeLessThanOrEqual(79);
+        expect(n.beat).toBeGreaterThan(t);
+        expect(n.dur).toBeGreaterThan(0);
+        expect(n.beat).toBeLessThan(14);
+        expect(n.vel).toBeGreaterThan(0);
+        expect(n.vel).toBeLessThanOrEqual(1);
+        t = n.beat;
+      }
+      const last = notes[notes.length - 1]!;
+      expect(chordTones(c, 0, 127)).toContain(last.m);
+    }
+  });
+});
+
+describe('楽器の音（合成）', () => {
+  const insts: [Inst, number[]][] = [
+    ['piano', [36, 48, 60, 72, 84]],
+    ['rhodes', [48, 60, 72]],
+    ['bass', [31, 36, 43, 50]],
+    ['guitar', [52, 60, 69, 76]],
+    ['koto', [57, 62, 69, 81]],
+  ];
+  for (const [inst, ms] of insts) {
+    it(`${inst}: 音の高さが合っている（±12 セント）・割れない・消えていく`, () => {
+      const sr = INST_SR[inst];
+      for (const m of ms) {
+        const d = renderInst(inst, m, sr);
+        let peak = 0;
+        for (const x of d) {
+          expect(Number.isFinite(x)).toBe(true);
+          peak = Math.max(peak, Math.abs(x));
+        }
+        expect(peak).toBeLessThanOrEqual(0.51);
+        expect(Math.abs(cents(pitchOf(d, sr, mtof(m)), mtof(m)))).toBeLessThan(12);
+        const rms = (a: number, b: number) => Math.sqrt(d.subarray(a, b).reduce((s, x) => s + x * x, 0) / (b - a));
+        expect(rms(d.length - Math.floor(sr * 0.2), d.length)).toBeLessThan(rms(0, Math.floor(sr * 0.2)) * 0.25);
+      }
+    });
+  }
+  it('ベル・シンセの粒・シンセベース・打楽器・空気の音も、数値が壊れず割れない', () => {
+    const all: Float32Array[] = [renderInst('bell', 84, 32000), renderPluck(70, 32000, 0.5, true), renderPluck(80, 32000, 1, false), renderSynthBass(29, 24000, 0.25), renderSynthBass(41, 24000, 1), renderAir(22050, 650)];
+    for (const id of ['kickSoft', 'kickE', 'brushTap', 'brushSwish', 'ride', 'hatPedal', 'hatC', 'hatO', 'rim', 'clap', 'tick', 'tomLow'] as DrumId[]) all.push(renderDrum(id, 32000));
+    for (const d of all) {
+      let peak = 0;
+      for (const x of d) {
+        expect(Number.isFinite(x)).toBe(true);
+        peak = Math.max(peak, Math.abs(x));
+      }
+      expect(peak).toBeGreaterThan(0.05);
+      expect(peak).toBeLessThanOrEqual(0.61);
+    }
+  });
+  it('空気の音は 8 秒でつなぎ目なく回る（つなぎ目の差が、ふだんの隣り合う差より大きくない）', () => {
+    for (const c of [650, 950]) {
+      const d = renderAir(22050, c);
+      expect(d.length).toBe(22050 * 8);
+      let maxStep = 0;
+      for (let i = 1; i < d.length; i++) maxStep = Math.max(maxStep, Math.abs(d[i]! - d[i - 1]!));
+      expect(Math.abs(d[d.length - 1]! - d[0]!)).toBeLessThanOrEqual(maxStep);
+    }
+  });
+});

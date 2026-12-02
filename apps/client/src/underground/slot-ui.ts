@@ -470,6 +470,5 @@ export class SlotUi {
   dispose(): void {
     window.removeEventListener('keydown', this.keyHandler);
     if (this.jpTimer !== null) window.clearTimeout(this.jpTimer);
-    this.sound.stopLoop();
   }
 }

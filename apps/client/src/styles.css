@@ -1761,6 +1761,40 @@ details.amenities:not([open]) > :not(summary) { display: none; }
   font-size: 14px;
 }
 .ug-top .ug-money { margin-left: auto; color: #ffe08a; }
+/* BGM（統合演出設計書 2・12）: 上の帯の 🎵 と、オン/オフ・大きさの小さな画面 */
+.ug-bgm-btn {
+  pointer-events: auto;
+  width: 34px;
+  height: 30px;
+  padding: 0;
+  border-radius: 999px;
+  background: rgba(10, 8, 6, 0.72);
+  border: 1px solid rgba(176, 141, 87, 0.6);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.ug-bgm-btn.off { opacity: 0.6; }
+.ug-bgm-panel {
+  position: absolute;
+  top: calc(var(--sat) + 44px);
+  right: calc(var(--sar) + 8px);
+  width: min(260px, calc(100% - var(--sal) - var(--sar) - 16px));
+  pointer-events: auto;
+  background: rgba(12, 9, 7, 0.92);
+  border: 1px solid rgba(176, 141, 87, 0.7);
+  border-radius: 12px;
+  padding: 8px 12px 10px;
+  color: #f0e6d8;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.6);
+  z-index: 5;
+}
+.ug-bgm-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #ffd98a; }
+.ug-bgm-head .btn { padding: 4px 10px; min-height: 0; font-size: 12px; }
+.ug-bgm-now { margin: 4px 0 6px; font-size: 12px; font-weight: 800; color: #e6c98f; letter-spacing: 0.06em; }
+.ug-bgm-panel .kv { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0; font-size: 13px; }
+.ug-bgm-panel input[type='range'] { flex: 1; max-width: 150px; accent-color: #d8b25e; }
+.ug-bgm-panel input[type='checkbox'] { width: 20px; height: 20px; accent-color: #d8b25e; }
 .ug-card {
   position: absolute;
   left: 50%;

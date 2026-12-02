@@ -1409,7 +1409,9 @@ test.describe('設定画面とタイトルへの帰還（第2版 21）', () => {
     // 各項目を操作する
     await scr.locator('label', { hasText: '効果音' }).locator('input').uncheck();
     await scr.locator('label', { hasText: 'コールの読み上げ' }).locator('input').uncheck();
-    await scr.locator('label', { hasText: '音量' }).locator('input').fill('0.3');
+    await scr.locator('[data-setting="volume"]').fill('0.3');
+    await scr.locator('[data-setting="bgm"]').uncheck();
+    await scr.locator('[data-setting="bgmVolume"]').fill('0.6');
     await scr.locator('label', { hasText: '視点の感度' }).locator('input').fill('1.8');
     await scr.locator('label', { hasText: '上下の視点操作を反転' }).locator('input').check();
     await scr.locator('label', { hasText: '画質' }).locator('select').selectOption('low');
@@ -1418,7 +1420,7 @@ test.describe('設定画面とタイトルへの帰還（第2版 21）', () => {
     await scr.locator('[data-setting="playerName"]').blur();
     // ゲームに反映される（名前は店の中でもすぐ変わる）
     const a1 = await app(page);
-    expect(a1.settings).toMatchObject({ sound: false, voice: false, volume: 0.3, lookSensitivity: 1.8, invertY: true, quality: 'low', showFps: true, playerName: 'ラーメン太郎' });
+    expect(a1.settings).toMatchObject({ sound: false, voice: false, volume: 0.3, bgm: false, bgmVolume: 0.6, lookSensitivity: 1.8, invertY: true, quality: 'low', showFps: true, playerName: 'ラーメン太郎' });
     expect(a1.sens).toBe(1.8);
     expect(a1.invert).toBe(true);
     expect(a1.quality).toBe('low');
@@ -1443,7 +1445,7 @@ test.describe('設定画面とタイトルへの帰還（第2版 21）', () => {
     await page.reload();
     await page.getByText('ひとりで経営する').waitFor();
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('jiro.settings') ?? '{}'));
-    expect(saved).toMatchObject({ sound: false, voice: false, volume: 0.3, lookSensitivity: 1.8, invertY: true, quality: 'low', showFps: true, playerName: 'ラーメン太郎' });
+    expect(saved).toMatchObject({ sound: false, voice: false, volume: 0.3, bgm: false, bgmVolume: 0.6, lookSensitivity: 1.8, invertY: true, quality: 'low', showFps: true, playerName: 'ラーメン太郎' });
     await press(page.getByRole('button', { name: '設定', exact: true }));
     await expect(page.locator('.screen.settings label', { hasText: '画質' }).locator('select')).toHaveValue('low');
     await expect(page.locator('.screen.settings [data-setting="playerName"]')).toHaveValue('ラーメン太郎');

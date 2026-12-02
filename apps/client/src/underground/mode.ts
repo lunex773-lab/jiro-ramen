@@ -13,6 +13,7 @@ import {
   UG_GESTURES,
   UG_MAP,
   UG_MAX_MEMBERS,
+  ugAreaAt,
   ugEscape,
   ugMove,
   type UgGesture,
@@ -38,6 +39,8 @@ import { MahjongUi } from './mahjong-ui';
 import { TradeUi } from './trade-ui';
 import { SlotUi } from './slot-ui';
 import { SlotSound } from './slot-sound';
+import { UgBgm, bgmSpaceFor } from '../audio/bgm/engine';
+import { TRACKS } from '../audio/bgm/tracks';
 
 type TargetKind = 'elevator' | 'table' | 'merchant' | 'bartender' | 'player';
 
@@ -92,6 +95,8 @@ export interface UgModeOptions {
   onExit(reason: string | null, bought: { money: number; armory: ArmorySummary } | null): void;
   /** 効果音の設定（スロットの音） */
   sound?: { enabled(): boolean; volume(): number };
+  /** BGM の設定（オン/オフと BGM の音量。地下の画面の 🎵 から変えると set で保存する）。master は全体の音量 */
+  bgm?: { get(): { on: boolean; volume: number }; set(on: boolean, volume: number): void; master(): number; lowLoad(): boolean };
 }
 
 export class UndergroundMode {
@@ -134,6 +139,10 @@ export class UndergroundMode {
     () => this.o.sound?.enabled() ?? true,
     () => this.o.sound?.volume() ?? 0.7,
   );
+  /** 地下カジノの BGM（いる部屋・座った台の曲。統合演出設計書 2） */
+  private bgm: UgBgm;
+  private bgmBtn: HTMLButtonElement;
+  private bgmPanel: HTMLElement | null = null;
   private jpBanner: HTMLElement | null = null;
   /** プレイヤー間取引の画面 */
   private trade: { id: string; ui: TradeUi | null } | null = null;
@@ -147,6 +156,14 @@ export class UndergroundMode {
     o.controls.yaw = UG_MAP.elevator.yaw;
     o.controls.pitch = 0;
     this.topCount = h('span', { class: 'ug-count' }, `👥 1/${UG_MAX_MEMBERS}`);
+    this.bgm = new UgBgm({
+      enabled: () => o.bgm?.get().on ?? true,
+      volume: () => (o.bgm?.master() ?? 0.7) * (o.bgm?.get().volume ?? 0.35),
+      lowLoad: () => o.bgm?.lowLoad() ?? false,
+    });
+    this.bgmBtn = h('button', { class: 'ug-bgm-btn', type: 'button', 'data-ug-bgm-btn': '', 'aria-label': 'BGM' }) as HTMLButtonElement;
+    this.bgmBtn.addEventListener('click', () => this.toggleBgmPanel());
+    this.renderBgmBtn();
     this.crosshair = h('div', { class: 'crosshair' });
     this.focusLabel = h('div', { class: 'focus-label' });
     this.card = h('div', { class: 'ug-card', hidden: true });
@@ -173,6 +190,7 @@ export class UndergroundMode {
         h('span', { class: 'ug-title' }, `🥃 地下 · ${o.companyName}`),
         this.topCount,
         this.moneyEl,
+        this.bgmBtn,
       ),
       this.crosshair,
       this.focusLabel,
@@ -285,9 +303,12 @@ export class UndergroundMode {
     this.scene.slots.jackpot(m.machine, m.coins);
     const mine = this.seated === m.machine && this.tableUi?.jackpot;
     if (mine) {
+      // BGM を下げてファンファーレを目立たせる（オーナーの判断 2026-12-02）
+      this.bgm.duck(0.2, 9);
       this.tableUi!.jackpot!(m.coins);
       return;
     }
+    this.bgm.duck(0.45, 3);
     this.slotSound.notice();
     this.jpBanner?.remove();
     const b = h(
@@ -643,6 +664,7 @@ export class UndergroundMode {
     }
     this.scene.setCamera(this.pos.x, this.pos.z, c.yaw, c.pitch, moving, dt, this.seated ? 1.22 : undefined);
     this.tableUi?.tick();
+    this.updateBgm(dt);
     this.scene.update(t, dt);
     this.scene.render();
     // 注視している物（1 秒に 10 回）
@@ -811,9 +833,82 @@ export class UndergroundMode {
     this.el.append(this.shop);
   }
 
+  // ───────────── BGM（統合演出設計書 2・12） ─────────────
+
+  /** いる部屋・座った台から曲を選ぶ。スロットのボーナス中は盛り上げた版（BIG はさらに） */
+  private updateBgm(dt: number): void {
+    const game = this.seated ? (UG_MAP.tables.find((x) => x.id === this.seated)?.game ?? null) : null;
+    const space = this.welcomed && !this.leaving && !this.exited ? bgmSpaceFor(ugAreaAt(this.pos), game) : null;
+    this.bgm.update(space, dt);
+    const v = this.seated ? this.tables.get(this.seated) : undefined;
+    this.bgm.setEnergy(v?.game === 'slot' && v.bonus ? (v.bonus.kind === 'big' ? 2 : 1) : 0);
+    // 流すはずの曲（data-bgm）と、実際に鳴らしている曲（data-bgm-playing。鳴らせる前・切ったときは空）
+    const now = this.bgm.space ?? '';
+    if (this.el.dataset.bgm !== now) {
+      this.el.dataset.bgm = now;
+      // 開いている 🎵 は曲の名前だけ書き換える（つまみを動かしている途中でも邪魔しない）
+      const label = this.bgmPanel?.querySelector('[data-ug-bgm-now]');
+      if (label) label.textContent = this.bgmNowText();
+    }
+    const playing = this.bgm.playing ?? '';
+    if (this.el.dataset.bgmPlaying !== playing) this.el.dataset.bgmPlaying = playing;
+  }
+
+  private bgmNowText(): string {
+    const sp = this.bgm.space;
+    return (this.o.bgm?.get().on ?? true) && sp ? `♪ ${TRACKS[sp].title}` : '（止めています）';
+  }
+
+  private renderBgmBtn(): void {
+    const on = this.o.bgm?.get().on ?? true;
+    this.bgmBtn.textContent = on ? '🎵' : '🔇';
+    this.bgmBtn.classList.toggle('off', !on);
+  }
+
+  /** 🎵: BGM のオン/オフと大きさ（設定に保存する。全体の音量は設定の画面で） */
+  private toggleBgmPanel(): void {
+    if (this.bgmPanel) {
+      this.bgmPanel.remove();
+      this.bgmPanel = null;
+      return;
+    }
+    this.bgmPanel = h('div', { class: 'ug-bgm-panel', 'data-ug-bgm-panel': '' });
+    this.el.append(this.bgmPanel);
+    this.renderBgmPanel();
+  }
+
+  private renderBgmPanel(): void {
+    const p = this.bgmPanel;
+    if (!p) return;
+    // 操作のたびに今の値を読む（描いたときの値を使うと、もう片方の変更を上書きしてしまう）
+    const now = () => this.o.bgm?.get() ?? { on: true, volume: 0.35 };
+    const cur = now();
+    const set = (on: boolean, volume: number) => {
+      this.o.bgm?.set(on, volume);
+      this.renderBgmBtn();
+    };
+    p.replaceChildren(
+      h('div', { class: 'ug-bgm-head' }, h('b', null, '🎵 BGM'), h('button', { class: 'btn ghost', type: 'button', 'data-ug-bgm-close': '', onclick: () => this.toggleBgmPanel() }, '閉じる')),
+      h('div', { class: 'ug-bgm-now', 'data-ug-bgm-now': '' }, this.bgmNowText()),
+      h(
+        'label',
+        { class: 'kv' },
+        h('span', null, '流す'),
+        h('input', { type: 'checkbox', checked: cur.on, 'data-ug-bgm-on': '', onchange: (e: Event) => { set((e.target as HTMLInputElement).checked, now().volume); this.renderBgmPanel(); } }),
+      ),
+      h(
+        'label',
+        { class: 'kv' },
+        h('span', null, '大きさ'),
+        h('input', { type: 'range', min: '0', max: '1', step: '0.05', value: String(cur.volume), 'data-ug-bgm-vol': '', oninput: (e: Event) => set(now().on, Number((e.target as HTMLInputElement).value)) }),
+      ),
+    );
+  }
+
   dispose(): void {
     this.conn.close();
     this.tableUi?.dispose?.();
+    this.bgm.dispose();
     this.slotSound.dispose();
     this.scene.dispose();
     this.el.remove();

@@ -1,9 +1,11 @@
 // スロットの効果音（オリジナル。WebAudio で合成する。実在機種の音は使わない）。
-// レバー・停止・BET・払い出し・JIRO! ランプ・リプレイ・ボーナスの音楽・ジャックポットのファンファーレ
+// レバー・停止・BET・払い出し・JIRO! ランプ・リプレイ・ボーナスの始まりと終わり・ジャックポットのファンファーレ。
+// ボーナス中の音楽は地下の BGM（SLOT FLOOR の盛り上げた版。audio/bgm）が受け持つ（オーナーの判断 2026-12-02）
+import { unlockAudio } from '../audio/context';
+
 export class SlotSound {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
-  private loop: number | null = null;
 
   constructor(
     private enabled: () => boolean,
@@ -12,13 +14,10 @@ export class SlotSound {
 
   /** タップの中で呼ぶ（iOS の自動再生の制限） */
   unlock(): void {
-    if (this.ctx) {
-      if (this.ctx.state === 'suspended') void this.ctx.resume();
-      return;
-    }
-    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AC) return;
-    this.ctx = new AC();
+    // 再生環境はゲーム全体で 1 つ（効果音・BGM と同じもの）
+    const c = unlockAudio();
+    if (!c || this.ctx) return;
+    this.ctx = c;
     this.master = this.ctx.createGain();
     this.master.gain.value = this.volume() * 0.8;
     this.master.connect(this.ctx.destination);
@@ -101,29 +100,10 @@ export class SlotSound {
   bonusStart(big: boolean): void {
     const notes = big ? [523, 659, 784, 1047, 784, 1047, 1319] : [523, 659, 784, 1047];
     notes.forEach((f, i) => this.tone(f, 0.18, 'square', 0.1, i * 0.12));
-    this.startLoop(big);
   }
 
   bonusEnd(): void {
-    this.stopLoop();
     [1047, 784, 659, 523].forEach((f, i) => this.tone(f, 0.16, 'triangle', 0.1, i * 0.1));
-  }
-
-  /** ボーナス中の音楽（短いフレーズを繰り返す） */
-  private startLoop(big: boolean): void {
-    this.stopLoop();
-    const phrase = big ? [523, 659, 784, 659, 587, 698, 880, 698] : [440, 523, 659, 523, 494, 587, 698, 587];
-    let i = 0;
-    this.loop = window.setInterval(() => {
-      this.tone(phrase[i % phrase.length]!, 0.14, 'square', 0.045);
-      if (i % 4 === 0) this.tone(phrase[i % phrase.length]! / 2, 0.2, 'triangle', 0.06);
-      i++;
-    }, 180);
-  }
-
-  stopLoop(): void {
-    if (this.loop !== null) window.clearInterval(this.loop);
-    this.loop = null;
   }
 
   /** ジャックポット（当てた人。約 8 秒の大きなファンファーレ） */
@@ -148,9 +128,10 @@ export class SlotSound {
     [784, 1047, 1319, 1568].forEach((f, i) => this.tone(f, 0.25, 'square', 0.08, i * 0.12));
   }
 
+  /** 再生環境はほかと共有なので閉じない（つないだ音量の節だけ外す） */
   dispose(): void {
-    this.stopLoop();
-    void this.ctx?.close();
+    this.master?.disconnect();
+    this.master = null;
     this.ctx = null;
   }
 }

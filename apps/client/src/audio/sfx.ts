@@ -3,6 +3,7 @@
 
 import type { GameEvent } from '@jiro/core';
 import { DanceMusic } from './dance';
+import { unlockAudio } from './context';
 
 export class Sfx {
   private ctx: AudioContext | null = null;
@@ -19,13 +20,10 @@ export class Sfx {
 
   /** ユーザー操作の中で呼ぶ（iOS の自動再生制限のため） */
   unlock(): void {
-    if (this.ctx) {
-      if (this.ctx.state === 'suspended') void this.ctx.resume();
-      return;
-    }
-    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AC) return;
-    this.ctx = new AC();
+    // 再生環境はゲーム全体で 1 つ（地下の BGM・スロットの音と同じもの）
+    const c = unlockAudio();
+    if (!c || this.ctx) return;
+    this.ctx = c;
     this.master = this.ctx.createGain();
     this.master.gain.value = this.volume;
     this.master.connect(this.ctx.destination);

@@ -1047,6 +1047,26 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   // ほかの会社が見える
   await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug?.scene.members.size ?? 0)).toBe(1);
   await expect(ug.locator('.ug-fade')).toBeHidden();
+  // BGM（統合演出設計書 2）: ロビーは CASINO LOUNGE。🎵 からオン/オフと大きさを変えると設定に保存される
+  await expect(ug).toHaveAttribute('data-bgm', 'lounge');
+  // 実際に鳴っている（エレベーターのボタンを押したときに音の再生環境が動き出している）
+  await expect(ug).toHaveAttribute('data-bgm-playing', 'lounge');
+  await ug.locator('[data-ug-bgm-btn]').click();
+  const bgmPanel = ug.locator('[data-ug-bgm-panel]');
+  await expect(bgmPanel.locator('[data-ug-bgm-now]')).toHaveText('♪ CASINO LOUNGE');
+  await shot(page, '70b-underground-bgm');
+  await bgmPanel.locator('[data-ug-bgm-vol]').fill('0.5');
+  await bgmPanel.locator('[data-ug-bgm-on]').uncheck();
+  await expect(ug.locator('[data-ug-bgm-btn]')).toHaveText('🔇');
+  // 切ると曲を止める（処理もしない）
+  await expect(ug).toHaveAttribute('data-bgm-playing', '');
+  await expect(bgmPanel.locator('[data-ug-bgm-now]')).toHaveText('（止めています）');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('jiro.settings') ?? '{}'))).toMatchObject({ bgm: false, bgmVolume: 0.5 });
+  await bgmPanel.locator('[data-ug-bgm-on]').check();
+  await expect(ug.locator('[data-ug-bgm-btn]')).toHaveText('🎵');
+  await expect(ug).toHaveAttribute('data-bgm-playing', 'lounge');
+  await bgmPanel.locator('[data-ug-bgm-close]').click();
+  await expect(bgmPanel).toHaveCount(0);
   await shot(page, '70-underground-arrive');
   // 歩く（前へ）→ 位置を送る
   await page.keyboard.down('w');
@@ -1071,6 +1091,8 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await expect(card).toContainText('ブラックジャック');
   await expect(card).toContainText('最低賭け金');
   await expect(card).toContainText('参加 0 / 4 人');
+  // カジノの部屋（台を選ぶ所）は THE SELECTION
+  await expect(ug).toHaveAttribute('data-bgm', 'selection');
   await shot(page, '71-underground-table');
   // 画面の確認用（SHOTS_DIR のときだけ）: 地下のあちこちを見る
   if (SHOTS) {
@@ -1110,6 +1132,7 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await join.click();
   const bjp = page.locator('[data-bj-panel]');
   await expect(bjp).toBeVisible();
+  await expect(ug).toHaveAttribute('data-bgm', 'blackjack');
   await expect(bjp).toContainText('賭けてください');
   const before = playerCompany(mock.market!, 'u1')!.state.money;
   await bjp.locator('[data-bj-bet]').click();
@@ -1144,6 +1167,7 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await page.locator('[data-he-buyin-ok]').click();
   const hep = page.locator('[data-he-panel]');
   await expect(hep).toBeVisible();
+  await expect(ug).toHaveAttribute('data-bgm', 'poker');
   expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(before2 - 100_000);
   await expect(hep.locator('[data-he-seat="0"] .pc:not(.back)')).toHaveCount(2);
   await expect(hep.locator('[data-he-seat="1"] .pc.back')).toHaveCount(2);
@@ -1176,6 +1200,7 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await page.locator('.modal').last().getByRole('button', { name: '預けて座る' }).click();
   const mjp = page.locator('[data-mj-panel]');
   await expect(mjp).toBeVisible();
+  await expect(ug).toHaveAttribute('data-bgm', 'mahjong');
   expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(before3 - MJ.deposit);
   await expect(mjp.locator('[data-mj-hand] .mj-hand-tile')).toHaveCount(14);
   await expect(mjp.locator('[data-mj-round]')).toContainText('東');
@@ -1214,6 +1239,8 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await page.locator('.modal').last().locator('[data-slot-buy-ok]').click();
   const slp = page.locator('[data-slot-panel]');
   await expect(slp).toBeVisible();
+  await expect(ug).toHaveAttribute('data-bgm', 'slot');
+  await expect(ug).toHaveAttribute('data-bgm-playing', 'slot');
   expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(before4 - 50_000);
   await expect(slp.locator('[data-slot-credit]')).toHaveText('500');
   // BET してからレバー。STOP は回り始めて少したってから押せる

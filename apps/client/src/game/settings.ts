@@ -4,7 +4,12 @@ import type { EventSlowConfig } from '@jiro/core';
 
 export interface Settings {
   sound: boolean;
+  /** 全体の音量（効果音と BGM の両方に掛かる） */
   volume: number;
+  /** 地下カジノの BGM（統合演出設計書 2・12。オーナーの判断 2026-12-02: 効果音とは別にオン/オフと音量） */
+  bgm: boolean;
+  /** BGM の音量（0〜1。全体の音量に掛ける。初期 35%） */
+  bgmVolume: number;
   /** コールなどの声を音声合成で読み上げる */
   voice: boolean;
   lookSensitivity: number;
@@ -31,6 +36,8 @@ const KEY = 'jiro.settings';
 export const DEFAULT_SETTINGS: Settings = {
   sound: true,
   volume: 0.7,
+  bgm: true,
+  bgmVolume: 0.35,
   voice: true,
   lookSensitivity: 1,
   invertY: false,

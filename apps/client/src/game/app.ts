@@ -201,9 +201,10 @@ export class App {
     // 通信が戻ったら、送信待ちの日を送る（じろ7 5-5）
     window.addEventListener('online', () => void this.retryPendingSend());
     window.addEventListener('pagehide', () => this.autosave('hidden'));
-    // iOS の音声制限: 最初のタッチで有効化
+    // iOS の音声制限: 最初のタッチで有効化（画面のボタンが伝わりを止めても届くよう、捕捉の段階で受ける。キーボードでも）
     const unlock = () => this.sfx.unlock();
-    window.addEventListener('pointerdown', unlock, { once: false, passive: true });
+    window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
+    window.addEventListener('keydown', unlock, { capture: true, passive: true });
   }
 
   applySettings(): void {
@@ -1049,6 +1050,8 @@ export class App {
     const c = this.controls;
     if (!mp || !world || !c || this.ug || this.ugBusy) return;
     this.ugBusy = true;
+    // 地下の BGM を鳴らせるよう、押した瞬間に音の再生環境を動かしておく
+    this.sfx.unlock();
     world.setElevatorOpen(true);
     toast(this.uiLayer, '🛗 地下へ……', 'info', 1500);
     try {
@@ -1069,6 +1072,16 @@ export class App {
         armory: r.armory ?? { owned: [], ammo: {}, bombs: 0, missiles: 0 },
         onExit: (reason, bought) => this.ascend(reason, bought),
         sound: { enabled: () => this.settings.sound, volume: () => this.settings.volume },
+        // 地下カジノの BGM（統合演出設計書 2。地下の画面の 🎵 からも変えられ、設定に保存する）
+        bgm: {
+          get: () => ({ on: this.settings.bgm, volume: this.settings.bgmVolume }),
+          set: (on, volume) => {
+            this.settings = { ...this.settings, bgm: on, bgmVolume: volume };
+            saveSettings(this.settings);
+          },
+          master: () => this.settings.volume,
+          lowLoad: () => this.settings.quality === 'low',
+        },
       });
     } catch (e) {
       toast(this.uiLayer, e instanceof Error ? e.message : '地下に入れませんでした', 'warn', 4000);

@@ -308,13 +308,14 @@ export interface InGameSettings {
 export function settingsScreen(st: Settings, onChange: (s: Settings) => void, onClose: () => void, inGame?: InGameSettings): HTMLElement {
   const cur = { ...st };
   const update = () => onChange({ ...cur });
-  const toggle = (label: string, key: 'sound' | 'voice' | 'invertY' | 'showFps' | 'slowOnEvents') =>
+  const toggle = (label: string, key: 'sound' | 'bgm' | 'voice' | 'invertY' | 'showFps' | 'slowOnEvents') =>
     h(
       'label',
       { class: 'kv' },
       h('span', null, label),
       h('input', {
         type: 'checkbox',
+        'data-setting': key,
         checked: cur[key],
         onchange: (e: Event) => {
           cur[key] = (e.target as HTMLInputElement).checked;
@@ -332,8 +333,15 @@ export function settingsScreen(st: Settings, onChange: (s: Settings) => void, on
       h(
         'label',
         { class: 'kv' },
-        h('span', null, '音量'),
-        h('input', { type: 'range', min: '0', max: '1', step: '0.05', value: String(cur.volume), oninput: (e: Event) => { cur.volume = Number((e.target as HTMLInputElement).value); update(); } }),
+        h('span', null, '音量（全体）'),
+        h('input', { type: 'range', min: '0', max: '1', step: '0.05', value: String(cur.volume), 'data-setting': 'volume', oninput: (e: Event) => { cur.volume = Number((e.target as HTMLInputElement).value); update(); } }),
+      ),
+      toggle('BGM（地下カジノ）', 'bgm'),
+      h(
+        'label',
+        { class: 'kv' },
+        h('span', null, 'BGM の大きさ'),
+        h('input', { type: 'range', min: '0', max: '1', step: '0.05', value: String(cur.bgmVolume), 'data-setting': 'bgmVolume', oninput: (e: Event) => { cur.bgmVolume = Number((e.target as HTMLInputElement).value); update(); } }),
       ),
       toggle('コールの読み上げ（音声合成）', 'voice'),
       h(

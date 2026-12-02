@@ -1,0 +1,246 @@
+// BGM の和音・音階・ボイシング・ウォーキングベース・旋律の作り方（オリジナルの曲を毎回少しずつ違う形で作る）
+
+import { chance, pick, type Rand } from './kit';
+
+export type Quality = 'maj7' | 'm7' | '7' | '7b9' | '7alt' | 'm7b5' | '7sus' | 'madd9' | 'm6' | 'sus2';
+
+export interface Chord {
+  /** 根音（0 = C … 11 = B） */
+  root: number;
+  q: Quality;
+}
+
+interface QualityDef {
+  /** 和音の音（根音からの半音） */
+  tones: number[];
+  /** 旋律に使う音階 */
+  scale: number[];
+  /** 根音なしのボイシング（2 つの形。手の位置が近い方を使う） */
+  a: number[];
+  b: number[];
+}
+
+export const QUALITY: Record<Quality, QualityDef> = {
+  maj7: { tones: [0, 4, 7, 11], scale: [0, 2, 4, 7, 9, 11, 6], a: [4, 7, 11, 14], b: [11, 14, 16, 19] },
+  m7: { tones: [0, 3, 7, 10], scale: [0, 2, 3, 5, 7, 9, 10], a: [3, 7, 10, 14], b: [10, 14, 15, 19] },
+  '7': { tones: [0, 4, 7, 10], scale: [0, 2, 4, 5, 7, 9, 10], a: [4, 9, 10, 14], b: [10, 14, 16, 21] },
+  '7b9': { tones: [0, 4, 7, 10], scale: [0, 1, 4, 5, 7, 8, 10], a: [4, 8, 10, 13], b: [10, 13, 16, 20] },
+  '7alt': { tones: [0, 4, 10], scale: [0, 1, 3, 4, 6, 8, 10], a: [4, 8, 10, 15], b: [10, 15, 16, 20] },
+  m7b5: { tones: [0, 3, 6, 10], scale: [0, 2, 3, 5, 6, 8, 10], a: [3, 6, 10, 12], b: [10, 12, 15, 18] },
+  '7sus': { tones: [0, 5, 7, 10], scale: [0, 2, 4, 5, 7, 9, 10], a: [5, 7, 10, 14], b: [10, 14, 17, 19] },
+  madd9: { tones: [0, 3, 7, 14], scale: [0, 2, 3, 5, 7, 8, 10], a: [3, 7, 12, 14], b: [7, 14, 15, 19] },
+  m6: { tones: [0, 3, 7, 9], scale: [0, 2, 3, 5, 7, 9, 10], a: [3, 7, 9, 14], b: [9, 14, 15, 19] },
+  sus2: { tones: [0, 2, 7], scale: [0, 2, 3, 5, 7, 8, 10], a: [2, 7, 12, 14], b: [7, 12, 14, 19] },
+};
+
+const NAMES: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+
+/** 'Fmaj7' 'Bbm7' 'C7b9' 'Em7b5' 'D7alt' 'G7sus' 'Cmadd9' のような名前から */
+export function chord(name: string): Chord {
+  const mm = /^([A-G])([#b]?)(.*)$/.exec(name);
+  if (!mm) throw new Error(`bad chord ${name}`);
+  let root = NAMES[mm[1]!]!;
+  if (mm[2] === '#') root += 1;
+  if (mm[2] === 'b') root += 11;
+  const q = (mm[3] || 'maj7') as Quality;
+  if (!QUALITY[q]) throw new Error(`bad quality ${name}`);
+  return { root: root % 12, q };
+}
+
+/** 小節ごとの和音（1 小節に 1 つか 2 つ） */
+export type Form = Chord[][];
+
+export function form(bars: string[]): Form {
+  return bars.map((b) => b.split(/\s+/).filter(Boolean).map(chord));
+}
+
+/** 小節の中の拍（0 始まり）の和音 */
+export function chordAt(f: Form, bar: number, beat: number, beats = 4): Chord {
+  const cs = f[((bar % f.length) + f.length) % f.length]!;
+  return cs[Math.min(cs.length - 1, Math.floor((beat / beats) * cs.length))]!;
+}
+
+/** pc（音名）のうち、m にいちばん近い高さ */
+export function nearest(pc: number, m: number): number {
+  const base = m - (((m - pc) % 12) + 12) % 12;
+  return m - base > 6 ? base + 12 : base;
+}
+
+/** 範囲に入るよう、オクターブで動かす */
+export function fold(m: number, lo: number, hi: number): number {
+  while (m < lo) m += 12;
+  while (m > hi) m -= 12;
+  return m;
+}
+
+/** 根音なしのボイシング: 前の和音から手があまり動かない形を選ぶ（center のあたり） */
+export function voicing(c: Chord, center: number, prev: number[] | null): number[] {
+  const d = QUALITY[c.q];
+  let best: number[] = [];
+  let score = Infinity;
+  for (const shape of [d.a, d.b]) {
+    for (let oct = -2; oct <= 2; oct++) {
+      const base = nearest(c.root, center - 7) + oct * 12;
+      const v = shape.map((x) => base + x);
+      const mean = v.reduce((a, b) => a + b, 0) / v.length;
+      let s = Math.abs(mean - center) * 1.2;
+      if (prev) s += prev.reduce((acc, p, i) => acc + Math.abs(p - (v[i] ?? p)), 0) * 0.5;
+      if (s < score) {
+        score = s;
+        best = v;
+      }
+    }
+  }
+  return best;
+}
+
+export function scaleNotes(c: Chord, lo: number, hi: number): number[] {
+  const out: number[] = [];
+  const pcs = new Set(QUALITY[c.q].scale.map((x) => (c.root + x) % 12));
+  for (let m = lo; m <= hi; m++) if (pcs.has(((m % 12) + 12) % 12)) out.push(m);
+  return out;
+}
+
+export function chordTones(c: Chord, lo: number, hi: number): number[] {
+  const out: number[] = [];
+  const pcs = new Set(QUALITY[c.q].tones.map((x) => (c.root + x) % 12));
+  for (let m = lo; m <= hi; m++) if (pcs.has(((m % 12) + 12) % 12)) out.push(m);
+  return out;
+}
+
+/**
+ * ウォーキングベース（1 小節 4 拍）: 和音の頭は根音、途中は和音の音と音階で次の根音へ向かい、
+ * 次の和音の前の拍は半音で寄る（または 5 度）。返すのは 4 つの高さ
+ */
+export function walkBar(r: Rand, cur: Chord[], next: Chord, prev: number, lo = 31, hi = 50): number[] {
+  const out: number[] = [];
+  const per = 4 / cur.length;
+  let p = prev;
+  for (let k = 0; k < cur.length; k++) {
+    const c = cur[k]!;
+    const nx = k + 1 < cur.length ? cur[k + 1]! : next;
+    const root = fold(nearest(c.root, p), lo, hi);
+    // 次の根音は、寄る音（半音上・下）が範囲に入るオクターブで
+    let target = nearest(nx.root, root);
+    if (target + 1 > hi) target -= 12;
+    if (target - 1 < lo) target += 12;
+    for (let b = 0; b < per; b++) {
+      let m: number;
+      if (b === 0) m = root;
+      else if (b === per - 1) {
+        // 次の根音に寄る: 半音下・半音上（多め）、または 5 度（上か下）。跳びすぎない方
+        const opts = [target - 1, target + 1, target + 7, target - 5].filter((x) => x >= lo && x <= hi && x !== p && Math.abs(x - p) <= 9);
+        const s = r();
+        m = opts.length === 0 ? target - 1 : s < 0.45 ? opts[0]! : s < 0.8 ? (opts[1] ?? opts[0]!) : opts[opts.length - 1]!;
+      } else {
+        // 和音の音・音階の音で次の根音へ向かう（近い音だけ）
+        const pool = (chance(r, 0.6) ? chordTones(c, lo, hi) : scaleNotes(c, lo, hi)).filter((x) => x !== p && Math.abs(x - p) <= 7);
+        const dir = Math.sign(target - p) || (chance(r, 0.5) ? 1 : -1);
+        const cand = pool.filter((x) => (x - p) * dir > 0);
+        // 近い方から 2 つのどちらか（上へ向かうなら下から、下へ向かうなら上から）
+        const j = Math.floor(r() * Math.min(2, cand.length));
+        m = cand.length ? (dir > 0 ? cand[j]! : cand[cand.length - 1 - j]!) : pool.length ? pick(r, pool) : p + (dir > 0 ? 2 : -2);
+      }
+      m = fold(m, lo, hi);
+      out.push(m);
+      p = m;
+    }
+  }
+  return out;
+}
+
+/** 旋律の 1 音（拍は句の始めからの 4 分音符の数） */
+export interface MNote {
+  beat: number;
+  dur: number;
+  m: number;
+  vel: number;
+}
+
+export interface PhraseOpt {
+  /** 何小節（4 拍） */
+  bars: number;
+  /** 句の中の拍の和音 */
+  chordAt: (beat: number) => Chord;
+  lo: number;
+  hi: number;
+  /** 前の音（なければ真ん中） */
+  start?: number;
+  /** 細かさ（0〜1。大きいほど 8 分音符が多い） */
+  density: number;
+  /** 最後の何拍は休む */
+  restEnd?: number;
+}
+
+/**
+ * 旋律の句: 拍ごとの型（4 分・8 分 2 つ・付点・休み・2 分）でリズムを作り、
+ * 強い拍は和音の音、ほかは音階を順に動く（向きはときどき変わり、端では折り返す）。最後は和音の音で伸ばす
+ */
+export function phrase(r: Rand, o: PhraseOpt): MNote[] {
+  const total = o.bars * 4 - (o.restEnd ?? 1);
+  const out: MNote[] = [];
+  const onsets: { beat: number; dur: number }[] = [];
+  let b = chance(r, 0.5) ? 0 : chance(r, 0.5) ? 0.5 : 1;
+  while (b < total - 0.01) {
+    const left = total - b;
+    const x = r();
+    if (x < 0.12 && b > 0) {
+      b += chance(r, 0.5) ? 0.5 : 1;
+      continue;
+    }
+    if (x < 0.12 + o.density * 0.55 && left >= 1) {
+      onsets.push({ beat: b, dur: 0.5 }, { beat: b + 0.5, dur: 0.5 });
+      b += 1;
+    } else if (x < 0.8 && left >= 1) {
+      onsets.push({ beat: b, dur: 1 });
+      b += 1;
+    } else if (left >= 2) {
+      onsets.push({ beat: b, dur: chance(r, 0.5) ? 1.5 : 2 });
+      b += 2;
+    } else {
+      onsets.push({ beat: b, dur: left });
+      b += left;
+    }
+  }
+  if (!onsets.length) return out;
+  // 最後の音は長めに
+  const last = onsets[onsets.length - 1]!;
+  last.dur = Math.max(last.dur, Math.min(2, total - last.beat + (o.restEnd ?? 1) * 0.5));
+  let p = o.start ?? Math.round((o.lo + o.hi) / 2);
+  let dir = chance(r, 0.5) ? 1 : -1;
+  onsets.forEach((on, i) => {
+    const c = o.chordAt(on.beat);
+    const strong = on.beat % 1 === 0 && (on.beat % 2 === 0 || on.dur >= 1);
+    const isLast = i === onsets.length - 1;
+    let m: number;
+    if (strong || isLast) {
+      const ct = chordTones(c, o.lo, o.hi);
+      const cand = ct.filter((x) => Math.abs(x - p) <= 5 && x !== p);
+      m = cand.length ? pick(r, cand) : ct.reduce((a, x) => (Math.abs(x - p) < Math.abs(a - p) ? x : a), ct[0] ?? p);
+    } else {
+      if (chance(r, 0.22)) dir = -dir;
+      const sc = scaleNotes(c, o.lo, o.hi);
+      const idx = sc.findIndex((x) => x >= p);
+      const step = chance(r, 0.75) ? 1 : 2;
+      let j = (idx < 0 ? sc.length - 1 : idx) + dir * step;
+      if (j < 0 || j >= sc.length) {
+        dir = -dir;
+        j = (idx < 0 ? sc.length - 1 : idx) + dir * step;
+      }
+      m = sc[Math.max(0, Math.min(sc.length - 1, j))] ?? p;
+    }
+    if (m >= o.hi - 1) dir = -1;
+    if (m <= o.lo + 1) dir = 1;
+    out.push({ beat: on.beat, dur: on.dur, m, vel: (strong ? 0.85 : 0.7) + r() * 0.15 });
+    p = m;
+  });
+  return out;
+}
+
+/** スイング: 8 分音符の裏をどれだけ遅らせるか（0.5 = 跳ねない、0.66 = 3 連） */
+export function swingBeat(beat: number, swing: number): number {
+  const q = Math.floor(beat + 1e-6);
+  const f = beat - q;
+  if (Math.abs(f - 0.5) < 1e-6) return q + swing;
+  return beat;
+}
