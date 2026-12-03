@@ -1074,7 +1074,17 @@ export class App {
         money: r.money,
         armory: r.armory ?? { owned: [], ammo: {}, bombs: 0, missiles: 0 },
         onExit: (reason, bought) => this.ascend(reason, bought),
-        sound: { enabled: () => this.settings.sound, volume: () => this.settings.volume },
+        sound: {
+          enabled: () => this.settings.sound,
+          volume: () => this.settings.volume,
+          // 地下カジノの効果音の大きさ（地下の画面の 🎵 からも変えられ、設定に保存する。オーナーの判断 2026-12-03）
+          sfx: () => this.settings.sfxVolume,
+          setSfx: (v) => {
+            this.settings = { ...this.settings, sfxVolume: v };
+            saveSettings(this.settings);
+          },
+          voice: () => this.settings.voice,
+        },
         // 地下カジノの BGM（統合演出設計書 2。地下の画面の 🎵 からも変えられ、設定に保存する）
         bgm: {
           get: () => ({ on: this.settings.bgm, volume: this.settings.bgmVolume }),

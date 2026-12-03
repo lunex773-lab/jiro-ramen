@@ -40,6 +40,9 @@ import { TradeUi } from './trade-ui';
 import { SlotUi } from './slot-ui';
 import { SlotSound } from './slot-sound';
 import { UgBgm, bgmSpaceFor } from '../audio/bgm/engine';
+import { CasinoSfx } from '../audio/casino-sfx';
+import { CasinoAmbience } from './casino-ambience';
+import { bjCues, DISTANT_OK, heCues, mjCues, type Cue } from './casino-cues';
 import { TRACKS } from '../audio/bgm/tracks';
 
 type TargetKind = 'elevator' | 'table' | 'merchant' | 'bartender' | 'player';
@@ -93,8 +96,8 @@ export interface UgModeOptions {
   armory: ArmorySummary;
   /** 地上へ戻る（reason は出された理由。自分で戻ったときは null）。bought は闇取引所で買った後の所持金と保管庫（買わなければ null） */
   onExit(reason: string | null, bought: { money: number; armory: ArmorySummary } | null): void;
-  /** 効果音の設定（スロットの音） */
-  sound?: { enabled(): boolean; volume(): number };
+  /** 効果音の設定（enabled: 効果音のオン/オフ、volume: 全体の音量、sfx: 地下カジノの効果音の大きさ（初期 65%）と保存、voice: 掛け声の読み上げ） */
+  sound?: { enabled(): boolean; volume(): number; sfx?(): number; setSfx?(v: number): void; voice?(): boolean };
   /** BGM の設定（オン/オフと BGM の音量。地下の画面の 🎵 から変えると set で保存する）。master は全体の音量 */
   bgm?: { get(): { on: boolean; volume: number }; set(on: boolean, volume: number): void; master(): number; lowLoad(): boolean };
 }
@@ -134,11 +137,14 @@ export class UndergroundMode {
   /** 座っている台 */
   private seated: string | null = null;
   private tableUi: { el: HTMLElement; update(v: UgTableView): void; tick(): void; dispose?(): void; jackpot?(coins: number): void } | null = null;
-  /** スロットの効果音（地下にいる間ずっと。ジャックポットの知らせにも使う） */
+  /** スロットの効果音（地下にいる間ずっと。ジャックポットの知らせにも使う）。大きさは地下カジノの効果音の大きさに従う */
   private slotSound = new SlotSound(
     () => this.o.sound?.enabled() ?? true,
-    () => this.o.sound?.volume() ?? 0.7,
+    () => this.sfxVolume(),
   );
+  /** 地下カジノの効果音・環境音・掛け声（統合演出設計書 9 章。オーナーの判断 2026-12-03） */
+  readonly sfx: CasinoSfx;
+  private amb: CasinoAmbience;
   /** 地下カジノの BGM（いる部屋・座った台の曲。統合演出設計書 2） */
   private bgm: UgBgm;
   private bgmBtn: HTMLButtonElement;
@@ -161,6 +167,13 @@ export class UndergroundMode {
       volume: () => (o.bgm?.master() ?? 0.7) * (o.bgm?.get().volume ?? 0.35),
       lowLoad: () => o.bgm?.lowLoad() ?? false,
     });
+    this.sfx = new CasinoSfx({
+      enabled: () => o.sound?.enabled() ?? true,
+      volume: () => this.sfxVolume(),
+      voice: () => o.sound?.voice?.() ?? true,
+      duck: (level, sec) => this.bgm.duck(level, sec),
+    });
+    this.amb = new CasinoAmbience(this.sfx);
     this.bgmBtn = h('button', { class: 'ug-bgm-btn', type: 'button', 'data-ug-bgm-btn': '', 'aria-label': 'BGM' }) as HTMLButtonElement;
     this.bgmBtn.addEventListener('click', () => this.toggleBgmPanel());
     this.renderBgmBtn();
@@ -213,14 +226,21 @@ export class UndergroundMode {
         this.pos = { x: m.spawn.x, z: m.spawn.z };
         this.o.controls.yaw = m.spawn.yaw;
         this.welcomed = true;
-        // 着いたらエレベーターの扉が開き、明るくなる
+        // 着いたらエレベーターの扉が開き、明るくなる（到着の鐘と扉の音）
         this.fadeTarget = 0;
         this.scene.elevatorOpen = true;
         this.doorTimer = 2.5;
+        this.sfx.play('elevDing', { gain: 0.8 });
+        this.sfx.play('door', { delay: 0.35, gain: 0.8 });
         this.syncMembers();
         break;
       case 'members':
-        for (const v of m.m) this.members.set(v.pid, v);
+        for (const v of m.m) {
+          // ほかの人のジェスチャー（その人の所から小さく）
+          const before = this.members.get(v.pid);
+          if (v.pid !== this.myId && v.g && before && v.gs !== before.gs) this.sfx.playAt('gesture', v, this.ear(), { maxDist: 10 });
+          this.members.set(v.pid, v);
+        }
         this.syncMembers();
         break;
       case 'part':
@@ -246,6 +266,7 @@ export class UndergroundMode {
         break;
       }
       case 'table':
+        this.tableSounds(this.tables.get(m.view.id) ?? null, m.view);
         this.tables.set(m.view.id, m.view);
         if (m.view.game === 'slot') this.scene.slots.setView(m.view);
         this.onTable(m.view);
@@ -369,6 +390,7 @@ export class UndergroundMode {
   private sitDown(id: string): void {
     if (this.seated === id) return;
     this.seated = id;
+    this.sfx.play('uiConfirm', { gain: 0.8 });
     const def = UG_MAP.tables.find((x) => x.id === id);
     if (def) {
       this.o.controls.yaw = Math.atan2(def.pos.x - this.pos.x, def.pos.z - this.pos.z);
@@ -422,6 +444,20 @@ export class UndergroundMode {
     }
     this.el.append(this.tableUi.el);
     this.el.classList.add('ug-seated');
+    // 台の画面のボタン: チップのボタンはチップの音、ほかは小さなクリック（スロットは台の音がある）
+    if (def?.game !== 'slot') {
+      this.tableUi.el.addEventListener(
+        'pointerdown',
+        (e) => {
+          const t = e.target as HTMLElement | null;
+          const b = t?.closest('button');
+          if (!b || (b as HTMLButtonElement).disabled) return;
+          if (b.classList.contains('cas-coin')) this.sfx.play('chip', { gain: 0.8 });
+          else this.sfx.play('uiTick');
+        },
+        true,
+      );
+    }
     const v = this.tables.get(id);
     if (v) this.tableUi.update(v);
   }
@@ -513,6 +549,8 @@ export class UndergroundMode {
     this.leaving = true;
     this.scene.elevatorOpen = true;
     this.fadeTarget = 1;
+    this.sfx.play('door', { gain: 0.8 });
+    this.sfx.play('elevHum', { delay: 0.6, gain: 0.8 });
     this.gestPanel.hidden = true;
     window.setTimeout(() => {
       this.conn.leave();
@@ -524,6 +562,7 @@ export class UndergroundMode {
   private gesture(g: UgGesture): void {
     this.gestPanel.hidden = true;
     this.conn.gesture(g);
+    this.sfx.play('gesture', { gain: 0.8 });
     // 自分の動きは画面に出ない（一人称）ので、何をしたかを小さく知らせる
     toast(this.o.root, `${UG_GESTURES[g].emoji} ${UG_GESTURES[g].label}`, 'info', 1200);
   }
@@ -547,6 +586,7 @@ export class UndergroundMode {
         this.openShop();
         return;
       case 'bartender':
+        this.sfx.playAt('glass', UG_MAP.bar.center, this.ear(), { gain: 1.2 });
         toast(this.o.root, 'バーテンダー「いらっしゃいませ。ごゆっくりどうぞ」', 'info', 2600);
         return;
       case 'player':
@@ -602,6 +642,7 @@ export class UndergroundMode {
         this.armory = v.armory;
         this.bought = true;
       }
+      this.sfx.play('cash');
       toast(this.o.root, `🤝 ${theirs.name}との取引が成立しました（受け取った物は地上の保管庫に入っています）`, 'good', 4000);
       return;
     }
@@ -627,6 +668,7 @@ export class UndergroundMode {
       });
       this.trade.ui = ui;
       this.el.append(ui.el);
+      this.sfx.play('uiOpen');
       this.o.controls.releaseAll();
     }
     this.trade.ui.update(v);
@@ -665,6 +707,10 @@ export class UndergroundMode {
     this.scene.setCamera(this.pos.x, this.pos.z, c.yaw, c.pitch, moving, dt, this.seated ? 1.22 : undefined);
     this.tableUi?.tick();
     this.updateBgm(dt);
+    if (this.welcomed && !this.leaving && !this.exited) {
+      this.amb.update(dt, this.ear(), !!this.seated);
+      this.sfx.warm();
+    }
     this.scene.update(t, dt);
     this.scene.render();
     // 注視している物（1 秒に 10 回）
@@ -775,6 +821,7 @@ export class UndergroundMode {
   private openShop(): void {
     if (this.shop) return;
     this.o.controls.releaseAll();
+    this.sfx.play('uiOpen');
     const list = h('div', { class: 'ug-shop-list' });
     const money = h('span', { class: 'ug-shop-money' });
     const close = () => {
@@ -815,7 +862,10 @@ export class UndergroundMode {
       if (!ok) return;
       const r = await this.request(it.id, qty);
       if (!r.ok) toast(this.o.root, r.reason ?? '買えませんでした', 'warn', 3500);
-      else toast(this.o.root, `商人「毎度。${it.name}は保管庫に届けておいた」`, 'good', 3000);
+      else {
+        this.sfx.play('cash');
+        toast(this.o.root, `商人「毎度。${it.name}は保管庫に届けておいた」`, 'good', 3000);
+      }
       if (this.shop) render();
     };
     this.shop = h(
@@ -831,6 +881,45 @@ export class UndergroundMode {
     );
     render();
     this.el.append(this.shop);
+  }
+
+  // ───────────── 効果音・環境音（統合演出設計書 9 章。オーナーの判断 2026-12-03） ─────────────
+
+  /** 効果音の大きさ（全体の音量 × 地下カジノの効果音の大きさ） */
+  private sfxVolume(): number {
+    return (this.o.sound?.volume() ?? 0.7) * (this.o.sound?.sfx?.() ?? 0.65);
+  }
+
+  /** 聞く人の位置と向き */
+  private ear(): { x: number; z: number; yaw: number } {
+    return { x: this.pos.x, z: this.pos.z, yaw: this.o.controls.yaw };
+  }
+
+  /**
+   * 台の様子が変わった: 座っている台は、自分とほかの人の操作・結果の音（麻雀の掛け声も）。
+   * 座っていない台は、カード・チップ・牌の音だけを台の所から小さく（環境音）
+   */
+  private tableSounds(prev: UgTableView | null, v: UgTableView): void {
+    if (!prev || !this.welcomed || this.leaving) return;
+    let cues: Cue[] = [];
+    if (v.game === 'blackjack' && prev.game === 'blackjack') cues = bjCues(prev, v, this.myId);
+    else if (v.game === 'holdem' && prev.game === 'holdem') cues = heCues(prev, v, this.myId);
+    else if (v.game === 'mahjong' && prev.game === 'mahjong') cues = mjCues(prev, v, this.myId);
+    if (cues.length === 0) return;
+    if (this.seated === v.id) {
+      for (const c of cues) {
+        this.sfx.play(c.id, { delay: c.delay, gain: c.gain });
+        if (c.say) {
+          const say = c.say;
+          const pitch = c.pitch ?? 1;
+          window.setTimeout(() => this.sfx.say(say, pitch), (c.delay ?? 0) * 1000);
+        }
+      }
+      return;
+    }
+    const def = UG_MAP.tables.find((x) => x.id === v.id);
+    if (!def) return;
+    for (const c of cues) if (DISTANT_OK.has(c.id)) this.sfx.playAt(c.id, def.pos, this.ear(), { delay: c.delay, gain: (c.gain ?? 1) * 0.8, ambient: true, maxDist: 16 });
   }
 
   // ───────────── BGM（統合演出設計書 2・12） ─────────────
@@ -888,7 +977,7 @@ export class UndergroundMode {
       this.renderBgmBtn();
     };
     p.replaceChildren(
-      h('div', { class: 'ug-bgm-head' }, h('b', null, '🎵 BGM'), h('button', { class: 'btn ghost', type: 'button', 'data-ug-bgm-close': '', onclick: () => this.toggleBgmPanel() }, '閉じる')),
+      h('div', { class: 'ug-bgm-head' }, h('b', null, '🎵 BGM・効果音'), h('button', { class: 'btn ghost', type: 'button', 'data-ug-bgm-close': '', onclick: () => this.toggleBgmPanel() }, '閉じる')),
       h('div', { class: 'ug-bgm-now', 'data-ug-bgm-now': '' }, this.bgmNowText()),
       h(
         'label',
@@ -902,6 +991,22 @@ export class UndergroundMode {
         h('span', null, '大きさ'),
         h('input', { type: 'range', min: '0', max: '1', step: '0.05', value: String(cur.volume), 'data-ug-bgm-vol': '', oninput: (e: Event) => set(now().on, Number((e.target as HTMLInputElement).value)) }),
       ),
+      // 地下カジノの効果音（カード・チップ・牌・環境音・スロット）の大きさ（オーナーの判断 2026-12-03）
+      h(
+        'label',
+        { class: 'kv' },
+        h('span', null, '効果音'),
+        h('input', {
+          type: 'range',
+          min: '0',
+          max: '1',
+          step: '0.05',
+          value: String(this.o.sound?.sfx?.() ?? 0.65),
+          'data-ug-sfx-vol': '',
+          oninput: (e: Event) => this.o.sound?.setSfx?.(Number((e.target as HTMLInputElement).value)),
+          onchange: () => this.sfx.play('chips'),
+        }),
+      ),
     );
   }
 
@@ -910,6 +1015,7 @@ export class UndergroundMode {
     this.tableUi?.dispose?.();
     this.bgm.dispose();
     this.slotSound.dispose();
+    this.sfx.dispose();
     this.scene.dispose();
     this.el.remove();
     this.o.root.classList.remove('ug-mode');

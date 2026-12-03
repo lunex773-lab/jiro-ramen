@@ -19,13 +19,14 @@ export class SlotSound {
     if (!c || this.ctx) return;
     this.ctx = c;
     this.master = this.ctx.createGain();
-    this.master.gain.value = this.volume() * 0.8;
+    this.master.gain.value = this.volume() * 1.2;
     this.master.connect(this.ctx.destination);
   }
 
   private ok(): boolean {
     if (!this.ctx || !this.master || !this.enabled()) return false;
-    this.master.gain.value = this.volume() * 0.8;
+    // 大きさは「全体の音量 × 地下カジノの効果音の大きさ（初期 65%）」。前の「全体の音量 × 0.8」と同じくらいになるように 1.2 倍
+    this.master.gain.value = this.volume() * 1.2;
     return true;
   }
 
@@ -68,6 +69,31 @@ export class SlotSound {
   lever(): void {
     this.thump(0.35);
     this.tone(140, 0.12, 'sine', 0.18, 0, -60);
+    this.whir();
+  }
+
+  /** リールが回り始める（モーターの音。設計書 7-4 SL_REEL_START） */
+  private whir(): void {
+    if (!this.ok()) return;
+    const c = this.ctx!;
+    const t0 = c.currentTime + 0.06;
+    const len = Math.floor(c.sampleRate * 0.4);
+    const buf = c.createBuffer(1, len, c.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    const f = c.createBiquadFilter();
+    f.type = 'bandpass';
+    f.Q.value = 2.5;
+    f.frequency.setValueAtTime(260, t0);
+    f.frequency.exponentialRampToValueAtTime(900, t0 + 0.35);
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.12, t0 + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.4);
+    src.connect(f).connect(g).connect(this.master!);
+    src.start(t0);
   }
 
   stop(): void {

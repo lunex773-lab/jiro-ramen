@@ -1335,6 +1335,11 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await bgmPanel.locator('[data-ug-bgm-on]').check();
   await expect(ug.locator('[data-ug-bgm-btn]')).toHaveText('🎵');
   await expect(ug).toHaveAttribute('data-bgm-playing', 'lounge');
+  // 効果音（オーナーの判断 2026-12-03）: 着いたときのエレベーターの鐘と扉の音。🎵 から効果音の大きさを変えると設定に保存される
+  const sfxLog = () => page.evaluate(() => [...((window as unknown as { __jiro: { ug: { sfx: { log: string[] } } | null } }).__jiro.ug?.sfx.log ?? [])]);
+  expect(await sfxLog()).toEqual(expect.arrayContaining(['elevDing', 'door']));
+  await bgmPanel.locator('[data-ug-sfx-vol]').fill('0.4');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('jiro.settings') ?? '{}').sfxVolume)).toBe(0.4);
   await bgmPanel.locator('[data-ug-bgm-close]').click();
   await expect(bgmPanel).toHaveCount(0);
   await shot(page, '70-underground-arrive');
@@ -1415,6 +1420,8 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await bjp.locator('[data-bj-act="stand"]').click();
   await expect(bjp.locator('[data-bj-log]')).toContainText('勝ち');
   await expect(bjp.locator('[data-bj-seat="0"] .bjx-res')).toHaveText('WIN');
+  // 賭けたチップ・配ったカード・伏せたカードを表に・勝ちの鐘・チップが手元へ
+  await expect.poll(sfxLog).toEqual(expect.arrayContaining(['chips', 'card', 'flip', 'win', 'collect']));
   expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(before + 1000);
   expect(playerCompany(mock.market!, 'u1')!.state.ledger?.casino).toEqual([2000, -1000, 2]);
   await expect(ug.locator('[data-ug-money]')).toHaveText(`¥${(before + 1000).toLocaleString('ja-JP')}`);
@@ -1450,6 +1457,8 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await expect(hep.locator('[data-he-act="fold"]')).toBeVisible();
   await hep.locator('[data-he-act="fold"]').click();
   await expect(hep.locator('[data-he-phase="showdown"]')).toBeVisible();
+  // 降りた音（カードを伏せる）
+  await expect.poll(sfxLog).toContain('fold');
   await hep.locator('[data-he-leave]').click();
   await expect(hep).toHaveCount(0);
   // 持ち込み 100,000 から出したブラインドの分だけ減って戻る
@@ -1483,9 +1492,12 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await drawn.click();
   await expect(mjp.locator('[data-mj-river="0"] .mt')).not.toHaveCount(riverBefore);
   await expect(mjp.locator('[data-mj-hand] .mj-hand-tile')).toHaveCount(14);
+  // 打牌とツモの音
+  await expect.poll(sfxLog).toEqual(expect.arrayContaining(['tileDiscard', 'tileDraw']));
   finishMj();
   await expect(mjp.locator('[data-mj-final]')).toContainText('1位');
   await expect(mjp.locator('[data-mj-final]')).toContainText('+¥62,000');
+  await expect.poll(sfxLog).toContain('mjEnd');
   await expect(mjp.locator('[data-mj-settle]')).toContainText('精算 地下の亭: +¥62,000');
   expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(before3 + 62_000);
   await expect(ug.locator('[data-ug-money]')).toHaveText(`¥${(before3 + 62_000).toLocaleString('ja-JP')}`);

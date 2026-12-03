@@ -1,0 +1,481 @@
+// 地下カジノの効果音の波形（オリジナル。WebAudio の外で数値を作るので、試験でもそのまま測れる）。
+// 統合演出設計書の方針: 上品・控えめ・安っぽい電子音にしない。カードは紙、チップは粘土、牌は樹脂の当たる音、勝ちは柔らかい鐘。
+// 鳴らすたびに作らず、種類ごとに 1 回だけ作ってしまっておく（casino-sfx.ts）。よく鳴る音は 3 通り作り、続けても同じに聞こえないようにする
+
+export type SfxId =
+  // カード・チップ（ブラックジャック・ポーカー）
+  | 'card'
+  | 'flip'
+  | 'chip'
+  | 'chips'
+  | 'collect'
+  | 'knock'
+  | 'stand'
+  | 'fold'
+  | 'allin'
+  | 'pot'
+  | 'shuffle'
+  // 勝ち負け
+  | 'win'
+  | 'blackjack'
+  | 'bust'
+  | 'push'
+  // 麻雀
+  | 'tileDraw'
+  | 'tileDiscard'
+  | 'tilePlace'
+  | 'riichi'
+  | 'ron'
+  | 'tsumo'
+  | 'dora'
+  | 'score'
+  | 'mjShuffle'
+  | 'mjDraw'
+  | 'mjEnd'
+  // 共用の場所・画面
+  | 'elevDing'
+  | 'door'
+  | 'elevHum'
+  | 'uiTick'
+  | 'uiOpen'
+  | 'uiConfirm'
+  | 'cash'
+  | 'gesture'
+  // 環境音（ときどき 1 回だけ鳴る。鳴り続ける音は作らない）
+  | 'glass'
+  | 'ice'
+  | 'pour'
+  | 'cup'
+  | 'page';
+
+export const SFX_IDS: readonly SfxId[] = [
+  'card', 'flip', 'chip', 'chips', 'collect', 'knock', 'stand', 'fold', 'allin', 'pot', 'shuffle',
+  'win', 'blackjack', 'bust', 'push',
+  'tileDraw', 'tileDiscard', 'tilePlace', 'riichi', 'ron', 'tsumo', 'dora', 'score', 'mjShuffle', 'mjDraw', 'mjEnd',
+  'elevDing', 'door', 'elevHum', 'uiTick', 'uiOpen', 'uiConfirm', 'cash', 'gesture',
+  'glass', 'ice', 'pour', 'cup', 'page',
+];
+
+/** よく続けて鳴る音は 3 通り作る */
+export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2 };
+
+/** 作るときの標本化の周波数（鐘の倍音もこの半分より下に収まる） */
+export const SFX_SR = 24000;
+
+const TAU = Math.PI * 2;
+
+/** 決まった種の乱数（同じ種なら同じ音） */
+function rng(seed: number): () => number {
+  let a = (seed >>> 0) || 1;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+class Buf {
+  readonly d: Float32Array;
+  constructor(
+    readonly sr: number,
+    sec: number,
+  ) {
+    this.d = new Float32Array(Math.max(1, Math.ceil(sr * sec)));
+  }
+  get len(): number {
+    return this.d.length;
+  }
+  /** 減衰する正弦の束（打楽器・物の当たる音の芯）。f: 周波数、tau: 減衰の時定数（秒）、a: 大きさ。回転で作るので速い */
+  modes(at: number, modes: [number, number, number][], gain = 1, attack = 0.0015): this {
+    const s0 = Math.floor(at * this.sr);
+    const atk = Math.max(1, Math.floor(attack * this.sr));
+    for (const [f, tau, a] of modes) {
+      if (f >= this.sr / 2) continue;
+      const w = (TAU * f) / this.sr;
+      const cw = Math.cos(w);
+      const sw = Math.sin(w);
+      const dk = Math.exp(-1 / (tau * this.sr));
+      const n = Math.min(this.len - s0, Math.ceil(tau * 7 * this.sr));
+      let re = 1;
+      let im = 0;
+      let env = a * gain;
+      for (let i = 0; i < n; i++) {
+        this.d[s0 + i]! += im * env * (i < atk ? i / atk : 1);
+        const nr = re * cw - im * sw;
+        im = re * sw + im * cw;
+        re = nr;
+        env *= dk;
+      }
+    }
+    return this;
+  }
+  /** 帯域を絞った雑音（状態変数フィルター。どの周波数でも発散しない形）。中心の周波数は f0→f1 に動く。env は 0〜1 の時間の割合から大きさ */
+  noise(at: number, dur: number, f0: number, f1: number, q: number, gain: number, env: (x: number) => number, r: () => number, mode: 'band' | 'low' | 'high' = 'band'): this {
+    const s0 = Math.floor(at * this.sr);
+    const n = Math.min(this.len - s0, Math.floor(dur * this.sr));
+    const k = 1 / Math.max(0.5, q);
+    let ic1 = 0;
+    let ic2 = 0;
+    for (let i = 0; i < n; i++) {
+      const x = i / n;
+      const fc = Math.min(f0 + (f1 - f0) * x, this.sr * 0.45);
+      const g = Math.tan((Math.PI * fc) / this.sr);
+      const a1 = 1 / (1 + g * (g + k));
+      const a2 = g * a1;
+      const a3 = g * a2;
+      const v0 = r() * 2 - 1;
+      const v3 = v0 - ic2;
+      const v1 = a1 * ic1 + a2 * v3;
+      const v2 = ic2 + a2 * ic1 + a3 * v3;
+      ic1 = 2 * v1 - ic1;
+      ic2 = 2 * v2 - ic2;
+      const y = mode === 'band' ? v1 : mode === 'low' ? v2 : v0 - k * v1 - v2;
+      this.d[s0 + i]! += y * env(x) * gain;
+    }
+    return this;
+  }
+  /** 柔らかい鐘（チェレスタに近い。倍音がずれた正弦の束） */
+  bell(at: number, f: number, gain: number, len = 1.2, bright = 1): this {
+    return this.modes(
+      at,
+      [
+        [f, len, 1],
+        [f * 2.01, len * 0.5, 0.42 * bright],
+        [f * 3.0, len * 0.32, 0.2 * bright],
+        [f * 4.18, len * 0.2, 0.1 * bright],
+        [f * 0.5, len * 0.8, 0.12],
+      ],
+      gain,
+      0.003,
+    );
+  }
+  /** 最後の大きさを peak にそろえ、始めと終わりをなめらかに */
+  done(peak: number): Float32Array {
+    let m = 0;
+    for (const x of this.d) m = Math.max(m, Math.abs(x));
+    const k = m > 0 ? peak / m : 0;
+    const fadeOut = Math.min(this.len, Math.floor(this.sr * 0.012));
+    for (let i = 0; i < this.len; i++) {
+      let g = k;
+      const j = this.len - 1 - i;
+      if (j < fadeOut) g *= j / fadeOut;
+      this.d[i] = this.d[i]! * g;
+    }
+    return this.d;
+  }
+}
+
+const decay = (k: number) => (x: number) => Math.exp(-x * k);
+const swell = (x: number) => Math.sin(Math.PI * Math.min(1, x)) ** 1.5;
+const hit = (x: number) => (x < 0.04 ? x / 0.04 : Math.exp(-(x - 0.04) * 9));
+
+/** 粘土のチップが 1 枚当たる音（at 秒に。v で少し音の高さを変える） */
+function chipAt(b: Buf, at: number, gain: number, r: () => number): void {
+  const k = 0.95 + r() * 0.1;
+  b.modes(at, [
+    [2860 * k, 0.018, 1],
+    [4310 * k, 0.014, 0.65],
+    [5920 * k, 0.01, 0.45],
+    [7350 * k, 0.007, 0.25],
+  ], gain);
+  b.noise(at, 0.006, 5000, 5000, 0.8, gain * 0.5, decay(6), r, 'high');
+}
+
+/** 牌が卓に当たる音 */
+function tileAt(b: Buf, at: number, gain: number, r: () => number, sharp = 1): void {
+  const k = 0.96 + r() * 0.08;
+  b.noise(at, 0.005, 6000, 6000, 0.7, gain * 0.7 * sharp, decay(5), r, 'high');
+  b.modes(at, [
+    [1650 * k, 0.025, 1],
+    [2750 * k, 0.018, 0.7],
+    [4100 * k, 0.012, 0.45],
+    [220, 0.02, 0.5],
+  ], gain);
+  // 小さく 1 回はねる
+  b.modes(at + 0.026 + r() * 0.006, [
+    [1680 * k, 0.012, 0.6],
+    [2800 * k, 0.009, 0.4],
+  ], gain * 0.3);
+}
+
+/** 紙のカードが布の上をすべる音 */
+function cardAt(b: Buf, at: number, gain: number, r: () => number, dur = 0.15, lo = 2500, hi = 4800): void {
+  b.noise(at, dur, lo, hi, 1.4, gain, (x) => (x < 0.06 ? x / 0.06 : (1 - x) ** 1.6), r);
+  b.modes(at + dur * 0.85, [[900 + r() * 120, 0.008, 1]], gain * 0.25);
+}
+
+/** 波形を作る（variant で少しずつ違う音。決まった数値なので、同じ引数なら同じ波形） */
+export function renderSfx(id: SfxId, variant = 0, sr = SFX_SR): Float32Array {
+  const r = rng(0x5eed + SFX_IDS.indexOf(id) * 977 + variant * 131);
+  let b: Buf;
+  switch (id) {
+    case 'card':
+      b = new Buf(sr, 0.2);
+      cardAt(b, 0, 1, r);
+      return b.done(0.42);
+    case 'flip':
+      b = new Buf(sr, 0.1);
+      b.noise(0, 0.01, 3500, 3500, 0.8, 1, decay(5), r, 'high');
+      b.noise(0.022, 0.014, 2800, 2800, 1, 0.6, decay(4), r);
+      b.modes(0.022, [[1400 + r() * 100, 0.012, 0.5]]);
+      return b.done(0.4);
+    case 'chip':
+      b = new Buf(sr, 0.13);
+      chipAt(b, 0, 1, r);
+      return b.done(0.4);
+    case 'chips': {
+      b = new Buf(sr, 0.3);
+      let t = 0;
+      for (let i = 0; i < 4; i++) {
+        chipAt(b, t, 1 - i * 0.15, r);
+        t += 0.035 + r() * 0.03;
+      }
+      return b.done(0.44);
+    }
+    case 'collect': {
+      b = new Buf(sr, 0.55);
+      b.noise(0, 0.32, 1300, 1900, 1.2, 0.25, swell, r);
+      let t = 0.04;
+      for (let i = 0; i < 8; i++) {
+        chipAt(b, t, 0.7 + r() * 0.3, r);
+        t += 0.025 + r() * 0.03;
+      }
+      return b.done(0.42);
+    }
+    case 'knock':
+      b = new Buf(sr, 0.28);
+      for (const t of [0, 0.13]) {
+        b.modes(t, [[150 + r() * 15, 0.03, 1], [310, 0.015, 0.3]]);
+        b.noise(t, 0.03, 700, 700, 0.8, 0.35, decay(5), r, 'low');
+      }
+      return b.done(0.5);
+    case 'stand':
+      b = new Buf(sr, 0.18);
+      b.noise(0, 0.14, 900, 1500, 1, 1, swell, r);
+      return b.done(0.22);
+    case 'fold':
+      b = new Buf(sr, 0.3);
+      cardAt(b, 0, 1, r, 0.24, 1500, 2600);
+      return b.done(0.3);
+    case 'allin': {
+      b = new Buf(sr, 1.3);
+      // 低いふくらみ（控えめ）と、チップの山がまとめて押し出される音
+      b.modes(0, [[82, 0.5, 1], [123, 0.35, 0.4]], 0.5, 0.18);
+      b.noise(0, 0.55, 900, 1800, 1, 0.3, swell, r);
+      let t = 0.05;
+      for (let i = 0; i < 14; i++) {
+        chipAt(b, t, 0.6 + r() * 0.4, r);
+        t += 0.022 + r() * 0.03;
+      }
+      return b.done(0.55);
+    }
+    case 'pot': {
+      b = new Buf(sr, 1.4);
+      let t = 0;
+      for (let i = 0; i < 10; i++) {
+        chipAt(b, t, 0.6 + r() * 0.4, r);
+        t += 0.03 + r() * 0.04;
+      }
+      b.bell(0.35, 1318.5, 0.45, 0.9);
+      b.bell(0.47, 1760, 0.35, 0.9);
+      return b.done(0.5);
+    }
+    case 'shuffle': {
+      // カードを切る音（細かい紙の当たりがいくつも）
+      b = new Buf(sr, 0.7);
+      let t = 0;
+      while (t < 0.55) {
+        b.noise(t, 0.008, 3200, 3200, 1.2, 0.4 + 0.6 * Math.sin((Math.PI * t) / 0.55), decay(4), r);
+        t += 0.007 + r() * 0.008;
+      }
+      b.noise(0.55, 0.06, 1800, 1200, 1, 0.8, decay(3), r);
+      return b.done(0.3);
+    }
+    case 'win':
+      // 勝ち: 長三和音の柔らかい鐘
+      b = new Buf(sr, 1.6);
+      [880, 1108.7, 1318.5].forEach((f, i) => b.bell(i * 0.09, f, 0.55, 1.1));
+      return b.done(0.5);
+    case 'blackjack':
+      // ブラックジャック: 勝ちより明るく長い（金色の光と合わせる）。下に温かい低い鐘
+      b = new Buf(sr, 2.4);
+      b.bell(0, 293.7, 0.35, 1.8, 0.6);
+      [1174.7, 1480, 1760, 2349.3].forEach((f, i) => b.bell(0.05 + i * 0.085, f, 0.5, 1.4));
+      for (let i = 0; i < 6; i++) b.bell(0.45 + i * 0.07 + r() * 0.03, 2637 + r() * 900, 0.12, 0.5, 0.5);
+      return b.done(0.58);
+    case 'bust':
+      // バースト: 柔らかく低い当たりと、下がる 2 つの音（責めない音）
+      b = new Buf(sr, 1.0);
+      b.modes(0, [[110, 0.08, 1], [220, 0.04, 0.3]], 0.6);
+      b.bell(0.06, 392, 0.4, 0.5, 0.4);
+      b.bell(0.24, 311.1, 0.4, 0.6, 0.4);
+      return b.done(0.42);
+    case 'push':
+      b = new Buf(sr, 0.9);
+      b.bell(0, 659.3, 0.4, 0.6, 0.5);
+      b.bell(0.16, 659.3, 0.35, 0.6, 0.5);
+      return b.done(0.34);
+    case 'tileDraw':
+      b = new Buf(sr, 0.07);
+      b.modes(0, [[2200 * (0.96 + r() * 0.08), 0.01, 1], [3500, 0.007, 0.5]]);
+      b.noise(0, 0.004, 5000, 5000, 0.8, 0.4, decay(5), r, 'high');
+      return b.done(0.3);
+    case 'tileDiscard':
+      b = new Buf(sr, 0.14);
+      tileAt(b, 0, 1, r);
+      return b.done(0.5);
+    case 'tilePlace':
+      b = new Buf(sr, 0.3);
+      for (const t of [0, 0.07, 0.14]) tileAt(b, t + r() * 0.01, 0.8, r, 0.7);
+      return b.done(0.45);
+    case 'riichi':
+      // 点棒を置く木の音と、短い澄んだ鐘
+      b = new Buf(sr, 1.0);
+      b.modes(0, [[1900, 0.015, 1], [3100, 0.01, 0.6], [640, 0.02, 0.3]]);
+      b.noise(0, 0.006, 4500, 4500, 0.8, 0.5, decay(5), r, 'high');
+      b.bell(0.06, 1318.5, 0.5, 0.7);
+      return b.done(0.48);
+    case 'ron':
+      // ロン: 太い木の当たり（太鼓に近い）と、澄んだ 5 度の鐘
+      b = new Buf(sr, 1.6);
+      b.modes(0, [[92, 0.16, 1], [184, 0.08, 0.45], [276, 0.05, 0.2]], 0.9);
+      b.noise(0, 0.04, 900, 600, 0.8, 0.35, decay(4), r, 'low');
+      b.bell(0.04, 880, 0.5, 1.1);
+      b.bell(0.04, 1318.5, 0.38, 1.1);
+      return b.done(0.6);
+    case 'tsumo': {
+      // ツモ: 牌を強く置く音と、上がっていく 3 つの鐘
+      b = new Buf(sr, 1.5);
+      tileAt(b, 0, 1, r, 1.3);
+      [1046.5, 1318.5, 1568].forEach((f, i) => b.bell(0.08 + i * 0.1, f, 0.5, 1));
+      return b.done(0.58);
+    }
+    case 'dora':
+      b = new Buf(sr, 0.6);
+      b.modes(0, [[2300, 0.01, 1]], 0.6);
+      b.bell(0.03, 1568, 0.3, 0.45, 0.5);
+      return b.done(0.3);
+    case 'score': {
+      // 点棒のやりとり（細い木の当たりがいくつか）
+      b = new Buf(sr, 0.5);
+      let t = 0;
+      for (let i = 0; i < 6; i++) {
+        b.modes(t, [[2600 + r() * 600, 0.008, 1], [5200, 0.005, 0.3]], 0.6 + r() * 0.3);
+        t += 0.045 + r() * 0.04;
+      }
+      return b.done(0.3);
+    }
+    case 'mjShuffle': {
+      // 全自動卓が牌を混ぜて積む（低い機械の音と、中で牌が当たる音。1.6 秒で終わる）
+      b = new Buf(sr, 1.7);
+      b.noise(0, 1.6, 260, 380, 1.2, 1, swell, r, 'low');
+      let t = 0.1;
+      while (t < 1.45) {
+        tileAt(b, t, 0.08 + r() * 0.08, r, 0.4);
+        t += 0.04 + r() * 0.09;
+      }
+      return b.done(0.24);
+    }
+    case 'mjDraw':
+      b = new Buf(sr, 0.5);
+      b.modes(0, [[180, 0.05, 1], [360, 0.02, 0.3]], 0.7);
+      b.modes(0.18, [[160, 0.06, 1], [320, 0.02, 0.3]], 0.6);
+      return b.done(0.32);
+    case 'mjEnd':
+      b = new Buf(sr, 2.2);
+      [587.3, 740, 880, 1174.7].forEach((f, i) => b.bell(i * 0.16, f, 0.45, 1.4));
+      return b.done(0.45);
+    case 'elevDing':
+      // エレベーターの到着の鐘（2 つの音）
+      b = new Buf(sr, 1.6);
+      b.bell(0, 1318.5, 0.5, 1.1, 0.5);
+      b.bell(0.32, 1046.5, 0.5, 1.2, 0.5);
+      return b.done(0.4);
+    case 'door':
+      // 重い扉がすべって開く・閉まる
+      b = new Buf(sr, 1.0);
+      b.noise(0, 0.85, 500, 800, 0.9, 1, swell, r, 'low');
+      b.modes(0.86, [[95, 0.06, 1], [190, 0.03, 0.4]], 0.8);
+      return b.done(0.3);
+    case 'elevHum':
+      // かごが動く低い音（2 秒で消える）
+      b = new Buf(sr, 2.2);
+      b.modes(0, [[72, 1.2, 1], [144, 0.8, 0.35], [216, 0.6, 0.12]], 1, 0.5);
+      b.noise(0, 2.0, 180, 240, 1, 0.25, swell, r, 'low');
+      return b.done(0.22);
+    case 'uiTick':
+      b = new Buf(sr, 0.03);
+      b.modes(0, [[3000, 0.004, 1], [1500, 0.003, 0.3]]);
+      return b.done(0.18);
+    case 'uiOpen':
+      b = new Buf(sr, 0.22);
+      b.noise(0, 0.18, 600, 1900, 1.3, 1, swell, r);
+      b.modes(0.1, [[1568, 0.03, 0.3]]);
+      return b.done(0.2);
+    case 'uiConfirm':
+      b = new Buf(sr, 0.7);
+      b.bell(0, 1568, 0.4, 0.4, 0.5);
+      b.bell(0.08, 2093, 0.35, 0.5, 0.5);
+      return b.done(0.28);
+    case 'cash': {
+      // お金を受け取る（硬貨が何枚か当たる音と、紙の音）
+      b = new Buf(sr, 0.6);
+      for (const t of [0, 0.07, 0.15]) b.modes(t + r() * 0.02, [[3200 + r() * 300, 0.06, 1], [5100 + r() * 400, 0.04, 0.6], [7700, 0.02, 0.3]], 0.6);
+      b.noise(0.22, 0.2, 2200, 2600, 1, 0.3, swell, r);
+      return b.done(0.32);
+    }
+    case 'gesture':
+      b = new Buf(sr, 0.25);
+      b.noise(0, 0.2, 700, 1600, 1.2, 0.6, swell, r);
+      b.modes(0.12, [[1175, 0.05, 0.4]]);
+      return b.done(0.2);
+    case 'glass':
+      // グラスの触れ合う音（澄んで長く響く）
+      b = new Buf(sr, 1.2);
+      for (const t of [0, 0.05 + r() * 0.04]) {
+        const k = 0.95 + r() * 0.1;
+        b.modes(t, [[1820 * k, 0.32, 1], [3650 * k, 0.18, 0.5], [5400 * k, 0.09, 0.25]], 0.7);
+      }
+      return b.done(0.3);
+    case 'ice': {
+      b = new Buf(sr, 0.6);
+      let t = 0;
+      for (let i = 0; i < 5; i++) {
+        b.modes(t, [[4200 + r() * 1800, 0.012, 1], [2600 + r() * 600, 0.02, 0.4]], 0.5 + r() * 0.5);
+        t += 0.05 + r() * 0.08;
+      }
+      return b.done(0.25);
+    }
+    case 'pour': {
+      // グラスに注ぐ（泡立つ水の音。1 秒で終わる）
+      b = new Buf(sr, 1.0);
+      const n = Math.floor(0.95 * sr);
+      const ph = r() * TAU;
+      const tmp = new Buf(sr, 1.0).noise(0, 0.95, 500, 900, 2.5, 1, swell, r);
+      for (let i = 0; i < n; i++) b.d[i] = tmp.d[i]! * (0.6 + 0.4 * Math.sin((TAU * 16 * i) / sr + ph));
+      return b.done(0.22);
+    }
+    case 'cup':
+      // 受け皿にカップを置く
+      b = new Buf(sr, 0.4);
+      b.modes(0, [[1250 * (0.96 + r() * 0.08), 0.06, 1], [2600, 0.04, 0.6], [3900, 0.025, 0.35]], 0.8);
+      b.noise(0, 0.005, 4000, 4000, 0.8, 0.4, decay(5), r, 'high');
+      return b.done(0.26);
+    case 'page':
+      // 新聞をめくる
+      b = new Buf(sr, 0.5);
+      b.noise(0, 0.45, 2200, 3000, 0.9, 1, (x) => swell(x) * (0.6 + 0.4 * Math.sin(x * 40)), r);
+      return b.done(0.16);
+  }
+}
+
+/** 音の大事さ（設計書 9-4: P0 結果の確定、P1 勝ち負け・特別な当たり、P2 カード・牌・リール、P3 画面の操作、P4 環境音） */
+export const SFX_PRIORITY: Record<SfxId, 0 | 1 | 2 | 3 | 4> = {
+  card: 2, flip: 2, chip: 2, chips: 2, collect: 2, knock: 2, stand: 3, fold: 2, allin: 1, pot: 1, shuffle: 2,
+  win: 1, blackjack: 0, bust: 1, push: 1,
+  tileDraw: 2, tileDiscard: 2, tilePlace: 2, riichi: 1, ron: 0, tsumo: 0, dora: 2, score: 2, mjShuffle: 3, mjDraw: 1, mjEnd: 1,
+  elevDing: 3, door: 3, elevHum: 3, uiTick: 3, uiOpen: 3, uiConfirm: 3, cash: 3, gesture: 3,
+  glass: 4, ice: 4, pour: 4, cup: 4, page: 4,
+};

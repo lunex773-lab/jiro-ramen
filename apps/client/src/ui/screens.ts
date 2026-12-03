@@ -343,7 +343,13 @@ export function settingsScreen(st: Settings, onChange: (s: Settings) => void, on
         h('span', null, 'BGM の大きさ'),
         h('input', { type: 'range', min: '0', max: '1', step: '0.05', value: String(cur.bgmVolume), 'data-setting': 'bgmVolume', oninput: (e: Event) => { cur.bgmVolume = Number((e.target as HTMLInputElement).value); update(); } }),
       ),
-      toggle('コールの読み上げ（音声合成）', 'voice'),
+      h(
+        'label',
+        { class: 'kv' },
+        h('span', null, '効果音の大きさ（地下カジノ）'),
+        h('input', { type: 'range', min: '0', max: '1', step: '0.05', value: String(cur.sfxVolume), 'data-setting': 'sfxVolume', oninput: (e: Event) => { cur.sfxVolume = Number((e.target as HTMLInputElement).value); update(); } }),
+      ),
+      toggle('コールの読み上げ（音声合成。麻雀の掛け声も）', 'voice'),
       h(
         'label',
         { class: 'kv' },
