@@ -1,7 +1,7 @@
 // 地下カジノの BGM（統合演出設計書 2・9）: 曲の選び方・ゆれ防止・和音とベースと旋律の決まり・楽器の音の高さ
 import { describe, expect, it } from 'vitest';
 import { bgmSpaceFor, UgBgm } from '../src/audio/bgm/engine';
-import { INST_SR, renderAir, renderDrum, renderInst, renderPluck, renderSynthBass, mtof, seeded, type DrumId, type Inst } from '../src/audio/bgm/kit';
+import { INST_SR, renderDrum, renderInst, renderPluck, renderSynthBass, mtof, seeded, type DrumId, type Inst } from '../src/audio/bgm/kit';
 import { QUALITY, chord, chordAt, chordTones, form, phrase, voicing, walkBar } from '../src/audio/bgm/theory';
 import { TRACKS } from '../src/audio/bgm/tracks';
 
@@ -187,8 +187,8 @@ describe('楽器の音（合成）', () => {
       // 音をその場で合成して高さを測るので重い（CI の遅いマシンでは 5 秒を超える）
     }, 60_000);
   }
-  it('ベル・シンセの粒・シンセベース・打楽器・空気の音も、数値が壊れず割れない', () => {
-    const all: Float32Array[] = [renderInst('bell', 84, 32000), renderPluck(70, 32000, 0.5, true), renderPluck(80, 32000, 1, false), renderSynthBass(29, 24000, 0.25), renderSynthBass(41, 24000, 1), renderAir(22050, 650)];
+  it('ベル・シンセの粒・シンセベース・打楽器も、数値が壊れず割れない', () => {
+    const all: Float32Array[] = [renderInst('bell', 84, 32000), renderPluck(70, 32000, 0.5, true), renderPluck(80, 32000, 1, false), renderSynthBass(29, 24000, 0.25), renderSynthBass(41, 24000, 1)];
     for (const id of ['kickSoft', 'kickE', 'brushTap', 'brushSwish', 'ride', 'hatPedal', 'hatC', 'hatO', 'rim', 'clap', 'tick', 'tomLow'] as DrumId[]) all.push(renderDrum(id, 32000));
     for (const d of all) {
       let peak = 0;
@@ -198,15 +198,6 @@ describe('楽器の音（合成）', () => {
       }
       expect(peak).toBeGreaterThan(0.05);
       expect(peak).toBeLessThanOrEqual(0.61);
-    }
-  });
-  it('空気の音は 8 秒でつなぎ目なく回る（つなぎ目の差が、ふだんの隣り合う差より大きくない）', () => {
-    for (const c of [650, 950]) {
-      const d = renderAir(22050, c);
-      expect(d.length).toBe(22050 * 8);
-      let maxStep = 0;
-      for (let i = 1; i < d.length; i++) maxStep = Math.max(maxStep, Math.abs(d[i]! - d[i - 1]!));
-      expect(Math.abs(d[d.length - 1]! - d[0]!)).toBeLessThanOrEqual(maxStep);
     }
   });
 });

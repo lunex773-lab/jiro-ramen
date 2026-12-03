@@ -437,26 +437,6 @@ export function renderSynthBass(m: number, sr: number, open: number): Float32Arr
   return edges(normalize(d, 0.55), sr, 3);
 }
 
-/** 空気・風の音（帯域を絞った雑音。中心がゆっくり動き、音量もゆっくり揺れる）。8 秒でつなぎ目なく回る */
-export function renderAir(sr: number, center: number): Float32Array {
-  const L = sr * 8;
-  const X = Math.floor(sr * 0.75);
-  const d = noiseArr(L + X, Math.round(center));
-  let low = 0,
-    band = 0;
-  for (let i = 0; i < d.length; i++) {
-    const ph = (i / L) * TAU;
-    const fc = center * (1 + 0.45 * Math.sin(ph) + 0.15 * Math.sin(3 * ph + 1));
-    const f = 2 * Math.sin((Math.PI * fc) / sr);
-    low += f * band;
-    const high = d[i]! - low - 1.25 * band;
-    band += f * high;
-    d[i] = band * (0.75 + 0.25 * Math.sin(2 * ph + 0.5));
-  }
-  for (let i = 0; i < X; i++) d[i] = d[i]! * (i / X) + d[L + i]! * (1 - i / X);
-  return normalize(d.subarray(0, L), 0.5);
-}
-
 export type Inst = 'piano' | 'rhodes' | 'bass' | 'guitar' | 'koto' | 'bell';
 
 export const INST_SR: Record<Inst, number> = { piano: 32000, rhodes: 24000, bass: 24000, guitar: 32000, koto: 32000, bell: 32000 };
@@ -513,14 +493,6 @@ export class SampleBank {
     }
     const sr = INST_SR[inst];
     return this.put(key, renderInst(inst, mi, sr), sr);
-  }
-
-  /** 空気・風の音（中心の周波数ごと） */
-  air(center: number): AudioBuffer {
-    const key = `air:${Math.round(center)}`;
-    const hit = this.map.get(key);
-    if (hit) return hit;
-    return this.put(key, renderAir(22050, center), 22050);
   }
 
   /** シンセの粒（明るさは 5 段） */
@@ -878,26 +850,6 @@ export function synthBass(env: TrackEnv, ch: Ch, m: number, t: number, dur: numb
 /** シンセの粒（機械的な音色） */
 export function pluck(env: TrackEnv, ch: Ch, m: number, t: number, vel: number, bright: number, type: 'square' | 'sawtooth' = 'square'): void {
   play(env, ch, env.bank.pluck(m, bright, type === 'square'), t, { gain: 0.3 * vel });
-}
-
-/** 曲のあいだ鳴り続ける、ゆっくりうねる雑音（空気・風）。作っておいた 8 秒を繰り返す。止めるときは返した関数を呼ぶ */
-export function noiseBed(env: TrackEnv, ch: Ch, t: number, center: number, gain: number): () => void {
-  const c = env.ctx;
-  const src = c.createBufferSource();
-  src.buffer = env.bank.air(center);
-  src.loop = true;
-  const g = c.createGain();
-  g.gain.setValueAtTime(0, t);
-  g.gain.linearRampToValueAtTime(gain, t + 4);
-  src.connect(g).connect(ch.input);
-  src.start(t, env.rand() * 7);
-  return () => {
-    try {
-      src.stop();
-    } catch {
-      /* もう止まっている */
-    }
-  };
 }
 
 /** 残響の響き（左右で違う、だんだん暗くなる雑音） */

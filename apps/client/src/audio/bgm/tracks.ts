@@ -17,7 +17,6 @@ import {
   drum,
   flute,
   makeDelay,
-  noiseBed,
   note,
   pad,
   pick,
@@ -242,7 +241,6 @@ class Selection extends Bars {
   private low: Ch;
   private piano: Ch;
   private bell: Ch;
-  private air: Ch;
   private voice: number[] | null = null;
   private f: Form = SEL_A;
 
@@ -252,8 +250,6 @@ class Selection extends Bars {
     this.low = new Ch(env, { name: 'low', gain: 0.27, verb: 0.05 });
     this.piano = new Ch(env, { name: 'piano', gain: 1.1, pan: 0.1, verb: 0.75 });
     this.bell = new Ch(env, { name: 'bell', gain: 0.41, pan: -0.3, verb: 0.9 });
-    this.air = new Ch(env, { name: 'air', gain: 0.86, verb: 0.3 });
-    this.stops.push(noiseBed(env, this.air, t0, 650, 0.12));
   }
 
   protected compose(bar: number, t: number): void {
@@ -262,9 +258,9 @@ class Selection extends Bars {
     const i = bar % 8;
     if (i === 0) this.f = chance(r, 0.6) ? SEL_A : SEL_B;
     const c = this.f[i]![0]!;
-    // 2 小節ごとに、低い持続音とパッド
+    // 2 小節ごとにパッド。低い音は 4 小節に 1 度、ふくらんで消える（鳴り続けると「ゴー」という雑音に聞こえる。オーナーの指摘 2026-12-03）
     if (i % 2 === 0) {
-      drone(e, this.low, fold(c.root + 36, 34, 45), t, this.barSec * 2 + 1, 0.2);
+      if (i % 4 === 0) drone(e, this.low, fold(c.root + 48, 46, 57), t, this.barSec * 2 - 1, 0.1);
       this.voice = voicing(c, 58, this.voice);
       pad(e, this.padCh, this.voice, t, this.barSec * 2, { gain: 0.16, cutoff: i % 4 === 0 ? 820 : 560, attack: 2.4, release: 3.2, detune: 6 });
     }
@@ -442,7 +438,6 @@ class Mahjong extends Bars {
   private padCh: Ch;
   private low: Ch;
   private glass: Ch;
-  private air: Ch;
   private sect: 'A' | 'B' = 'A';
 
   constructor(env: TrackEnv, t0: number) {
@@ -453,8 +448,6 @@ class Mahjong extends Bars {
     this.low = new Ch(env, { name: 'low', gain: 0.27, verb: 0.05 });
     const dl = makeDelay(env, this.beat * 0.75, 0.42, 2200, 0.55);
     this.glass = new Ch(env, { name: 'glass', gain: 0.39, pan: 0.3, verb: 0.5, delay: { node: dl, send: 0.6 } });
-    this.air = new Ch(env, { name: 'air', gain: 0.88, verb: 0.3 });
-    this.stops.push(noiseBed(env, this.air, t0, 950, 0.08));
   }
 
   protected compose(bar: number, t: number): void {
@@ -464,7 +457,8 @@ class Mahjong extends Bars {
     if (i % 4 === 0) {
       this.sect = i === 0 ? 'A' : chance(r, 0.6) ? 'B' : 'A';
       const v = this.sect === 'A' ? [38, 45, 50, 55, 60] : [34, 46, 50, 55, 63];
-      drone(e, this.low, v[0]!, t, this.barSec * 4 + 1, 0.17);
+      // 低い音は 1 オクターブ上で、4 小節の前半だけふくらんで消える（鳴り続けると「ゴー」という雑音に聞こえる。オーナーの指摘 2026-12-03）
+      drone(e, this.low, v[0]! + 12, t, this.barSec * 2, 0.09);
       pad(e, this.padCh, v.slice(1), t, this.barSec * 4, { type: 'triangle', gain: 0.17, cutoff: 950, attack: 3, release: 3.5, detune: 5 });
       // 尺八風の笛（たまに、長い音を 2〜3 つ）
       if (!e.lowLoad && chance(r, 0.28)) {
@@ -608,9 +602,9 @@ export interface TrackDef {
 
 export const TRACKS: Record<BgmSpace, TrackDef> = {
   lounge: { title: 'CASINO LOUNGE', make: (e, t) => new Lounge(e, t), level: 0.9 },
-  selection: { title: 'THE SELECTION', make: (e, t) => new Selection(e, t), level: 0.85 },
+  selection: { title: 'THE SELECTION', make: (e, t) => new Selection(e, t), level: 0.98 },
   blackjack: { title: 'BLACKJACK', make: (e, t) => new Blackjack(e, t), level: 0.83 },
   poker: { title: 'POKER ROOM', make: (e, t) => new Poker(e, t), level: 1.08 },
-  mahjong: { title: 'MAHJONG ROOM', make: (e, t) => new Mahjong(e, t), level: 1.11 },
+  mahjong: { title: 'MAHJONG ROOM', make: (e, t) => new Mahjong(e, t), level: 1.28 },
   slot: { title: 'SLOT FLOOR', make: (e, t) => new Slot(e, t), level: 0.8 },
 };
