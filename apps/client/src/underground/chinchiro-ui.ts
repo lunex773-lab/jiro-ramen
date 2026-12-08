@@ -341,7 +341,8 @@ export class ChinchiroUi {
       const spot = this.body.querySelector(`[data-ch-seat="${i}"]`);
       const av = spot?.querySelector('.cas-av') ?? null;
       if (s.bet > 0 && this.anim.once(`betfx:${v.round}:${i}`)) this.fx.chips(av, dealerAv, 3);
-      if (s.result && this.anim.once(`payfx:${v.round}:${i}`)) {
+      // 勝ち負けを見せてから（サイコロが止まる前に音とチップが飛ばないように）
+      if (s.result && spot?.querySelector('.chx-res') && this.anim.once(`payfx:${v.round}:${i}`)) {
         if (s.result === 'win') this.fx.chips(dealerAv, av, 4 + Math.min(4, s.mult), 0.3);
         else if (s.result === 'lose') this.fx.chips(av, dealerAv, 3, 0.3, 'dim');
         if (s.pid === this.myId) this.sound(s.result === 'win' ? 'win' : s.result === 'push' ? 'push' : 'collect', { delay: 0.2, gain: s.result === 'lose' ? 0.6 : 1 });
