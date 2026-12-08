@@ -9,6 +9,7 @@ import type { Equipment, EquipmentStatus, GameState, Rot, Vec2 } from '../types'
 import { clamp, dist, newId, rand } from '../util';
 import { cash, recordPL, spend } from './economy';
 import { emit, notify, type SimCtx } from './notices';
+import { spillSink } from './dishes';
 
 export function defOf(e: Equipment): EquipmentDef {
   const d = EQUIPMENT[e.type];
@@ -119,8 +120,8 @@ export function useEquipment(s: GameState, ctx: SimCtx, e: Equipment, times = 1)
 function onBroken(s: GameState, ctx: SimCtx, e: Equipment): void {
   const def = defOf(e);
   if (def.role === 'dishwasher' && e.washing.length > 0) {
-    // 洗浄途中の丼は汚れたまま取り出す（洗い場へ）
-    const sink = s.equipment.find((x) => x.placed && EQUIPMENT[x.type]?.role === 'sink');
+    // 洗浄途中の丼は汚れたまま取り出す（洗い場へ。洗い場が複数あれば丼の少ないところ）
+    const sink = spillSink(s);
     for (const id of e.washing) {
       const b = s.bowls.find((x) => x.id === id);
       if (!b) continue;

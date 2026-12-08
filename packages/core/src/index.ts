@@ -32,6 +32,7 @@ export * from './sim/armory';
 export * from './sim/speed';
 export * from './data/weapons';
 export * from './sim/equipment';
+export * from './sim/dishes';
 export * from './sim/cooking';
 export * from './sim/interact';
 export * from './sim/customers';

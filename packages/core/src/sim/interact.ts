@@ -52,6 +52,7 @@ import { FILM_RESPONSE_LABEL, LINGER_RESPONSE_LABEL, MANNER_RESPONSE_LABEL } fro
 import { filmBlocked, respondFilm } from './media';
 import { calmQuarrel, warnNosepicker } from './chaos';
 import { accidentHalted } from './events';
+import { spillSink } from './dishes';
 
 export type Actor = Player | Employee;
 
@@ -1668,7 +1669,7 @@ export function dropHand(s: GameState, a: Actor, ctx: SimCtx): void {
           b.contents = null;
           b.orderId = null;
           b.state = 'dirty';
-          const sink = s.equipment.find((e) => e.placed && roleOf(e) === 'sink');
+          const sink = spillSink(s);
           b.loc = sink ? { at: 'sink', stationId: sink.id } : { at: 'rack' };
           if (!sink) b.state = 'clean';
         }
@@ -1682,7 +1683,7 @@ export function dropHand(s: GameState, a: Actor, ctx: SimCtx): void {
       }
       break;
     case 'dirty': {
-      const sink = s.equipment.find((e) => e.placed && roleOf(e) === 'sink');
+      const sink = spillSink(s);
       for (const id of h.bowlIds) {
         const b = bowlById(s, id);
         if (!b) continue;

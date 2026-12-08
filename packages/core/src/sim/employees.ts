@@ -26,6 +26,7 @@ import type {
 import { clamp01, dist, hashString, newId, pick, rand, randRange } from '../util';
 import { cash, recordPL } from './economy';
 import { defOf, isUsable } from './equipment';
+import { bestDishDrop, dishRoom } from './dishes';
 import { stockOf } from './inventory';
 import { activeStore } from './company';
 import {
@@ -545,7 +546,6 @@ export function buildTasks(s: GameState): Task[] {
   const orders = waitingOrders(s);
   const racks = placedRole(s, 'rack');
   const sinks = placedRole(s, 'sink').filter(isUsable);
-  const dws = placedRole(s, 'dishwasher').filter((e) => isUsable(e) && e.washElapsed === 0);
   const lockers = placedRole(s, 'locker');
   const desks = placedRole(s, 'desk');
   const someoneWaiting = s.insideQueue.length > 0;
@@ -685,7 +685,9 @@ export function buildTasks(s: GameState): Task[] {
   for (const seat of s.seats) {
     const b = s.bowls.find((x) => x.id === seat.bowlId);
     if (b && b.state === 'dirty') {
-      const drop = dws[0] ?? sinks[0];
+      // 置き場所は空いている食洗機・洗い場の中から席に近いところ（着いたときにふさがっていれば、そのとき選び直す）
+      const seatTarget = resolveTarget(s, seat.id);
+      const drop = bestDishDrop(s, seatTarget ? (targetPoints(s, seatTarget)[0] ?? null) : null);
       // 汚れた席は、拭いてから丼を下げる（丼を下げると次の客が座って拭けなくなるため）
       const steps = seat.dirt >= BALANCE.cleaning.counterCleanBelow ? [step(seat.id, 'wipe'), step(seat.id, 'collect')] : [step(seat.id, 'collect')];
       if (drop) steps.push(step(drop.id, 'dishes_drop'));
@@ -775,14 +777,26 @@ function startTask(e: Employee, t: Task): void {
   e.ai.note = TASK_KINDS[t.kind]?.label ?? t.kind;
 }
 
+/** 丼を置きに行く先が受け取れなくなっていたら、ほかの空いている洗い場・食洗機に変える（なければそのまま。着いて断られたら片付けで選び直す） */
+function retargetDishDrop(s: GameState, e: Employee, cur: TaskStep): void {
+  const t = resolveTarget(s, cur.targetId);
+  if (t && t.kind === 'equipment' && dishRoom(s, t.e) > 0) return;
+  const alt = bestDishDrop(s, e.pos, cur.targetId);
+  if (!alt) return;
+  cur.targetId = alt.id;
+  e.ai.path = [];
+}
+
 /** 手に何か持ったまま暇になったときの片付け */
 function tidyHandTask(s: GameState, e: Employee): Task | null {
   const step = (targetId: string, verb: string): TaskStep => ({ targetId, verb, args: null });
   const first = (role: string) => s.equipment.find((x) => x.placed && EQUIPMENT[x.type]?.role === role && isUsable(x));
   switch (e.hand.kind) {
     case 'dirty': {
-      const sink = first('sink');
-      return sink ? { key: `tidy:${e.id}`, kind: 'tidyHand', steps: [step(sink.id, 'dishes_drop')], priority: 20, at: equipmentCenter(sink) } : null;
+      // 洗い場だけでなく食洗機も探す（以前は最初の洗い場だけを見ていたため、洗い場がない・いっぱいだと、
+      // 食洗機の洗浄が終わっても丼を持ったまま入れに行かなかった）。どこも置けなければ、空くまで待つ
+      const drop = bestDishDrop(s, e.pos);
+      return drop ? { key: `tidy:${e.id}`, kind: 'tidyHand', steps: [step(drop.id, 'dishes_drop')], priority: 20, at: equipmentCenter(drop) } : null;
     }
     case 'clean': {
       const asm = s.equipment.find((x) => x.placed && EQUIPMENT[x.type]?.role === 'assembly' && x.bowlSlots.some((y) => y === null));
@@ -864,6 +878,8 @@ export function updateEmployees(s: GameState, dt: number, ctx: SimCtx): void {
     // 次の手順
     const cur = e.ai.steps[0];
     if (cur) {
+      // 丼を置きに行く途中で、その食洗機が回り始めた・洗い場がいっぱいになったら、ほかの空いている置き場所に変える
+      if (cur.verb === 'dishes_drop') retargetDishDrop(s, e, cur);
       const t = resolveTarget(s, cur.targetId);
       if (!t) {
         releaseTask(e);
