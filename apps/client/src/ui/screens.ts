@@ -353,6 +353,16 @@ export function settingsScreen(st: Settings, onChange: (s: Settings) => void, on
       h(
         'label',
         { class: 'kv' },
+        h('span', null, 'カジノの演出（地下）'),
+        h(
+          'select',
+          { class: 'select', 'data-setting': 'casinoFx', onchange: (e: Event) => { cur.casinoFx = (e.target as HTMLSelectElement).value as Settings['casinoFx']; update(); } },
+          ([['normal', '標準'], ['short', '短く'], ['off', 'なし']] as const).map(([v, label]) => h('option', { value: v, selected: cur.casinoFx === v }, label)),
+        ),
+      ),
+      h(
+        'label',
+        { class: 'kv' },
         h('span', null, '視点の感度'),
         h('input', { type: 'range', min: '0.3', max: '2.5', step: '0.1', value: String(cur.lookSensitivity), oninput: (e: Event) => { cur.lookSensitivity = Number((e.target as HTMLInputElement).value); update(); } }),
       ),

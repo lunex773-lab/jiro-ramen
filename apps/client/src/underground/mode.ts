@@ -43,6 +43,7 @@ import { UgBgm, bgmSpaceFor } from '../audio/bgm/engine';
 import { CasinoSfx } from '../audio/casino-sfx';
 import { CasinoAmbience } from './casino-ambience';
 import { bjCues, DISTANT_OK, heCues, mjCues, type Cue } from './casino-cues';
+import type { FxLevel } from './casino-anim';
 import { TRACKS } from '../audio/bgm/tracks';
 
 type TargetKind = 'elevator' | 'table' | 'merchant' | 'bartender' | 'player';
@@ -100,6 +101,8 @@ export interface UgModeOptions {
   sound?: { enabled(): boolean; volume(): number; sfx?(): number; setSfx?(v: number): void; voice?(): boolean };
   /** BGM の設定（オン/オフと BGM の音量。地下の画面の 🎵 から変えると set で保存する）。master は全体の音量 */
   bgm?: { get(): { on: boolean; volume: number }; set(on: boolean, volume: number): void; master(): number; lowLoad(): boolean };
+  /** 台の画面の動き（標準・短く・なし） */
+  fx?(): FxLevel;
 }
 
 export class UndergroundMode {
@@ -414,6 +417,7 @@ export class UndergroundMode {
           money: () => this.money,
         },
         this.slotSound,
+        () => this.fxLevel(),
       );
       this.tableUi = { el: ui.el, update: (v) => v.game === 'slot' && ui.update(v), tick: () => ui.tick(), dispose: () => ui.dispose(), jackpot: (c) => ui.jackpot(c) };
     } else if (def?.game === 'mahjong') {
@@ -423,7 +427,7 @@ export class UndergroundMode {
         leave: () => void this.mjLeave(id),
         close: () => this.standUp(),
         money: () => this.money,
-      });
+      }, () => this.fxLevel());
       this.tableUi = { el: ui.el, update: (v) => v.game === 'mahjong' && ui.update(v), tick: () => ui.tick() };
     } else if (def?.game === 'holdem') {
       const ui = new PokerUi(this.myId, {
@@ -431,7 +435,7 @@ export class UndergroundMode {
         add: (amount) => void this.tableOp(id, { k: 'add', amount }),
         leave: () => void this.tableOp(id, { k: 'leave' }),
         money: () => this.money,
-      });
+      }, () => this.fxLevel());
       this.tableUi = { el: ui.el, update: (v) => v.game === 'holdem' && ui.update(v), tick: () => ui.tick() };
     } else {
       const ui = new BlackjackUi(this.myId, {
@@ -439,7 +443,7 @@ export class UndergroundMode {
         act: (action, amount) => void this.tableOp(id, { k: 'act', action, amount }),
         leave: () => void this.tableOp(id, { k: 'leave' }),
         money: () => this.money,
-      });
+      }, () => this.fxLevel());
       this.tableUi = { el: ui.el, update: (v) => v.game === 'blackjack' && ui.update(v), tick: () => ui.tick() };
     }
     this.el.append(this.tableUi.el);
@@ -888,6 +892,11 @@ export class UndergroundMode {
   /** 効果音の大きさ（全体の音量 × 地下カジノの効果音の大きさ） */
   private sfxVolume(): number {
     return (this.o.sound?.volume() ?? 0.7) * (this.o.sound?.sfx?.() ?? 0.65);
+  }
+
+  /** 台の画面の動き（設定の「カジノの演出」） */
+  private fxLevel(): FxLevel {
+    return this.o.fx?.() ?? 'normal';
   }
 
   /** 聞く人の位置と向き */

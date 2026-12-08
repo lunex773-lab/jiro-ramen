@@ -2525,3 +2525,171 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .stk-caprank-no { grid-row: 1 / span 2; text-align: center; font-weight: 900; color: var(--muted); font-size: 15px; }
 .stk-caprank-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stk-caprank-list li.mine .stk-caprank-name { color: var(--yellow); font-weight: 800; }
+
+/* ───────── 地下カジノの台の画面の動き（オーナーの判断 2026-12-03。casino-anim.ts）─────────
+   動かすのは translate・rotate・scale・opacity だけ（個別の変形のプロパティなので、もとの transform と重なっても壊れない）。
+   長さと遅れは要素ごとに JS が決める（設定の「カジノの演出」で短く・なし）。終わったらもとの見た目に戻る（fill-mode: backwards） */
+.fx { animation-fill-mode: backwards; animation-timing-function: cubic-bezier(0.2, 0.75, 0.25, 1); animation-iteration-count: 1; }
+/* 配る: 山（--fx-dx/--fx-dy の所）からすべって来る */
+.fx-deal { animation-name: fx-deal; }
+@keyframes fx-deal {
+  0% { translate: var(--fx-dx, 0) var(--fx-dy, -40px); rotate: -14deg; scale: 0.8; opacity: 0; }
+  12% { opacity: 1; }
+  100% { translate: 0 0; rotate: 0deg; scale: 1; opacity: 1; }
+}
+/* めくる: 横に細くなってから表が開く（3D の計算を使わず、iPhone で軽い） */
+.fx-flip { animation-name: fx-flip; animation-timing-function: ease-out; }
+@keyframes fx-flip {
+  0% { scale: 0.04 1.04; translate: 0 -4px; filter: brightness(0.6); }
+  60% { scale: 1.06 1.02; translate: 0 -3px; filter: brightness(1.15); }
+  100% { scale: 1 1; translate: 0 0; filter: none; }
+}
+/* 置いて開く（ボード・ドラ表示牌）: 上から落ちながらめくる */
+.fx-flipin { animation-name: fx-flipin; }
+@keyframes fx-flipin {
+  0% { scale: 0.04 1; translate: 0 -14px; opacity: 0; }
+  20% { opacity: 1; }
+  60% { scale: 1.08 1.04; translate: 0 -2px; }
+  100% { scale: 1 1; translate: 0 0; opacity: 1; }
+}
+.fx-stamp { animation-name: fx-stamp; animation-timing-function: cubic-bezier(0.2, 1.4, 0.4, 1); }
+@keyframes fx-stamp {
+  0% { scale: 2.4; rotate: -10deg; opacity: 0; }
+  55% { scale: 0.92; rotate: 2deg; opacity: 1; }
+  100% { scale: 1; rotate: 0deg; opacity: 1; }
+}
+.fx-stampbig { animation-name: fx-stampbig; animation-timing-function: cubic-bezier(0.2, 1.4, 0.4, 1); }
+@keyframes fx-stampbig {
+  0% { scale: 3.2; rotate: -16deg; opacity: 0; filter: brightness(2); }
+  50% { scale: 0.9; rotate: 3deg; opacity: 1; }
+  70% { scale: 1.08; filter: brightness(1.6); }
+  100% { scale: 1; rotate: 0deg; filter: none; }
+}
+.fx-pop { animation-name: fx-pop; animation-timing-function: cubic-bezier(0.2, 1.3, 0.4, 1); }
+@keyframes fx-pop {
+  0% { scale: 0.4; translate: 0 8px; opacity: 0; }
+  100% { scale: 1; translate: 0 0; opacity: 1; }
+}
+/* チップを出す: 席の方から賭ける所へ */
+.fx-chipin { animation-name: fx-chipin; }
+@keyframes fx-chipin {
+  0% { translate: 0 18px; scale: 0.6; opacity: 0; }
+  100% { translate: 0 0; scale: 1; opacity: 1; }
+}
+.fx-bump { animation-name: fx-bump; animation-timing-function: ease-out; }
+@keyframes fx-bump { 0% { scale: 1; } 40% { scale: 1.14; filter: brightness(1.4); } 100% { scale: 1; } }
+/* フォールド: カードが沈んで暗くなる */
+.fx-fold { animation-name: fx-fold; }
+@keyframes fx-fold { 0% { translate: 0 -6px; opacity: 1; filter: none; } 100% { translate: 0 0; filter: brightness(0.6); } }
+/* ブラックジャック: 手札に控えめな金色の光を走らせる（設計書 4-4） */
+.bjx-cards.fx-sweep { position: relative; animation-name: fx-glow; }
+.bjx-cards.fx-sweep::after { content: ''; position: absolute; inset: -4px; pointer-events: none; border-radius: 8px; background: linear-gradient(105deg, transparent 30%, rgba(255, 220, 110, 0.75) 48%, rgba(255, 250, 220, 0.9) 50%, rgba(255, 220, 110, 0.75) 52%, transparent 70%) no-repeat; background-size: 260% 100%; animation-name: fx-sweep-bg; animation-duration: inherit; animation-delay: inherit; animation-fill-mode: both; mix-blend-mode: screen; }
+@keyframes fx-sweep-bg { from { background-position: 130% 0; opacity: 1; } 85% { opacity: 1; } to { background-position: -40% 0; opacity: 0; } }
+@keyframes fx-glow { 0%, 100% { filter: none; } 50% { filter: drop-shadow(0 0 10px rgba(255, 210, 90, 0.9)); } }
+.bjx-hand.bj .cas-total { box-shadow: 0 0 12px rgba(255, 205, 80, 0.75); }
+/* 麻雀 */
+.fx-discard { animation-name: fx-discard; }
+@keyframes fx-discard {
+  0% { translate: var(--fx-dx, 0) var(--fx-dy, 30px); scale: 1.5; rotate: -10deg; opacity: 0; }
+  15% { opacity: 1; }
+  80% { translate: 0 -2px; scale: 1.04; rotate: 0deg; }
+  100% { translate: 0 0; scale: 1; opacity: 1; }
+}
+.fx-draw { animation-name: fx-draw; }
+@keyframes fx-draw { 0% { translate: 14px -26px; rotate: 8deg; opacity: 0; } 100% { translate: 0 0; rotate: 0deg; opacity: 1; } }
+.fx-tilein { animation-name: fx-tilein; }
+@keyframes fx-tilein { 0% { translate: 0 -34px; rotate: -12deg; opacity: 0; } 70% { translate: 0 3px; } 100% { translate: 0 0; rotate: 0deg; opacity: 1; } }
+.fx-settle { animation-name: fx-settle; }
+@keyframes fx-settle { 0% { translate: 16px -6px; opacity: 0.4; } 100% { translate: 0 0; opacity: 1; } }
+.fx-meld { animation-name: fx-meld; animation-timing-function: cubic-bezier(0.2, 1.3, 0.4, 1); }
+@keyframes fx-meld { 0% { translate: 0 -18px; scale: 1.4; opacity: 0; } 100% { translate: 0 0; scale: 1; opacity: 1; } }
+.fx-yakuin { animation-name: fx-yakuin; }
+@keyframes fx-yakuin { 0% { translate: -40px 0; opacity: 0; filter: brightness(2); } 100% { translate: 0 0; opacity: 1; filter: none; } }
+.fx-resin { animation-name: fx-resin; }
+@keyframes fx-resin { 0% { opacity: 0; scale: 1.04; } 100% { opacity: 1; scale: 1; } }
+.fx-slidein { animation-name: fx-slidein; }
+@keyframes fx-slidein { 0% { translate: 50px 0; opacity: 0; } 100% { translate: 0 0; opacity: 1; } }
+/* 和了牌: 金色に何度か光る */
+.fx-winglow { animation-name: fx-winglow; animation-timing-function: ease-in-out; }
+@keyframes fx-winglow {
+  0% { translate: 0 -24px; scale: 1.5; filter: brightness(2.2) drop-shadow(0 0 0 rgba(255, 210, 80, 0)); }
+  25% { translate: 0 0; scale: 1; filter: brightness(1.6) drop-shadow(0 0 14px rgba(255, 210, 80, 1)); }
+  50% { filter: brightness(1.1) drop-shadow(0 0 6px rgba(255, 210, 80, 0.6)); }
+  75% { filter: brightness(1.5) drop-shadow(0 0 14px rgba(255, 210, 80, 1)); }
+  100% { filter: none; }
+}
+/* 満貫以上の印は強さで色と光が変わる */
+.mjx-han.tier1 { box-shadow: 0 0 0 3px #f2c200, 0 0 16px rgba(255, 200, 60, 0.7); }
+.mjx-han.tier2 { box-shadow: 0 0 0 3px #ffd54a, 0 0 26px rgba(255, 200, 60, 0.9); }
+.mjx-han.tier3 { box-shadow: 0 0 0 3px #ff8a3c, 0 0 32px rgba(255, 120, 40, 0.95); background: radial-gradient(#3a1408, #10131c); }
+.mjx-han.tier4 { box-shadow: 0 0 0 3px #ff4a6a, 0 0 40px rgba(255, 60, 90, 1); background: radial-gradient(#4a0820, #10131c); }
+.mjx-han.tier5 { box-shadow: 0 0 0 4px #fff1b0, 0 0 50px rgba(255, 230, 120, 1); background: radial-gradient(#6a4a08, #10131c); }
+.mjx-han .mjx-limit { color: #ffd54a; font-weight: 900; font-size: 13px; letter-spacing: 0.1em; }
+.mjx-han.tier3 .mjx-limit, .mjx-han.tier4 .mjx-limit { color: #ffb08a; }
+.mjx-res.tier5 { background: radial-gradient(ellipse at 50% 40%, rgba(90, 60, 8, 0.7), rgba(4, 8, 20, 0.8) 70%); }
+.mjx-res-pts.tier3 b, .mjx-res-pts.tier4 b, .mjx-res-pts.tier5 b { background: linear-gradient(#fff6c8, #ffc83a 60%, #e08a10); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.mjx-res-pts b { font: inherit; }
+
+/* 演出の層（作り直しと関係なく出す。押せない） */
+.fx-layer { position: absolute; inset: 0; z-index: 30; pointer-events: none; overflow: hidden; contain: layout paint; }
+.fx-chip { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: radial-gradient(circle at 50% 50%, #fff6c8 0 22%, #e8b628 24% 52%, #fff 54% 60%, #c8901a 62%); box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5); animation-name: fx-fly; animation-fill-mode: both; animation-timing-function: cubic-bezier(0.4, 0, 0.3, 1); }
+.fx-chip.dim { background: radial-gradient(circle at 50% 50%, #ddd 0 22%, #8a1d2a 24% 52%, #fff 54% 60%, #5a1018 62%); }
+@keyframes fx-fly {
+  0% { transform: translate(0, 0) scale(0.6); opacity: 0; }
+  12% { opacity: 1; }
+  50% { transform: translate(calc(var(--fx-dx) * 0.5), calc(var(--fx-dy) * 0.5 - 18px)) scale(1.05); }
+  88% { opacity: 1; }
+  100% { transform: translate(var(--fx-dx), var(--fx-dy)) scale(0.9); opacity: 0; }
+}
+.fx-card { position: absolute; width: 26px; height: 36px; margin: -18px 0 0 -13px; border-radius: 4px; background: repeating-linear-gradient(45deg, #7a1424 0 4px, #5a0c18 4px 8px); border: 2px solid #f4efe2; animation-name: fx-fly; animation-fill-mode: both; animation-timing-function: ease-in; }
+.fx-stick { position: absolute; width: 54px; height: 8px; margin: -4px 0 0 -27px; border-radius: 4px; background: linear-gradient(90deg, #f6f2e8, #fff 40%, #f6f2e8); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5); animation-name: fx-stick; animation-fill-mode: both; animation-timing-function: cubic-bezier(0.3, 0.8, 0.3, 1); }
+.fx-stick::after { content: ''; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #d01c2a; }
+@keyframes fx-stick { 0% { transform: translate(0, 0) rotate(-30deg) scale(1.3); opacity: 0; } 15% { opacity: 1; } 80% { transform: translate(var(--fx-dx), var(--fx-dy)) rotate(0deg) scale(1); opacity: 1; } 100% { transform: translate(var(--fx-dx), var(--fx-dy)) rotate(0deg) scale(1); opacity: 0; } }
+/* 鳴き・リーチの大きな文字 */
+.fx-burst { position: absolute; transform: translate(-50%, -50%); font: 900 clamp(26px, 11cqh, 58px) 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif JP', serif; letter-spacing: 0.06em; color: #fff; -webkit-text-stroke: 2px #1a0d02; paint-order: stroke fill; text-shadow: 0 0 18px rgba(255, 200, 60, 0.9), 0 4px 0 rgba(0, 0, 0, 0.5); white-space: nowrap; animation-name: fx-burst; animation-fill-mode: both; animation-timing-function: cubic-bezier(0.2, 1.2, 0.4, 1); }
+.fx-burst.riichi { color: #ffe36a; }
+.fx-burst.pon, .fx-burst.minkan, .fx-burst.ankan, .fx-burst.kakan { color: #8ae0ff; }
+.fx-burst.chi { color: #9cff9a; }
+.fx-burst.yakuman { font-size: clamp(48px, 24cqh, 140px); background: linear-gradient(#fffbe0, #ffd54a 45%, #e0901a 70%, #fff2a8); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-stroke: 3px #3a1d02; text-shadow: none; filter: drop-shadow(0 0 30px rgba(255, 210, 80, 1)); }
+@keyframes fx-burst {
+  0% { transform: translate(-50%, -50%) scale(2.6); opacity: 0; filter: blur(6px); }
+  14% { transform: translate(-50%, -50%) scale(0.94); opacity: 1; filter: none; }
+  22% { transform: translate(-50%, -50%) scale(1.04); }
+  30% { transform: translate(-50%, -50%) scale(1); }
+  80% { transform: translate(-50%, -50%) scale(1.02); opacity: 1; }
+  100% { transform: translate(-50%, -50%) scale(1.08); opacity: 0; }
+}
+.fx-flash { position: absolute; inset: 0; background: #fff; animation-name: fx-flash; animation-fill-mode: both; animation-timing-function: ease-out; }
+.fx-flash.gold { background: radial-gradient(circle, #fff8d0, #ffd54a 60%, #b07010); }
+@keyframes fx-flash { 0% { opacity: 0.85; } 100% { opacity: 0; } }
+/* 麻雀の和了: ロン／ツモの大きな文字と光の筋（強さ t0〜t5 で光の筋が多く・大きく） */
+.fx-agari { position: absolute; inset: 0; display: grid; place-items: center; animation-name: fx-agari-bg; animation-fill-mode: both; }
+@keyframes fx-agari-bg { 0% { background: rgba(0, 0, 0, 0); } 15% { background: rgba(0, 0, 0, 0.45); } 80% { background: rgba(0, 0, 0, 0.35); } 100% { background: rgba(0, 0, 0, 0); } }
+.fx-agari .fx-rays { position: absolute; left: 50%; top: 50%; width: 160cqmax; height: 160cqmax; margin: -80cqmax 0 0 -80cqmax; background: repeating-conic-gradient(from 0deg, rgba(255, 220, 110, 0.32) 0 6deg, transparent 6deg 18deg); mask-image: radial-gradient(circle, #000 0, transparent 55%); -webkit-mask-image: radial-gradient(circle, #000 0, transparent 55%); animation: fx-rays calc(6s * var(--fx-k, 1)) linear infinite; opacity: 0.55; }
+.fx-agari.t0 .fx-rays { opacity: 0.25; }
+.fx-agari.t2 .fx-rays, .fx-agari.t3 .fx-rays { opacity: 0.8; background: repeating-conic-gradient(from 0deg, rgba(255, 210, 90, 0.45) 0 5deg, transparent 5deg 12deg); }
+.fx-agari.t4 .fx-rays { opacity: 0.9; background: repeating-conic-gradient(from 0deg, rgba(255, 110, 80, 0.5) 0 5deg, rgba(255, 220, 110, 0.35) 5deg 10deg, transparent 10deg 14deg); }
+.fx-agari.t5 .fx-rays { opacity: 1; background: repeating-conic-gradient(from 0deg, rgba(255, 240, 160, 0.6) 0 4deg, rgba(255, 200, 60, 0.3) 4deg 8deg, transparent 8deg 11deg); }
+@keyframes fx-rays { to { rotate: 360deg; } }
+.fx-agari-word { position: relative; font: 900 clamp(64px, 30cqh, 170px) 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif JP', serif; letter-spacing: 0.08em; line-height: 1; background: linear-gradient(#ffffff, #ffe37a 35%, #f0a020 70%, #fff2a8); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-stroke: 3px #2a1402; paint-order: stroke fill; filter: drop-shadow(0 0 24px rgba(255, 200, 60, 0.85)) drop-shadow(0 6px 0 rgba(0, 0, 0, 0.6)); animation-name: fx-agari-word; animation-fill-mode: both; animation-timing-function: cubic-bezier(0.2, 1.1, 0.4, 1); }
+.fx-agari.t4 .fx-agari-word { background: linear-gradient(#fff, #ffb0a0 35%, #ff3a5a 70%, #ffe0a0); -webkit-background-clip: text; background-clip: text; }
+@keyframes fx-agari-word {
+  0% { scale: 3.4; rotate: -12deg; opacity: 0; filter: blur(10px); }
+  12% { scale: 0.92; rotate: 2deg; opacity: 1; filter: drop-shadow(0 0 24px rgba(255, 200, 60, 0.85)) drop-shadow(0 6px 0 rgba(0, 0, 0, 0.6)); }
+  20% { scale: 1.05; rotate: 0deg; }
+  28% { scale: 1; }
+  78% { scale: 1.04; opacity: 1; }
+  100% { scale: 1.2; opacity: 0; }
+}
+.fx-sparks { position: absolute; inset: 0; }
+.fx-sparks i { position: absolute; width: 12px; height: 12px; background: radial-gradient(circle, #fff 0 20%, #ffd54a 40%, transparent 70%); animation: slx-twinkle calc(1.2s * var(--fx-k, 1)) ease-in-out infinite; }
+/* スロット: ジャックポットの順番の演出（そろった図柄 → 台の周りのランプを順に → JACKPOT） */
+.slx-machine { position: relative; }
+.slx-chase { position: absolute; inset: -9px; pointer-events: none; display: none; z-index: 3; }
+.slx-chase i { position: absolute; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; border-radius: 50%; background: radial-gradient(circle, #fff8d0 0 25%, #ffcc33 55%, #8a5a00); opacity: 0.25; box-shadow: 0 0 0 rgba(255, 210, 80, 0); }
+.slx-machine.jp-chase .slx-chase { display: block; }
+.slx-machine.jp-chase .slx-chase i { animation: slx-chase calc(1.2s * var(--fx-k, 1)) linear infinite; }
+@keyframes slx-chase { 0%, 60%, 100% { opacity: 0.25; box-shadow: 0 0 0 rgba(255, 210, 80, 0); } 8% { opacity: 1; box-shadow: 0 0 14px 4px rgba(255, 210, 80, 0.95); } }
+.slx-machine.jp-focus { animation: slx-goldpulse 0.25s ease-in-out infinite alternate; }
+.slx-jp-payout { min-height: 1.4em; font-weight: 900; font-size: 17px; color: #fff; text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9); opacity: 0; }
+.slx-jp-payout.on { animation: fx-pop 0.4s cubic-bezier(0.2, 1.3, 0.4, 1) both; opacity: 1; }

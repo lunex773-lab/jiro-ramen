@@ -4,6 +4,7 @@
 import { BJ, cardLabel, cardPoint, type BjAction, type BjView } from '@jiro/core';
 import { h, replace, yenStr } from '../ui/dom';
 import { avatar, chipTag, playingCard, yenShort } from './casino-ui';
+import { FxLayer, TableAnim, type FxLevel } from './casino-anim';
 
 export interface BjUiOps {
   bet(amount: number): void;
@@ -50,15 +51,41 @@ export class BlackjackUi {
   private view: BjView | null = null;
   private amount = 0;
   private lastKey = '';
+  /** 動き（配る・めくる・チップ・結果。統合演出設計書 4 章。オーナーの判断 2026-12-03） */
+  private anim: TableAnim;
+  private fx: FxLayer;
+  /** この描画で出したカード（あとで配る順に並べて動きを付ける） */
+  private deals: { el: HTMLElement; key: string; order: number; up: boolean }[] = [];
 
   constructor(
     private myId: string,
     private ops: BjUiOps,
+    fxLevel: () => FxLevel = () => 'normal',
   ) {
     this.timer = h('span', { class: 'cas-timer' });
     this.moneyEl = h('span', { class: 'cas-money' });
     this.body = h('div', { class: 'cas-body' });
     this.el = h('div', { class: 'cas cas-bj', 'data-bj-panel': '' }, this.body);
+    this.anim = new TableAnim(fxLevel);
+    this.fx = new FxLayer(this.el, fxLevel);
+  }
+
+  /** カード（key で覚える。order は本物の配り方の順: 1 枚目を席の順に・ディーラー、2 枚目を…） */
+  private card(c: number | null, key: string, order: number): HTMLElement {
+    const el = cardOf(c);
+    this.deals.push({ el, key, order, up: c !== null });
+    return el;
+  }
+
+  /** 新しく出たカードを、配る順に少しずつずらして山から配る。伏せたカードが表になったらめくる */
+  private dealAll(shoe: () => Element | null): void {
+    const fresh = this.deals.filter((d) => this.anim.fresh(d.key)).sort((a, b) => a.order - b.order);
+    const delay = new Map(fresh.map((d, n) => [d.key, n * 0.16]));
+    for (const d of this.deals) {
+      this.anim.enter(d.el, d.key, 'deal', { delay: delay.get(d.key) ?? 0, dur: 0.34, from: shoe });
+      this.anim.face(d.el, d.key, d.up, { delay: delay.get(d.key) !== undefined ? (delay.get(d.key) ?? 0) + 0.3 : 0 });
+    }
+    this.deals = [];
   }
 
   /** 台の様子が変わった */
@@ -91,11 +118,17 @@ export class BlackjackUi {
     const key = JSON.stringify([v.phase, v.round, v.turn, v.dealer, v.seats, v.log, this.amount]);
     if (key === this.lastKey) return;
     this.lastKey = key;
-
+    this.anim.begin();
+    this.deals = [];
+    const shoeEl = h('div', { class: 'bjx-shoe' }, h('div', { class: 'pc back' }));
+    const trayEl = h('div', { class: 'bjx-tray' }, h('div', { class: 'pc back' }));
+    const shoe = () => shoeEl;
+    // 配る順: 席のカード（左から）→ ディーラー。1 枚目は席・ディーラー・席・ディーラーの順に近い
+    const seatEls = v.seats.map((s, i) => this.spot(v, i, mineIdx));
     const dealer = h(
       'div',
       { class: 'bjx-dealer-spot' },
-      h('div', { class: 'bjx-cards fan' }, v.dealer.length > 0 ? v.dealer.map((c) => cardOf(c)) : h('div', { class: 'pc ghost' })),
+      h('div', { class: 'bjx-cards fan' }, v.dealer.length > 0 ? v.dealer.map((c, i) => this.card(c, `d:${v.round}:${i}`, i * 5 + 4)) : h('div', { class: 'pc ghost' })),
       v.dealerTotal !== null ? h('div', { class: 'cas-total', 'data-bj-dealer-total': '' }, String(v.dealerTotal)) : null,
     );
     // 羅紗は画面いっぱい（飾り）。カード・席は iPhone の安全な範囲の中（横持ちのとき、左右のカメラの切り欠きの下に入らないように）
@@ -103,11 +136,11 @@ export class BlackjackUi {
     const stage = h(
       'div',
       { class: 'cas-safe' },
-      h('div', { class: 'bjx-shoe' }, h('div', { class: 'pc back' })),
-      h('div', { class: 'bjx-tray' }, h('div', { class: 'pc back' })),
+      shoeEl,
+      trayEl,
       arcText(),
       dealer,
-      v.seats.map((s, i) => this.spot(v, i, mineIdx)),
+      seatEls,
     );
 
     const controls: (HTMLElement | null)[] = [];
@@ -188,7 +221,26 @@ export class BlackjackUi {
       // 精算の結果は下の帯に（席の結果の文字にかぶらないように）
       h('div', { class: 'cas-controls' }, v.phase === 'settle' && v.log.length > 0 ? h('div', { class: 'cas-bar cas-log-bar one', 'data-bj-log': '', title: v.log.join('\n') }, v.log.join(' ／ ')) : null, controls),
     );
+    this.dealAll(shoe);
+    this.anim.end(this.el);
+    this.chipFlights(v, trayEl);
     this.tick();
+  }
+
+  /** チップの動き（一度だけ）: 賭けたら席から賭けの輪へ、配当はディーラーの皿から席へ、負けは席から皿へ */
+  private chipFlights(v: BjView, tray: Element): void {
+    v.seats.forEach((s, i) => {
+      if (!s) return;
+      const spot = this.body.querySelector(`[data-bj-seat="${i}"]`);
+      const av = spot?.querySelector('.cas-av') ?? null;
+      const ring = spot?.querySelector('.bjx-ring, .bjx-hands') ?? null;
+      if (s.bet > 0 && this.anim.once(`betfx:${v.round}:${i}`)) this.fx.chips(av, ring, 3);
+      s.hands.forEach((hd, k) => {
+        if (!hd.result || !this.anim.once(`payfx:${v.round}:${i}:${k}`)) return;
+        if (hd.payout > 0) this.fx.chips(tray, av, 5, 0.45);
+        else if (hd.result === 'lose' || hd.result === 'bust') this.fx.chips(ring, tray, 3, 0.45, 'dim');
+      });
+    });
   }
 
   /** 1 席（カード・合計・結果・名前と賭け金） */
@@ -207,15 +259,24 @@ export class BlackjackUi {
             { class: `bjx-hands n${hands.length}` },
             hands.map((hd, k) => {
               const r = hd.result ? RESULT_BIG[hd.result] : null;
-              return h(
+              const kk = `${v.round}:${i}:${k}`;
+              const res = r ? h('div', { class: `bjx-res ${r[2]}${r[0].length > 5 ? ' long' : ''}` }, r[0], r[1] ? h('small', null, r[1]) : null) : null;
+              if (res) this.anim.enter(res, `res:${kk}`, 'stamp', { delay: 0.15, dur: 0.42 });
+              const pay = hd.payout > 0 ? h('small', { class: 'bjx-pay' }, `+${yenShort(hd.payout)}`) : null;
+              if (pay) this.anim.enter(pay, `pay:${kk}`, 'pop', { delay: 0.55, dur: 0.4 });
+              const cards = h('div', { class: 'bjx-cards fan' }, hd.cards.map((c, n) => this.card(c, `s:${kk}:${n}`, n * 5 + i + k * 0.5)));
+              // ブラックジャック: 手札に控えめな金色の光を走らせる（設計書 4-4）
+              if (hd.result === 'blackjack') this.anim.enter(cards, `bjsweep:${kk}`, 'sweep', { delay: 0.2, dur: 1.2 });
+              const handEl = h(
                 'div',
-                { class: `bjx-hand${v.turn?.seat === i && v.turn.hand === k ? ' active' : ''}` },
-                r ? h('div', { class: `bjx-res ${r[2]}${r[0].length > 5 ? ' long' : ''}` }, r[0], r[1] ? h('small', null, r[1]) : null) : null,
+                { class: `bjx-hand${v.turn?.seat === i && v.turn.hand === k ? ' active' : ''}${hd.result === 'blackjack' ? ' bj' : ''}` },
+                res,
                 h('div', { class: `cas-total${hd.total > 21 ? ' bust' : hd.total === 21 ? ' gold' : ''}` }, `${hd.soft && hd.total <= 21 ? 'S' : ''}${hd.total}`),
-                h('div', { class: 'bjx-cards fan' }, hd.cards.map((c) => cardOf(c))),
+                cards,
                 hd.doubled ? h('small', { class: 'bjx-tag' }, 'ダブル') : null,
-                hd.payout > 0 ? h('small', { class: 'bjx-pay' }, `+${yenShort(hd.payout)}`) : null,
+                pay,
               );
+              return handEl;
             }),
           )
         : h('div', { class: 'bjx-ring' }, s.bet > 0 ? chipTag(s.bet) : null),

@@ -14,6 +14,8 @@ export interface Settings {
   sfxVolume: number;
   /** コールなどの声を音声合成で読み上げる */
   voice: boolean;
+  /** 地下カジノの台の画面の動き（カードを配る・めくる・牌・和了の演出・リール・ジャックポット）。オーナーの判断 2026-12-03 */
+  casinoFx: 'normal' | 'short' | 'off';
   lookSensitivity: number;
   invertY: boolean;
   quality: 'low' | 'medium' | 'high';
@@ -42,6 +44,7 @@ export const DEFAULT_SETTINGS: Settings = {
   bgmVolume: 0.35,
   sfxVolume: 0.65,
   voice: true,
+  casinoFx: 'normal',
   lookSensitivity: 1,
   invertY: false,
   quality: 'medium',

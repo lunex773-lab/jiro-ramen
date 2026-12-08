@@ -6,6 +6,7 @@
 import { heCardLabel, type HeAction, type HeView } from '@jiro/core';
 import { h, replace, yenStr } from '../ui/dom';
 import { avatar, chipTag, playingCard, yenShort } from './casino-ui';
+import { FxLayer, TableAnim, type FxLevel } from './casino-anim';
 
 export interface PokerUiOps {
   act(action: HeAction, amount?: number): void;
@@ -54,15 +55,31 @@ export class PokerUi {
   private preCF = false;
   private preHand = -1;
   private lastKey = '';
+  /** 動き（配る・ボードを開く・めくる・チップ・フォールド・ポット。統合演出設計書 5 章。オーナーの判断 2026-12-03） */
+  private anim: TableAnim;
+  private fx: FxLayer;
+  private deals: { el: HTMLElement; key: string; order: number; up: boolean }[] = [];
+  /** 前の描画の、席ごとの出したチップの場所（回が変わってチップを集めるとき、そこからポットへ飛ばす） */
+  private betRects = new Map<number, DOMRect>();
+  private prevView: HeView | null = null;
 
   constructor(
     private myId: string,
     private ops: PokerUiOps,
+    fxLevel: () => FxLevel = () => 'normal',
   ) {
     this.timer = h('span', { class: 'pk-clock' });
     this.moneyEl = h('span', { class: 'cas-money' });
     this.body = h('div', { class: 'cas-body' });
     this.el = h('div', { class: 'cas cas-pk', 'data-he-panel': '' }, this.body);
+    this.anim = new TableAnim(fxLevel);
+    this.fx = new FxLayer(this.el, fxLevel);
+  }
+
+  private card(c: number | null, extra: string, key: string, order: number): HTMLElement {
+    const el = cardOf(c, extra);
+    this.deals.push({ el, key, order, up: c !== null });
+    return el;
   }
 
   update(v: HeView): void {
@@ -95,6 +112,14 @@ export class PokerUi {
     const key = JSON.stringify([v.phase, v.hand, v.toAct, v.board, v.seats, v.options, v.log, this.raiseTo, this.preCF, this.addOpen, this.addAmount]);
     if (key === this.lastKey) return;
     this.lastKey = key;
+    this.anim.begin();
+    this.deals = [];
+    // 前の描画の出したチップの場所（回が変わってチップを集めるとき用）
+    this.betRects.clear();
+    this.body.querySelectorAll('[data-he-seat]').forEach((el) => {
+      const b = el.querySelector('.pk-bet');
+      if (b) this.betRects.set(Number((el as HTMLElement).dataset.heSeat), b.getBoundingClientRect());
+    });
     const n = v.seats.length;
     const mineIdx = v.seats.findIndex((s) => s?.pid === this.myId);
     const me = mineIdx >= 0 ? v.seats[mineIdx]! : null;
@@ -113,7 +138,7 @@ export class PokerUi {
       h(
         'div',
         { class: 'pk-board' },
-        [0, 1, 2, 3, 4].map((k) => (v.board[k] !== undefined ? cardOf(v.board[k]!, ' mid') : h('div', { class: 'pc slot mid' }))),
+        [0, 1, 2, 3, 4].map((k) => (v.board[k] !== undefined ? this.card(v.board[k]!, ' mid', `b:${v.hand}:${k}`, 100 + k) : h('div', { class: 'pc slot mid' }))),
       ),
       v.phase === 'waiting' ? h('div', { class: 'pk-wait' }, live < 2 && v.seats.filter((s) => s).length < 2 ? '2人そろうと始まります' : '次の手を配ります…') : null,
     );
@@ -131,7 +156,9 @@ export class PokerUi {
         s.allIn ? h('span', { class: 'pk-blind allin' }, 'ALL IN') : null,
         s.leaving ? h('span', { class: 'pk-blind' }, 'この手で立つ') : null,
       ].filter((x) => x);
-      const hole = s.inHand || s.hole.some((c) => c !== null) ? h('div', { class: `pk-hole${mine ? ' big' : ''}` }, s.hole.map((c) => cardOf(c, mine ? ' big' : ' sm'))) : null;
+      // 配る順: 1 枚目を席の順に、2 枚目を席の順に
+      const hole = s.inHand || s.hole.some((c) => c !== null) ? h('div', { class: `pk-hole${mine ? ' big' : ''}` }, s.hole.map((c, k) => this.card(c, mine ? ' big' : ' sm', `h:${v.hand}:${i}:${k}`, k * 10 + r))) : null;
+      if (hole && s.folded) this.anim.enter(hole, `fold:${v.hand}:${i}`, 'fold', { dur: 0.45 });
       const who = h(
         'div',
         { class: 'pk-who' },
@@ -139,15 +166,15 @@ export class PokerUi {
         h('div', { class: 'pk-plate' }, h('b', { class: 'pk-stack' }, yenShort(s.stack)), h('span', { class: 'pk-name' }, `${s.name}${s.away ? '（切断中）' : ''}`)),
         mine ? null : hole,
       );
-      const info = h(
-        'div',
-        { class: 'pk-info' },
-        marks,
-        s.bet > 0 ? h('div', { class: 'pk-bet' }, chipTag(s.bet)) : null,
-        !mine && s.handName ? h('div', { class: 'pk-handname' }, s.handName) : null,
-        s.won > 0 ? h('div', { class: 'pk-won' }, `+${yenShort(s.won)}`) : null,
-      );
+      const betEl = s.bet > 0 ? h('div', { class: 'pk-bet' }, chipTag(s.bet)) : null;
+      if (betEl) this.anim.enter(betEl, `bet:${v.hand}:${i}:${s.bet}`, 'chipin', { dur: 0.32 });
+      const wonEl = s.won > 0 ? h('div', { class: 'pk-won' }, `+${yenShort(s.won)}`) : null;
+      if (wonEl) this.anim.enter(wonEl, `won:${v.hand}:${i}`, 'pop', { delay: 0.5, dur: 0.45 });
+      const handNameEl = !mine && s.handName ? h('div', { class: 'pk-handname' }, s.handName) : null;
+      if (handNameEl) this.anim.enter(handNameEl, `hn:${v.hand}:${i}`, 'pop', { delay: 0.3, dur: 0.35 });
+      const info = h('div', { class: 'pk-info' }, marks, betEl, handNameEl, wonEl);
       const act = s.act ? h('div', { class: `pk-act ${s.act}` }, ACT_LABEL[s.act] ?? s.act) : null;
+      if (act) this.anim.enter(act, `act:${v.hand}:${i}:${s.act}:${s.committed}`, 'pop', { dur: 0.28 });
       if (mine) {
         // 自分: 左に大きいカードと今の役、右に名前の札。操作の吹き出し・印・チップは名前の札の上
         return h(
@@ -289,6 +316,43 @@ export class PokerUi {
       // ショーダウンの結果は下の帯に（台のカードにかぶらないように）
       h('div', { class: 'cas-controls pk-bar' }, v.phase === 'showdown' && v.log.length > 0 ? h('div', { class: 'cas-bar cas-log-bar', 'data-he-log': '' }, v.log.map((l) => h('div', null, l))) : null, bar),
     );
+    this.dealAll();
+    const potEl = this.body.querySelector('[data-he-pot]');
+    if (potEl) this.anim.enter(potEl as HTMLElement, `pot:${v.hand}:${v.pot}`, 'bump', { dur: 0.3 });
+    this.anim.end(this.el);
+    this.chipFlights(v, potEl);
+    this.prevView = v;
     this.tick();
+  }
+
+  /** 新しく出たカード: 手札は台のまん中から配る（順に）、ボードは順に開く（フロップは 3 枚を順に）。ショーダウンで表になったらめくる */
+  private dealAll(): void {
+    const board = () => this.body.querySelector('.pk-board');
+    const fresh = this.deals.filter((d) => this.anim.fresh(d.key)).sort((a, b) => a.order - b.order);
+    const delay = new Map(fresh.map((d, n) => [d.key, d.order >= 100 ? n * 0.2 : n * 0.09]));
+    for (const d of this.deals) {
+      const isBoard = d.key.startsWith('b:');
+      this.anim.enter(d.el, d.key, isBoard ? 'flipin' : 'deal', { delay: delay.get(d.key) ?? 0, dur: isBoard ? 0.36 : 0.3, from: isBoard ? undefined : board });
+      this.anim.face(d.el, d.key, d.up, { delay: 0.1 });
+    }
+    this.deals = [];
+  }
+
+  /** チップの動き（一度だけ）: 回が変わると出したチップをポットへ、勝った人へポットから、オールインは席からポットへ */
+  private chipFlights(v: HeView, pot: Element | null): void {
+    const p = this.prevView;
+    if (!p || p.hand !== v.hand) return;
+    v.seats.forEach((s, i) => {
+      const q = p.seats[i];
+      if (!s || !q || s.pid !== q.pid) return;
+      const seatEl = this.body.querySelector(`[data-he-seat="${i}"]`);
+      const av = seatEl?.querySelector('.cas-av') ?? null;
+      // 回が変わってチップを集めた
+      if (q.bet > 0 && s.bet === 0 && this.betRects.has(i) && this.anim.once(`collect:${v.hand}:${i}:${p.phase}`)) this.fx.chipsFrom(this.betRects.get(i)!, pot, 3);
+      if (s.allIn && !q.allIn && this.anim.once(`allin:${v.hand}:${i}`)) this.fx.chips(av, pot, 7);
+      if (s.won > 0 && q.won === 0 && this.anim.once(`wonfx:${v.hand}:${i}`)) this.fx.chips(pot, av, 7, 0.2);
+      // フォールド: 伏せたカードを台のまん中へ（ほかの人。自分のカードは手元で暗くなる）
+      if (s.folded && !q.folded && s.pid !== this.myId && this.anim.once(`foldfx:${v.hand}:${i}`)) this.fx.cards(seatEl?.querySelector('.pk-who') ?? null, pot, 2);
+    });
   }
 }

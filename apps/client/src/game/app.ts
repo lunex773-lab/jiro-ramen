@@ -1085,6 +1085,8 @@ export class App {
           },
           voice: () => this.settings.voice,
         },
+        // 台の画面の動き（設定の「カジノの演出」。オーナーの判断 2026-12-03）
+        fx: () => this.settings.casinoFx,
         // 地下カジノの BGM（統合演出設計書 2。地下の画面の 🎵 からも変えられ、設定に保存する）
         bgm: {
           get: () => ({ on: this.settings.bgm, volume: this.settings.bgmVolume }),

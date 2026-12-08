@@ -210,11 +210,15 @@ export function drawReel(c: Ctx, reel: number, pos: number, x: number, y: number
   c.fillRect(x, y, w, h);
   const base = Math.floor(pos);
   const frac = pos - base;
-  if (blur) c.globalAlpha = 0.55;
-  for (let k = -2; k <= 2; k++) {
-    const i = base + k;
-    const sy = cy - (k - frac) * ch - ch / 2;
-    drawSym(c, SLOT_REELS[reel]![mod(i)]!, x + w * 0.08, sy + ch * 0.08, w * 0.84, ch * 0.84);
+  // 回っている間は縦にぶれる（同じ図柄を少しずつずらして薄く重ねる。オーナーの判断 2026-12-03）
+  const ghosts = blur ? [-0.22, -0.11, 0, 0.11, 0.22] : [0];
+  c.globalAlpha = blur ? 0.26 : 1;
+  for (const g of ghosts) {
+    for (let k = -2; k <= 2; k++) {
+      const i = base + k;
+      const sy = cy - (k - frac) * ch - ch / 2 + g * ch;
+      drawSym(c, SLOT_REELS[reel]![mod(i)]!, x + w * 0.08, sy + ch * 0.08, w * 0.84, ch * 0.84);
+    }
   }
   c.globalAlpha = 1;
   // 上下の影
