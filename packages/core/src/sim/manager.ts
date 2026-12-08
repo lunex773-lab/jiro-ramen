@@ -108,6 +108,8 @@ export function storeCapacity(s: GameState, lead: { id: string | null; skill: nu
  * その店を回す人: 店長（社員）。店長がいなくても、店主が自分で回す店（オンライン市場の本店など、company.ownerStoreId）は店主
  */
 export function storeLead(s: GameState, entry: StoreEntry): { id: string | null; skill: number; owner: boolean } | null {
+  // 休業にした店は、店長がいても営業しない（家賃などはかかる。オーナーの判断 2026-12-08）
+  if (entry.suspended) return null;
   const mgr = entry.managerId ? s.employees.find((e) => e.id === entry.managerId) : undefined;
   if (mgr && shiftFor(mgr, s.day) !== null) return { id: mgr.id, skill: avgSkill(mgr), owner: false };
   // 店長が休みの日に任命した店長代理（その日だけ。じろ7 2-3）

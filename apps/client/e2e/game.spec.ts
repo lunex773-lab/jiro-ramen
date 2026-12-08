@@ -1814,12 +1814,29 @@ test('会社: 12席・評判★4.0以上の店になると「会社」の画面�
   expect(st.name).toContain('大阪市住宅街店');
   // 2店以上は、会社の先頭に店舗ごとの売上（オーナーの指示 2026-11-12）
   await expect(body.locator('[data-company-store-sales]')).toContainText('店舗ごとの売上');
-  const branchCard = body.locator(`.store-card[data-store="${st.branch}"]`);
-  await expect(branchCard).toContainText('準備中');
-  await expect(branchCard).toContainText('佐藤 一郎');
+  // 会社のタブは店ごとに1行の概要（オーナーの指示 2026-12-08）。店名をタップすると詳細・設定・営業（自分・店長・休業）
+  const branchRow = body.locator(`[data-store-row="${st.branch}"]`);
+  await expect(branchRow).toContainText('準備中');
+  await expect(branchRow).toContainText('佐藤 一郎');
+  await expect(body.locator('.store-card')).toHaveCount(0);
   await shot(page, '50-company');
-  // 支店に入る（閉店後。明日からその店で営業）
-  await branchCard.locator(`[data-enter="${st.branch}"]`).click();
+  await branchRow.locator(`[data-store-open="${st.branch}"]`).click();
+  const branchCard = body.locator(`.store-card[data-store="${st.branch}"]`);
+  await expect(branchCard).toBeVisible();
+  await expect(branchCard.locator('[data-store-mode]')).toHaveCount(3);
+  await expect(branchCard.locator('[data-manager]')).toBeVisible();
+  // 休業にする（店長がいても営業しない）→ 店長に任せる
+  await branchCard.locator('[data-store-mode="closed"]').click();
+  await page.locator('.modal').getByRole('button', { name: '休業にする' }).click();
+  await expect(branchCard.locator('[data-store-mode="closed"]')).toHaveClass(/\bon\b/);
+  await expect(branchCard.locator('[data-store-mode-note]')).toContainText('休業中です');
+  expect(await page.evaluate((id) => (window as unknown as CJ).__jiro.host.state.company.stores.find((x: { id: string }) => x.id === id)?.suspended, st.branch)).toBe(true);
+  await shot(page, '50b-company-store');
+  await branchCard.locator('[data-store-mode="manager"]').click();
+  await expect(branchCard.locator('[data-store-mode="closed"]')).not.toHaveClass(/\bon\b/);
+  expect(await page.evaluate((id) => (window as unknown as CJ).__jiro.host.state.company.stores.find((x: { id: string }) => x.id === id)?.suspended ?? false, st.branch)).toBe(false);
+  // 支店に入る（自分。閉店後。明日からその店で営業）
+  await branchCard.locator('[data-store-mode="self"]').click();
   await page.locator('.modal').getByRole('button', { name: 'この店に入る' }).click();
   await expect(page.locator('.toast', { hasText: '住宅街店に入りました' }).first()).toBeVisible();
   const after = await page.evaluate(() => {
@@ -1831,6 +1848,11 @@ test('会社: 12席・評判★4.0以上の店になると「会社」の画面�
   expect(after.emps).toEqual([hired.id]);
   expect(after.homeSnap).toBe(true);
   await expect(body.locator(`.store-card[data-store="${st.branch}"]`)).toContainText('いまここ');
+  await expect(body.locator('[data-store-mode="self"]')).toHaveClass(/\bon\b/);
+  // 一覧に戻ると、支店が「自分（いまここ）」、本店は店長がいないので休業
+  await body.locator('[data-store-back]').click();
+  await expect(body.locator(`[data-store-row="${st.branch}"]`)).toContainText('いまここ');
+  await expect(body.locator('[data-store-row]').first()).toContainText('休業');
   // 異動はどの店の従業員でもできる（今いる店の人も、ほかの店の人も一覧に出る。オーナーの指示 2026-11-13）
   await expect(body.locator('[data-move-card]')).toContainText('佐藤 一郎');
   // 出店したその日に新しい店へ移っても、次の日へ進める（オーナーの指示 2026-11-13: 進めなかった不具合）
@@ -2156,6 +2178,8 @@ test('じろ8: 会社のタブから店を閉める（従業員の行き先・�
   const branch = await page.evaluate(() => (window as unknown as { __jiro: H }).__jiro.host.state.company.stores[1]!.id);
   await page.locator('.chip.menu').click();
   await page.locator('.manage .tabs .tab[data-tab="company"]').click();
+  // 店名をタップした詳細の画面から閉める
+  await page.locator(`[data-store-open="${branch}"]`).click();
   await page.locator(`[data-close-store-open="${branch}"]`).click();
   const dlg = page.locator(`.modal.close-store[data-close-store="${branch}"]`);
   await expect(dlg).toBeVisible();

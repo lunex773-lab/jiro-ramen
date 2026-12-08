@@ -1617,6 +1617,7 @@ export const MARKET_ACTIONS: ReadonlySet<Action['type']> = new Set<Action['type'
   'setRestDays',
   'setShift',
   'assignManager',
+  'setStoreSuspended',
   'transferEmployee',
   'openStore',
   'buySeat',

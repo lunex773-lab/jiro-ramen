@@ -1892,6 +1892,11 @@ export interface StoreEntry {
   shelter?: StoreShelter;
   /** 核ミサイルが当たった（復旧工事で休業。pendingClose: 今いる店で、次の日から休業を始める） */
   strikeHit?: { strikeId: Id; day: number; pendingClose?: boolean };
+  /**
+   * 休業にした（オーナーの判断 2026-12-08: 会社のタブで「自分・店長・休業」から選ぶ）。店長がいても営業しない。家賃などはかかる。
+   * プレイヤーが入ると外れる。プレイヤーがいる店は休業にできない
+   */
+  suspended?: boolean;
 }
 
 /** 核ミサイルの着弾の指示（その会社のその営業日。at = 営業時間の中の割合） */

@@ -307,6 +307,8 @@ export function enterStore(s: GameState, ctx: SimCtx, storeId: Id): { ok: boolea
   putStore(s, target.snapshot!);
   target.snapshot = null;
   c.activeStoreId = target.id;
+  // 自分で営業する店は休業にしない（オーナーの判断 2026-12-08）
+  delete target.suspended;
   // 次の日へ進むときの日報の足し込み（foldIntoLastReport）を、この店の今日の日報から始める
   s.today = statsOf(storeReport(s, target, s.day));
   // 確定した日なら、次の日へ回す分の基準を入った店の日報に合わせる（前の店の基準のままだと、
@@ -436,6 +438,21 @@ export function setStorePolicy(s: GameState, storeId: Id, p: Partial<StorePolicy
   if (next.orderBy !== undefined && next.orderBy !== 'manager' && next.orderBy !== 'self') return { ok: false, reason: '発注する人の指定が不正です' };
   if (next.shiftBy !== undefined && next.shiftBy !== 'manager' && next.shiftBy !== 'self') return { ok: false, reason: 'シフトを組む人の指定が不正です' };
   entry.policy = next;
+  return { ok: true };
+}
+
+/**
+ * 店を休業にする・休業をやめる（オーナーの判断 2026-12-08: 会社のタブで店ごとに「自分・店長・休業」を選ぶ）。
+ * 休業の店は店長がいても営業しない（家賃・維持費などはかかる）。プレイヤーがいる店は休業にできない（ほかの店に入ってから）。
+ * 休業をやめると、店長（いなければ店長代理のシフトリーダー）が営業する
+ */
+export function setStoreSuspended(s: GameState, storeId: Id, suspended: boolean): { ok: boolean; reason?: string } {
+  const c = ensureCompany(s);
+  const entry = c.stores.find((x) => x.id === storeId);
+  if (!entry) return { ok: false, reason: '店が見つかりません' };
+  if (suspended && entry.id === c.activeStoreId) return { ok: false, reason: 'あなたが営業している店は休業にできません（ほかの店に入ると、この店は店長の営業か休業になります）' };
+  if (suspended) entry.suspended = true;
+  else delete entry.suspended;
   return { ok: true };
 }
 

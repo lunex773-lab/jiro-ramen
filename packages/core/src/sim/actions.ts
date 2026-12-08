@@ -31,7 +31,7 @@ import { setCompanyPolicy } from './company';
 import { buildAmenity, removeAmenity } from './amenities';
 import { closeStore, type CloseStorePlan } from './stores';
 import { buyShelter } from './missile';
-import { assignManager, enterStore, openStore, renameShop, renameStore, setStoreHours, setStoreLocation, setStorePolicy, transferEmployee } from './stores';
+import { assignManager, enterStore, openStore, renameShop, renameStore, setStoreHours, setStoreLocation, setStorePolicy, setStoreSuspended, transferEmployee } from './stores';
 
 export type Action =
   | { type: 'move'; x: number; z: number; yaw: number }
@@ -111,6 +111,8 @@ export type Action =
   | { type: 'enterStore'; storeId: Id }
   /** 店長を決める（その店の社員。null で外す） */
   | { type: 'assignManager'; storeId: Id; employeeId: Id | null }
+  /** 店を休業にする・やめる（店長がいても営業しない。家賃などはかかる。オーナーの判断 2026-12-08） */
+  | { type: 'setStoreSuspended'; storeId: Id; suspended: boolean }
   /** 今の店の従業員をほかの店へ異動させる（閉店後） */
   | { type: 'transferEmployee'; employeeId: Id; toStoreId: Id; asManager?: boolean }
   /** 店の方針（店長の営業の価格・発注・修理費の上限・定期メンテ） */
@@ -363,6 +365,9 @@ function applyActionInner(s: GameState, actorId: Id, a: Action, ctx: SimCtx, now
     case 'assignManager':
       if (typeof a.storeId !== 'string' || (a.employeeId !== null && typeof a.employeeId !== 'string')) return fail('不正な指定');
       return assignManager(s, ctx, a.storeId, a.employeeId);
+    case 'setStoreSuspended':
+      if (typeof a.storeId !== 'string' || typeof a.suspended !== 'boolean') return fail('不正な指定');
+      return setStoreSuspended(s, a.storeId, a.suspended);
     case 'transferEmployee':
       if (typeof a.employeeId !== 'string' || typeof a.toStoreId !== 'string') return fail('不正な指定');
       return transferEmployee(s, ctx, a.employeeId, a.toStoreId, a.asManager === true);

@@ -14,7 +14,7 @@ export const ACTION_TYPES = [
   'move', 'interact', 'useWeapon', 'cancelWork', 'openShop', 'nextDay', 'orderStock', 'setAutoOrder', 'buyEquipment',
   'sellEquipment', 'repair', 'maintenance', 'place', 'store', 'buySeat', 'seatOffset', 'buyBowls', 'hire', 'hireTemp',
   'fire', 'setRole', 'setPriority', 'setShift', 'setRestDays', 'setDateShift', 'appointDeputy', 'finalizeDay', 'setAutoOrderMode', 'setAutoOrderItem', 'promote', 'promoteLeader', 'setPrepTarget', 'setPrepPlan', 'setPrepSchedule', 'answerRequest', 'expand', 'setPrice', 'pauseMenu', 'takeLoan', 'payArrears', 'rename', 'renameStore', 'giveUp',
-  'accidentReset', 'openStore', 'setStoreLocation', 'enterStore', 'assignManager', 'transferEmployee', 'setStorePolicy', 'setStoreHours', 'autoShifts', 'setCompanyPolicy',
+  'accidentReset', 'openStore', 'setStoreLocation', 'enterStore', 'assignManager', 'setStoreSuspended', 'transferEmployee', 'setStorePolicy', 'setStoreHours', 'autoShifts', 'setCompanyPolicy',
   'buildAmenity', 'removeAmenity', 'closeStore', 'takeFromWarehouse', 'buyShelter',
 ] as const satisfies readonly ActionType[];
 
@@ -219,6 +219,7 @@ const RULES: Record<AcceptedActionType, FieldRules> = {
   setStoreLocation: { storeId: isId, location: isCityCode },
   enterStore: { storeId: isId },
   assignManager: { storeId: isId, employeeId: (v: unknown) => v === null || isId(v) },
+  setStoreSuspended: { storeId: isId, suspended: isBool },
   transferEmployee: { employeeId: isId, toStoreId: isId, asManager: optBool },
   setStorePolicy: { storeId: isId, policy: isPolicy },
   setStoreHours: { storeId: isId, hours: isHours },

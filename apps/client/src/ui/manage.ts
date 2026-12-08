@@ -277,6 +277,8 @@ export class ManageMenu {
   private crumbEl: HTMLElement;
   /** 最後に描いたときの状態の版（ゲストはホストの更新を受けたら描き直す） */
   private renderedVersion = -1;
+  /** 会社のタブで開いている店（店名をタップすると詳細・設定・営業の選択。オーナーの指示 2026-12-08） */
+  private companyStore: string | null = null;
 
   constructor(
     private root: HTMLElement,
@@ -582,6 +584,7 @@ export class ManageMenu {
   private storeRunLabel(s: GameState, entry: StoreEntry): string {
     if (entry.id === s.company.activeStoreId) return 'あなた';
     if (entry.snapshot && entry.snapshot.closedForConstruction > 0) return '準備中';
+    if (entry.suspended) return '休業';
     const st = storeStatus(s, entry);
     if (entry.managerId && st.employees.some((e) => e.id === entry.managerId)) return '店長';
     if (st.employees.some((e) => e.profile.role === 'leader')) return '店長代理';
@@ -651,6 +654,10 @@ export class ManageMenu {
 
   private company(s: GameState): HTMLElement {
     const c = s.company;
+    // 店名をタップした店の詳細・設定・営業の選択（オーナーの指示 2026-12-08）
+    const open = this.companyStore ? c.stores.find((x) => x.id === this.companyStore) : undefined;
+    if (open) return h('div', { class: 'grid2' }, this.storeDetail(s, open));
+    this.companyStore = null;
     const row = (k: string, v: string, cls = '') => h('div', { class: `kv ${cls}` }, h('span', null, k), h('b', null, v));
     const last = c.history[c.history.length - 1] ?? null;
     const week = c.history.slice(-7);
@@ -673,154 +680,6 @@ export class ManageMenu {
       h('h5', null, '🏦 銀行の借入'),
       loanSummary(s),
     );
-    const storeCards = c.stores.map((entry) => {
-      const st = storeStatus(s, entry);
-      const active = entry.id === c.activeStoreId;
-      const r = last ? storeReport(s, entry, last.day) : null;
-      const mgr = st.employees.find((e) => e.id === entry.managerId) ?? null;
-      const prop = storeProperty(entry);
-      const name = storeDisplayName(s, entry);
-      const run = this.storeRunLabel(s, entry);
-      const status = active ? '🧑‍🍳 いまここ（あなたが営業）' : run === '準備中' ? '🛠 準備中' : run === '店長' ? '👔 店長が営業' : run === '店長代理' ? '👔 店長代理（シフトリーダー）が営業' : '⛔ 店長（店長代理のシフトリーダー）がいないため休業';
-      const fulls = st.employees.filter((e) => e.profile.employment === 'full');
-      const pol = entry.policy;
-      const problem = active ? null : enterStoreProblem(s, entry.id);
-      return h(
-        'section',
-        { class: 'card store-card', 'data-store': entry.id },
-        h('h4', null, name),
-        entry.propertyId !== 'home'
-          ? this.renameRow('店名', entry.name, 'data-rename-store', entry.id, (v) => void this.act({ type: 'renameStore', storeId: entry.id, name: v }, `店名を「${v}」にしました`))
-          : null,
-        row('状態', status),
-        row('場所', entry.location ? locationLabel(entry.location) : '未設定（標準の数字）'),
-        row('立地', `${prop.area}（来客 ×${storeDemandMult(entry).toFixed(2)}・家賃 ×${storeRentMult(entry).toFixed(2)}）`),
-        amenitiesCard(s, entry, { act: (a, m) => this.act(a, m), canEdit: this.host.isHost, root: this.root, compact: true }),
-        this.shelterRow(s, entry),
-        !entry.location && this.host.isHost
-          ? h('button', { class: 'btn ghost', 'data-set-location': entry.id, onclick: () => this.openLocationMap(entry.id) }, '🗾 この店の場所を決める（1回だけ）')
-          : null,
-        row('広さ', STAGES[st.stage]?.name ?? ''),
-        h(
-          'div',
-          { class: 'kv' },
-          h('span', null, '営業時間'),
-          h('b', { 'data-store-hours': entry.id }, hoursSummary(entry.hours ?? DEFAULT_HOURS)),
-        ),
-        this.host.isHost ? h('button', { class: 'mini', 'data-edit-hours': entry.id, onclick: () => void this.editHours(entry) }, '🕒 営業時間を変える') : null,
-        row('評判', `${stars(st.reputation)} ${st.reputation.toFixed(2)}`),
-        row('従業員', `${st.employees.length}人`),
-        r ? row(`${r.day}日目`, `純売上 ${yenStr(r.netSales ?? r.sales - r.refunds)}・営業利益 ${yenStr(r.operatingProfit)}・${r.served}杯${r.managed === 'manager' ? '（店長）' : r.managed === 'closed' ? '（休業）' : ''}`, r.operatingProfit < 0 ? 'bad' : '') : null,
-        h(
-          'div',
-          { class: 'kv' },
-          h('span', null, '店長'),
-          h(
-            'select',
-            {
-              'data-manager': entry.id,
-              onchange: (ev: Event) => {
-                const v = (ev.target as HTMLSelectElement).value;
-                void this.act({ type: 'assignManager', storeId: entry.id, employeeId: v === '' ? null : v }, v === '' ? '店長を外しました' : undefined);
-              },
-            },
-            h('option', { value: '', selected: !mgr }, active ? '（なし: あなたが営業）' : '（なし: 休業）'),
-            fulls.map((e) => h('option', { value: e.id, selected: e.id === entry.managerId }, `${e.profile.name}（${ROLE_LABEL[e.profile.role]}）`)),
-          ),
-        ),
-        fulls.length === 0 ? h('p', { class: 'note' }, '店長は社員から選びます（従業員のタブでアルバイトを社員にできます）') : null,
-        h('p', { class: 'note' }, '店長の営業の方針（プレイヤーがいない日に使う）'),
-        h(
-          'div',
-          { class: 'kv' },
-          h('span', null, '価格'),
-          h(
-            'select',
-            { 'data-policy-price': entry.id, onchange: (ev: Event) => void this.act({ type: 'setStorePolicy', storeId: entry.id, policy: { priceMult: Number((ev.target as HTMLSelectElement).value) } }) },
-            [0.8, 0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.15, 1.2, 1.25, 1.3].map((m) => h('option', { value: String(m), selected: Math.abs(m - pol.priceMult) < 1e-6 }, m === 1 ? '定価' : `定価の${pct(m)}`)),
-          ),
-        ),
-        h(
-          'div',
-          { class: 'kv' },
-          h('span', null, '定期メンテ'),
-          h('input', { type: 'checkbox', checked: pol.maintenance, onchange: (ev: Event) => void this.act({ type: 'setStorePolicy', storeId: entry.id, policy: { maintenance: (ev.target as HTMLInputElement).checked } }) }),
-        ),
-        h(
-          'div',
-          { class: 'kv' },
-          h('span', null, '1日の広告費'),
-          h(
-            'select',
-            { 'data-policy-ads': entry.id, onchange: (ev: Event) => void this.act({ type: 'setStorePolicy', storeId: entry.id, policy: { adBudget: Number((ev.target as HTMLSelectElement).value) } }) },
-            BALANCE.ads.choices.map((v) => h('option', { value: String(v), selected: v === adBudgetOf(entry) }, v === 0 ? '出さない' : yenStr(v))),
-          ),
-        ),
-        h(
-          'div',
-          { class: 'kv' },
-          h('span', null, '人手が足りない日'),
-          h(
-            'select',
-            { 'data-policy-temp': entry.id, onchange: (ev: Event) => void this.act({ type: 'setStorePolicy', storeId: entry.id, policy: { tempWhenShort: (ev.target as HTMLSelectElement).value === '1' } }) },
-            h('option', { value: '0', selected: !pol.tempWhenShort }, '短期バイトを呼ばない'),
-            h('option', { value: '1', selected: !!pol.tempWhenShort }, '短期バイトを1人呼ぶ'),
-          ),
-        ),
-        h(
-          'div',
-          { class: 'kv' },
-          h('span', null, '在庫の安全基準'),
-          h(
-            'select',
-            { onchange: (ev: Event) => void this.act({ type: 'setStorePolicy', storeId: entry.id, policy: { safetyStock: Number((ev.target as HTMLSelectElement).value) } }) },
-            [0.9, 1, 1.2, 1.5].map((v) => h('option', { value: String(v), selected: Math.abs(v - (pol.safetyStock ?? 1)) < 1e-6 }, v === 1 ? 'ふつう' : v < 1 ? '少なめ' : `多め（×${v}）`)),
-          ),
-        ),
-        h(
-          'div',
-          { class: 'kv' },
-          h('span', null, '1日の修理費の上限'),
-          h(
-            'select',
-            { onchange: (ev: Event) => void this.act({ type: 'setStorePolicy', storeId: entry.id, policy: { repairCap: Number((ev.target as HTMLSelectElement).value) } }) },
-            [5_000, 10_000, 30_000, 60_000, 100_000].map((v) => h('option', { value: String(v), selected: v === pol.repairCap }, yenStr(v))),
-          ),
-        ),
-        active
-          ? null
-          : h(
-              'button',
-              {
-                class: 'btn primary',
-                'data-enter': entry.id,
-                disabled: !!problem,
-                onclick: async () => {
-                  const cur = activeStore(s);
-                  const leave = cur.managerId ? '店長の営業になります' : '店長がいないので休業になります（家賃などはかかります）';
-                  if (await confirmDialog(this.root, '店に入る', `明日は${name}で営業します。${storeDisplayName(s, cur)}は${leave}。`, 'この店に入る')) await this.act({ type: 'enterStore', storeId: entry.id }, `${name}に入りました`);
-                },
-              },
-              'この店に入る（明日からここで営業）',
-            ),
-        problem && !active ? h('p', { class: 'note' }, problem) : null,
-        // 店を閉める（じろ8。黒字化できない店を潰せる。最後の1店は閉められない）
-        this.host.isHost && c.stores.length > 1
-          ? h(
-              'button',
-              {
-                class: 'btn ghost danger-text',
-                'data-close-store-open': entry.id,
-                onclick: async () => {
-                  const plan = await closeStoreDialog(this.root, s, entry);
-                  if (plan) await this.act({ type: 'closeStore', storeId: entry.id, plan }, `${name}を閉めました`);
-                },
-              },
-              '🏚 この店を閉める',
-            )
-          : null,
-      );
-    });
     // 出店
     const used = new Set(c.stores.map((x) => x.propertyId));
     const candidates = PROPERTY_CANDIDATES.filter((id) => !used.has(id)).map((id) => PROPERTIES[id]!);
@@ -864,8 +723,256 @@ export class ManageMenu {
           )
         : null;
     const sales = c.stores.length > 1 ? h('section', { class: 'card wide', 'data-company-store-sales': '' }, cardHead('店舗ごとの売上', '店ごとの売上（純売上）・営業利益・杯数です。左は最後にそろった日、右は直近7日の合計と、全店の売上に占める割合。運営は、その日に誰が店を回したか（あなた・店長・店長代理・休業）です。'), this.storeSalesTable(s)) : null;
-    return h('div', { class: 'grid2' }, sales, storeDaysCard(s), finance, this.marketCredit(), ...storeCards, openCard, moveCard);
+    return h('div', { class: 'grid2' }, this.storeOverview(s), sales, storeDaysCard(s), finance, this.marketCredit(), openCard, moveCard);
   }
+
+  /** その店を今だれが営業しているか（営業の選択: 自分・店長・休業。準備中は出店・工事の準備） */
+  private storeMode(s: GameState, entry: StoreEntry): 'self' | 'manager' | 'closed' | 'prep' {
+    const run = this.storeRunLabel(s, entry);
+    return run === 'あなた' ? 'self' : run === '準備中' ? 'prep' : run === '休業' ? 'closed' : 'manager';
+  }
+
+  /**
+   * 会社のタブの店舗の一覧（オーナーの指示 2026-12-08: 各店舗の概要だけを出し、店名をタップすると詳細・設定・営業の選択）。
+   * 1店1行: 店名・営業（自分・店長・休業）・広さ・評判・従業員・最後の日の売上と営業利益
+   */
+  private storeOverview(s: GameState): HTMLElement {
+    const c = s.company;
+    const last = c.history.at(-1) ?? null;
+    const MODE_LABEL = { self: '🧑‍🍳 自分', manager: '👔 店長', closed: '⛔ 休業', prep: '🛠 準備中' } as const;
+    return h(
+      'section',
+      { class: 'card wide store-list', 'data-store-list': '' },
+      cardHead('店舗', '店名をタップすると、その店の詳細・設定と、営業（自分で入る・店長に任せる・休業）を選べます。'),
+      h(
+        'div',
+        { class: 'table' },
+        c.stores.map((entry) => {
+          const st = storeStatus(s, entry);
+          const mode = this.storeMode(s, entry);
+          const r = last ? storeReport(s, entry, last.day) : null;
+          const run = this.storeRunLabel(s, entry);
+          const mgr = st.employees.find((e) => e.id === entry.managerId) ?? null;
+          const who = mode === 'manager' ? (run === '店長代理' ? '店長代理' : mgr ? `店長 ${mgr.profile.name}` : '') : mode === 'closed' && !entry.suspended ? '店長がいない' : mgr ? `店長 ${mgr.profile.name}` : '';
+          return h(
+            'div',
+            { class: `trow store-row${mode === 'closed' ? ' warn' : ''}`, 'data-store-row': entry.id },
+            h(
+              'div',
+              { class: 'tname' },
+              h('button', { class: 'linklike store-open', type: 'button', 'data-store-open': entry.id, onclick: () => this.openCompanyStore(entry.id) }, `${storeDisplayName(s, entry)} ›`),
+              h('small', null, [STAGES[st.stage]?.name ?? '', `${stars(st.reputation)} ${st.reputation.toFixed(2)}`, `従業員${st.employees.length}人`, who].filter(Boolean).join('・')),
+              r ? h('small', { class: r.operatingProfit < 0 ? 'tone-bad' : '' }, `${r.day}日目 純売上 ${yenStr(r.netSales ?? r.sales - r.refunds)}・営業利益 ${yenSigned(r.operatingProfit, true)}・${r.served}杯`) : null,
+            ),
+            h('span', { class: `store-mode mode-${mode}`, 'data-store-mode-now': mode }, mode === 'self' ? `${MODE_LABEL.self}（いまここ）` : MODE_LABEL[mode]),
+          );
+        }),
+      ),
+    );
+  }
+
+  private openCompanyStore(id: string | null): void {
+    this.companyStore = id;
+    this.render();
+    this.body.scrollTop = 0;
+  }
+
+  /**
+   * 営業の選択（オーナーの判断 2026-12-08: 自分・店長・休業）。
+   * 自分 = この店に入る（閉店後。明日からここで営業）。店長 = 店長（いなければ店長代理のシフトリーダー）に任せる。休業 = 店長がいても営業しない（家賃などはかかる）
+   */
+  private storeModeRow(s: GameState, entry: StoreEntry): HTMLElement {
+    const c = s.company;
+    const active = entry.id === c.activeStoreId;
+    const mode = this.storeMode(s, entry);
+    const name = storeDisplayName(s, entry);
+    const st = storeStatus(s, entry);
+    const mgr = st.employees.find((e) => e.id === entry.managerId) ?? null;
+    const hasLead = !!mgr || st.employees.some((e) => e.profile.role === 'leader');
+    const problem = active ? null : enterStoreProblem(s, entry.id);
+    const host = this.host.isHost;
+    const seg = (m: 'self' | 'manager' | 'closed', label: string, disabled: boolean, onclick: () => void) =>
+      h('button', { class: `seg${mode === m || (m === 'manager' && mode === 'prep' && !entry.suspended) ? ' on' : ''}`, type: 'button', 'data-store-mode': m, disabled: disabled || !host, onclick }, label);
+    const enter = async () => {
+      const cur = activeStore(s);
+      const leave = cur.managerId ? '店長の営業になります' : '店長がいないので休業になります（家賃などはかかります）';
+      if (await confirmDialog(this.root, '店に入る', `明日は${name}で営業します。${storeDisplayName(s, cur)}は${leave}。`, 'この店に入る')) await this.act({ type: 'enterStore', storeId: entry.id }, `${name}に入りました`);
+    };
+    const toManager = () => {
+      if (!hasLead) {
+        toast(this.root, '先に下の「店長」で社員を選んでください', 'warn', 2600);
+        (this.body.querySelector(`[data-manager="${entry.id}"]`) as HTMLElement | null)?.focus();
+        return;
+      }
+      if (entry.suspended) void this.act({ type: 'setStoreSuspended', storeId: entry.id, suspended: false }, `${name}を店長に任せます（次の営業日から）`);
+    };
+    const toClosed = async () => {
+      if (entry.suspended) return;
+      if (await confirmDialog(this.root, '休業にする', `${name}を休業にします。店長がいても営業しません。家賃・維持費などはかかります。`, '休業にする')) await this.act({ type: 'setStoreSuspended', storeId: entry.id, suspended: true }, `${name}を休業にしました`);
+    };
+    return h(
+      'div',
+      { class: 'store-mode-box', 'data-store-mode-box': entry.id },
+      h('h5', null, '営業'),
+      h(
+        'div',
+        { class: 'seg-row' },
+        seg('self', '🧑‍🍳 自分', active || !!problem, () => void enter()),
+        seg('manager', '👔 店長', active, toManager),
+        seg('closed', '⛔ 休業', active, () => void toClosed()),
+      ),
+      h(
+        'p',
+        { class: 'note', 'data-store-mode-note': '' },
+        active
+          ? 'いま、あなたがこの店で営業しています。ほかの店に入ると、この店は店長の営業（店長がいなければ休業）になります。'
+          : mode === 'prep'
+            ? '出店・工事の準備中です。終わると、店長が営業します（休業にもできます）。'
+            : entry.suspended
+              ? '休業中です（店長がいても営業しません。家賃・維持費などはかかります）。'
+              : mode === 'closed'
+                ? '店長（店長代理のシフトリーダー）がいないため休業しています。下の「店長」で社員を選ぶと店長が営業します。'
+                : `${mgr ? `店長の${mgr.profile.name}さん` : '店長代理（シフトリーダー）'}が営業しています（1日ごとに計算します）。`,
+      ),
+      problem && !active ? h('p', { class: 'note' }, `自分で入る: ${problem}`) : null,
+    );
+  }
+
+  /** 店の詳細と設定（会社のタブで店名をタップしたとき） */
+  private storeDetail(s: GameState, entry: StoreEntry): HTMLElement {
+    const c = s.company;
+    const row = (k: string, v: string, cls = '') => h('div', { class: `kv ${cls}` }, h('span', null, k), h('b', null, v));
+    const last = c.history[c.history.length - 1] ?? null;
+    const pct = (x: number) => `${Math.round(x * 100)}%`;
+    const st = storeStatus(s, entry);
+    const active = entry.id === c.activeStoreId;
+    const r = last ? storeReport(s, entry, last.day) : null;
+    const mgr = st.employees.find((e) => e.id === entry.managerId) ?? null;
+    const prop = storeProperty(entry);
+    const name = storeDisplayName(s, entry);
+    const fulls = st.employees.filter((e) => e.profile.employment === 'full');
+    const pol = entry.policy;
+    return h(
+      'section',
+      { class: 'card wide store-card', 'data-store': entry.id },
+      h('button', { class: 'btn ghost store-back', type: 'button', 'data-store-back': '', onclick: () => this.openCompanyStore(null) }, '‹ 店舗の一覧へ'),
+      h('h4', null, `${name}${active ? '（いまここ）' : ''}`),
+      this.storeModeRow(s, entry),
+      entry.propertyId !== 'home'
+        ? this.renameRow('店名', entry.name, 'data-rename-store', entry.id, (v) => void this.act({ type: 'renameStore', storeId: entry.id, name: v }, `店名を「${v}」にしました`))
+        : null,
+      row('場所', entry.location ? locationLabel(entry.location) : '未設定（標準の数字）'),
+      row('立地', `${prop.area}（来客 ×${storeDemandMult(entry).toFixed(2)}・家賃 ×${storeRentMult(entry).toFixed(2)}）`),
+      amenitiesCard(s, entry, { act: (a, m) => this.act(a, m), canEdit: this.host.isHost, root: this.root, compact: true }),
+      this.shelterRow(s, entry),
+      !entry.location && this.host.isHost
+        ? h('button', { class: 'btn ghost', 'data-set-location': entry.id, onclick: () => this.openLocationMap(entry.id) }, '🗾 この店の場所を決める（1回だけ）')
+        : null,
+      row('広さ', STAGES[st.stage]?.name ?? ''),
+      h(
+        'div',
+        { class: 'kv' },
+        h('span', null, '営業時間'),
+        h('b', { 'data-store-hours': entry.id }, hoursSummary(entry.hours ?? DEFAULT_HOURS)),
+      ),
+      this.host.isHost ? h('button', { class: 'mini', 'data-edit-hours': entry.id, onclick: () => void this.editHours(entry) }, '🕒 営業時間を変える') : null,
+      row('評判', `${stars(st.reputation)} ${st.reputation.toFixed(2)}`),
+      row('従業員', `${st.employees.length}人`),
+      r ? row(`${r.day}日目`, `純売上 ${yenStr(r.netSales ?? r.sales - r.refunds)}・営業利益 ${yenStr(r.operatingProfit)}・${r.served}杯${r.managed === 'manager' ? '（店長）' : r.managed === 'closed' ? '（休業）' : ''}`, r.operatingProfit < 0 ? 'bad' : '') : null,
+      h(
+        'div',
+        { class: 'kv' },
+        h('span', null, '店長'),
+        h(
+          'select',
+          {
+            'data-manager': entry.id,
+            onchange: (ev: Event) => {
+              const v = (ev.target as HTMLSelectElement).value;
+              void this.act({ type: 'assignManager', storeId: entry.id, employeeId: v === '' ? null : v }, v === '' ? '店長を外しました' : undefined);
+            },
+          },
+          h('option', { value: '', selected: !mgr }, active ? '（なし: あなたが営業）' : '（なし: 休業）'),
+          fulls.map((e) => h('option', { value: e.id, selected: e.id === entry.managerId }, `${e.profile.name}（${ROLE_LABEL[e.profile.role]}）`)),
+        ),
+      ),
+      fulls.length === 0 ? h('p', { class: 'note' }, '店長は社員から選びます（従業員のタブでアルバイトを社員にできます）') : null,
+      h('p', { class: 'note' }, '店長の営業の方針（プレイヤーがいない日に使う）'),
+      h(
+        'div',
+        { class: 'kv' },
+        h('span', null, '価格'),
+        h(
+          'select',
+          { 'data-policy-price': entry.id, onchange: (ev: Event) => void this.act({ type: 'setStorePolicy', storeId: entry.id, policy: { priceMult: Number((ev.target as HTMLSelectElement).value) } }) },
+          [0.8, 0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.15, 1.2, 1.25, 1.3].map((m) => h('option', { value: String(m), selected: Math.abs(m - pol.priceMult) < 1e-6 }, m === 1 ? '定価' : `定価の${pct(m)}`)),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'kv' },
+        h('span', null, '定期メンテ'),
+        h('input', { type: 'checkbox', checked: pol.maintenance, onchange: (ev: Event) => void this.act({ type: 'setStorePolicy', storeId: entry.id, policy: { maintenance: (ev.target as HTMLInputElement).checked } }) }),
+      ),
+      h(
+        'div',
+        { class: 'kv' },
+        h('span', null, '1日の広告費'),
+        h(
+          'select',
+          { 'data-policy-ads': entry.id, onchange: (ev: Event) => void this.act({ type: 'setStorePolicy', storeId: entry.id, policy: { adBudget: Number((ev.target as HTMLSelectElement).value) } }) },
+          BALANCE.ads.choices.map((v) => h('option', { value: String(v), selected: v === adBudgetOf(entry) }, v === 0 ? '出さない' : yenStr(v))),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'kv' },
+        h('span', null, '人手が足りない日'),
+        h(
+          'select',
+          { 'data-policy-temp': entry.id, onchange: (ev: Event) => void this.act({ type: 'setStorePolicy', storeId: entry.id, policy: { tempWhenShort: (ev.target as HTMLSelectElement).value === '1' } }) },
+          h('option', { value: '0', selected: !pol.tempWhenShort }, '短期バイトを呼ばない'),
+          h('option', { value: '1', selected: !!pol.tempWhenShort }, '短期バイトを1人呼ぶ'),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'kv' },
+        h('span', null, '在庫の安全基準'),
+        h(
+          'select',
+          { onchange: (ev: Event) => void this.act({ type: 'setStorePolicy', storeId: entry.id, policy: { safetyStock: Number((ev.target as HTMLSelectElement).value) } }) },
+          [0.9, 1, 1.2, 1.5].map((v) => h('option', { value: String(v), selected: Math.abs(v - (pol.safetyStock ?? 1)) < 1e-6 }, v === 1 ? 'ふつう' : v < 1 ? '少なめ' : `多め（×${v}）`)),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'kv' },
+        h('span', null, '1日の修理費の上限'),
+        h(
+          'select',
+          { onchange: (ev: Event) => void this.act({ type: 'setStorePolicy', storeId: entry.id, policy: { repairCap: Number((ev.target as HTMLSelectElement).value) } }) },
+          [5_000, 10_000, 30_000, 60_000, 100_000].map((v) => h('option', { value: String(v), selected: v === pol.repairCap }, yenStr(v))),
+        ),
+      ),
+      // 店を閉める（じろ8。黒字化できない店を潰せる。最後の1店は閉められない）
+      this.host.isHost && c.stores.length > 1
+        ? h(
+            'button',
+            {
+              class: 'btn ghost danger-text',
+              'data-close-store-open': entry.id,
+              onclick: async () => {
+                const plan = await closeStoreDialog(this.root, s, entry);
+                if (plan) await this.act({ type: 'closeStore', storeId: entry.id, plan }, `${name}を閉めました`);
+              },
+            },
+            '🏚 この店を閉める',
+          )
+        : null,
+    );
+}
+
 
   // ───────────────── 営業時間（じろ1 5.1） ─────────────────
   private hoursCard(s: GameState, entry: StoreEntry): HTMLElement {
