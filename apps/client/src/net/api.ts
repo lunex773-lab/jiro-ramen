@@ -1,6 +1,6 @@
 // バックエンド（Cloudflare Workers）の HTTP API クライアント（設計書 18.1）。
 
-import type { Action, ActionResult, ArmorySummary, CheckpointMeta, CommitResult, CreditOp, DayTicket, DeliveryView, GameState, SaveFile } from '@jiro/core';
+import type { Action, ActionResult, ArmorySummary, CheckpointMeta, CommitResult, CreditOp, DayTicket, DeliveryView, GameState, SaveFile, ServerOp } from '@jiro/core';
 import { bodyOf, packJson, type PackedBody } from './packed';
 
 const URL_KEY = 'jiro.serverUrl';
@@ -195,8 +195,10 @@ export class Api {
   }
 
   /** 企業間の貸し借りの届け物（端末で営業中の会社が受け取るお金）。すぐ反映（2026-11-13） */
-  creditInbox(token: string, marketId: string): Promise<{ ok: boolean; inbox?: DeliveryView[] }> {
-    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/credit/inbox`, { token });
+  creditInbox(token: string, marketId: string, since?: number): Promise<{ ok: boolean; inbox?: DeliveryView[]; sync?: { version: number; ops?: ServerOp[]; reload?: true } }> {
+    // since: 端末が持っている会社の状態の版。あれば、サーバーが動かした差分（company-money.ts）も一緒に返る
+    const q = since !== undefined ? `?since=${since}` : '';
+    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/credit/inbox${q}`, { token });
   }
 
   /** 核ミサイル（じろ8）: ライバル企業の店を選んで撃つ（その都道府県の店すべてが対象） */
@@ -286,8 +288,9 @@ export class Api {
   }
 
   /** 地下に入る（地下の計画 2026-12-01。共通市場の会社・閉店後だけ。地下の WebSocket のトークンが返る） */
-  undergroundEnter(token: string, marketId: string): Promise<{ ok: boolean; token: string; companyId: string; companyName: string; money: number; armory?: ArmorySummary }> {
-    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/underground/enter`, { method: 'POST', token, body: '{}' });
+  undergroundEnter(token: string, marketId: string, money?: number): Promise<{ ok: boolean; token: string; companyId: string; companyName: string; money: number; armory?: ArmorySummary }> {
+    // money: 端末の今の所持金（閉店後に手元で使った分を含む。地下の画面に地上と同じ所持金を出す）
+    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/underground/enter`, { method: 'POST', token, body: JSON.stringify(money !== undefined ? { money } : {}) });
   }
 
   /** 地下から出る（地上に戻ったのに地下にいる扱いのままのとき。seated はまだ席が残っている台のゲーム） */

@@ -138,7 +138,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   }
   if (marketUnderground && m === 'POST') {
     limit(HTTP_LIMITS.session, player.id);
-    return undergroundEnterApi(env, ctx, player, decodeURIComponent(marketUnderground[1]!));
+    return undergroundEnterApi(req, env, ctx, player, decodeURIComponent(marketUnderground[1]!));
   }
   if (marketMissile && m === 'POST') {
     limit(HTTP_LIMITS.session, player.id);

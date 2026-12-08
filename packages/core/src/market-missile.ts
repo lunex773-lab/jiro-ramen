@@ -8,6 +8,7 @@ import { BALANCE } from './data/balance';
 import { PREFECTURES } from './data/municipalities';
 import { log, playerCompany, storeLocationIn, syncPending, type MarketCompany, type MarketState } from './market';
 import { releaseUnstartedDay } from './underground/market-link';
+import { commitServerOp } from './company-money';
 import { applyStrike, buyShelter, shelterState } from './sim/missile';
 import { storeDisplayName } from './sim/stores';
 import { makeCtx } from './sim/notices';
@@ -86,8 +87,8 @@ export function launchMissile(m: MarketState, ownerId: string, pref: string, now
   const prefName = PREFECTURES[pref] ?? pref;
   const id = `ms${(m.strikeSeq = (m.strikeSeq ?? 0) + 1)}`;
   const ctx = makeCtx();
-  me.state.armory!.missiles = (me.state.armory!.missiles ?? 0) - 1;
-  me.progress.stateVersion += 1;
+  // 保管庫の核ミサイルを 1 発減らす（company-money.ts の入口。端末は差分を受け取って手元の保管庫も減らす）
+  commitServerOp(m, me, { arm: { missiles: -1 } });
   const strike: MissileStrike = { id, attackerId: me.id, attackerName: me.name, pref, prefName, targetCompanyId: '', targetStoreName: '', launchedAt: now, schedule: {} };
   for (const c of m.companies) {
     if (c.status !== 'active') continue;

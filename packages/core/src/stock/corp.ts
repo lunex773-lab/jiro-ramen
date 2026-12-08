@@ -13,7 +13,7 @@ import type { MarketCompany, MarketState } from '../market';
 import type { AiStrategy } from '../data/market';
 import { jstDateKey, addDays } from '../jst';
 import { companyBusy, payInCompany } from '../credit';
-import { cash } from '../sim/economy';
+import { serverCash } from '../company-money';
 import { STOCK, holdingOf, nextStockId, parentOf, stockEvent, votingShares, type HolderId, type Listing, type StockMarket } from './model';
 import { investorOf, placeStockOrder, buyEscrow } from './orders';
 import { netCash } from './value';
@@ -216,8 +216,7 @@ export function weeklyPayouts(m: MarketState, now: number): boolean {
     let fee = 0;
     if (parent && op > 0) {
       fee = Math.min(Math.round(op * STOCK.mgmtFeeRate), Math.max(0, c.state.money));
-      if (fee > 0 && cash(c.state, 'mgmtFee', -fee, `経営指導料（${holderName(m, parent)}へ）`, `fee:${lastWeek}:${c.id}`, true)) {
-        c.progress.stateVersion += 1;
+      if (fee > 0 && serverCash(m, c, 'mgmtFee', -fee, `経営指導料（${holderName(m, parent)}へ）`, `fee:${lastWeek}:${c.id}`)) {
         payHolder(m, sm, parent, fee, 'mgmtFee', `${c.name}からの経営指導料`, `fee:${lastWeek}:${c.id}:in`, now);
         stockEvent(sm, { at: now, companyId: c.id, kind: 'mgmtFee', text: `${c.name}が親会社（${holderName(m, parent)}）に経営指導料 ${yen(fee)} を払いました（週の営業利益の 10%）`, amount: fee });
       } else fee = 0;
@@ -231,8 +230,7 @@ export function weeklyPayouts(m: MarketState, now: number): boolean {
     if (dps <= 0) continue;
     const payees = (Object.entries(l.holdings) as [HolderId, number][]).filter(([h]) => h !== `f:${c.id}`);
     const out = payees.reduce((a, [, n]) => a + dps * n, 0);
-    if (out <= 0 || !cash(c.state, 'dividend', -out, `配当（1株 ${yen(dps)}）`, `div:${lastWeek}:${c.id}`, true)) continue;
-    c.progress.stateVersion += 1;
+    if (out <= 0 || !serverCash(m, c, 'dividend', -out, `配当（1株 ${yen(dps)}）`, `div:${lastWeek}:${c.id}`)) continue;
     for (const [h, n] of payees) payHolder(m, sm, h, dps * n, 'dividend', `${c.name}の配当（${n.toLocaleString('ja-JP')}株 × ${yen(dps)}）`, `div:${lastWeek}:${c.id}:${h}`, now);
     const kept = holdingOf(l, `f:${c.id}`) * dps;
     stockEvent(sm, { at: now, companyId: c.id, kind: 'dividend', text: `${c.name}が配当を払いました（1株 ${yen(dps)}・合計 ${yen(out)}${kept > 0 ? `・創業者の分 ${yen(kept)} は会社に残す` : ''}）`, amount: out });

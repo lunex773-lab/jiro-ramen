@@ -71,6 +71,7 @@ export * from './sim/rebase';
 export * from './data/market';
 export * from './market';
 export * from './credit';
+export * from './company-money';
 export * from './save';
 export * from './verify';
 export * from './contest';

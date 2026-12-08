@@ -6,7 +6,7 @@
 // 営業の途中の状態はサーバーに「途中のセーブ」として保存でき（じろ7 4）、次に始めるときはそこから続ける。
 // 会社の状態はサーバーにあり、端末のセーブのスロットには保存しない。
 
-import { applyDeliveries, checksum, ensureStartingUnlocks, hasPrepSnapshot, takePrepSnapshot, type Action, type ActionResult, type CheckpointMeta, type CommitResult, type DayTicket, type DeliveryView, type GameState } from '@jiro/core';
+import { applyDeliveries, applyServerOp, checksum, ensureStartingUnlocks, hasPrepSnapshot, takePrepSnapshot, type Action, type ActionResult, type CheckpointMeta, type CommitResult, type DayTicket, type DeliveryView, type GameState } from '@jiro/core';
 import { Api, ApiError, type Auth } from '../net/api';
 import { packJson, type PackedBody } from '../net/packed';
 import { LocalHost } from './host';
@@ -31,9 +31,10 @@ export class MarketHost extends LocalHost {
     if (a && a.type === 'openShop' && !this.session.ticket) {
       // その日の条件をまだもらっていない（前の日を送ったあと、0時の計算中だった など）: ここでもらう
       if (this.session.hasPending()) return { ok: false, reason: '前の日をサーバーへ送れていないため、まだ開店できません（送信待ち）' };
-      const t = await this.session.startTicket();
+      // サーバーの会社の状態が新しくなっていれば（地下カジノ・企業間の貸し借りのお金など）、差分を受け取って追いついてからもらう
+      const t = await this.session.startTicketSynced(this.state);
       if (!t.ok && t.code === 'stale') {
-        // サーバーの会社の状態が新しくなっている（企業間の貸し借りのお金が入った・0時の計算など）: 読み直す
+        // 差分がつながらない（0時の計算・経営の画面の操作など）: 読み直す
         this.session.onStale?.();
         return { ok: false, reason: 'サーバーの会社の状態が新しくなったため、読み直します' };
       }
@@ -94,6 +95,7 @@ export class MarketSession {
   /** 企業間の貸し借りのお金を入れた・断ったとき（知らせる。App が入れる） */
   onCredit: ((r: { amount: number; memo: string; applied: boolean }[]) => void) | null = null;
   private creditSyncing = false;
+  private catching: Promise<'ok' | 'reload' | 'network'> | null = null;
 
   constructor(
     readonly api: Api,
@@ -183,6 +185,52 @@ export class MarketSession {
     } catch (e) {
       return { ok: false, ...errorCode(e) };
     }
+  }
+
+  /**
+   * サーバーが会社の状態を動かした差分（地下カジノ・闇取引所・取引・企業間の貸し借り・株式など。core の company-money.ts）を受け取り、
+   * サーバーと同じ式（applyServerOp）で手元の状態に入れて、版を合わせる（オーナーの指示 2026-12-08「裏カジノで稼いだものはそのまま地上でも一致するように」）。
+   * まるごと読み直さないので、閉店後に手元でした変更（まだ送っていない）が消えない。
+   * ok = 追いついた、reload = 差分がつながらない（まるごと読み直す）、network = 届かなかった（あとでもう一度）
+   */
+  async catchUp(state: GameState): Promise<'ok' | 'reload' | 'network'> {
+    // その日を始めている間は、サーバーはこの会社のお金を届け物で動かす（差分は作らない）
+    if (this.ticket) return 'ok';
+    if (this.catching) return this.catching;
+    const run = async (): Promise<'ok' | 'reload' | 'network'> => {
+      try {
+        const r = await this.api.creditInbox(this.auth.token, this.marketId, this.version);
+        const sync = r.sync;
+        if (!sync || sync.reload || !Array.isArray(sync.ops)) return 'reload';
+        // 届くまでの間に版が変わった（日を送った・読み直した）: 入れない
+        if (this.ticket) return 'ok';
+        for (const op of sync.ops) applyServerOp(state, op);
+        if (sync.ops.length > 0) state.version = (state.version ?? 0) + 1;
+        this.version = sync.version;
+        return 'ok';
+      } catch (e) {
+        return errorCode(e).code === 'network' ? 'network' : 'reload';
+      }
+    };
+    this.catching = run();
+    try {
+      return await this.catching;
+    } finally {
+      this.catching = null;
+    }
+  }
+
+  /**
+   * その日の条件をもらう。サーバーの版が進んでいた（stale）ときは、差分を受け取って追いついてから、もう一度もらう。
+   * それでも合わなければ stale を返す（まるごと読み直す）
+   */
+  async startTicketSynced(state: GameState): Promise<{ ok: true; ticket: DayTicket } | { ok: false; code: string; message: string }> {
+    const t = await this.startTicket();
+    if (t.ok || t.code !== 'stale') return t;
+    const c = await this.catchUp(state);
+    if (c === 'network') return { ok: false, code: 'network', message: 'サーバーで動いたお金を受け取れませんでした（通信を確かめてください）' };
+    if (c !== 'ok') return t;
+    return this.startTicket();
   }
 
   /**

@@ -6,9 +6,9 @@ import { BALANCE } from '../data/balance';
 import { WEAPONS, WEAPON_IDS } from '../data/weapons';
 import type { MarketCompany, MarketState } from '../market';
 import { playerCompany } from '../market';
-import { cash, recordPL } from '../sim/economy';
-import type { ArmoryState, GameState } from '../types';
-import { ugInside } from './market-link';
+import { serverCash, type ArmoryDelta } from '../company-money';
+import type { GameState } from '../types';
+import { ugInside, ugMoney, ugSpendable } from './market-link';
 
 export type BlackItemKind = 'weapon' | 'ammo' | 'bomb' | 'missile';
 
@@ -91,7 +91,7 @@ export function blackMarketProblem(c: MarketCompany | null, item: BlackItem | un
   if (item.kind === 'weapon' && (a?.owned ?? []).includes(item.id)) return 'もう持っています';
   if (item.kind === 'ammo' && !(a?.owned ?? []).includes(item.weaponId!)) return `${WEAPONS[item.weaponId!]?.name ?? '銃'}を持っていません`;
   const total = item.price * qty;
-  if (c.state.money < total) return `お金が足りません（¥${total.toLocaleString('ja-JP')}）`;
+  if (ugSpendable(c) < total) return `お金が足りません（¥${total.toLocaleString('ja-JP')}）`;
   return null;
 }
 
@@ -99,35 +99,21 @@ export type BlackBuyResult = { ok: true; money: number; armory: ArmorySummary; d
 
 /**
  * 闇取引所で買う（市場のサーバーが呼ぶ）。key は同じ買い物を二度しないための鍵（同じ鍵は一度だけ。届き直しても二重に払わない）。
- * 買った物は会社の保管庫に入り、会社の状態の版が進む（端末は次の日を始めるとき読み直す）
+ * 買った物は会社の保管庫に入る。お金と保管庫は company-money.ts（サーバーが会社の状態を動かすただ一つの入口）で一緒に動かす
+ * （差分の記録に残り、端末は地上に戻ったとき、その差分を地上の所持金と保管庫に入れる）
  */
 export function blackMarketBuy(m: MarketState, ownerId: string, itemId: string, qty: number, key: string, now: number): BlackBuyResult {
   const c = playerCompany(m, ownerId);
   const s = c?.state;
   const txKey = `bm:${key}`;
-  if (s && s.transactions.some((t) => t.key === txKey)) return { ok: true, money: s.money, armory: armorySummary(s), duplicate: true };
+  if (c && s && s.transactions.some((t) => t.key === txKey)) return { ok: true, money: ugMoney(c), armory: armorySummary(s), duplicate: true };
   const item = blackMarketItem(itemId);
   const bad = blackMarketProblem(c, item, qty, now);
   if (bad || !c || !s || !item) return { ok: false, reason: bad ?? '買えません' };
   const total = item.price * qty;
   const label = qty > 1 ? `${item.name}×${qty}` : item.name;
-  if (!cash(s, 'blackmarket', -total, `闇取引所: ${label}`, txKey)) return { ok: false, reason: 'お金が足りません' };
-  recordPL(s, 'capex', total);
-  const a: ArmoryState = (s.armory ??= { doorOpen: false, bombs: [] });
-  switch (item.kind) {
-    case 'weapon':
-      a.owned = [...(a.owned ?? []), item.id];
-      break;
-    case 'ammo':
-      a.ammo = { ...(a.ammo ?? {}), [item.weaponId!]: (a.ammo?.[item.weaponId!] ?? 0) + qty };
-      break;
-    case 'bomb':
-      a.bombStock = (a.bombStock ?? 0) + qty;
-      break;
-    case 'missile':
-      a.missiles = (a.missiles ?? 0) + qty;
-      break;
-  }
-  c.progress.stateVersion += 1;
-  return { ok: true, money: s.money, armory: armorySummary(s) };
+  const arm: ArmoryDelta =
+    item.kind === 'weapon' ? { add: [item.id] } : item.kind === 'ammo' ? { ammo: { [item.weaponId!]: qty } } : item.kind === 'bomb' ? { bombs: qty } : { missiles: qty };
+  if (!serverCash(m, c, 'blackmarket', -total, `闇取引所: ${label}`, txKey, { pl: { capex: total }, arm })) return { ok: false, reason: '買えません' };
+  return { ok: true, money: ugMoney(c), armory: armorySummary(s) };
 }

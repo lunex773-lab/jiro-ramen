@@ -497,7 +497,10 @@ export async function creditBoxApi(req: Request, env: Env, player: AuthedPlayer,
   if (!isUuid(marketId)) throw new HttpError(404, 'market_not_found', '市場が見つかりません');
   await requireMember(env, marketId, player.id);
   if (kind === 'inbox') {
-    return json(await readBody(await stub(env, marketId).fetch('https://market/internal/credit/inbox', { method: 'GET', headers: identity(player) })));
+    // since: 端末が持っている会社の状態の版（サーバーの差分も一緒に返す。company-money.ts）
+    const since = new URL(req.url).searchParams.get('since');
+    const q = since !== null && /^\d{1,12}$/.test(since) ? `?since=${since}` : '';
+    return json(await readBody(await stub(env, marketId).fetch(`https://market/internal/credit/inbox${q}`, { method: 'GET', headers: identity(player) })));
   }
   const body = await readJson(req, MARKET_BODY_LIMIT);
   const res = await stub(env, marketId).fetch('https://market/internal/credit/ack', {
@@ -679,10 +682,17 @@ export async function missileMarketApi(req: Request, env: Env, ctx: ExecutionCon
  * 地下（地下の計画 2026-12-01）に入る: POST /api/v1/market/:id/underground/enter → {token, companyId, companyName, money}。
  * 入れるか（共通市場の会社・営業中の日がない）は市場の DO が決め、「地下にいる」札を付ける。トークンで地下の WebSocket につなぐ
  */
-export async function undergroundEnterApi(env: Env, ctx: ExecutionContext, player: AuthedPlayer, marketId: string): Promise<Response> {
+export async function undergroundEnterApi(req: Request, env: Env, ctx: ExecutionContext, player: AuthedPlayer, marketId: string): Promise<Response> {
   if (!isUuid(marketId)) throw new HttpError(404, 'market_not_found', '市場が見つかりません');
   await requireMember(env, marketId, player.id);
-  const res = await stub(env, marketId).fetch('https://market/internal/underground/enter', { method: 'POST', headers: identity(player) });
+  // 端末の今の所持金（地下の画面に地上と同じ所持金を出す。前の版の端末は送らない）
+  const body = await readJson(req, MARKET_BODY_LIMIT).catch(() => null);
+  const money = isObj(body) && typeof body.money === 'number' && Number.isFinite(body.money) ? body.money : undefined;
+  const res = await stub(env, marketId).fetch('https://market/internal/underground/enter', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...identity(player) },
+    body: JSON.stringify(money !== undefined ? { money } : {}),
+  });
   const b = await readBody(res);
   if (!res.ok || b.ok !== true) throw new HttpError(409, 'underground_refused', typeof b.message === 'string' ? b.message : '地下に入れません');
   const companyId = String(b.companyId);

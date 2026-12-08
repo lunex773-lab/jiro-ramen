@@ -33,7 +33,8 @@ describe('プレイヤー間取引', () => {
     expect(b.state.armory?.ammo?.pistol).toBe(4);
     expect(a.state.armory?.bombStock).toBe(1);
     expect(b.state.armory?.bombStock).toBe(1);
-    expect(a.state.ledger?.trade).toEqual([300_000, 0, 1]);
+    // 受け取った 30 万円と、二度しないための印（金額 0。端末も同じ差分で入れるので台帳が合う。company-money.ts）
+    expect(a.state.ledger?.trade).toEqual([300_000, 0, 2]);
     // 同じ鍵（届き直し）は二度しない
     const again = tradeExecute(m, 'u1', give({ weapons: ['pistol'] }), 'u2', give({ money: 300_000 }), 'k1', T0);
     expect(again.ok && again.duplicate).toBe(true);

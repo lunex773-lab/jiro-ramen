@@ -36,6 +36,7 @@ import { makeCtx, type SimCtx } from './sim/notices';
 import { cleanStoreName, openStoreProblem, runAbsentStores, storeStatus } from './sim/stores';
 import { locationLabel, locationProblem, MARKET_SCOPE_LABEL, MARKET_SCOPES } from './sim/location';
 import { ensureStocks, stockExit, stocksAfterSync, votingShares, type StockMarket } from './stock';
+import { dropJournal, opsSince, type ServerOp } from './company-money';
 import { ackDeliveries, creditOp, creditsFor, exitCredits, flushCredits, inboxOf, settleCredits, type CompanyCredit, type CreditDelivery, type CreditOp, type CreditResult, type DeliveryView, type PendingCredit } from './credit';
 
 export const MARKET_SCHEMA = 2;
@@ -129,8 +130,12 @@ export interface MarketCompany {
   days: CompanyDayRecord[];
   /** 営業の途中のセーブ（じろ7 4。中身はサーバーの別の場所。前の版にはない） */
   checkpoint?: CheckpointMeta | null;
-  /** 地下にいる札（地下の計画 2026-12-01。期限の中は次の日を始められない。前の版にはない） */
-  underground?: { until: number } | null;
+  /**
+   * 地下にいる札（地下の計画 2026-12-01。期限の中は次の日を始められない。前の版にはない）。
+   * offset = 入ったときの端末の所持金 − サーバーの会社の所持金（閉店後に手元で使った・入れたお金。まだ送っていない分。
+   * 地下の画面には端末と同じ所持金を出し、賭けられるのは少ない方まで。company-money.ts）
+   */
+  underground?: { until: number; offset?: number } | null;
 }
 
 /**
@@ -288,6 +293,8 @@ export interface MarketState {
   ugJackpots?: UgJackpotNews[];
   /** 株式市場（docs/STOCK_PLAN.md。古い市場にはない → 読み込んだときに ensureStocks で作る） */
   stocks?: StockMarket;
+  /** サーバーが会社の状態を動かした差分の記録（会社の id → 差分。端末が読み直さずに追いつくため。company-money.ts） */
+  journals?: Record<string, ServerOp[]>;
 }
 
 /** 地下のスロットのジャックポットの知らせ */
@@ -995,6 +1002,8 @@ export function commitDay(m: MarketState, ownerId: string, now: number, token: s
   const blocked = c.state.creditBlocked;
   const book = c.state.companyCredit;
   c.state = sanitize(next, o.demand);
+  // 会社の状態をまるごと替えた: サーバーの差分の記録はもう使わない（company-money.ts）
+  dropJournal(m, c);
   if (range) c.state.company.marketRange = range;
   else delete c.state.company.marketRange;
   if (blocked) c.state.creditBlocked = blocked;
@@ -1167,6 +1176,7 @@ function autoPlayDate(m: MarketState, day: number, group: MarketCompany[], perio
     const r = autoPlayDay(c.state, day, demands.get(c.id)!, { allowLoan: c.kind === 'ai' || pol.allowLoan, evening, morning: (s) => void applyAutoStrike(m, c, s, day) });
     markStrikesDone(m, c, day);
     c.progress.stateVersion += 1;
+    dropJournal(m, c);
     c.progress.processingVersion = B().autoSimVersion;
     if (r.loan) log(m, c.id, '支払いの期限を過ぎた未払金があり、緊急融資を受けました', day);
     if (r.bankrupt) {
@@ -1670,6 +1680,17 @@ export function marketAction(m: MarketState, ownerId: string, a: Action, now = 0
 export function marketCreditInbox(m: MarketState, ownerId: string): DeliveryView[] {
   const me = playerCompany(m, ownerId);
   return me ? inboxOf(m, me.id) : [];
+}
+
+/**
+ * 端末が持っている会社の状態の版（since）から今の版までの、サーバーが動かした差分（company-money.ts）。
+ * つながらなければ reload（端末はまるごと読み直す）
+ */
+export function marketCatchUp(m: MarketState, ownerId: string, since: number): { version: number; ops: ServerOp[] } | { version: number; reload: true } | null {
+  const me = playerCompany(m, ownerId);
+  if (!me) return null;
+  const ops = opsSince(m, me, since);
+  return ops ? { version: me.progress.stateVersion, ops } : { version: me.progress.stateVersion, reload: true };
 }
 
 /** 端末からの返事（届け物を入れた・断った）。すぐ続き（貸し出しの成立・返済の完了）を行う */

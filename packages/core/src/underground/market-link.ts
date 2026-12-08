@@ -6,22 +6,37 @@
 
 import type { MarketCompany, MarketState } from '../market';
 import { playerCompany, syncPending } from '../market';
-import { cash } from '../sim/economy';
+import { chargeCompany, payInCompany } from '../credit';
+import { serverCash } from '../company-money';
 import { UG_LEASE_MS } from './protocol';
 import { armorySummary, type ArmorySummary } from './blackmarket';
 
 export type UgEnterResult = { ok: true; companyId: string; companyName: string; money: number; armory: ArmorySummary } | { ok: false; reason: string };
 
-/** 地下に入る（札を付ける） */
-export function ugEnter(m: MarketState, ownerId: string, now: number): UgEnterResult {
+/**
+ * 地下に入る（札を付ける）。deviceMoney は端末の今の所持金（閉店後に手元で使った・入れたお金を含む。まだ送っていない分）。
+ * 地下の画面には端末と同じ所持金を出し、賭け・買い物・取引に使えるのはサーバーの所持金と少ない方まで（ugSpendable）
+ */
+export function ugEnter(m: MarketState, ownerId: string, now: number, deviceMoney?: number): UgEnterResult {
   const c = playerCompany(m, ownerId);
   if (!c) return { ok: false, reason: 'この市場に会社がありません' };
   if (c.status !== 'active') return { ok: false, reason: c.status === 'bankrupt' ? '破産した会社は地下に入れません' : '営業していない会社は地下に入れません' };
   if (syncPending(m, now)) return { ok: false, reason: '0時の計算中です。終わってからもう一度お試しください' };
   // 次の日をもう始めている: エレベーターは「電源が入っていない」（オーナーの指示 2026-12-02）
   if (!releaseUnstartedDay(c)) return { ok: false, reason: '電源が入っていない' };
-  c.underground = { until: now + UG_LEASE_MS };
-  return { ok: true, companyId: c.id, companyName: c.name, money: c.state.money, armory: armorySummary(c.state) };
+  const offset = typeof deviceMoney === 'number' && Number.isFinite(deviceMoney) && Math.abs(deviceMoney) < 1e13 ? Math.round(deviceMoney) - c.state.money : 0;
+  c.underground = { until: now + UG_LEASE_MS, ...(offset !== 0 ? { offset } : {}) };
+  return { ok: true, companyId: c.id, companyName: c.name, money: ugMoney(c), armory: armorySummary(c.state) };
+}
+
+/** 地下の画面に出す所持金（端末の地上の所持金と同じ: サーバーの所持金 ＋ 入ったときの差） */
+export function ugMoney(c: MarketCompany): number {
+  return c.state.money + (c.underground?.offset ?? 0);
+}
+
+/** 地下で使える所持金（サーバーの所持金と端末の所持金の少ない方。閉店後に手元で使ったお金は使えない） */
+export function ugSpendable(c: MarketCompany): number {
+  return c.state.money + Math.min(0, c.underground?.offset ?? 0);
 }
 
 /** 地下のスロットのジャックポットを、地上の市場の画面の知らせに残す（最大 10 件） */
@@ -73,33 +88,44 @@ export type CasinoMoneyResult = { ok: true; money: number; duplicate?: boolean; 
  * カジノのお金を動かす（地下のサーバーが呼ぶ。地下の計画 2026-12-01）: 負は賭け金を払う、正は配当・返金を受け取る。
  * key は二重にしない鍵（同じ鍵は一度だけ）。払うのは地下にいて営業中の日がない会社だけ。受け取るのはいつでも（配当は必ず届ける）。
  * ifKey を付けると、その鍵の払いが本当にあったときだけ動かす（払う途中で止まったときの取り消し）。
- * 会社の状態の版が進む（端末は次の日を始めるとき読み直す）
+ * お金は company-money.ts（サーバーが会社の状態を動かすただ一つの入口）で動かす: 版が進み、差分の記録に残る（端末は地上に戻ったとき
+ * 差分だけを受け取って、地上の所持金にそのまま入れる）。営業中の日がある（端末が営業している）ときの配当は届け物にする
  */
 export function casinoMoney(m: MarketState, ownerId: string, delta: number, key: string, memo: string, now: number, ifKey?: string, partial = false): CasinoMoneyResult {
   const c = playerCompany(m, ownerId);
   if (!c) return { ok: false, reason: 'この市場に会社がありません' };
   const s = c.state;
   const k = `ug:${key}`;
-  const prev = s.transactions.find((t) => t.key === k);
-  if (prev) return { ok: true, money: s.money, duplicate: true, paid: Math.abs(prev.amount) };
+  const prev = s.transactions.find((t) => t.key === k) ?? (m.creditDeliveries ?? []).find((d) => d.id === k && d.companyId === c.id);
+  if (prev) return { ok: true, money: ugMoney(c), duplicate: true, paid: Math.abs(prev.amount) };
   // 取り消し（地下のサーバーが払う途中で止まったとき）: 元の払いが本当にあったときだけ戻す
-  if (ifKey !== undefined && !s.transactions.some((t) => t.key === `ug:${ifKey}`)) return { ok: true, money: s.money, duplicate: true };
+  if (ifKey !== undefined && !s.transactions.some((t) => t.key === `ug:${ifKey}`)) return { ok: true, money: ugMoney(c), duplicate: true };
   if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > 1e13) return { ok: false, reason: '金額が不正です' };
-  // 払えるだけ払う（麻雀の預かり金を超えた負け。オーナーの判断: 会社のお金から払える分だけ。地下の外・営業中の日でも負けは負け）
+  // 端末が営業している（地下の札が切れたあと、勝負が終わる前に地上で次の日を始めた）: 配当・払えるだけの負けは届け物で端末へ
+  if (c.openDay) {
+    if (delta > 0) {
+      payInCompany(m, c, delta, 'casino', memo, k, now);
+      return { ok: true, money: ugMoney(c) };
+    }
+    if (partial) {
+      const pay = Math.min(-delta, Math.max(0, Math.floor(s.money)));
+      if (pay > 0) chargeCompany(m, c, pay, 'casino', memo, k, now);
+      return { ok: true, money: ugMoney(c), paid: pay };
+    }
+    return { ok: false, reason: '営業中の日があるときは賭けられません' };
+  }
+  // 払えるだけ払う（麻雀の預かり金を超えた負け。オーナーの判断: 会社のお金から払える分だけ。地下の外でも負けは負け）
   if (partial && delta < 0) {
-    const pay = Math.min(-delta, Math.max(0, Math.floor(s.money)));
-    if (pay === 0) return { ok: true, money: s.money, paid: 0 };
-    cash(s, 'casino', -pay, memo, k, true);
-    c.progress.stateVersion += 1;
-    return { ok: true, money: s.money, paid: pay };
+    const pay = Math.min(-delta, Math.max(0, Math.floor(ugSpendable(c))));
+    if (pay === 0) return { ok: true, money: ugMoney(c), paid: 0 };
+    serverCash(m, c, 'casino', -pay, memo, k);
+    return { ok: true, money: ugMoney(c), paid: pay };
   }
   if (delta < 0) {
     if (c.status !== 'active') return { ok: false, reason: '営業している会社だけが賭けられます' };
     if (!ugInside(c, now)) return { ok: false, reason: '地下にいるときだけ賭けられます' };
-    if (c.openDay) return { ok: false, reason: '営業中の日があるときは賭けられません' };
-    if (s.money + delta < 0) return { ok: false, reason: 'お金が足りません' };
+    if (ugSpendable(c) + delta < 0) return { ok: false, reason: 'お金が足りません' };
   }
-  if (!cash(s, 'casino', delta, memo, k, true)) return { ok: false, reason: 'お金が足りません' };
-  c.progress.stateVersion += 1;
-  return { ok: true, money: s.money };
+  serverCash(m, c, 'casino', delta, memo, k);
+  return { ok: true, money: ugMoney(c) };
 }

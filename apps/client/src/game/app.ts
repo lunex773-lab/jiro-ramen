@@ -576,8 +576,9 @@ export class App {
       }
       this.setSendStatus('done', `確定済み: ${r.gameDate ?? s.day}日目の営業データを市場に送りました${r.duplicate ? '（送信済みでした）' : ''}`);
       if (r.flags && r.flags.length > 0) toast(this.uiLayer, 'この日は上限を超える値があったため、順位には数えられません', 'warn', 6000);
-      // 次の日の条件をもらう（0時の計算中なら、開店するときにもう一度もらう）
-      const t = await mp.session.startTicket();
+      // 次の日の条件をもらう（0時の計算中なら、開店するときにもう一度もらう）。
+      // 確定のあとにサーバーが入れたお金（届け物の残り）があれば、差分を受け取って追いついてからもらう
+      const t = await mp.session.startTicketSynced(host.state);
       if (this.host !== host) return true;
       if (!t.ok && t.code === 'stale') {
         await this.startMarketPlay(mp.api, mp.auth, mp.marketId);
@@ -715,8 +716,8 @@ export class App {
       return;
     }
     if (r.flags && r.flags.length > 0) toast(this.uiLayer, 'この日は上限を超える値があったため、順位には数えられません', 'warn', 6000);
-    // 次の日の条件
-    const t = await mp.session.startTicket();
+    // 次の日の条件（サーバーの版が進んでいれば、差分を受け取って追いついてから）
+    const t = await mp.session.startTicketSynced(host.state);
     if (this.host !== host) return;
     if (!t.ok) {
       if (t.code === 'stale') {
@@ -1059,7 +1060,8 @@ export class App {
     toast(this.uiLayer, '🛗 地下へ……', 'info', 1500);
     try {
       const wait = new Promise((r) => window.setTimeout(r, 900));
-      const r = await mp.api.undergroundEnter(mp.auth.token, mp.marketId);
+      // 端末の今の所持金を送る（閉店後に手元で使った分を含む。地下の画面に地上と同じ所持金を出す）
+      const r = await mp.api.undergroundEnter(mp.auth.token, mp.marketId, this.host?.state.money);
       // 前もってもらっておいた次の日の条件は、地下に入るときサーバーが取り消す（次の日を始めるとき、もう一度もらう）
       mp.session.ticket = null;
       await wait;
@@ -1119,8 +1121,10 @@ export class App {
       const r = await mp.api.missileMarket(mp.auth.token, mp.marketId, pref);
       if (r.ok) {
         mp.session.ticket = null;
-        const a = (host.state.armory ??= { doorOpen: false, bombs: [] });
-        a.missiles = r.missiles ?? Math.max(0, (a.missiles ?? 0) - 1);
+        // 保管庫の核ミサイルは、サーバーの差分を受け取って減らす（company-money.ts。閉店後の手元の変更は消さない）。
+        // 受け取れなかったときは、開店するときにもう一度受け取る（手元で先に減らすと、あとで受け取る差分と二重になる）
+        const c = await mp.session.catchUp(host.state);
+        if (c === 'ok' && this.host === host && !mp.session.ticket && mp.session.committedDay === host.state.day) await mp.session.startTicketSynced(host.state);
       }
       return r;
     } catch (e) {
@@ -1137,17 +1141,10 @@ export class App {
     const host = this.host;
     const world = this.world;
     const c = this.controls;
-    // 闇取引所で買った物は、市場のサーバーの会社の状態に入っている（版が進んだので、次の日を始めるとき読み直す）。
-    // 手元の閉店後の状態にも同じ所持金と保管庫を入れて、地上の保管庫ですぐ取り出せるようにする
-    if (host && bought) {
-      const s = host.state;
-      s.money = bought.money;
-      const a = (s.armory ??= { doorOpen: false, bombs: [] });
-      a.owned = [...bought.armory.owned];
-      a.ammo = { ...bought.armory.ammo };
-      a.bombStock = bought.armory.bombs;
-      a.missiles = bought.armory.missiles;
-    }
+    // 地下で動いたお金・保管庫（カジノ・闇取引所・取引）は、市場のサーバーの会社の状態に入っている。差分だけを受け取って、
+    // 手元の閉店後の状態にそのまま入れる（オーナーの指示 2026-12-08。前は次の日を始めるときに前の日の営業後へ読み直していた）
+    void bought;
+    void this.afterUnderground();
     if (host && world && c) {
       const d = elevatorDoorPos(stageOf(host.state));
       this.localPos = { x: d.x + 0.9, z: d.z };
@@ -1158,6 +1155,39 @@ export class App {
       window.setTimeout(() => this.world?.setElevatorOpen(false), 1800);
     }
     if (reason) toast(this.uiLayer, reason, 'warn', 4500);
+  }
+
+  /**
+   * 地下から戻ったあと: サーバーで動いたお金・保管庫の差分を手元の状態に入れ、次の日の条件をもう一度もらっておく
+   * （日を送ったあとと同じ。途中のセーブもまたできる）。差分がつながらなければ、サーバーの状態からまるごと読み直す
+   */
+  private async afterUnderground(): Promise<void> {
+    const mp = this.marketPlay;
+    const host = this.host;
+    if (!mp || !host) return;
+    const before = host.state.money;
+    const r = await mp.session.catchUp(host.state);
+    if (this.host !== host || this.marketPlay !== mp) return;
+    if (r === 'reload') {
+      toast(this.uiLayer, 'サーバーの会社の状態が新しくなっていたため、読み直します', 'info', 4000);
+      await this.startMarketPlay(mp.api, mp.auth, mp.marketId);
+      return;
+    }
+    if (r === 'network') {
+      toast(this.uiLayer, '地下で動いたお金をまだ受け取れていません（通信）。開店するときにもう一度受け取ります', 'warn', 5000);
+      return;
+    }
+    const diff = host.state.money - before;
+    if (diff !== 0) toast(this.uiLayer, `地下の収支 ${diff > 0 ? '+' : '−'}¥${Math.abs(diff).toLocaleString('ja-JP')} を所持金に入れました`, diff > 0 ? 'good' : 'info', 3500);
+    // 次の日の条件をもらっておく。地下の札は、地下のサーバーが接続を閉じたあとに外すので、少し待ってもう一度（最大 3 回）。
+    // 地下の勝負の途中で立って札が残っている・0時の計算中なら、開店するときにもらう
+    const s = host.state;
+    for (let i = 0; i < 3; i++) {
+      if (mp.session.ticket || s.phase !== 'closed' || mp.session.committedDay !== s.day || mp.session.hasPending()) return;
+      const t = await mp.session.startTicketSynced(s);
+      if (t.ok || t.code !== 'underground' || this.host !== host || this.ug) return;
+      await new Promise((r) => window.setTimeout(r, 1200));
+    }
   }
 
   /** まんぷく証券の画面を閉じる（開いている間だけ） */

@@ -5,7 +5,7 @@
 //  - 設備購入: 現金だけ減る（投資）
 // 同じ key の現金取引は一度しか適用しない（二重計上・二重支払いの防止）。
 
-import type { DayReport, DayStats, GameState, TxnType } from '../types';
+import type { DayReport, DayStats, GameState, Txn, TxnType } from '../types';
 import { newId, yen } from '../util';
 
 export function emptyDayStats(): DayStats {
@@ -129,19 +129,33 @@ export function cash(
   const k = key ?? newId(s, 'tx');
   if (key !== null && hasTxn(s, key)) return false;
   if (amt < 0 && !allowNegative && s.money + amt < 0) return false;
-  s.money += amt;
-  s.transactions.push({ id: newId(s, 'T'), day: s.day, t: Math.round(s.t * 10) / 10, type, amount: amt, memo, key: k });
+  appendTxn(s, { id: newId(s, 'T'), day: s.day, t: Math.round(s.t * 10) / 10, type, amount: amt, memo, key: k });
+  return true;
+}
+
+/**
+ * 取引を1つ入れる（お金・取引の一覧・台帳を一緒に動かす。cash とサーバーの差分（company-money.ts）が使う。
+ * 同じ id・同じ key の取引がもうあれば何もしない（false）
+ */
+export function pushTxn(s: GameState, tx: Txn): boolean {
+  if (s.transactions.some((t) => t.id === tx.id || t.key === tx.key)) return false;
+  appendTxn(s, { ...tx });
+  return true;
+}
+
+function appendTxn(s: GameState, tx: Txn): void {
+  s.money += tx.amount;
+  s.transactions.push(tx);
   // 台帳（種類ごとの累計）は捨てない。取引の一覧を捨てても、お金の動きを確かめられる（共通市場の確かめ。verify.ts）
-  const row = ((s.ledger ??= {})[type] ??= [0, 0, 0]);
-  if (amt >= 0) row[0] += amt;
-  else row[1] += amt;
+  const row = ((s.ledger ??= {})[tx.type] ??= [0, 0, 0]);
+  if (tx.amount >= 0) row[0] += tx.amount;
+  else row[1] += tx.amount;
   row[2] += 1;
   // 古い取引は日次レポートに集計済みなので捨てる
   const minDay = s.day - TXN_KEEP_DAYS;
   if (s.transactions.length > TXN_KEEP_MAX || (s.transactions[0] && s.transactions[0].day < minDay)) {
     s.transactions = s.transactions.filter((t) => t.day >= minDay).slice(-TXN_KEEP_MAX);
   }
-  return true;
 }
 
 export type PLField = 'sales' | 'refunds' | 'cogs' | 'waste' | 'wages' | 'rent' | 'upkeep' | 'utilities' | 'repairs' | 'hiring' | 'ads' | 'interest' | 'purchases' | 'capex';

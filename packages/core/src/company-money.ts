@@ -1,0 +1,138 @@
+// 会社のお金の流れ（共通市場。オーナーの指示 2026-12-08「お金の流れを一元的に管理」「裏カジノで稼いだものはそのまま地上でも一致するように」）
+//
+// 会社の状態（お金・取引・保管庫）を動かすのは、次の 2 つだけ:
+//   1. 端末: その日の営業（と閉店後の作業）。日の終わりにまとめて送り、サーバーが前の日の状態から確かめて受け取る（market.ts commitDay・verify.ts）
+//   2. サーバー: このファイルの commitServerOp（とその上の serverCash）を通るものだけ
+//        ・企業間の貸し借り・株式（credit.ts payInCompany / payOutCompany → 端末で営業中なら届け物、そうでなければここ）
+//        ・地下カジノの賭け金・配当（underground/market-link.ts casinoMoney）
+//        ・闇取引所（underground/blackmarket.ts）・プレイヤー間取引（underground/trade.ts）・核ミサイルを撃つ（market-missile.ts）
+//        ・株式の配当・経営指導料・精算（stock/corp.ts・stock/exit.ts）
+//
+// サーバーが動かすと会社の状態の版が 1 つ進み、同じ動き（差分）を記録に残す。
+// 端末は、版が進んだとき（地下から戻った・開店しようとしたら版が違った）に、まるごと読み直す代わりに差分だけを受け取り、
+// サーバーと同じ関数（applyServerOp）で手元の状態に入れる。だから:
+//   ・閉店後に手元でした変更（掃除・発注・設備の購入など。まだ送っていない）が消えない（前は前の日の営業後に戻っていた）
+//   ・地下で動いたお金が、そのまま地上の所持金に入る（前は次の日を始めるまで地上の所持金が古いままだった）
+// サーバーが作る取引の id は「S」＋鍵（端末の取引の id（T＋番号）とぶつからない）。差分の記録がつながらない
+// （日の確定・0時の計算・経営の画面の操作など、まるごと替わった）ときだけ、まるごと読み直す
+
+import type { MarketCompany, MarketState } from './market';
+import type { GameState, Txn, TxnType } from './types';
+import { pushTxn, recordPL, type PLField } from './sim/economy';
+
+/** 保管庫の動き（足す・減らす） */
+export interface ArmoryDelta {
+  /** 持つようになった武器 */
+  add?: string[];
+  /** 手放した武器 */
+  remove?: string[];
+  /** 弾（武器の id → 増減） */
+  ammo?: Record<string, number>;
+  bombs?: number;
+  missiles?: number;
+}
+
+/** サーバーが会社の状態を動かした 1 回分の差分（版 f → t） */
+export interface ServerOp {
+  f: number;
+  t: number;
+  /** 入れた取引（id・鍵はサーバーが決めたもの。同じ取引は二度入れない） */
+  tx?: Txn[];
+  /** 損益に計上した額（現金は tx で動く） */
+  pl?: Partial<Record<PLField, number>>;
+  arm?: ArmoryDelta;
+  /** 企業間の貸し借りの残り（credit.ts refreshCreditBook）。owed・lent が 0 で blocked が null なら消す */
+  credit?: { owed: number; lent: number; blocked: string | null };
+}
+
+export type ServerOpBody = Omit<ServerOp, 'f' | 't'>;
+
+/** 1 社の差分の記録に残す数（多すぎる分は古い方から捨てる。捨てた所より前の版の端末は、まるごと読み直す） */
+export const JOURNAL_MAX = 300;
+
+/** サーバーが作る取引（id は鍵から作り、会社の状態の番号（nextId）を使わない） */
+export function serverTxn(s: GameState, type: TxnType, amount: number, memo: string, key: string): Txn {
+  return { id: `S${key}`, day: s.day, t: Math.round((s.t ?? 0) * 10) / 10, type, amount: Math.round(amount), memo, key };
+}
+
+/** 保管庫の動きを入れる */
+function applyArmory(s: GameState, d: ArmoryDelta): void {
+  const a = (s.armory ??= { doorOpen: false, bombs: [] });
+  if (d.add?.length || d.remove?.length) {
+    const rm = new Set(d.remove ?? []);
+    a.owned = [...new Set([...(a.owned ?? []).filter((w) => !rm.has(w)), ...(d.add ?? [])])];
+  }
+  if (d.ammo) {
+    const ammo = { ...(a.ammo ?? {}) };
+    for (const [id, n] of Object.entries(d.ammo)) ammo[id] = Math.max(0, (ammo[id] ?? 0) + n);
+    a.ammo = ammo;
+  }
+  if (d.bombs) a.bombStock = Math.max(0, (a.bombStock ?? 0) + d.bombs);
+  if (d.missiles) a.missiles = Math.max(0, (a.missiles ?? 0) + d.missiles);
+}
+
+/**
+ * 差分を状態に入れる（サーバーと端末の両方が使う。同じ式なので、入れたあとのお金・台帳・保管庫は同じになる）。
+ * 取引がもうある（同じ id・鍵）なら、その差分はもう入っている（二度入れない）
+ */
+export function applyServerOp(s: GameState, op: ServerOpBody): void {
+  const txs = op.tx ?? [];
+  if (txs.length > 0 && txs.every((t) => s.transactions.some((x) => x.id === t.id || x.key === t.key))) return;
+  for (const t of txs) pushTxn(s, t);
+  if (op.pl) for (const [k, v] of Object.entries(op.pl) as [PLField, number][]) if (v) recordPL(s, k, v);
+  if (op.arm) applyArmory(s, op.arm);
+  if (op.credit) {
+    const { owed, lent, blocked } = op.credit;
+    if (owed === 0 && lent === 0) delete s.companyCredit;
+    else s.companyCredit = { owed, lent };
+    if (blocked) s.creditBlocked = blocked;
+    else delete s.creditBlocked;
+  }
+}
+
+/** サーバーが会社の状態を動かす（ただ一つの入口）: 入れて、状態の版を上げ、差分の記録に残す */
+export function commitServerOp(m: MarketState, c: MarketCompany, body: ServerOpBody): void {
+  const f = c.progress.stateVersion;
+  applyServerOp(c.state, body);
+  c.progress.stateVersion = f + 1;
+  const list = ((m.journals ??= {})[c.id] ??= []);
+  // 前の差分とつながらない（記録に残さない変更で版が進んでいた）: 前の記録はもう使えない
+  if (list.length > 0 && list[list.length - 1]!.t !== f) list.length = 0;
+  list.push({ f, t: f + 1, ...body });
+  if (list.length > JOURNAL_MAX) list.splice(0, list.length - JOURNAL_MAX);
+}
+
+/** サーバーがお金を動かす（取引 1 つ。key で二重にしない）。もうあれば false */
+export function serverCash(m: MarketState, c: MarketCompany, type: TxnType, amount: number, memo: string, key: string, extra: Omit<ServerOpBody, 'tx'> = {}): boolean {
+  if (c.state.transactions.some((t) => t.key === key)) return false;
+  commitServerOp(m, c, { tx: [serverTxn(c.state, type, amount, memo, key)], ...extra });
+  return true;
+}
+
+/**
+ * 端末が持っている版（since）から今の版までの差分。同じ版なら空。つながらない（記録がない・記録に残さない変更があった）なら null
+ * （端末はまるごと読み直す）
+ */
+export function opsSince(m: MarketState, c: MarketCompany, since: number): ServerOp[] | null {
+  const cur = c.progress.stateVersion;
+  if (since === cur) return [];
+  if (!Number.isInteger(since) || since > cur) return null;
+  const list = m.journals?.[c.id] ?? [];
+  const i = list.findIndex((o) => o.f === since);
+  if (i < 0) return null;
+  const out: ServerOp[] = [];
+  let v = since;
+  for (let j = i; j < list.length; j++) {
+    const o = list[j]!;
+    if (o.f !== v) return null;
+    out.push(o);
+    v = o.t;
+    if (v === cur) return out;
+  }
+  return null;
+}
+
+/** 会社の状態をまるごと替えた（日の確定・0時の計算）: 差分の記録を捨てる */
+export function dropJournal(m: MarketState, c: MarketCompany): void {
+  if (m.journals?.[c.id]) delete m.journals[c.id];
+}

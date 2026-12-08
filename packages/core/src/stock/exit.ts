@@ -8,8 +8,7 @@
 // 期間の終了: すべての銘柄を精算し、株式市場を閉じる（もう売買しない）
 
 import type { MarketCompany, MarketState } from '../market';
-import { companyBusy, onDeliveryThen, payInCompany, payOutCompany } from '../credit';
-import { cash } from '../sim/economy';
+import { chargeCompany, companyBusy, onDeliveryThen, payInCompany, payOutCompany } from '../credit';
 import { controllerOf, holdingOf, stockEvent, toTreasury, type HolderId, type Listing } from './model';
 import { closeStockOrder, investorOf } from './orders';
 import { holderName } from './setup';
@@ -47,10 +46,8 @@ export function settleListing(m: MarketState, l: Listing, now: number): void {
       }
     }
   }
-  if (c && paid > 0) {
-    cash(c.state, 'stock', -paid, `株の精算（株主から買い取り）`, `exit:${l.companyId}`, true);
-    c.progress.stateVersion += 1;
-  }
+  // 会社のお金から引く（端末で営業中なら届け物。company-money.ts の入口を通る）
+  if (c && paid > 0) chargeCompany(m, c, paid, 'stock', `株の精算（株主から買い取り）`, `exit:${l.companyId}`, now);
   l.controller = controllerOf(l);
   l.delisted = 'settled';
   stockEvent(sm, { at: now, companyId: l.companyId, kind: 'settle', text: `${c?.name ?? ''}の株を精算しました（1株 ${yen(l.lastPrice)}${k < 1 ? `・お金が足りず ${Math.round(k * 100)}% だけ` : ''}・${yen(paid)}）`, amount: paid });

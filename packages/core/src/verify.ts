@@ -88,7 +88,8 @@ const MAX_PRICE = BALANCE.priceMax;
 /** 入金になってよい取引の種類（企業間の貸し借りの入金は、届けたものだけ別に確かめる） */
 const POSITIVE_TYPES: ReadonlySet<Txn['type']> = new Set<Txn['type']>(['sale', 'loan', 'equipmentSale']);
 /** サーバーが営業中の端末へ届ける入金の種類（企業間の貸し借り・株式）。届けた額までしか入らない */
-const DELIVERED_TYPES: ReadonlySet<Txn['type']> = new Set<Txn['type']>(['companyLoan', 'companyCollect', 'stock', 'dividend', 'mgmtFee', 'shareIssue']);
+// カジノ: 地下の勝負が終わる前に地上で次の日を始めたときの配当（company-money.ts。ふだんは営業していない間にサーバーが入れる）
+const DELIVERED_TYPES: ReadonlySet<Txn['type']> = new Set<Txn['type']>(['companyLoan', 'companyCollect', 'stock', 'dividend', 'mgmtFee', 'shareIssue', 'casino']);
 
 /** 前の状態から次の状態までのお金の動き（取引の種類ごと） */
 export interface MoneyFlows {
@@ -226,7 +227,7 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
   {
     if (flows.out('weapon') < 0 || flows.count('weapon') > 0) reject.push('武器は地下の闇取引所でしか買えません');
     if (flows.count('blackmarket') > 0) reject.push('闇取引所の取引は端末ではできません');
-    if (flows.count('casino') > 0) reject.push('カジノの取引は端末ではできません');
+    // カジノの取引は、サーバーが届けた配当（届けた額まで。上の DELIVERED_TYPES）と払い（減るだけ）のほかは端末では起きない
     if (flows.count('trade') > 0) reject.push('プレイヤー間取引は端末ではできません');
     const pa = prev.armory;
     const na = next.armory;

@@ -71,6 +71,7 @@ import {
   joinMarket as joinMarketCore,
   tradeExecute,
   ugEnter as ugEnterCore,
+  ugLeave as ugLeaveCore,
   UG_MAP,
   ugEnter,
   validCheckpoint,
@@ -85,6 +86,7 @@ import {
   stockOp,
   stockView,
   marketCreditAck,
+  marketCatchUp,
   marketCreditInbox,
   type HolderId,
   type StockOp,
@@ -154,6 +156,8 @@ function mockMarket(page: Page) {
   /** 株式: 受け取った操作と、証券の画面の読み込みの回数（通信を少なくしているかを確かめる） */
   const stockOps: StockOp[] = [];
   const stockGets: string[] = [];
+  /** 差分の受け取り（credit/inbox?since=版）の since（since なしは -1） */
+  const catchUps: number[] = [];
   /** true の間、株式の操作を受け付けたあと返事を届けない（通信が切れた代わり。1 回で戻る） */
   const stockDrop = { next: false };
   let skew = 0;
@@ -170,6 +174,7 @@ function mockMarket(page: Page) {
     net,
     stockOps,
     stockGets,
+    catchUps,
     stockDrop,
     /** サーバーの時計を次の株の成立の時刻（9・12・15・18・21 時）の少しあとに進めて、売買を成立させる（アラームの代わり。AI の投資家は動かさない） */
     auction() {
@@ -267,7 +272,9 @@ function mockMarket(page: Page) {
         if (p === '/api/v1/rewards') return send({ rewards: [{ key: 'r1', title: '🥇 2026-11-02の週・コミュニティ 総合1位', createdAt: start }] });
         // 地下（地下の計画 2026-12-01）
         if (p === '/api/v1/market/mk1/underground/enter') {
-          const r = ugEnter(market!, 'u1', now());
+          // 端末の今の所持金（地下の画面に地上と同じ所持金を出す）
+          const b = JSON.parse(req.postData() ?? '{}') as { money?: number };
+          const r = ugEnter(market!, 'u1', now(), b.money);
           return r.ok ? send({ ...r, token: 'ugtok', expiresAt: now() + 600_000 }) : send({ error: r.reason, code: 'underground_refused' }, 409);
         }
         // 核ミサイル（じろ8）
@@ -309,7 +316,13 @@ function mockMarket(page: Page) {
           return send(playerCompany(market!, 'u1')?.openDay ? { ...res, inbox: marketCreditInbox(market!, 'u1') } : res);
         }
         // 届け物（営業中の会社のお金の出し入れ）: 受け取る・入れたか断ったかの返事
-        if (p === '/api/v1/market/mk1/credit/inbox') return send({ ok: true, inbox: marketCreditInbox(market!, 'u1') });
+        if (p === '/api/v1/market/mk1/credit/inbox') {
+          // since（端末の会社の状態の版）があれば、サーバーが動かした差分も返す（サーバーと同じ。company-money.ts）
+          const since = url.searchParams.get('since');
+          const sync = since !== null ? marketCatchUp(market!, 'u1', Number(since)) : null;
+          catchUps.push(since === null ? -1 : Number(since));
+          return send({ ok: true, inbox: marketCreditInbox(market!, 'u1'), ...(sync ? { sync } : {}) });
+        }
         if (p === '/api/v1/market/mk1/credit/ack') {
           const b = JSON.parse(req.postData() ?? '{}') as { acks: { id: string; applied: boolean }[] };
           const r = marketCreditAck(market!, 'u1', b.acks, now());
@@ -1266,6 +1279,8 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
       if (m.t === 'leave') {
         left = true;
         ws.close();
+        // 地下のサーバーは、接続を閉じたあとに「地下にいる」札を外す（少し遅れる）
+        setTimeout(() => ugLeaveCore(mock.market!, playerCompany(mock.market!, 'u1')!.id), 400);
       }
     });
   });
@@ -1300,6 +1315,10 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   // 営業が終わると店に残る（営業報告の画面は「お店を閉める」で）。そのままエレベーターに乗れる（前もってもらった次の日の条件は、地下に入るとき取り消される）
   await expect.poll(() => playerCompany(mock.market!, 'u1')!.openDay?.gameDate ?? null).toBe(2);
   playerCompany(mock.market!, 'u1')!.state.money = 700_000_000;
+  // 閉店後に手元で使ったお金（まだ送っていない。地下の画面は地上と同じ所持金を出す。賭けられるのは少ない方まで）
+  await page.evaluate(() => {
+    (window as unknown as { __jiro: App }).__jiro.host.state.money = 700_000_000 - 12_345;
+  });
   // 取引の相手（同じ市場のライバル亭）
   expect(joinMarketCore(mock.market!, 'u2', 'ライバル亭', mock.now()).ok).toBe(true);
   await expect(page.locator('[data-open-results]')).toHaveText('🔒 お店を閉める');
@@ -1442,8 +1461,9 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await expect.poll(fxSeen).toEqual(expect.arrayContaining(['fx-deal', 'fx-flip', 'fx-stamp', 'fx-pop', 'fx-chip']));
   expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(before + 1000);
   expect(playerCompany(mock.market!, 'u1')!.state.ledger?.casino).toEqual([2000, -1000, 2]);
-  await expect(ug.locator('[data-ug-money]')).toHaveText(`¥${(before + 1000).toLocaleString('ja-JP')}`);
-  await expect(bjp.locator('.cas-money')).toHaveText(`¥${(before + 1000).toLocaleString('ja-JP')}`);
+  // 地下の画面の所持金は端末と同じ（サーバーの所持金 − 閉店後に手元で使った 12,345 円）
+  await expect(ug.locator('[data-ug-money]')).toHaveText(`¥${(before - 12_345 + 1000).toLocaleString('ja-JP')}`);
+  await expect(bjp.locator('.cas-money')).toHaveText(`¥${(before - 12_345 + 1000).toLocaleString('ja-JP')}`);
   await shot(page, '80-ug-blackjack-win');
   await bjp.locator('[data-bj-leave]').click();
   await expect(bjp).toHaveCount(0);
@@ -1518,7 +1538,7 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await expect.poll(sfxLog).toContain('mjEnd');
   await expect(mjp.locator('[data-mj-settle]')).toContainText('精算 地下の亭: +¥62,000');
   expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(before3 + 62_000);
-  await expect(ug.locator('[data-ug-money]')).toHaveText(`¥${(before3 + 62_000).toLocaleString('ja-JP')}`);
+  await expect(ug.locator('[data-ug-money]')).toHaveText(`¥${(before3 - 12_345 + 62_000).toLocaleString('ja-JP')}`);
   await shot(page, '84-ug-mahjong-final');
   await mjp.locator('[data-mj-close]').click();
   await expect(mjp).toHaveCount(0);
@@ -1607,7 +1627,7 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await expect(shop.locator('[data-ug-item="missile"]')).toContainText('保管庫に 1発');
   expect(playerCompany(mock.market!, 'u1')!.state.armory?.missiles).toBe(1);
   expect(playerCompany(mock.market!, 'u1')!.state.armory?.owned).toContain('pistol');
-  await expect(ug.locator('[data-ug-money]')).toHaveText(`¥${playerCompany(mock.market!, 'u1')!.state.money.toLocaleString('ja-JP')}`);
+  await expect(ug.locator('[data-ug-money]')).toHaveText(`¥${(playerCompany(mock.market!, 'u1')!.state.money - 12_345).toLocaleString('ja-JP')}`);
   await shop.locator('[data-ug-shop-close]').click();
   // エレベーターの前で「地上へ」
   await page.evaluate(() => {
@@ -1618,10 +1638,20 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   });
   const up = ug.locator('.ug-act[aria-label="地上へ"]');
   await expect(up).toBeVisible();
+  const ugShown = await ug.locator('[data-ug-money]').textContent();
   await up.click();
   await expect.poll(() => left).toBe(true);
   await expect(ug).toHaveCount(0);
   await expect(page.locator('.hud-top')).toBeVisible();
+  // 地下で動いたお金（カジノ・取引・闇取引所）は差分で受け取り、地上の所持金と地下の画面の所持金が一致する（オーナーの報告 2026-12-08）。
+  // 閉店後に手元で使った分（12,345 円）は消えない。読み直さない
+  await expect(page.locator('.toast').filter({ hasText: '地下の収支' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.host.state.money)).toBe(playerCompany(mock.market!, 'u1')!.state.money - 12_345);
+  expect(ugShown).toBe(`¥${(playerCompany(mock.market!, 'u1')!.state.money - 12_345).toLocaleString('ja-JP')}`);
+  expect(mock.catchUps.some((v) => v >= 0)).toBe(true);
+  await expect(page.locator('.toast').filter({ hasText: '読み直します' })).toHaveCount(0);
+  // 次の日の条件をもう一度もらっておく（版が合う）
+  await expect.poll(() => playerCompany(mock.market!, 'u1')!.openDay?.gameDate ?? null).toBe(2);
   // エレベーターの扉の前に戻っている
   const me = await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.host.state.players[0]!.pos);
   expect(me.x).toBeGreaterThan(15);

@@ -12,11 +12,13 @@
 // 届け物を受け取り、自分の状態に入れて返事をする（出金はお金が足りるか確かめ、足りなければ断る）。返事が来たら続き（貸し出しの成立・
 // 返済の完了）をすぐ行う。端末が受け取らないまま営業が終わったとき（日の確定・無効・同期）は、サーバーの状態に入れる。
 // 同じ操作の送り直しはサーバーの操作の ID で一度だけ（MarketRoom）。契約の状態で二重に動かさない。
+// 営業中でない会社のお金は company-money.ts（サーバーが会社の状態を動かすただ一つの入口）で動かす（差分の記録に残り、端末が追いつける）。
 
 import { BALANCE } from './data/balance';
 import type { GameState, Id, TxnType } from './types';
 import type { MarketCompany, MarketState } from './market';
 import { cash } from './sim/economy';
+import { commitServerOp, serverCash } from './company-money';
 import { jstDateKey } from './jst';
 
 export type CreditStatus =
@@ -214,9 +216,21 @@ export function payOutCompany(m: MarketState, c: MarketCompany, amount: number, 
     return 'pending';
   }
   if (c.state.money < amount) return 'short';
-  if (!cash(c.state, type, -amount, memo, key)) return 'short';
-  touched(c);
+  if (!serverCash(m, c, type, -amount, memo, key)) return 'short';
   return 'paid';
+}
+
+/**
+ * 会社からお金を引く（足りなくても引く。地下の麻雀の預かりを超えた負けなど、もう決まった払い）。
+ * 営業中なら届け物（端末が入れる）。営業中でなければすぐ引く。key で二重にしない
+ */
+export function chargeCompany(m: MarketState, c: MarketCompany, amount: number, type: TxnType, memo: string, key: string, now: number): void {
+  if (amount <= 0) return;
+  if (busy(c)) {
+    deliver(m, { id: key, companyId: c.id, amount: -amount, type, memo, status: 'pending', at: now });
+    return;
+  }
+  serverCash(m, c, type, -amount, memo, key);
 }
 
 export function companyBusy(c: MarketCompany): boolean {
@@ -240,11 +254,7 @@ export function refreshCreditBook(m: MarketState): void {
     const changed = (prev?.owed ?? 0) !== o || (prev?.lent ?? 0) !== l || (c.state.creditBlocked ?? null) !== blocked;
     if (!changed) continue;
     if (busy(c)) continue; // 営業が終わったときに書く
-    if (o === 0 && l === 0) delete c.state.companyCredit;
-    else c.state.companyCredit = { owed: o, lent: l };
-    if (blocked) c.state.creditBlocked = blocked;
-    else delete c.state.creditBlocked;
-    touched(c);
+    commitServerOp(m, c, { credit: { owed: o, lent: l, blocked } });
   }
 }
 
@@ -255,17 +265,15 @@ function payIn(m: MarketState, c: MarketCompany, amount: number, type: TxnType, 
     deliver(m, { id: key, companyId: c.id, amount, type, memo, status: 'pending', at: now });
     return;
   }
-  cash(c.state, type, amount, memo, key);
-  touched(c);
+  serverCash(m, c, type, amount, memo, key);
 }
 
 /** お金を出す（営業中でないこと。足りなければ出せるだけ。出した額を返す） */
-function payOut(c: MarketCompany, amount: number, type: TxnType, memo: string, key: string, all: boolean): number {
+function payOut(m: MarketState, c: MarketCompany, amount: number, type: TxnType, memo: string, key: string, all: boolean): number {
   if (amount <= 0 || busy(c)) return 0;
   const pay = all ? amount : Math.min(amount, Math.max(0, c.state.money));
   if (pay <= 0) return 0;
-  if (!cash(c.state, type, -pay, memo, key)) return 0;
-  touched(c);
+  if (c.state.money < pay || !serverCash(m, c, type, -pay, memo, key)) return 0;
   return pay;
 }
 
@@ -300,8 +308,7 @@ export function flushCredits(m: MarketState, c: MarketCompany, now: number): voi
         continue;
       }
       if (d.amount > 0) {
-        cash(c.state, d.type, d.amount, d.memo, d.id);
-        touched(c);
+        serverCash(m, c, d.type, d.amount, d.memo, d.id);
         if (d.status === 'pending') {
           d.status = 'applied';
           runThen(m, d, now);
@@ -309,14 +316,12 @@ export function flushCredits(m: MarketState, c: MarketCompany, now: number): voi
         continue;
       }
       if (d.status === 'applied') {
-        cash(c.state, d.type, d.amount, d.memo, d.id, true);
-        touched(c);
+        serverCash(m, c, d.type, d.amount, d.memo, d.id);
         continue;
       }
       // まだ端末が受け取っていない出金: 今のお金で確かめる
       if (!d.needsFunds || c.state.money >= -d.amount) {
-        cash(c.state, d.type, d.amount, d.memo, d.id, true);
-        touched(c);
+        serverCash(m, c, d.type, d.amount, d.memo, d.id);
         d.status = 'applied';
       } else d.status = 'refused';
       runThen(m, d, now);
@@ -423,7 +428,7 @@ function startCredit(m: MarketState, cr: CompanyCredit, now: number): void {
     decide(m, lender.id, `${borrower.name}への貸し出し ${yen(cr.principal)} は、お金が足りず取りやめになりました`);
     return;
   }
-  payOut(lender, cr.principal, 'companyLend', `${borrower.name}への貸し出し`, key, true);
+  payOut(m, lender, cr.principal, 'companyLend', `${borrower.name}への貸し出し`, key, true);
   activate(m, cr, now);
 }
 
@@ -581,7 +586,7 @@ export function creditOp(m: MarketState, env: CreditEnv, op: CreditOp): CreditRe
 function repayNow(m: MarketState, cr: CompanyCredit, me: MarketCompany, now: number): boolean {
   const owed = creditOwed(cr);
   const lender = byId(m, cr.lenderId)!;
-  const paid = payOut(me, owed, 'companyRepay', `${cr.lenderName}への返済（前倒し）`, `credit:${cr.id}:early:${cr.paid}`, true);
+  const paid = payOut(m, me, owed, 'companyRepay', `${cr.lenderName}への返済（前倒し）`, `credit:${cr.id}:early:${cr.paid}`, true);
   if (paid < owed) return false;
   applyPayment(cr, paid);
   payIn(m, lender, paid, 'companyCollect', `${cr.borrowerName}からの返済（前倒し）`, `credit:${cr.id}:earlyIn:${cr.paid}`, now);
@@ -625,7 +630,7 @@ function writeOff(m: MarketState, cr: CompanyCredit, now: number, why: string): 
   const lender = byId(m, cr.lenderId);
   const owed = creditOwed(cr);
   let paid = 0;
-  if (borrower && !busy(borrower)) paid = payOut(borrower, owed, 'companyRepay', `${cr.lenderName}への返済（${why}）`, `credit:${cr.id}:wo`, false);
+  if (borrower && !busy(borrower)) paid = payOut(m, borrower, owed, 'companyRepay', `${cr.lenderName}への返済（${why}）`, `credit:${cr.id}:wo`, false);
   if (paid > 0) {
     applyPayment(cr, paid);
     if (lender) payIn(m, lender, paid, 'companyCollect', `${cr.borrowerName}からの返済（${why}）`, `credit:${cr.id}:woIn`);
@@ -685,7 +690,7 @@ export function settleCredits(m: MarketState, now: number, ended: boolean): void
     if (cr.dueDay === null || day < cr.dueDay) continue;
     // 期限が来た: 借り手の現金から返す
     const owed = creditOwed(cr);
-    const paid = payOut(borrower, owed, 'companyRepay', `${cr.lenderName}への返済（自動）`, `credit:${cr.id}:auto:${day}`, false);
+    const paid = payOut(m, borrower, owed, 'companyRepay', `${cr.lenderName}への返済（自動）`, `credit:${cr.id}:auto:${day}`, false);
     if (paid > 0) {
       applyPayment(cr, paid);
       if (lender) payIn(m, lender, paid, 'companyCollect', `${cr.borrowerName}からの返済（自動）`, `credit:${cr.id}:autoIn:${day}`);

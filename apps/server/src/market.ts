@@ -28,6 +28,7 @@ import {
   marketAction,
   marketCredit,
   marketCreditAck,
+  marketCatchUp,
   marketCreditInbox,
   marketView,
   migrateMarket,
@@ -437,6 +438,8 @@ export class MarketRoom extends DurableObject<Env> {
   private save(): void {
     if (!this.market || !this.meta || this.destroyed) return;
     const m = this.market;
+    // サーバーが会社の状態を動かした差分の記録（m.journals。company-money.ts）は共通部分の最後に入る。差分を足すと会社の版も変わるので
+    // 共通部分はどのみち書き直す。最後に足すので、書き直す断片は増えない（別の塊にすると、お金を動かすたびに 2〜3 行増えた）
     const { stocks, ...rest } = m;
     const shell: MarketShell = { ...rest, companies: m.companies.map(({ state: _s, ...r }) => r) };
     const shellText = JSON.stringify(shell);
@@ -777,7 +780,10 @@ export class MarketRoom extends DurableObject<Env> {
     }
     // 地下（地下の計画 2026-12-01）: 入る（札を付ける）・札を延ばす・出る（札を外す）。札の期限の中は次の日を始められない
     if (url.pathname === '/internal/underground/enter' && req.method === 'POST') {
-      const r = ugEnter(m, playerId, now);
+      // 端末の今の所持金（閉店後に手元で使った分を含む。地下の画面に地上と同じ所持金を出す。company-money.ts）
+      const body = safeJsonParse(await req.text());
+      const deviceMoney = isObj(body) && typeof body.money === 'number' ? body.money : undefined;
+      const r = ugEnter(m, playerId, now, deviceMoney);
       if (!r.ok) return json({ error: 'underground_refused', message: r.reason }, 409);
       this.dirtyCompanies.add(r.companyId);
       this.save();
@@ -897,7 +903,11 @@ export class MarketRoom extends DurableObject<Env> {
     }
     // 企業間の貸し借り: 端末で営業中の会社への届け物（すぐ反映。オーナーの判断 2026-11-13）
     if (url.pathname === '/internal/credit/inbox' && req.method === 'GET') {
-      return json({ ok: true, inbox: marketCreditInbox(m, playerId) });
+      // since（端末が持っている会社の状態の版）があれば、そこから今の版までのサーバーの差分も返す（company-money.ts。
+      // 地下から戻った・版が進んでいた端末が、まるごと読み直さずに追いつく。届け物と同じ 1 回の通信で）
+      const since = Number(url.searchParams.get('since'));
+      const sync = url.searchParams.has('since') && Number.isInteger(since) ? marketCatchUp(m, playerId, since) : null;
+      return json({ ok: true, inbox: marketCreditInbox(m, playerId), ...(sync ? { sync } : {}) });
     }
     if (url.pathname === '/internal/credit/ack' && req.method === 'POST') {
       const body = safeJsonParse(await req.text());

@@ -1,0 +1,206 @@
+// お金の流れの一元化（オーナーの指示 2026-12-08）: サーバーが会社の状態を動かすのは company-money.ts の入口だけ。
+// 差分の記録から、端末はまるごと読み直さずに追いつける。地下で稼いだお金はそのまま地上の所持金に入り、
+// 閉店後に手元でした変更（まだ送っていない）は消えない。次の日も、確かめで受け取られる
+import { describe, expect, it } from 'vitest';
+import {
+  applyDeliveries,
+  applyServerOp,
+  autoPlayDay,
+  blackMarketBuy,
+  cash,
+  casinoMoney,
+  commitDay,
+  commitServerOp,
+  createMarket,
+  marketCatchUp,
+  marketCreditInbox,
+  opsSince,
+  playerCompany,
+  serverCash,
+  startDay,
+  tradeExecute,
+  ugEnter,
+  ugLeave,
+  ugMoney,
+  WEAPONS,
+  type GameState,
+  type MarketState,
+} from '../src';
+import { clone } from './helpers';
+
+const T0 = Date.UTC(2026, 11, 8, 1, 0, 0);
+const mk = (): MarketState => createMarket({ id: 'm', name: 'お金の市場', seed: 11, now: T0, settings: { aiFill: false }, creator: { ownerId: 'u1', companyName: '一号店' } });
+
+/** 端末の 1 日（日の条件をもらって営業し、送る） */
+function playAndCommit(m: MarketState, owner: string, dev: GameState, token: string, version: number, now: number) {
+  const t = startDay(m, owner, now, token, version);
+  if (!t.ok) throw new Error(`${t.code}: ${t.reason}`);
+  autoPlayDay(dev, t.ticket.gameDate, t.ticket.demand, { allowLoan: false });
+  // 送るのは文字列にした状態（サーバーの状態と端末の状態は別のもの）
+  const r = commitDay(m, owner, now + 1000, token, clone(dev));
+  return { t, r };
+}
+
+describe('サーバーが動かした差分（company-money.ts）', () => {
+  it('差分は版でつながる。記録に残さない変更があれば、つながらない（まるごと読み直す）', () => {
+    const m = mk();
+    const c = playerCompany(m, 'u1')!;
+    const v0 = c.progress.stateVersion;
+    expect(opsSince(m, c, v0)).toEqual([]);
+    serverCash(m, c, 'casino', 1000, '配当', 'ug:a');
+    serverCash(m, c, 'casino', -300, '賭け', 'ug:b');
+    expect(c.progress.stateVersion).toBe(v0 + 2);
+    expect(opsSince(m, c, v0)?.map((o) => [o.f, o.t])).toEqual([
+      [v0, v0 + 1],
+      [v0 + 1, v0 + 2],
+    ]);
+    expect(opsSince(m, c, v0 + 1)?.length).toBe(1);
+    // 同じ鍵は二度動かさない
+    expect(serverCash(m, c, 'casino', 1000, '配当', 'ug:a')).toBe(false);
+    // 記録に残さない変更（経営の画面の操作など）で版が進んだ
+    c.progress.stateVersion += 1;
+    expect(opsSince(m, c, v0)).toBeNull();
+    expect(marketCatchUp(m, 'u1', v0)).toEqual({ version: c.progress.stateVersion, reload: true });
+    // そのあとの差分は、新しい版から始まる
+    serverCash(m, c, 'casino', 500, '配当', 'ug:c');
+    expect(opsSince(m, c, v0 + 3)?.length).toBe(1);
+  });
+
+  it('端末に差分を入れると、サーバーと同じお金・台帳・保管庫になる。同じ差分は二度入れない。取引の id は端末の番号とぶつからない', () => {
+    const m = mk();
+    const c = playerCompany(m, 'u1')!;
+    c.state.money = 600_000_000;
+    const dev = clone(c.state);
+    const v0 = c.progress.stateVersion;
+    expect(ugEnter(m, 'u1', T0, dev.money).ok).toBe(true);
+    expect(casinoMoney(m, 'u1', -50_000, 'bj:1:bet', 'BJ の賭け', T0).ok).toBe(true);
+    expect(casinoMoney(m, 'u1', 120_000, 'bj:1:win', 'BJ の配当', T0).ok).toBe(true);
+    expect(blackMarketBuy(m, 'u1', 'pistol', 1, 'b1', T0).ok).toBe(true);
+    expect(blackMarketBuy(m, 'u1', 'ammo:pistol', 5, 'b2', T0).ok).toBe(true);
+    const sync = marketCatchUp(m, 'u1', v0);
+    if (!sync || 'reload' in sync) throw new Error('つながらない');
+    for (const op of sync.ops) applyServerOp(dev, op);
+    expect(dev.money).toBe(c.state.money);
+    expect(dev.ledger).toEqual(c.state.ledger);
+    expect(dev.armory?.owned).toEqual(['pistol']);
+    expect(dev.armory?.ammo?.pistol).toBe(5);
+    expect(dev.nextId).toBe(c.state.nextId);
+    expect(c.state.transactions.filter((t) => t.key.startsWith('ug:') || t.key.startsWith('bm:')).every((t) => t.id.startsWith('S'))).toBe(true);
+    // もう一度入れても変わらない
+    const money = dev.money;
+    for (const op of sync.ops) applyServerOp(dev, op);
+    expect(dev.money).toBe(money);
+    expect(dev.armory?.ammo?.pistol).toBe(5);
+  });
+});
+
+describe('地下で稼いだお金はそのまま地上でも一致する（オーナーの報告 2026-12-08）', () => {
+  it('閉店後に手元で使ったお金を残したまま、地下の収支が地上の所持金に入り、次の日も受け取られる', () => {
+    const m = mk();
+    const c = playerCompany(m, 'u1')!;
+    c.state.money = 10_000_000;
+    // 1 日目を送る
+    const dev = clone(c.state);
+    const d1 = playAndCommit(m, 'u1', dev, 'tok1', c.progress.stateVersion, T0);
+    expect(d1.r.ok, JSON.stringify(d1.r)).toBe(true);
+    let version = d1.r.ok ? d1.r.stateVersion! : 0;
+    expect(c.state.money).toBe(dev.money);
+    // 日を送ったあと、次の日の条件をすぐもらっておく（端末の流れ）
+    expect(startDay(m, 'u1', T0 + 2000, 'tok2', version).ok).toBe(true);
+    // 閉店後に手元でお金を使う（まだ送っていない）
+    expect(cash(dev, 'advertising', -30_000, '閉店後のチラシ', 'local:ad')).toBe(true);
+    const local = dev.money;
+    expect(local).toBe(c.state.money - 30_000);
+    // 地下に入る: 端末の所持金を送る。地下の画面は地上と同じ所持金。賭けられるのは少ない方（手元で使った分は使えない）
+    const e = ugEnter(m, 'u1', T0 + 3000, dev.money);
+    expect(e.ok).toBe(true);
+    if (e.ok) expect(e.money).toBe(local);
+    expect(c.openDay).toBeNull();
+    expect(casinoMoney(m, 'u1', -c.state.money, 'all-in', '全部賭ける', T0 + 3100)).toEqual({ ok: false, reason: 'お金が足りません' });
+    expect(casinoMoney(m, 'u1', -200_000, 'bj:1:bet', 'BJ の賭け', T0 + 3200).ok).toBe(true);
+    const win = casinoMoney(m, 'u1', 500_000, 'bj:1:win', 'BJ の配当', T0 + 3300);
+    expect(win.ok).toBe(true);
+    if (win.ok) expect(win.money).toBe(local + 300_000);
+    expect(blackMarketBuy(m, 'u1', 'knife', 1, 'k1', T0 + 3400).ok).toBe(true);
+    const shown = ugMoney(c);
+    expect(shown).toBe(local + 300_000 - WEAPONS.knife!.price);
+    ugLeave(m, c.id);
+    // 地上に戻る: 差分だけ受け取って手元に入れる（まるごと読み直さない）
+    const sync = marketCatchUp(m, 'u1', version);
+    if (!sync || 'reload' in sync) throw new Error('つながらない');
+    for (const op of sync.ops) applyServerOp(dev, op);
+    version = sync.version;
+    expect(dev.money).toBe(shown);
+    expect(dev.transactions.some((t) => t.key === 'local:ad')).toBe(true);
+    expect(dev.armory?.owned).toContain('knife');
+    // 次の日を始められ（版が合う）、営業して送ると受け取られる
+    const d2 = playAndCommit(m, 'u1', dev, 'tok3', version, T0 + 5000);
+    expect(d2.r.ok, JSON.stringify(d2.r)).toBe(true);
+    expect(c.state.money).toBe(dev.money);
+    expect(c.state.transactions.some((t) => t.key === 'local:ad')).toBe(true);
+  });
+
+  it('プレイヤー間取引: 両方の端末が差分で追いつき、次の日も受け取られる', () => {
+    const m = mk();
+    m.companies.push({ ...clone(playerCompany(m, 'u1')!), id: 'c2', ownerId: 'u2', name: '二号店' });
+    const A = playerCompany(m, 'u1')!;
+    const B = playerCompany(m, 'u2')!;
+    A.state.money = 5_000_000;
+    B.state.money = 5_000_000;
+    const devA = clone(A.state);
+    const devB = clone(B.state);
+    const va = A.progress.stateVersion;
+    const vb = B.progress.stateVersion;
+    expect(ugEnter(m, 'u1', T0, devA.money).ok).toBe(true);
+    expect(ugEnter(m, 'u2', T0, devB.money).ok).toBe(true);
+    expect(blackMarketBuy(m, 'u1', 'pistol', 1, 'p', T0).ok).toBe(true);
+    const r = tradeExecute(m, 'u1', { money: 0, weapons: ['pistol'], ammo: {}, bombs: 0 }, 'u2', { money: 800_000, weapons: [], ammo: {}, bombs: 0 }, 'tr1', T0);
+    expect(r.ok).toBe(true);
+    for (const [owner, dev, v] of [['u1', devA, va], ['u2', devB, vb]] as const) {
+      const sync = marketCatchUp(m, owner, v);
+      if (!sync || 'reload' in sync) throw new Error('つながらない');
+      for (const op of sync.ops) applyServerOp(dev, op);
+    }
+    expect(devA.money).toBe(A.state.money);
+    expect(devB.money).toBe(B.state.money);
+    expect(devA.armory?.owned ?? []).not.toContain('pistol');
+    expect(devB.armory?.owned).toContain('pistol');
+    ugLeave(m, A.id);
+    ugLeave(m, B.id);
+    const a = playAndCommit(m, 'u1', devA, 'ta', A.progress.stateVersion, T0 + 5000);
+    expect(a.r.ok, JSON.stringify(a.r)).toBe(true);
+    const b = playAndCommit(m, 'u2', devB, 'tb', B.progress.stateVersion, T0 + 5000);
+    expect(b.r.ok, JSON.stringify(b.r)).toBe(true);
+  });
+
+  it('記録に残さない変更があったときは、つながらず読み直しになる（古い差分を入れない）', () => {
+    const m = mk();
+    const c = playerCompany(m, 'u1')!;
+    const v0 = c.progress.stateVersion;
+    commitServerOp(m, c, { arm: { missiles: 1 } });
+    c.progress.stateVersion += 1;
+    expect(marketCatchUp(m, 'u1', v0)).toEqual({ version: v0 + 2, reload: true });
+  });
+
+  it('地下の勝負の配当が、地上で営業している日に届いたら届け物になり、確定で受け取られる', () => {
+    const m = mk();
+    const c = playerCompany(m, 'u1')!;
+    c.state.money = 3_000_000;
+    const t = startDay(m, 'u1', T0, 'tok1', c.progress.stateVersion);
+    if (!t.ok) throw new Error(t.reason);
+    const dev = clone(c.state);
+    const v = c.progress.stateVersion;
+    expect(casinoMoney(m, 'u1', 70_000, 'mj:9:settle', '麻雀の精算', T0 + 10).ok).toBe(true);
+    // 営業中の会社の状態は動かさない（版も進まない）
+    expect(c.progress.stateVersion).toBe(v);
+    expect(m.creditDeliveries?.some((d) => d.id === 'ug:mj:9:settle' && d.amount === 70_000)).toBe(true);
+    // 二度目は届け物を見て二重にしない
+    expect(casinoMoney(m, 'u1', 70_000, 'mj:9:settle', '麻雀の精算', T0 + 20)).toMatchObject({ ok: true, duplicate: true });
+    // 端末が届け物を入れて営業し、送ると受け取られる
+    applyDeliveries(dev, marketCreditInbox(m, 'u1'));
+    autoPlayDay(dev, t.ticket.gameDate, t.ticket.demand, { allowLoan: false });
+    const r = commitDay(m, 'u1', T0 + 1000, 'tok1', clone(dev));
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    expect(c.state.transactions.some((x) => x.key === 'ug:mj:9:settle')).toBe(true);
+  });
+});

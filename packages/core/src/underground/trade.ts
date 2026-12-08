@@ -5,9 +5,10 @@
 import { WEAPONS } from '../data/weapons';
 import type { MarketState } from '../market';
 import { playerCompany } from '../market';
-import { cash } from '../sim/economy';
+import { commitServerOp, serverTxn, type ArmoryDelta, type ServerOpBody } from '../company-money';
+import type { Txn } from '../types';
 import { armorySummary, type ArmorySummary } from './blackmarket';
-import { ugInside } from './market-link';
+import { ugInside, ugMoney, ugSpendable } from './market-link';
 
 /** 片方が渡す物 */
 export interface TradeGive {
@@ -64,7 +65,7 @@ export function tradeExecute(m: MarketState, aOwner: string, aGive: TradeGive, b
   if (!A || !B || A === B) return { ok: false, reason: '相手の会社が見つかりません' };
   const k = `trade:${key}`;
   const done = A.state.transactions.some((t) => t.key === `${k}:mark`);
-  if (done) return { ok: true, a: { money: A.state.money, armory: armorySummary(A.state) }, b: { money: B.state.money, armory: armorySummary(B.state) }, duplicate: true };
+  if (done) return { ok: true, a: { money: ugMoney(A), armory: armorySummary(A.state) }, b: { money: ugMoney(B), armory: armorySummary(B.state) }, duplicate: true };
   for (const c of [A, B]) {
     if (c.status !== 'active') return { ok: false, reason: `${c.name}は営業していません` };
     if (!ugInside(c, now)) return { ok: false, reason: `${c.name}は地下にいません` };
@@ -75,35 +76,37 @@ export function tradeExecute(m: MarketState, aOwner: string, aGive: TradeGive, b
   if (giveIsEmpty(aGive) && giveIsEmpty(bGive)) return { ok: false, reason: 'どちらも何も渡しません' };
   const aArm = armorySummary(A.state);
   const bArm = armorySummary(B.state);
-  const bad = giveProblem(aGive, A.state.money, aArm, bArm) ?? giveProblem(bGive, B.state.money, bArm, aArm);
+  const bad = giveProblem(aGive, ugSpendable(A), aArm, bArm) ?? giveProblem(bGive, ugSpendable(B), bArm, aArm);
   if (bad) return { ok: false, reason: bad };
-  // 動かす（ここからは失敗しない）
-  const move = (from: typeof A, to: typeof B, g: TradeGive, tag: string) => {
+  // 動かす（ここからは失敗しない）。両方の会社の差分を作り、company-money.ts（サーバーが会社の状態を動かすただ一つの入口）で入れる
+  const opA: { tx: Txn[]; arm: ArmoryDelta } = { tx: [], arm: {} };
+  const opB: { tx: Txn[]; arm: ArmoryDelta } = { tx: [], arm: {} };
+  const move = (from: typeof A, fromOp: typeof opA, to: typeof B, toOp: typeof opB, g: TradeGive, tag: string) => {
     if (g.money > 0) {
-      cash(from.state, 'trade', -g.money, `取引: ${to.name}へ渡した`, `${k}:${tag}:out`);
-      cash(to.state, 'trade', g.money, `取引: ${from.name}から受け取った`, `${k}:${tag}:in`);
+      fromOp.tx.push(serverTxn(from.state, 'trade', -g.money, `取引: ${to.name}へ渡した`, `${k}:${tag}:out`));
+      toOp.tx.push(serverTxn(to.state, 'trade', g.money, `取引: ${from.name}から受け取った`, `${k}:${tag}:in`));
     }
-    const fa = (from.state.armory ??= { doorOpen: false, bombs: [] });
-    const ta = (to.state.armory ??= { doorOpen: false, bombs: [] });
     if (g.weapons.length > 0) {
-      fa.owned = (fa.owned ?? []).filter((w) => !g.weapons.includes(w));
-      ta.owned = [...new Set([...(ta.owned ?? []), ...g.weapons])];
+      fromOp.arm.remove = [...(fromOp.arm.remove ?? []), ...g.weapons];
+      toOp.arm.add = [...(toOp.arm.add ?? []), ...g.weapons];
     }
     for (const [id, n] of Object.entries(g.ammo)) {
       if (n <= 0) continue;
-      fa.ammo = { ...(fa.ammo ?? {}), [id]: (fa.ammo?.[id] ?? 0) - n };
-      ta.ammo = { ...(ta.ammo ?? {}), [id]: (ta.ammo?.[id] ?? 0) + n };
+      fromOp.arm.ammo = { ...(fromOp.arm.ammo ?? {}), [id]: (fromOp.arm.ammo?.[id] ?? 0) - n };
+      toOp.arm.ammo = { ...(toOp.arm.ammo ?? {}), [id]: (toOp.arm.ammo?.[id] ?? 0) + n };
     }
     if (g.bombs > 0) {
-      fa.bombStock = (fa.bombStock ?? 0) - g.bombs;
-      ta.bombStock = (ta.bombStock ?? 0) + g.bombs;
+      fromOp.arm.bombs = (fromOp.arm.bombs ?? 0) - g.bombs;
+      toOp.arm.bombs = (toOp.arm.bombs ?? 0) + g.bombs;
     }
   };
-  move(A, B, aGive, 'a');
-  move(B, A, bGive, 'b');
-  // 同じ鍵で二度しないように印を残す（金額 0 の記録）
-  A.state.transactions.push({ id: `T${A.state.nextId++}`, day: A.state.day, t: 0, type: 'trade', amount: 0, memo: `取引: ${B.name}と交換`, key: `${k}:mark` });
-  A.progress.stateVersion += 1;
-  B.progress.stateVersion += 1;
-  return { ok: true, a: { money: A.state.money, armory: armorySummary(A.state) }, b: { money: B.state.money, armory: armorySummary(B.state) } };
+  move(A, opA, B, opB, aGive, 'a');
+  move(B, opB, A, opA, bGive, 'b');
+  // 同じ鍵で二度しないように印を残す（金額 0 の記録）。どちらの差分も取引を 1 つ以上持つ（端末で二度入れない目印）
+  opA.tx.push(serverTxn(A.state, 'trade', 0, `取引: ${B.name}と交換`, `${k}:mark`));
+  opB.tx.push(serverTxn(B.state, 'trade', 0, `取引: ${A.name}と交換`, `${k}:mark:b`));
+  const body = (o: typeof opA): ServerOpBody => (Object.keys(o.arm).length > 0 ? { tx: o.tx, arm: o.arm } : { tx: o.tx });
+  commitServerOp(m, A, body(opA));
+  commitServerOp(m, B, body(opB));
+  return { ok: true, a: { money: ugMoney(A), armory: armorySummary(A.state) }, b: { money: ugMoney(B), armory: armorySummary(B.state) } };
 }
