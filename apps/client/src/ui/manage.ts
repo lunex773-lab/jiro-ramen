@@ -583,8 +583,9 @@ export class ManageMenu {
   /** その店の運営のしかた（あなた・店長・店長代理・準備中・休業）の短い文 */
   private storeRunLabel(s: GameState, entry: StoreEntry): string {
     if (entry.id === s.company.activeStoreId) return 'あなた';
-    if (entry.snapshot && entry.snapshot.closedForConstruction > 0) return '準備中';
+    // 休業にした店は、工事の準備中でも「休業」（準備が終わっても営業しない）
     if (entry.suspended) return '休業';
+    if (entry.snapshot && entry.snapshot.closedForConstruction > 0) return '準備中';
     const st = storeStatus(s, entry);
     if (entry.managerId && st.employees.some((e) => e.id === entry.managerId)) return '店長';
     if (st.employees.some((e) => e.profile.role === 'leader')) return '店長代理';

@@ -1627,8 +1627,10 @@ test('爆発事故: 設定には起こすボタンがない。開発用の欄（
   await page.getByRole('button', { name: /開店する/ }).click();
   // 描画の遅い環境では、倍速のボタンを押す前に開店の3秒後が来てしまうので、開店直後の時計を少し戻しておく（あとで 2.95 秒へ進める）
   await page.evaluate(() => {
-    const s = (window as unknown as { __jiro: { host: { state: { openT: number } } } }).__jiro.host.state;
+    const s = (window as unknown as { __jiro: { host: { state: { openT: number; career: { goalsDone: string[] } } } } }).__jiro.host.state;
     s.openT = -60;
+    // 倍速は実績で使えるようになる（×2 初めての黒字・×3 ★3.0。オーナーの判断 2026-12-08）
+    s.career.goalsDone.push('black_day', 'rep3');
   });
   // 倍速にしておく（発火したら強制的に等速に戻る）
   const speedChip = page.locator('button[title="ゲーム速度"], button[title="事故の間は倍速にできません"]');
