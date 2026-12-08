@@ -91,21 +91,78 @@ export interface EncodedCheckpoint {
   length: number;
 }
 
+/**
+ * 文字列を、だいたい size 文字ずつの断片に分ける。絵文字など 2 つの単位でできた文字（サロゲートペア）の途中では切らない
+ * （2026-12-08: 前は途中で切っていた。SQLite は文字列を UTF-8 で保存するため、片割れは「\uFFFD」に化けて読み直すとチェックサムが合わず、
+ * 市場全体が「データが壊れている」と開けなくなっていた）
+ */
+export function splitText(text: string, size: number): string[] {
+  const out: string[] = [];
+  let i = 0;
+  while (i < text.length) {
+    let end = Math.min(text.length, i + size);
+    // 区切りの直前が上位サロゲート（ペアの前半）なら、1 つ手前で切る
+    if (end < text.length) {
+      const c = text.charCodeAt(end - 1);
+      // 断片が上位サロゲートだけになるとき（size が 1）は、ペアごと入れる
+      if (c >= 0xd800 && c <= 0xdbff) end += end - i > 1 ? -1 : 1;
+    }
+    out.push(text.slice(i, end));
+    i = end;
+  }
+  return out;
+}
+
+/**
+ * 前の版の区切りで化けた断片を直す（チェックサムや長さが合わないとき）。絵文字がペアの途中で切られると、SQLite に保存したときに
+ * 区切りの前の断片の最後と次の断片の最初が「\uFFFD」（実行環境により 1〜3 個ずつ）に化ける。そこを 1 文字の「〓」にまとめる
+ * （化けたのはその絵文字 1 文字だけ）。直せた区切りの数だけ元より短くなるので、元の長さ length と合うときだけ使う。直せなければ null
+ */
+export function repairSplit(chunks: readonly string[], length: number): string | null {
+  const out = chunks.slice();
+  let fixed = 0;
+  const run = (t: string, fromEnd: boolean) => {
+    let n = 0;
+    while (n < 3 && n < t.length && t.charCodeAt(fromEnd ? t.length - 1 - n : n) === 0xfffd) n++;
+    return n;
+  };
+  for (let i = 0; i + 1 < out.length; i++) {
+    const a = out[i]!;
+    const b = out[i + 1]!;
+    const ta = run(a, true);
+    const hb = run(b, false);
+    if (ta === 0 || hb === 0) continue;
+    out[i] = a.slice(0, a.length - ta);
+    out[i + 1] = `〓${b.slice(hb)}`;
+    fixed++;
+  }
+  if (fixed === 0) return null;
+  const text = out.join('');
+  return text.length === length - fixed ? text : null;
+}
+
 export function encodeCheckpoint(data: CheckpointData, chunkChars = CHUNK_CHARS): EncodedCheckpoint {
   const text = JSON.stringify(data);
-  const chunks: string[] = [];
-  for (let i = 0; i < text.length; i += chunkChars) chunks.push(text.slice(i, i + chunkChars));
+  const chunks = splitText(text, chunkChars);
   if (chunks.length === 0) chunks.push('');
   return { chunks, sum: checksum(text), length: text.length };
 }
 
-export type DecodeResult = { ok: true; data: CheckpointData } | { ok: false; error: string };
+export type DecodeResult = { ok: true; data: CheckpointData; repaired?: boolean } | { ok: false; error: string };
 
-/** 断片を結合して検証する。壊れていたら推測で続行せずエラーを返す（設計書 17.7） */
+/**
+ * 断片を結合して検証する。壊れていたら推測で続行せずエラーを返す（設計書 17.7）。
+ * ただし前の版の区切りで絵文字が化けただけ（repairSplit）なら読み、repaired を付ける（呼んだ側が保存し直す）
+ */
 export function decodeCheckpoint(chunks: string[], sum: string, length: number): DecodeResult {
-  const text = chunks.join('');
-  if (text.length !== length) return { ok: false, error: `長さが一致しません（${text.length} / ${length}）` };
-  if (checksum(text) !== sum) return { ok: false, error: 'チェックサムが一致しません' };
+  let text = chunks.join('');
+  let repaired = false;
+  if (text.length !== length || checksum(text) !== sum) {
+    const fixed = repairSplit(chunks, length);
+    if (fixed === null) return { ok: false, error: text.length !== length ? `長さが一致しません（${text.length} / ${length}）` : 'チェックサムが一致しません' };
+    text = fixed;
+    repaired = true;
+  }
   let raw: unknown;
   try {
     raw = safeJsonParse(text);
@@ -128,5 +185,6 @@ export function decodeCheckpoint(chunks: string[], sum: string, length: number):
   return {
     ok: true,
     data: { v: 1, seq: raw.seq, savedAt: typeof raw.savedAt === 'number' ? raw.savedAt : 0, state: state as unknown as GameState, rids },
+    ...(repaired ? { repaired: true } : {}),
   };
 }

@@ -77,7 +77,7 @@ import {
   type TradeGive,
 } from '@jiro/core';
 import type { Env } from './env';
-import { RidCache } from './checkpoint';
+import { RidCache, repairSplit, splitText } from './checkpoint';
 import { HttpError, STATE_BODY_LIMITS, unpackStateBody } from './http';
 import { grantCommunityRewards, grantFinalRewards, rankStatements } from './rank-store';
 import { ensureSchema } from './schema';
@@ -167,6 +167,8 @@ export class MarketRoom extends DurableObject<Env> {
   private kvCache = new Map<string, string>();
   /** 古い形（状態をまるごと 1 つ）で保存してある会社。次に保存するとき項目ごとの形にして、古い方を消す */
   private legacyCompanies = new Set<string>();
+  /** 前の版の区切りで絵文字が化けていた断片（読んだあと、正しく保存し直す） */
+  private repaired = new Set<string>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -190,6 +192,7 @@ export class MarketRoom extends DurableObject<Env> {
     this.stored.clear();
     this.kvCache.clear();
     this.legacyCompanies.clear();
+    this.repaired.clear();
     const m = this.kvGet('meta');
     this.meta = m ? (JSON.parse(m) as MarketMeta) : null;
     if (!this.meta) return;
@@ -237,6 +240,15 @@ export class MarketRoom extends DurableObject<Env> {
     const cids = this.readBlob('cids');
     const raw = cids === null ? {} : safeJsonParse(cids);
     this.cids = new Map(Object.entries(isObj(raw) ? raw : {}).map(([k, v]) => [k, RidCache.from(v, 100)]));
+    // 化けていた断片があった: 読めたので、正しく保存し直す（会社の断片なら、その会社を書き直す）
+    if (this.repaired.size > 0) {
+      for (const c of this.market.companies) {
+        if ([...this.repaired].some((k) => k === `company:${c.id}` || k.startsWith(`cs:${c.id}:`))) this.dirtyCompanies.add(c.id);
+      }
+      log('warn', 'market_repaired', { marketId: this.meta?.marketId, keys: [...this.repaired] });
+      this.save();
+      this.repaired.clear();
+    }
   }
 
   /** 古い形の市場（schema 1）を読み、新しい形にして保存し直す（データは消さない） */
@@ -309,15 +321,23 @@ export class MarketRoom extends DurableObject<Env> {
     const hdr = JSON.parse(h) as { n: number; sum: string; length: number };
     const rows = this.sql.exec<{ data: string }>('SELECT data FROM chunks WHERE key = ? ORDER BY idx', key).toArray();
     const text = rows.map((r) => r.data).join('');
-    if (rows.length !== hdr.n || text.length !== hdr.length || checksum(text) !== hdr.sum) return null;
+    if (rows.length !== hdr.n) return null;
+    if (text.length !== hdr.length || checksum(text) !== hdr.sum) {
+      // 前の版の区切りで絵文字が化けただけなら直して読む（化けたのはその 1 文字だけ）。目印は覚えず、次の保存で全部書き直す
+      const fixed = repairSplit(rows.map((r) => r.data), hdr.length);
+      if (fixed === null) return null;
+      this.repaired.add(key);
+      log('warn', 'blob_repaired', { marketId: this.meta?.marketId, key });
+      return fixed;
+    }
     this.stored.set(key, { hdr: h, sums: rows.map((r) => chunkSig(r.data)) });
     return text;
   }
 
   /** 断片に分けて書く。前と同じ中身なら書かない。前に書いた断片のうち、変わったものだけを書き直す */
   private writeBlob(key: string, text: string): void {
-    const chunks: string[] = [];
-    for (let i = 0; i < text.length; i += CHUNK_CHARS) chunks.push(text.slice(i, i + CHUNK_CHARS));
+    // 絵文字（サロゲートペア）の途中では切らない（切ると保存で化け、読み直せなくなる）
+    const chunks = splitText(text, CHUNK_CHARS);
     const hdr = JSON.stringify({ n: chunks.length, sum: checksum(text), length: text.length });
     const prev = this.stored.get(key);
     if (prev && prev.hdr === hdr) return;

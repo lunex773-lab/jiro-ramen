@@ -236,6 +236,11 @@ export class GameRoom extends DurableObject<Env> {
     this.lastSent = clone(syncView(this.state));
     this.rids = new Map(Object.entries(r.data.rids).map(([k, v]) => [k, RidCache.from(v)]));
     this.layoutHolder = null;
+    // 前の版の区切りで絵文字が化けていた: 読めたので、正しく保存し直す
+    if (r.repaired) {
+      log('warn', 'checkpoint_repaired', { roomId: this.meta?.roomId });
+      this.checkpoint('repair');
+    }
   }
 
   /** 現在の確定状態を保存する（重複検出の requestId も同時に保存） */
