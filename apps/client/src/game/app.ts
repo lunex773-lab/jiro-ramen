@@ -30,6 +30,8 @@ import {
   type SaveStore,
   overdueShortfall,
   storeReport,
+  allowedSpeed,
+  GAME_SPEEDS,
 } from '@jiro/core';
 import { Sfx } from '../audio/sfx';
 import { World } from '../render/world';
@@ -760,7 +762,8 @@ export class App {
     // 倍速は前の日・前に遊んだときの速さを続ける（イベントで等倍に戻ったら等倍。オーナーの判断 2026-11-13）
     host.slow = slowConfigOf(this.settings);
     if (host.mode === 'local') {
-      const sp = [1, 2, 3, 5].includes(this.settings.gameSpeed) ? this.settings.gameSpeed : 1;
+      // 使える速さ（実績で解放。オーナーの判断 2026-12-08）のうち、前の速さ以下でいちばん速いもの
+      const sp = allowedSpeed(host.state, (GAME_SPEEDS as readonly number[]).includes(this.settings.gameSpeed) ? this.settings.gameSpeed : 1);
       const lim = host.speedLimit();
       host.speed = lim ? Math.min(sp, lim.cap) : sp;
     }
@@ -1251,7 +1254,13 @@ export class App {
    * ゲーム速度を設定に残す（次の日・次に始めたときもそのまま）。珍しいことが起きて等倍に戻ったときは知らせる
    */
   private trackSpeed(host: GameHost): void {
-    if (host.mode !== 'local' || host.speed === this.lastSpeed) return;
+    if (host.mode !== 'local') return;
+    // 10倍速の間に故障・在庫切れ・トラブルが起きて5倍速に戻ったとき（オーナーの判断 2026-12-08）
+    if (host instanceof LocalHost && host.rushDrop) {
+      toast(this.uiLayer, `${host.rushDrop}が起きたので ×${host.speed} に戻しました`, 'info', 2500);
+      host.rushDrop = null;
+    }
+    if (host.speed === this.lastSpeed) return;
     // 珍しいことが起きて上限まで下がったとき（等倍か、設定で2倍）
     const lim = host.speed < this.lastSpeed ? host.speedLimit() : null;
     if (lim && host.speed === lim.cap) toast(this.uiLayer, `${lim.label}の間は${lim.cap <= 1 ? '等倍' : `×${lim.cap}`}にします`, 'info', 2500);

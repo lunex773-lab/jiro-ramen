@@ -30,13 +30,14 @@ export const GOALS: GoalDef[] = [
   {
     id: 'black_day', name: '初めての黒字', description: '1日の営業利益を黒字にする',
     // 採用は最初から解放している（オーナーの判断 2026-11-05: 従業員を1日目から雇える）
-    unlocks: [],
+    // 倍速は実績で使えるようにする（オーナーの判断 2026-12-08 案B。sim/speed.ts の SPEED_GOAL）
+    unlocks: ['speed2'],
     check: (s) => s.career.bestDayProfit > 0,
     progress: (s) => (s.career.bestDayProfit > 0 ? 1 : 0),
   },
   {
     id: 'rep3', name: '評判店', description: '評判 ★3.0 に到達する',
-    unlocks: ['menu_double', 'dishwasher', 'stage2'],
+    unlocks: ['menu_double', 'dishwasher', 'stage2', 'speed3'],
     check: (s) => s.reputation >= 3.0,
     progress: (s) => clamp01((s.reputation - 1) / 2),
   },
@@ -48,7 +49,7 @@ export const GOALS: GoalDef[] = [
   },
   {
     id: 'served300', name: '鍛えられた厨房', description: '累計300杯提供する',
-    unlocks: ['boiler_l', 'assembly_l', 'soup_l'],
+    unlocks: ['boiler_l', 'assembly_l', 'soup_l', 'speed5'],
     check: (s) => s.career.totalServed >= 300,
     progress: (s) => clamp01(s.career.totalServed / 300),
   },
@@ -66,7 +67,7 @@ export const GOALS: GoalDef[] = [
   },
   {
     id: 'rep4', name: '名店の仲間入り', description: '評判 ★4.0 かつ 1日70杯',
-    unlocks: ['stage4'],
+    unlocks: ['stage4', 'speed10'],
     check: (s) => s.reputation >= 4.0 && s.career.bestDayServed >= 70,
     progress: (s) => clamp01(Math.min((s.reputation - 1) / 3, s.career.bestDayServed / 70)),
   },
@@ -97,4 +98,8 @@ export const UNLOCK_NAMES: Record<string, string> = {
   vent: '換気設備',
   ticket_fast: '高速券売機',
   title_legend: '称号「行列の絶えない名店」',
+  speed2: 'ゲーム速度 ×2',
+  speed3: 'ゲーム速度 ×3',
+  speed5: 'ゲーム速度 ×5',
+  speed10: 'ゲーム速度 ×10',
 };

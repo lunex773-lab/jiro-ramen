@@ -14,7 +14,12 @@ import {
   type SimCtx,
   type EventSlowConfig,
   type SpeedLimit,
+  type TroubleMark,
+  RUSH_FALLBACK,
+  RUSH_TROUBLE_LABEL,
   speedLimit,
+  troubleMark,
+  troubleSince,
 } from '@jiro/core';
 
 export type ConnState = 'local' | 'connecting' | 'online' | 'reconnecting' | 'paused' | 'closed';
@@ -54,6 +59,10 @@ export class LocalHost implements GameHost {
   readonly peers: PeerInfo[] = [];
   speed = 1;
   slow: EventSlowConfig = { on: true };
+  /** 10倍速が5倍速に戻ったきっかけ（画面の知らせに使う。読んだら null にする） */
+  rushDrop: string | null = null;
+  /** 10倍速を戻すきっかけをどこまで見たか（見た状態と一緒に持つ。状態が入れ替わったら見直す） */
+  private mark: { of: GameState; m: TroubleMark } | null = null;
   private ctx: SimCtx = makeCtx();
   private eventCbs = new Set<(ev: GameEvent[]) => void>();
   private statusCbs = new Set<() => void>();
@@ -95,9 +104,26 @@ export class LocalHost implements GameHost {
       const r = Math.min(real, 0.05);
       step(this.state, r * this.speed, this.ctx);
       real -= r;
+      this.checkRush();
     }
     this.capSpeed();
     this.flush();
+  }
+
+  /**
+   * 10倍速の間に、設備の故障・在庫切れ・お客さんのトラブル・従業員のトラブルが起きたら5倍速に戻す（オーナーの判断 2026-12-08）。
+   * ほかの速さのときに起きたことは数えない（あとで10倍速にしても戻らない）
+   */
+  private checkRush(): void {
+    const s = this.state;
+    if (this.speed > RUSH_FALLBACK && this.mark?.of === s) {
+      const k = troubleSince(s, this.mark.m);
+      if (k) {
+        this.speed = RUSH_FALLBACK;
+        this.rushDrop = RUSH_TROUBLE_LABEL[k];
+      }
+    }
+    this.mark = { of: s, m: troubleMark(s) };
   }
 
   /** 上限より速ければ上限に下げる（上限より遅いときはそのまま。×1 は ×1 のまま） */

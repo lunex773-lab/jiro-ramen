@@ -57,3 +57,43 @@ describe('爆発事故の間は倍速にしない（オーナーの指示: 発�
     expect(host.speed).toBe(3);
   });
 });
+
+describe('10倍速（オーナーの判断 2026-12-08: 設備の故障・在庫切れ・お客さんのトラブル・従業員のトラブルで5倍速に戻る）', () => {
+  it('10倍速で進み、設備が故障すると5倍速に戻ってきっかけを知らせる。5倍速のときに起きたことでは戻さない', () => {
+    const s = openDay2();
+    s.career.goalsDone.push('black_day', 'rep3', 'served300', 'rep4');
+    const host = new LocalHost(s, s.players[0]!.id);
+    host.slow = { on: false };
+    host.speed = 10;
+    const t0 = s.t;
+    for (let i = 0; i < 30; i++) host.tick(1 / 60);
+    expect(s.t - t0).toBeCloseTo(5, 1);
+    expect(host.speed).toBe(10);
+    // 故障（日の数字が増える）
+    s.today.breakdowns += 1;
+    host.tick(1 / 60);
+    expect(host.speed).toBe(5);
+    expect(host.rushDrop).toBe('設備の故障');
+    host.rushDrop = null;
+    // 5倍速の間に起きた在庫切れは、あとで10倍速にしても戻さない
+    s.today.stockouts += 1;
+    host.tick(1 / 60);
+    host.speed = 10;
+    host.tick(1 / 60);
+    expect(host.speed).toBe(10);
+    expect(host.rushDrop).toBeNull();
+  });
+
+  it('状態が入れ替わったとき（読み直し）は、前の状態の知らせで戻さない', () => {
+    const s = openDay2();
+    const host = new LocalHost(s, s.players[0]!.id);
+    host.slow = { on: false };
+    host.speed = 10;
+    host.tick(1 / 60);
+    const s2 = openDay2();
+    s2.today.breakdowns = 3;
+    (host as unknown as { state: GameState }).state = s2;
+    host.tick(1 / 60);
+    expect(host.speed).toBe(10);
+  });
+});

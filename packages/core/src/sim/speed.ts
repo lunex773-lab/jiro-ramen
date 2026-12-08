@@ -108,3 +108,98 @@ export function speedLockReason(s: GameState, events: EventSlowConfig | boolean)
   const l = speedLimit(s, events);
   return l && l.cap <= 1 ? l.reason : null;
 }
+
+// ───────────────────────── 倍速の段階と解放（オーナーの判断 2026-12-08） ─────────────────────────
+
+/** 倍速の段階（×1 → ×2 → ×3 → ×5 → ×10。10倍速はオーナーの指示 2026-12-08） */
+export const GAME_SPEEDS = [1, 2, 3, 5, 10] as const;
+
+/**
+ * 各倍速を使えるようにする実績（オーナーの判断 2026-12-08 案B）。
+ * ×2 = 初めての黒字、×3 = 評判店（★3.0）、×5 = 鍛えられた厨房（累計300杯）、×10 = 名店の仲間入り（★4.0・1日70杯）。
+ * 実績を見て決めるので、前から達成している人はすぐ使える
+ */
+export const SPEED_GOAL: Readonly<Record<number, string>> = { 2: 'black_day', 3: 'rep3', 5: 'served300', 10: 'rep4' };
+
+/** その倍速を使えるか */
+export function speedUnlocked(s: GameState, sp: number): boolean {
+  if (sp === 1) return true;
+  const goal = SPEED_GOAL[sp];
+  return !!goal && s.career.goalsDone.includes(goal);
+}
+
+/** 使える倍速（遅い順。×1 はいつも） */
+export function unlockedSpeeds(s: GameState): number[] {
+  return GAME_SPEEDS.filter((sp) => speedUnlocked(s, sp));
+}
+
+/** 使える倍速のうち、sp 以下でいちばん速いもの（前に遊んだ速さを続けるとき） */
+export function allowedSpeed(s: GameState, sp: number): number {
+  let best = 1;
+  for (const v of unlockedSpeeds(s)) if (v <= sp) best = v;
+  return best;
+}
+
+// ───────────────────────── 10倍速から5倍速に戻すきっかけ（オーナーの判断 2026-12-08） ─────────────────────────
+
+/** 10倍速で何か起きたら、この速さに戻す */
+export const RUSH_FALLBACK = 5;
+
+/** 10倍速を5倍速に戻すきっかけの種類（オーナーが選んだもの: 設備の故障・在庫切れ・お客さんのトラブル・従業員のトラブル） */
+export type RushTrouble = 'breakdown' | 'stockout' | 'customer' | 'staff';
+
+export const RUSH_TROUBLE_LABEL: Record<RushTrouble, string> = {
+  breakdown: '設備の故障',
+  stockout: '在庫切れ',
+  customer: 'お客さんのトラブル',
+  staff: '従業員のトラブル',
+};
+
+/** 知らせ（注意・危険のもの）の種類から、きっかけを決める。知らせの code の「:」の前で見る */
+const NOTICE_TROUBLE: Readonly<Record<string, RushTrouble>> = {
+  broken: 'breakdown',
+  stock: 'stockout',
+  complaint: 'customer',
+  linger: 'customer',
+  messy: 'customer',
+  smoke: 'customer',
+  chaos: 'customer',
+  argue: 'staff',
+  abandon: 'staff',
+  absent: 'staff',
+  late: 'staff',
+  quit: 'staff',
+  injured: 'staff',
+  stuck: 'staff',
+  mgrAbsent: 'staff',
+};
+
+/** どこまで見たか（端末が持つ。状態には入れない） */
+export interface TroubleMark {
+  day: number;
+  breakdowns: number;
+  stockouts: number;
+  noticeId: string | null;
+}
+
+export function troubleMark(s: GameState): TroubleMark {
+  return { day: s.day, breakdowns: s.today.breakdowns, stockouts: s.today.stockouts, noticeId: s.notices.at(-1)?.id ?? null };
+}
+
+/**
+ * mark のあとに、10倍速を戻すきっかけが起きたか（起きていなければ null）。故障・在庫切れは日の数字で、
+ * トラブルは新しく出た知らせ（注意・危険）で見る。知らせの「よい知らせ」（修理の完了・珍客の来店など）は数えない
+ */
+export function troubleSince(s: GameState, mark: TroubleMark): RushTrouble | null {
+  const sameDay = mark.day === s.day;
+  if (s.today.breakdowns > (sameDay ? mark.breakdowns : 0)) return 'breakdown';
+  if (s.today.stockouts > (sameDay ? mark.stockouts : 0)) return 'stockout';
+  for (let i = s.notices.length - 1; i >= 0; i--) {
+    const n = s.notices[i]!;
+    if (n.id === mark.noticeId) break;
+    if (n.level !== 'warn' && n.level !== 'danger') continue;
+    const k = NOTICE_TROUBLE[n.code.split(':')[0]!];
+    if (k) return k;
+  }
+  return null;
+}

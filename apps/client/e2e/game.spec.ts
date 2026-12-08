@@ -159,10 +159,13 @@ test('隠し扉と武器庫: 店の外の横の壁を押すと開き、武器を
   await expect(page.locator('.hud-hand')).toContainText('拳銃');
   // 倍速にしておく（襲うと等速に戻る。オーナーの指示 2026-11-11）。偶然の珍しいお客さん・クレームで等倍にならないよう、
   // ここでは「イベントが起きたら倍速を解除する」を止める（事件の等倍は設定に関係なく起きる）
+  // 倍速は実績で使えるようになる（オーナーの判断 2026-12-08）。ここでは「初めての黒字」を達成したことにする
   await page.evaluate(() => {
-    (window as unknown as { __jiro: { host: { slow: { on: boolean } } } }).__jiro.host.slow = { on: false };
+    const host = (window as unknown as { __jiro: { host: { slow: { on: boolean }; state: { career: { goalsDone: string[] } } } } }).__jiro.host;
+    host.slow = { on: false };
+    host.state.career.goalsDone.push('black_day');
   });
-  const speed = page.locator('.hud .chip', { hasText: /^×\d$/ });
+  const speed = page.locator('.hud .chip', { hasText: /^×\d+$/ });
   await speed.click();
   await expect(speed).toHaveText('×2');
   // FPS 式（オーナーの判断 2026-11-13）: 武器を持つと「撃つ」ボタンがいつも出る（人に向けた「襲う」ボタンは出ない）
@@ -236,16 +239,36 @@ test('開店すると時計が進み、客が来店する', async ({ page }) => 
   await page.getByRole('button', { name: /開店する/ }).click();
   await expect(page.locator('.clock')).toContainText('11:');
   await expect.poll(async () => page.evaluate(() => (window as unknown as { __jiro: Jiro }).__jiro.host.state.phase), { timeout: 10_000 }).toBe('open');
-  // 速度ボタンが効くこと
-  await page.locator('.chip', { hasText: '×1' }).click();
-  await expect(page.locator('.chip', { hasText: '×2' })).toBeVisible();
-  // ×2 → ×3 → ×5（5倍速）→ ×1 → ×2
-  await page.locator('.chip', { hasText: '×2' }).click();
-  await page.locator('.chip', { hasText: '×3' }).click();
-  await expect(page.locator('.chip', { hasText: '×5' })).toBeVisible();
-  await page.locator('.chip', { hasText: '×5' }).click();
-  await page.locator('.chip', { hasText: '×1' }).click();
-  await expect(page.locator('.chip', { hasText: '×2' })).toBeVisible();
+  // 速度ボタンが効くこと。倍速は実績で使えるようになる（オーナーの判断 2026-12-08 案B）。はじめは ×1 だけで、次の速さの条件を知らせる
+  const speed = page.locator('.hud .chip', { hasText: /^×\d+$/ });
+  await speed.click();
+  await expect(speed).toHaveText('×1');
+  await expect(page.locator('.toast').filter({ hasText: '×2は実績「初めての黒字」' }).first()).toBeVisible();
+  type H = { __jiro: { host: { speed: number; slow: { on: boolean }; rushDrop: string | null; state: { career: { goalsDone: string[] }; today: { breakdowns: number } } } } };
+  await page.evaluate(() => {
+    const host = (window as unknown as H).__jiro.host;
+    host.slow = { on: false };
+    host.state.career.goalsDone.push('black_day', 'rep3', 'served300', 'rep4');
+  });
+  // ×1 → ×2 → ×3 → ×5 → ×10（10倍速）→ ×1 → ×2
+  for (const t of ['×2', '×3', '×5', '×10', '×1', '×2']) {
+    await speed.click();
+    await expect(speed).toHaveText(t);
+  }
+  await speed.click();
+  await speed.click();
+  await speed.click();
+  await expect(speed).toHaveText('×10');
+  // 10倍速で設備が故障すると5倍速に戻り、知らせが出る
+  await page.evaluate(() => {
+    (window as unknown as H).__jiro.host.state.today.breakdowns += 1;
+  });
+  await expect(speed).toHaveText('×5');
+  await expect(page.locator('.toast').filter({ hasText: '設備の故障が起きたので ×5 に戻しました' }).first()).toBeVisible();
+  await speed.click();
+  await speed.click();
+  await speed.click();
+  await expect(speed).toHaveText('×2');
   // 客を待つ。CI では描画が遅く実時間あたりのゲーム内時間が短いので、ゲーム内時間を直接進める（最大 240 秒）
   const arrived = await page.evaluate(() => {
     const app = (window as unknown as { __jiro: { host: { state: { orders: { status: string }[] }; tick(dt: number): void; speed: number } } }).__jiro;
@@ -271,7 +294,11 @@ test('イベントが起きたら倍速を解除して等倍に戻し、終わ�
   await forceEvent(page, 'bear');
   await page.getByRole('button', { name: /開店する/ }).click();
   await expect.poll(async () => page.evaluate(() => (window as unknown as App).__jiro.host.state.phase), { timeout: 10_000 }).toBe('open');
-  const speed = page.locator('.hud .chip', { hasText: /^×\d$/ });
+  // 倍速は実績で使えるようになる（オーナーの判断 2026-12-08）。ここではすべて達成したことにする
+  await page.evaluate(() => {
+    (window as unknown as { __jiro: { host: { state: { career: { goalsDone: string[] } } } } }).__jiro.host.state.career.goalsDone.push('black_day', 'rep3', 'served300', 'rep4');
+  });
+  const speed = page.locator('.hud .chip', { hasText: /^×\d+$/ });
   await speed.click();
   await expect(speed).toHaveText('×2');
   // 倍速は設定に残る（次の日・次に始めたときもそのまま）

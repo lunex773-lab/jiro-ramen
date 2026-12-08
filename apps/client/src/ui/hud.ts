@@ -37,6 +37,10 @@ import {
   ammoOf,
   weaponUseProblem,
   speedLocked,
+  GAME_SPEEDS,
+  GOALS,
+  SPEED_GOAL,
+  unlockedSpeeds,
   PREP_RECIPES,
   prepAmountText,
   prepScales,
@@ -86,11 +90,10 @@ export function buzzLeftMinutes(s: GameState): number | null {
   return Math.max(1, Math.ceil((b.endT - s.openT) / SEC_PER_MIN));
 }
 
-/** 速さのボタンを押したときの次の速さ */
-export const SPEEDS = [1, 2, 3, 5] as const;
-export function nextSpeed(cur: number): number {
-  const i = SPEEDS.findIndex((v) => v === cur);
-  return SPEEDS[(i + 1) % SPEEDS.length] ?? 1;
+/** 速さのボタンを押したときの次の速さ（使える速さの中で。いちばん速いものの次は ×1） */
+export function nextSpeed(cur: number, allowed: readonly number[]): number {
+  for (const v of allowed) if (v > cur) return v;
+  return 1;
 }
 
 export class Hud {
@@ -118,6 +121,8 @@ export class Hud {
   /** 上部中央（初心者向けの案内） */
   private center: HTMLElement;
   private lastTopKey = '';
+  /** 次の速さの解放の条件を知らせたか（1回だけ） */
+  private speedHinted = false;
   private lastRailKey = '';
   private lastActionsKey = '';
   private lastDetailKey = '';
@@ -295,11 +300,22 @@ export class Hud {
                 onclick: () => {
                   // 爆発事故・人を襲った事件の間は等倍。珍しいことが起きている間は設定の速さ（等倍か2倍）まで
                   const lim = this.host.speedLimit();
-                  // ×1 → ×2 → ×3 → ×5 → ×1（オーナーの指示で5倍速を足した）。上限を超える速さは飛ばして ×1 へ
-                  let next = nextSpeed(this.host.speed);
+                  // ×1 → ×2 → ×3 → ×5 → ×10 → ×1（オーナーの指示で5倍速・10倍速を足した）。実績で使えるようになった速さだけ
+                  // （オーナーの判断 2026-12-08 案B）。上限を超える速さは飛ばして ×1 へ
+                  const s = this.host.state;
+                  const allowed = unlockedSpeeds(s);
+                  let next = nextSpeed(this.host.speed, allowed);
                   if (lim && next > lim.cap) {
                     next = 1;
                     toast(this.root, lim.reason, 'info', 2200);
+                  } else if (next === 1 && !this.speedHinted) {
+                    // いちばん速い速さから ×1 に戻るとき、次の速さの解放の条件を1回だけ知らせる
+                    const locked = GAME_SPEEDS.find((v) => !allowed.includes(v));
+                    const goal = locked ? GOALS.find((g) => g.id === SPEED_GOAL[locked]) : null;
+                    if (locked && goal) {
+                      this.speedHinted = true;
+                      toast(this.root, `×${locked}は実績「${goal.name}」（${goal.description}）で使えるようになります`, 'info', 3200);
+                    }
                   }
                   this.host.speed = next;
                   this.lastTopKey = '';
