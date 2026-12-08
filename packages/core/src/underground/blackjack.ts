@@ -533,7 +533,7 @@ export function bjRefundAll(t: BjTable, now: number): BjMoney[] {
     for (const s of betting(t)) {
       const handBets = s.hands.length > 0 ? s.hands.reduce((a, h) => a + h.bet - (h.surrendered ? (h.payout ?? 0) : 0), 0) : s.bet;
       const total = handBets + s.insurance;
-      if (total > 0) out.push({ key: bjKey(t, s.pid, 'refund'), pid: s.pid, amount: total, memo: 'ブラックジャック: 勝負の中止（賭け金を返す）' });
+      if (total > 0) out.push({ key: bjKey(t, s.pid, `refund:${now}`), pid: s.pid, amount: total, memo: 'ブラックジャック: 勝負の中止（賭け金を返す）' });
     }
     startBetting(t, now);
   }

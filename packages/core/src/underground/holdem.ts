@@ -68,6 +68,8 @@ export interface HeMoney {
 
 export interface HeTable {
   id: string;
+  /** 席を立ってチップを戻す鍵の通し番号（前の保存にはない） */
+  outSeq?: number;
   sb: number;
   bb: number;
   phase: HePhase;
@@ -228,7 +230,9 @@ export function heLeave(t: HeTable, pid: string): void {
 function standUp(t: HeTable, i: number, why: string): void {
   const s = t.seats[i];
   if (!s) return;
-  if (s.stack > 0) t.cashouts.push({ key: heKey(t, s.pid, `out:${why}:${i}`), pid: s.pid, amount: s.stack, memo: `ポーカー: 席を立ってチップを戻す` });
+  // 同じ手の番号のあいだに同じ席で座り直して立っても、鍵が重ならないように通し番号を付ける
+  t.outSeq = (t.outSeq ?? 0) + 1;
+  if (s.stack > 0) t.cashouts.push({ key: heKey(t, s.pid, `out:${why}:${i}:${t.outSeq}`), pid: s.pid, amount: s.stack, memo: `ポーカー: 席を立ってチップを戻す` });
   t.seats[i] = null;
 }
 

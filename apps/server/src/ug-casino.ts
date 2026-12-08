@@ -177,7 +177,7 @@ interface Saved {
 
 export interface CasinoHooks {
   /** 会社のお金を動かす（市場の DO。負は払う） */
-  money(pid: string, delta: number, key: string, memo: string, ifKey?: string, partial?: boolean): Promise<{ ok: boolean; reason?: string; money?: number; paid?: number }>;
+  money(pid: string, delta: number, key: string, memo: string, ifKey?: string, partial?: boolean): Promise<{ ok: boolean; reason?: string; money?: number; paid?: number; duplicate?: boolean }>;
   /** 台の様子が変わった（見る人ごとの形は viewFor で作る） */
   onTable(id: string): void;
   /** その人の所持金が変わった */
@@ -235,6 +235,8 @@ export class UgCasino {
   private retry = new Map<string, { at: number; n: number }>();
   /** スロットのジャックポット（この市場の地下で 1 つ） */
   jp: SlotJackpot = slotNewJackpot();
+  /** お金の鍵の通し番号（鍵はサーバーが毎回新しく作る。端末の依頼番号は使わない: 同じ番号を送り直すと「もう払った」扱いになり、払わずに座れた） */
+  private keySeq = 0;
 
   constructor(
     private storage: DurableObjectStorage,
@@ -444,15 +446,20 @@ export class UgCasino {
         this.changed(rec);
         return { ok: true, seat: r.seat };
       }
-      case 'leave':
+      case 'leave': {
+        // 配る前に席を立つ: 賭けていたら返す（以前は返さずに消えていた）
+        const s = t.seats[bjSeatOf(t, pid)];
+        if (s && s.bet > 0 && t.phase === 'betting') t.payouts.push({ key: bjKey(t, pid, `back:${this.uid()}`), pid, amount: s.bet, memo: 'ブラックジャック: 配る前に席を立ったので賭け金を返す' });
         bjStand(t, pid, now());
         this.changed(rec);
         this.unseatCheck();
+        await this.payOut(rec);
         return { ok: true };
+      }
       case 'bet': {
         const bad = bjBetProblem(t, pid, op.amount, Number.MAX_SAFE_INTEGER);
         if (bad) return { ok: false, reason: bad };
-        const key = bjKey(t, pid, 'bet');
+        const key = bjKey(t, pid, `bet:${this.uid()}`);
         const r = await this.debit(rec, pid, op.amount, key, `ブラックジャック: 賭け金（${tableName}）`);
         if (!r.ok) return r;
         // 払っている間に締め切りが過ぎて配った（または席を立った）: 返す
@@ -476,7 +483,7 @@ export class UgCasino {
         if ('error' in c) return { ok: false, reason: c.error };
         let money: number | undefined;
         if (c.cost > 0) {
-          const key = bjKey(t, pid, `${action}:${rid}`);
+          const key = bjKey(t, pid, `${action}:${this.uid()}`);
           const r = await this.debit(rec, pid, c.cost, key, `ブラックジャック: ${action === 'double' ? 'ダブルダウン' : action === 'split' ? 'スプリット' : 'インシュランス'}`);
           if (!r.ok) return r;
           money = r.money;
@@ -558,7 +565,7 @@ export class UgCasino {
         const amount = op.amount ?? 0;
         const bad = heSitProblem(t, pid, amount);
         if (bad) return { ok: false, reason: bad };
-        const key = heKey(t, pid, `buyin:${rid}`);
+        const key = heKey(t, pid, `buyin:${this.uid()}`);
         const r = await this.debit(rec, pid, amount, key, 'ポーカー: 持ち込み（チップにする）');
         if (!r.ok) return r;
         // 払っている間に満席になった: 返す
@@ -574,7 +581,7 @@ export class UgCasino {
       case 'add': {
         const bad = heAddProblem(t, pid, op.amount);
         if (bad) return { ok: false, reason: bad };
-        const key = heKey(t, pid, `add:${rid}`);
+        const key = heKey(t, pid, `add:${this.uid()}`);
         const r = await this.debit(rec, pid, op.amount, key, 'ポーカー: 足しチップ');
         if (!r.ok) return r;
         if (heAddProblem(t, pid, op.amount)) {
@@ -612,7 +619,7 @@ export class UgCasino {
       case 'sit': {
         const bad = mjSitProblem(t, pid);
         if (bad) return { ok: false, reason: bad };
-        const key = mjKey(t, pid, `deposit:${rid}`);
+        const key = mjKey(t, pid, `deposit:${this.uid()}`);
         const dep = mjDeposit(t);
         const r = await this.debit(rec, pid, dep, key, `麻雀: 預かり金（${t.length === 'tonpu' ? '東風戦' : '半荘戦'}・1,000点 = ¥${mjRate(t).toLocaleString('ja-JP')}）`);
         if (!r.ok) return r;
@@ -664,7 +671,7 @@ export class UgCasino {
         const yen = op.amount ?? 0;
         const min = (sit ? model.bet * SLOT.minBuyBets : model.bet) * SLOT.coinYen;
         if (!Number.isInteger(yen) || yen < min || yen % SLOT.coinYen !== 0) return { ok: false, reason: `コインは ¥${min.toLocaleString('ja-JP')} から ¥100 単位で買えます` };
-        const key = `slot:${m.id}:${pid}:buy:${rid}`;
+        const key = `slot:${m.id}:${pid}:buy:${this.uid()}`;
         const r = await this.debit(rec, pid, yen, key, `スロット: コインを買う（${model.name}・${(yen / SLOT.coinYen).toLocaleString('ja-JP')}枚）`);
         if (!r.ok) return r;
         // 払っている間にほかの人が座った（立たされた）: 返す
@@ -911,12 +918,18 @@ export class UgCasino {
     }
   }
 
+  /** 払いの鍵の終わりに付ける、この地下で二度と出ない印（時刻・通し番号・乱数） */
+  private uid(): string {
+    this.keySeq += 1;
+    return `${Date.now().toString(36)}${this.keySeq.toString(36)}${cryptoRand(1296).toString(36)}`;
+  }
+
   /** 払う（払う途中を保存してから市場の DO に頼む） */
   private async debit(rec: TableRec, pid: string, amount: number, key: string, memo: string): Promise<{ ok: boolean; reason?: string; money?: number }> {
     rec.pending.push({ key, pid, amount });
     this.dirty = true;
     await this.save();
-    let r: { ok: boolean; reason?: string; money?: number };
+    let r: { ok: boolean; reason?: string; money?: number; duplicate?: boolean };
     try {
       r = await this.hooks.money(pid, -amount, key, memo);
     } catch (e) {
@@ -924,6 +937,11 @@ export class UgCasino {
       r = { ok: false, reason: '市場につながりませんでした。もう一度お試しください' };
       // 払えたかわからない: 払っていたら戻す
       await this.hooks.money(pid, amount, `undo:${key}`, 'カジノ: 取り消し', key).catch(() => undefined);
+    }
+    // 同じ鍵がもう使われていた（今は払っていない）: 払ったことにしない（鍵は毎回新しいので、ふつうは起きない）
+    if (r.ok && r.duplicate) {
+      log('error', 'ug_debit_duplicate', { key, pid, amount });
+      r = { ok: false, reason: 'もう一度お試しください' };
     }
     rec.pending = rec.pending.filter((p) => p.key !== key);
     this.dirty = true;
