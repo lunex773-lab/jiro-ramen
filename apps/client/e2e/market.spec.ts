@@ -1363,12 +1363,12 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await expect(bgmPanel).toHaveCount(0);
   await shot(page, '70-underground-arrive');
   // 歩く（前へ）→ 位置を送る
+  // 描画の遅い CI の機械では 0.7 秒で進まないことがあったので、進むまで押し続ける
   await page.keyboard.down('w');
   await page.waitForTimeout(700);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.pos.z), { timeout: 20_000 }).toBeGreaterThan(-3.6);
   await page.keyboard.up('w');
   await expect.poll(() => sent.filter((m) => m.t === 'pos').length).toBeGreaterThan(0);
-  const p = await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.pos);
-  expect(p.z).toBeGreaterThan(-3.6);
   // ジェスチャー
   await ug.locator('.ug-gest-btn').click();
   await ug.locator('[data-ug-gesture="wave"]').click();
