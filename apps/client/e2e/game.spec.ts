@@ -1415,6 +1415,9 @@ test.describe('設定画面とタイトルへの帰還（第2版 21）', () => {
     // 地下カジノの効果音の大きさ（オーナーの判断 2026-12-03。初期 65%）
     await expect(scr.locator('[data-setting="sfxVolume"]')).toHaveValue('0.65');
     await scr.locator('[data-setting="sfxVolume"]').fill('0.45');
+    // 地下カジノの台の画面の動き（オーナーの判断 2026-12-08。標準／短く／なし。初期は標準）
+    await expect(scr.locator('[data-setting="casinoFx"]')).toHaveValue('normal');
+    await scr.locator('[data-setting="casinoFx"]').selectOption('short');
     await scr.locator('label', { hasText: '視点の感度' }).locator('input').fill('1.8');
     await scr.locator('label', { hasText: '上下の視点操作を反転' }).locator('input').check();
     await scr.locator('label', { hasText: '画質' }).locator('select').selectOption('low');
@@ -1423,7 +1426,7 @@ test.describe('設定画面とタイトルへの帰還（第2版 21）', () => {
     await scr.locator('[data-setting="playerName"]').blur();
     // ゲームに反映される（名前は店の中でもすぐ変わる）
     const a1 = await app(page);
-    expect(a1.settings).toMatchObject({ sound: false, voice: false, volume: 0.3, bgm: false, bgmVolume: 0.6, sfxVolume: 0.45, lookSensitivity: 1.8, invertY: true, quality: 'low', showFps: true, playerName: 'ラーメン太郎' });
+    expect(a1.settings).toMatchObject({ sound: false, voice: false, volume: 0.3, bgm: false, bgmVolume: 0.6, sfxVolume: 0.45, casinoFx: 'short', lookSensitivity: 1.8, invertY: true, quality: 'low', showFps: true, playerName: 'ラーメン太郎' });
     expect(a1.sens).toBe(1.8);
     expect(a1.invert).toBe(true);
     expect(a1.quality).toBe('low');
@@ -1448,7 +1451,7 @@ test.describe('設定画面とタイトルへの帰還（第2版 21）', () => {
     await page.reload();
     await page.getByText('ひとりで経営する').waitFor();
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('jiro.settings') ?? '{}'));
-    expect(saved).toMatchObject({ sound: false, voice: false, volume: 0.3, bgm: false, bgmVolume: 0.6, sfxVolume: 0.45, lookSensitivity: 1.8, invertY: true, quality: 'low', showFps: true, playerName: 'ラーメン太郎' });
+    expect(saved).toMatchObject({ sound: false, voice: false, volume: 0.3, bgm: false, bgmVolume: 0.6, sfxVolume: 0.45, casinoFx: 'short', lookSensitivity: 1.8, invertY: true, quality: 'low', showFps: true, playerName: 'ラーメン太郎' });
     await press(page.getByRole('button', { name: '設定', exact: true }));
     await expect(page.locator('.screen.settings label', { hasText: '画質' }).locator('select')).toHaveValue('low');
     await expect(page.locator('.screen.settings [data-setting="playerName"]')).toHaveValue('ラーメン太郎');

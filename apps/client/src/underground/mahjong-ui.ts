@@ -213,7 +213,7 @@ export class MahjongUi {
   private render(): void {
     const v = this.view;
     if (!v) return;
-    const key = JSON.stringify([v.phase, v.turn, v.drawn, v.myHand, v.seats, v.callOption, v.turnOptions, v.result?.kind, v.final, v.log, v.doraIndicators, v.wallLeft, this.selected, this.riichiMode, this.auto, this.showRank]);
+    const key = JSON.stringify([v.phase, v.turn, v.drawn, v.myHand, v.seats, v.callOption, v.turnOptions, v.result?.kind, v.final, v.log, v.doraIndicators, v.wallLeft, this.selected, this.riichiMode, this.auto, this.showRank, this.resultKey]);
     if (key === this.lastKey) return;
     this.lastKey = key;
     this.anim.begin();

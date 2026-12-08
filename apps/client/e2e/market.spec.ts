@@ -1410,6 +1410,22 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await expect(ug).toHaveAttribute('data-bgm', 'blackjack');
   await expect(bjp).toContainText('賭けてください');
   const before = playerCompany(mock.market!, 'u1')!.state.money;
+  // 台の画面の動き（オーナーの判断 2026-12-08）: 出てきた動きの名前を覚えておく（動きは短いので、終わったあとでも確かめられるように）
+  await page.evaluate(() => {
+    const seen = new Set<string>();
+    (window as unknown as { __fxSeen: Set<string> }).__fxSeen = seen;
+    const collect = (n: Node) => {
+      if (!(n instanceof Element)) return;
+      for (const e of [n, ...n.querySelectorAll('[class*="fx-"]')]) for (const c of e.classList) if (c.startsWith('fx-')) seen.add(c);
+    };
+    new MutationObserver((ms) => {
+      for (const m of ms) {
+        if (m.type === 'attributes') collect(m.target);
+        m.addedNodes.forEach(collect);
+      }
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+  });
+  const fxSeen = () => page.evaluate(() => [...(window as unknown as { __fxSeen: Set<string> }).__fxSeen]);
   await bjp.locator('[data-bj-bet]').click();
   await expect(bjp.locator('[data-bj-act="stand"]')).toBeVisible();
   await expect(bjp.locator('[data-bj-seat="0"]')).toContainText('19');
@@ -1422,6 +1438,8 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await expect(bjp.locator('[data-bj-seat="0"] .bjx-res')).toHaveText('WIN');
   // 賭けたチップ・配ったカード・伏せたカードを表に・勝ちの鐘・チップが手元へ
   await expect.poll(sfxLog).toEqual(expect.arrayContaining(['chips', 'card', 'flip', 'win', 'collect']));
+  // 靴からカードが配られ、伏せたカードがめくれ、WIN の判が押され、配当が弾み、チップが飛ぶ（標準の速さ）
+  await expect.poll(fxSeen).toEqual(expect.arrayContaining(['fx-deal', 'fx-flip', 'fx-stamp', 'fx-pop', 'fx-chip']));
   expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(before + 1000);
   expect(playerCompany(mock.market!, 'u1')!.state.ledger?.casino).toEqual([2000, -1000, 2]);
   await expect(ug.locator('[data-ug-money]')).toHaveText(`¥${(before + 1000).toLocaleString('ja-JP')}`);

@@ -2650,7 +2650,7 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .fx-burst.riichi { color: #ffe36a; }
 .fx-burst.pon, .fx-burst.minkan, .fx-burst.ankan, .fx-burst.kakan { color: #8ae0ff; }
 .fx-burst.chi { color: #9cff9a; }
-.fx-burst.yakuman { font-size: clamp(48px, 24cqh, 140px); background: linear-gradient(#fffbe0, #ffd54a 45%, #e0901a 70%, #fff2a8); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-stroke: 3px #3a1d02; text-shadow: none; filter: drop-shadow(0 0 30px rgba(255, 210, 80, 1)); }
+.fx-burst.yakuman { font-size: clamp(48px, 24cqh, 140px); color: #fff3b0; -webkit-text-stroke: 4px #3a1d02; text-shadow: 0 0 30px rgba(255, 210, 80, 1), 0 0 60px rgba(255, 170, 40, 0.8), 0 7px 0 #6a3a00; }
 @keyframes fx-burst {
   0% { transform: translate(-50%, -50%) scale(2.6); opacity: 0; filter: blur(6px); }
   14% { transform: translate(-50%, -50%) scale(0.94); opacity: 1; filter: none; }
@@ -2671,11 +2671,13 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .fx-agari.t4 .fx-rays { opacity: 0.9; background: repeating-conic-gradient(from 0deg, rgba(255, 110, 80, 0.5) 0 5deg, rgba(255, 220, 110, 0.35) 5deg 10deg, transparent 10deg 14deg); }
 .fx-agari.t5 .fx-rays { opacity: 1; background: repeating-conic-gradient(from 0deg, rgba(255, 240, 160, 0.6) 0 4deg, rgba(255, 200, 60, 0.3) 4deg 8deg, transparent 8deg 11deg); }
 @keyframes fx-rays { to { rotate: 360deg; } }
-.fx-agari-word { position: relative; font: 900 clamp(64px, 30cqh, 170px) 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif JP', serif; letter-spacing: 0.08em; line-height: 1; background: linear-gradient(#ffffff, #ffe37a 35%, #f0a020 70%, #fff2a8); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-stroke: 3px #2a1402; paint-order: stroke fill; filter: drop-shadow(0 0 24px rgba(255, 200, 60, 0.85)) drop-shadow(0 6px 0 rgba(0, 0, 0, 0.6)); animation-name: fx-agari-word; animation-fill-mode: both; animation-timing-function: cubic-bezier(0.2, 1.1, 0.4, 1); }
-.fx-agari.t4 .fx-agari-word { background: linear-gradient(#fff, #ffb0a0 35%, #ff3a5a 70%, #ffe0a0); -webkit-background-clip: text; background-clip: text; }
+.fx-agari-word { position: relative; font: 900 clamp(64px, 30cqh, 170px) 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif JP', serif; letter-spacing: 0.08em; line-height: 1; color: #ffe37a; -webkit-text-stroke: 4px #2a1402; paint-order: stroke fill; text-shadow: 0 0 26px rgba(255, 200, 60, 0.9), 0 7px 0 #5a2a00; animation-name: fx-agari-word; animation-fill-mode: both; animation-timing-function: cubic-bezier(0.2, 1.1, 0.4, 1); }
+.fx-agari.t0 .fx-agari-word { color: #fff4c8; }
+.fx-agari.t4 .fx-agari-word { color: #ff9a8a; text-shadow: 0 0 30px rgba(255, 80, 90, 0.95), 0 7px 0 #5a0a10; }
+.fx-agari.t5 .fx-agari-word { color: #fff6c0; text-shadow: 0 0 36px rgba(255, 220, 90, 1), 0 0 70px rgba(255, 170, 40, 0.8), 0 7px 0 #6a3a00; }
 @keyframes fx-agari-word {
   0% { scale: 3.4; rotate: -12deg; opacity: 0; filter: blur(10px); }
-  12% { scale: 0.92; rotate: 2deg; opacity: 1; filter: drop-shadow(0 0 24px rgba(255, 200, 60, 0.85)) drop-shadow(0 6px 0 rgba(0, 0, 0, 0.6)); }
+  12% { scale: 0.92; rotate: 2deg; opacity: 1; filter: none; }
   20% { scale: 1.05; rotate: 0deg; }
   28% { scale: 1; }
   78% { scale: 1.04; opacity: 1; }

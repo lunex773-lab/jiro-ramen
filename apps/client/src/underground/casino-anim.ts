@@ -203,7 +203,12 @@ export class FxLayer {
   /** 大きな文字をぱっと出す（麻雀の「ポン」「リーチ」など）。at の真ん中（なければ画面の真ん中）に、ms ミリ秒 */
   burst(at: Element | null, text: string, cls: string, ms = 900): HTMLElement | null {
     if (this.k === 0) return null;
-    const p = this.center(at);
+    // 席の札から卓のまん中へ 3 割寄せ、画面の端で切れないように内側に収める
+    const base = this.host.getBoundingClientRect();
+    const c = this.center(at);
+    const p = at ? { x: c.x + (base.width / 2 - c.x) * 0.3, y: c.y + (base.height / 2 - c.y) * 0.3 } : c;
+    p.x = Math.max(base.width * 0.2, Math.min(base.width * 0.8, p.x));
+    p.y = Math.max(base.height * 0.22, Math.min(base.height * 0.78, p.y));
     const b = document.createElement('div');
     b.className = `fx-burst ${cls}`;
     b.textContent = text;
