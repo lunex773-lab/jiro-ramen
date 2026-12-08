@@ -39,6 +39,9 @@ export function bgmSpaceFor(area: UgArea | null, seated: UgGame | null): BgmSpac
       return 'mahjong';
     case 'slot':
       return 'slot';
+    case 'chinchiro':
+      // チンチロは和の曲がないので、麻雀の曲を使う（オーナーへの報告 2026-12-08）
+      return 'mahjong';
   }
   switch (area) {
     case 'casino':
@@ -47,6 +50,8 @@ export function bgmSpaceFor(area: UgArea | null, seated: UgGame | null): BgmSpac
       return 'mahjong';
     case 'slots':
       return 'slot';
+    case 'chinchiro':
+      return 'mahjong';
     default:
       return 'lounge';
   }

@@ -4,6 +4,7 @@
 
 import type { ArmorySummary } from './blackmarket';
 import type { BjAction, BjView } from './blackjack';
+import type { ChView } from './chinchiro';
 import type { HeAction, HeView } from './holdem';
 import type { MjAction, MjView } from './mahjong/game';
 import type { SlotView } from './slot';
@@ -12,7 +13,8 @@ import type { TradeGive } from './trade';
 /** 地下の通信の版（合わない端末は入れない） */
 // 2: 生きている知らせ（hb）・カジノの台の画面の作り直し（2026-12-02）。古い端末は「アプリを最新にしてください」で入れない
 // 3: スロット（台の画面・回す/止める・ジャックポットの知らせ。2026-12-02）
-export const UG_PROTOCOL = 3;
+// 4: チンチロ（畳の小部屋・3 卓・振る操作・台の画面。2026-12-08）
+export const UG_PROTOCOL = 4;
 /** 地下に同時にいられる人数（オーナーの設計書 4-1） */
 export const UG_MAX_MEMBERS = 16;
 /** 位置を送る・配る間隔（秒） */
@@ -105,8 +107,10 @@ export type UgTableOp =
   /** 座る（ホールデムは持ち込みの額） */
   | { k: 'sit'; amount?: number }
   | { k: 'leave' }
-  /** ブラックジャックの賭け */
+  /** ブラックジャック・チンチロの賭け（チンチロは賭け金の 5 倍を預かる） */
   | { k: 'bet'; amount: number }
+  /** チンチロのサイコロを振る（自分の番） */
+  | { k: 'roll' }
   /** ホールデムの足しチップ（手の合間） */
   | { k: 'add'; amount: number }
   | { k: 'act'; action: BjAction | HeAction; amount?: number }
@@ -119,7 +123,7 @@ export type UgTableOp =
 export type SlotAction = { k: 'spin' } | { k: 'stop'; reel: number; press: number };
 
 /** ゲーム台の様子（ホールデム・麻雀は見る人ごと。手は本人だけ。スロットの台の中のコインは本人だけ） */
-export type UgTableView = BjView | HeView | MjView | SlotView;
+export type UgTableView = BjView | HeView | MjView | SlotView | ChView;
 
 /** プレイヤー間取引の操作 */
 export type UgTradeOp =

@@ -9,9 +9,27 @@
 //   ・スロット（オーナーの指示 2026-12-02）: 座るときに会社のお金でコインを買い（追加もできる）、立つときに残りを円に戻す。
 //     1 ゲームごとに市場の DO は呼ばない（無料枠を使わない）。保存は大事なとき（買う・精算・当たり・ボーナス・JP）と 10 ゲームごと。
 //     ジャックポットの基金はこの地下（市場ごと）に 1 つ。切れて 5 分・放置 10 分で精算して席を空ける（当たりは台に残る）
+//   ・チンチロ（オーナーの指示 2026-12-08）: 賭けるときに賭け金の 5 倍を預かり（親のピンゾロで 5 倍払うため）、精算で残りと勝ち分を返す。
+//     預かり金の鍵はサーバーの通し番号で作る（端末の送る番号を使い回して払わずに賭けることができないように）。途中で止まったら預かり金を全額返す
 
 import {
   BJ,
+  CH,
+  chAway,
+  chBetKey,
+  chBetProblem,
+  chDeposit,
+  chNewTable,
+  chPayoutsDone,
+  chPlaceBet,
+  chRefundAll,
+  chSeatOf,
+  chSit,
+  chStand,
+  chThrow,
+  chThrowProblem,
+  chTick,
+  chView,
   bjActionCost,
   bjApply,
   bjAway,
@@ -77,6 +95,7 @@ import {
   type BjAction,
   type BjMoney,
   type BjTable,
+  type ChTable,
   type HeAction,
   type HeTable,
   type MjTable,
@@ -141,7 +160,9 @@ type SlotRec = {
   seq: number;
 };
 
-type TableRec = { kind: 'bj'; t: BjTable; pending: PendingDebit[] } | { kind: 'he'; t: HeTable; pending: PendingDebit[] } | MjRec | SlotRec;
+type ChRec = { kind: 'ch'; t: ChTable; pending: PendingDebit[] };
+
+type TableRec = { kind: 'bj'; t: BjTable; pending: PendingDebit[] } | { kind: 'he'; t: HeTable; pending: PendingDebit[] } | MjRec | SlotRec | ChRec;
 
 /** 対局の前に座ったまま切れた人を立たせる（預かり金を返す）までの時間 */
 const MJ_WAIT_AWAY_MS = 60_000;
@@ -194,6 +215,11 @@ function tableSig(r: TableRec): unknown {
     return ['he', t.seats.map((s) => s && [s.pid, s.stack + s.committed, s.leaving]), t.cashouts.map((p) => p.key), r.pending];
   }
   if (r.kind === 'slot') return ['slot', slotSig(r.t), r.payouts.map((p) => p.key), r.pending];
+  if (r.kind === 'ch') {
+    const t = r.t;
+    // 勝負の途中の出目は保存しない（止まったら中止して預かり金を返す）。賭け・預かり金の鍵・精算の払い戻しが変わったときだけ
+    return ['ch', t.phase === 'idle' ? 0 : 1, t.round, t.nonce, t.seats.map((s) => s && [s.pid, s.bet, s.betKey, s.leaving]), t.payouts.map((p) => p.key), r.pending];
+  }
   const t = r.t;
   return ['mj', t.phase === 'waiting' ? 0 : t.phase === 'ended' ? 2 : 1, t.game, t.seats.map((s) => s?.pid ?? null), r.deposits, r.payouts.map((p) => p.key), r.settle, t.final, r.pending];
 }
@@ -225,12 +251,14 @@ export class UgCasino {
       else if (def.game === 'holdem') this.recs.set(def.id, old?.kind === 'he' ? old : { kind: 'he', t: heNewTable(def.id, def.blinds![0], def.blinds![1]), pending: [] });
       else if (def.game === 'mahjong') this.recs.set(def.id, old?.kind === 'mj' ? old : { kind: 'mj', t: mjNewTable(def.id, def.length ?? 'tonpu', def.mjRate ?? 1000), pending: [], deposits: {}, payouts: [], settle: null });
       else if (def.game === 'slot') this.recs.set(def.id, old?.kind === 'slot' ? old : { kind: 'slot', t: slotNewMachine(def.id, def.slotModel ?? 'standard', now, cryptoRand), pending: [], payouts: [], seq: 0 });
+      else if (def.game === 'chinchiro') this.recs.set(def.id, old?.kind === 'ch' ? old : { kind: 'ch', t: chNewTable(def.id, def.minBet ?? CH.minBetDefault), pending: [] });
     }
     if (saved?.jp) this.jp = saved.jp;
     // ブラックジャックの掛け金の下限は地図に合わせる（台ごとに 1 桁ずつ上げた。オーナーの指示 2026-12-02）
     for (const def of UG_MAP.tables) {
       const r = this.recs.get(def.id);
       if (r?.kind === 'bj') r.t.minBet = def.minBet ?? BJ.minBetDefault;
+      if (r?.kind === 'ch') r.t.minBet = def.minBet ?? CH.minBetDefault;
       // 麻雀のレートも地図に合わせる（卓ごとに固定。オーナーの指示 2026-12-02）。精算の途中の卓は、もう円で決まっているので影響しない
       if (r?.kind === 'mj') r.t.rate = def.mjRate ?? 1000;
     }
@@ -256,6 +284,9 @@ export class UgCasino {
       } else if (rec.kind === 'he') {
         // 手を中止し、全員を立たせてチップを会社に戻す
         heCloseAll(rec.t, now);
+      } else if (rec.kind === 'ch') {
+        // 勝負の途中: 中止して預かり金をすべて返す（返す列に積み、入れられるまで payOut がやり直す）
+        rec.t.payouts.push(...chRefundAll(rec.t, now));
       } else if (rec.kind === 'slot') {
         // 回っていたリールは自動で止めて精算する（7・BAR は狙わない）。座っていた人は戻るまで切れている扱い
         const end = slotFinish(rec.t, now);
@@ -292,7 +323,7 @@ export class UgCasino {
   /** 会社に入れるお金が残っている（入れ終わるまで tick を続ける） */
   owes(): boolean {
     return [...this.recs.values()].some((r) =>
-      r.kind === 'bj' ? r.t.payouts.length > 0 : r.kind === 'he' ? r.t.cashouts.length > 0 : r.kind === 'slot' ? r.payouts.length > 0 : r.payouts.length > 0 || r.settle !== null || r.t.phase === 'ended',
+      r.kind === 'bj' || r.kind === 'ch' ? r.t.payouts.length > 0 : r.kind === 'he' ? r.t.cashouts.length > 0 : r.kind === 'slot' ? r.payouts.length > 0 : r.payouts.length > 0 || r.settle !== null || r.t.phase === 'ended',
     );
   }
 
@@ -315,7 +346,7 @@ export class UgCasino {
   viewFor(id: string, pid: string | null): UgTableView | null {
     const r = this.recs.get(id);
     if (!r) return null;
-    return r.kind === 'bj' ? bjView(r.t) : r.kind === 'he' ? heView(r.t, pid) : r.kind === 'slot' ? slotView(r.t, this.jp, pid) : mjView(r.t, pid);
+    return r.kind === 'bj' ? bjView(r.t) : r.kind === 'ch' ? chView(r.t) : r.kind === 'he' ? heView(r.t, pid) : r.kind === 'slot' ? slotView(r.t, this.jp, pid) : mjView(r.t, pid);
   }
 
   seatedCompanies(): string[] {
@@ -323,7 +354,7 @@ export class UgCasino {
   }
 
   private seatOf(r: TableRec, pid: string): number {
-    return r.kind === 'bj' ? bjSeatOf(r.t, pid) : r.kind === 'he' ? heSeatOf(r.t, pid) : r.kind === 'slot' ? (r.t.seat?.pid === pid ? 0 : -1) : mjSeatOf(r.t, pid);
+    return r.kind === 'bj' ? bjSeatOf(r.t, pid) : r.kind === 'ch' ? chSeatOf(r.t, pid) : r.kind === 'he' ? heSeatOf(r.t, pid) : r.kind === 'slot' ? (r.t.seat?.pid === pid ? 0 : -1) : mjSeatOf(r.t, pid);
   }
 
   isSeated(pid: string): boolean {
@@ -356,12 +387,13 @@ export class UgCasino {
     for (const rec of this.recs.values()) {
       if (this.seatOf(rec, pid) < 0) continue;
       if (rec.kind === 'bj') bjStand(rec.t, pid, now);
+      else if (rec.kind === 'ch') chStand(rec.t, pid, now);
       else if (rec.kind === 'he') heLeave(rec.t, pid);
       else if (rec.kind === 'slot') this.slotCashOut(rec, now, '地下から出た');
       else if (mjLeave(rec.t, pid)) this.refundDeposits(rec, [pid], '麻雀: 席を立ったので預かり金を返す');
       this.changed(rec);
       await this.payOut(rec);
-      if (this.seatOf(rec, pid) >= 0) still = rec.kind === 'bj' ? 'ブラックジャック' : rec.kind === 'he' ? 'ポーカー' : rec.kind === 'slot' ? 'スロット' : '麻雀';
+      if (this.seatOf(rec, pid) >= 0) still = rec.kind === 'bj' ? 'ブラックジャック' : rec.kind === 'ch' ? 'チンチロ' : rec.kind === 'he' ? 'ポーカー' : rec.kind === 'slot' ? 'スロット' : '麻雀';
     }
     this.unseatCheck();
     await this.save();
@@ -377,6 +409,7 @@ export class UgCasino {
       const seat = (r.kind === 'slot' ? r.t.seat : r.t.seats[i]) as { awaySince: number | null } | null;
       if (seat && (seat.awaySince !== null) === away) continue;
       if (r.kind === 'bj') bjAway(r.t, pid, away, now);
+      else if (r.kind === 'ch') chAway(r.t, pid, away, now);
       else if (r.kind === 'he') heAway(r.t, pid, away, now);
       else if (r.kind === 'slot') {
         r.t.seat!.awaySince = away ? now : null;
@@ -397,6 +430,7 @@ export class UgCasino {
     }
     if (rec.kind === 'mj') return this.mjOp(rec, pid, name, companyId, rid, op, now);
     if (rec.kind === 'slot') return this.slotOp(rec, pid, name, companyId, rid, op, now);
+    if (rec.kind === 'ch') return this.chOp(rec, pid, name, companyId, def.name, op, now);
     return rec.kind === 'bj' ? this.bjOp(rec, pid, name, companyId, rid, def.name, op, now) : this.heOp(rec, pid, name, companyId, rid, op, now);
   }
 
@@ -433,6 +467,7 @@ export class UgCasino {
       case 'add':
       case 'mj':
       case 'slot':
+      case 'roll':
         return { ok: false, reason: 'ブラックジャックにはありません' };
       case 'act': {
         if (!BJ_ACTIONS.includes(op.action)) return { ok: false, reason: 'できない操作です' };
@@ -457,6 +492,62 @@ export class UgCasino {
         await this.payOut(rec);
         return { ok: true, money };
       }
+    }
+  }
+
+  /** チンチロの操作: 座る・立つ・賭ける（賭け金の 5 倍を預かる）・振る */
+  private async chOp(rec: ChRec, pid: string, name: string, companyId: string, tableName: string, op: UgTableOp, now: () => number): Promise<TableOpResult> {
+    const t = rec.t;
+    switch (op.k) {
+      case 'sit': {
+        const r = chSit(t, pid, name, now());
+        if ('error' in r) return { ok: false, reason: r.error };
+        this.companies.set(pid, companyId);
+        this.changed(rec);
+        return { ok: true, seat: r.seat };
+      }
+      case 'leave':
+        chStand(t, pid, now());
+        this.changed(rec);
+        await this.payOut(rec);
+        this.unseatCheck();
+        return { ok: true };
+      case 'bet': {
+        const bad = chBetProblem(t, pid, op.amount, Number.MAX_SAFE_INTEGER);
+        if (bad) return { ok: false, reason: bad };
+        // 同じ人の賭けを 2 つ同時に払わない（あとの賭けで前の預かり金を上書きしないように）
+        const lock = `chbet:${t.id}:${pid}`;
+        if (this.paying.has(lock)) return { ok: false, reason: '前の賭けを処理しています' };
+        this.paying.add(lock);
+        try {
+          const key = chBetKey(t, pid);
+          const dep = chDeposit(op.amount);
+          const r = await this.debit(rec, pid, dep, key, `チンチロ: 預かり金（賭け金 ${yenStr(op.amount)} の${CH.depositMult}倍・${tableName}）`);
+          if (!r.ok) return r.reason === 'お金が足りません' ? { ok: false, reason: `お金が足りません（預かり金として賭け金の${CH.depositMult}倍 ${yenStr(dep)} が要ります）` } : r;
+          // 払っている間に締め切りが過ぎた（または席を立った）: 返す（返す列に積む。入れられるまでやり直す）
+          if (chBetProblem(t, pid, op.amount, Number.MAX_SAFE_INTEGER)) {
+            t.payouts.push({ key: `${key}:late`, pid, amount: dep, memo: 'チンチロ: 締め切りに間に合わなかった預かり金を返す' });
+            this.changed(rec);
+            await this.save();
+            await this.payOut(rec);
+            return { ok: false, reason: '締め切りに間に合いませんでした（預かり金は返しました）' };
+          }
+          chPlaceBet(t, pid, op.amount, key);
+          this.changed(rec);
+          return { ok: true, money: r.money };
+        } finally {
+          this.paying.delete(lock);
+        }
+      }
+      case 'roll': {
+        const bad = chThrowProblem(t, pid, now());
+        if (bad) return { ok: false, reason: bad };
+        chThrow(t, pid, now(), cryptoRand);
+        this.changed(rec);
+        return { ok: true };
+      }
+      default:
+        return { ok: false, reason: 'チンチロにはありません' };
     }
   }
 
@@ -503,6 +594,7 @@ export class UgCasino {
       case 'bet':
       case 'mj':
       case 'slot':
+      case 'roll':
         return { ok: false, reason: 'ポーカーにはありません' };
       case 'act': {
         if (!HE_ACTIONS.includes(op.action)) return { ok: false, reason: 'できない操作です' };
@@ -785,7 +877,7 @@ export class UgCasino {
         await this.payOut(rec, now);
         continue;
       }
-      const changed = rec.kind === 'bj' ? bjTick(rec.t, now, cryptoRand) : rec.kind === 'he' ? heTick(rec.t, now, cryptoRand) : mjTick(rec.t, now, cryptoRand);
+      const changed = rec.kind === 'bj' ? bjTick(rec.t, now, cryptoRand) : rec.kind === 'ch' ? chTick(rec.t, now, cryptoRand) : rec.kind === 'he' ? heTick(rec.t, now, cryptoRand) : mjTick(rec.t, now, cryptoRand);
       if (changed) this.changed(rec);
       if (rec.kind === 'mj') this.mjWaitAway(rec, now);
       // 払うものができたら、払う前に保存する（払ったあとで止まっても、二重に払わない・消えない）
@@ -800,7 +892,7 @@ export class UgCasino {
   /** 勝負をしている台がある（DO を起こしておく） */
   busy(): boolean {
     return [...this.recs.values()].some((r) =>
-      r.kind === 'slot' ? !!r.t.seat || !!r.t.spin : (r.kind === 'bj' ? r.t.phase !== 'idle' : r.t.phase !== 'waiting') || r.t.seats.some((s) => s),
+      r.kind === 'slot' ? !!r.t.seat || !!r.t.spin : (r.kind === 'bj' || r.kind === 'ch' ? r.t.phase !== 'idle' : r.t.phase !== 'waiting') || r.t.seats.some((s) => s),
     );
   }
 
@@ -857,7 +949,7 @@ export class UgCasino {
 
   /** 配当・チップの戻しを会社に入れる（入れられたものから消す。入れられなければ次の tick でもう一度） */
   private async payOut(rec: TableRec, now = Date.now()): Promise<void> {
-    const list = rec.kind === 'bj' ? rec.t.payouts : rec.kind === 'he' ? rec.t.cashouts : rec.payouts;
+    const list = rec.kind === 'bj' || rec.kind === 'ch' ? rec.t.payouts : rec.kind === 'he' ? rec.t.cashouts : rec.payouts;
     // （スロット・麻雀は rec.payouts）
     if (list.length === 0 || this.paying.has(rec.t.id) || this.waiting(`pay:${rec.t.id}`, now)) return;
     this.paying.add(rec.t.id);
@@ -868,6 +960,7 @@ export class UgCasino {
       else this.retry.delete(`pay:${rec.t.id}`);
       if (done.length > 0) {
         if (rec.kind === 'bj') bjPayoutsDone(rec.t, done);
+        else if (rec.kind === 'ch') chPayoutsDone(rec.t, done);
         else if (rec.kind === 'he') heCashoutsDone(rec.t, done);
         else rec.payouts = rec.payouts.filter((p) => !done.includes(p.key));
         this.changed(rec);

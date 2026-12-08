@@ -735,6 +735,8 @@ function parseTableOp(o: Record<string, unknown>): UgTableOp | null {
       return isAmount(o.amount) ? { k: 'bet', amount: o.amount } : null;
     case 'add':
       return isAmount(o.amount) ? { k: 'add', amount: o.amount } : null;
+    case 'roll':
+      return { k: 'roll' };
     case 'act':
       if (typeof o.action !== 'string' || !TABLE_ACTIONS.has(o.action)) return null;
       if (o.amount !== undefined && !(typeof o.amount === 'number' && Number.isInteger(o.amount) && o.amount >= 0 && o.amount <= 1e13)) return null;

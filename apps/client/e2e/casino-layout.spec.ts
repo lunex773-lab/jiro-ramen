@@ -323,3 +323,156 @@ for (const [label, kind] of [
     expect(overlaps, overlaps.join('\n')).toEqual([]);
   });
 }
+
+/** チンチロの偽の様子（オーナーの指示 2026-12-08。長い名前・目なしの振り直し・ゾロ目・ヒフミ・ションベン・精算） */
+function chView(kind: string): any {
+  const now = Date.now();
+  const hand = (k: string, n = 0) => ({ kind: k, n });
+  const th = (dice: number[], k: string, n: number, seq: number, out = -1) => ({ dice, out, hand: hand(k, n), seq });
+  const seat = (pid: string, name: string, o: any = {}) => ({ pid, name, bet: 0, deposit: 0, throws: [], hand: null, result: null, mult: 0, net: 0, fee: 0, away: false, leaving: false, ...o });
+  const base = { id: 'ch2', game: 'chinchiro', minBet: 10000, phase: 'betting', deadline: now + 15000, rollingUntil: 0, dealer: { throws: [], hand: null }, turn: null, seats: [null, null, null, null], log: [], round: 3 };
+  const dealer = { throws: [th([4, 4, 2], 'me', 2, 1)], hand: hand('me', 2) };
+  if (kind === 'betting') return { ...base, seats: [seat('a', long[1]!, { bet: 20000, deposit: 100000 }), seat('me', long[0]!), null, seat('c', long[5]!, { away: true, leaving: true })] };
+  if (kind === 'myturn')
+    return {
+      ...base,
+      phase: 'players',
+      round: 4,
+      turn: 1,
+      dealer,
+      seats: [seat('a', long[1]!, { bet: 20000, deposit: 100000, throws: [th([1, 2, 5], 'menashi', 0, 2), th([6, 6, 3], 'me', 3, 3)], hand: hand('me', 3) }), seat('me', long[0]!, { bet: 10000, deposit: 50000, throws: [th([1, 3, 6], 'menashi', 0, 4)] }), seat('b', long[3]!, { bet: 10000, deposit: 50000 }), seat('c', long[5]!, { bet: 50000, deposit: 250000 })],
+    };
+  return {
+    ...base,
+    phase: 'settle',
+    round: 4,
+    deadline: now + 5000,
+    dealer,
+    seats: [
+      seat('a', long[1]!, { bet: 20000, deposit: 100000, throws: [th([6, 6, 3], 'me', 3, 3)], hand: hand('me', 3), result: 'win', mult: 1, net: 19000, fee: 1000 }),
+      seat('me', long[0]!, { bet: 10000, deposit: 50000, throws: [th([1, 3, 6], 'menashi', 0, 4), th([2, 2, 2], 'zorome', 2, 5)], hand: hand('zorome', 2), result: 'win', mult: 3, net: 28500, fee: 1500 }),
+      seat('b', long[3]!, { bet: 1_000_000, deposit: 5_000_000, throws: [th([1, 2, 3], 'hifumi', 0, 6)], hand: hand('hifumi'), result: 'lose', mult: 2, net: -2_000_000 }),
+      seat('c', long[5]!, { bet: 50000, deposit: 250000, throws: [th([5, 1, 2], 'shonben', 0, 7, 1)], hand: hand('shonben'), result: 'lose', mult: 1, net: -50000 }),
+    ],
+    log: ['親 2の目', `${long[1]} 3の目 勝ち +¥19,000`, `${long[0]} ゾロ目 3倍 +¥28,500`, `${long[3]} ヒフミ −¥2,000,000`, `${long[5]} ションベン −¥50,000`],
+  };
+}
+
+/** チンチロの台の画面を、本物と同じ 3D の座卓と丼の上に出す（three は台の画面と同じものを使う） */
+async function openChinchiro(page: import('@playwright/test').Page, view: any): Promise<void> {
+  await page.goto('/');
+  await page.waitForSelector('.app');
+  await page.evaluate(async (view: any) => {
+    document.querySelectorAll('.cas').forEach((e) => e.remove());
+    const app = document.querySelector('.app')!;
+    for (const c of app.children) (c as HTMLElement).style.visibility = 'hidden';
+    const src = await (await fetch('/src/underground/chinchiro-stage.ts')).text();
+    const THREE = await import(/* @vite-ignore */ src.match(/from "(\/node_modules\/\.vite\/deps\/three\.js[^"]*)"/)![1]!);
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;visibility:visible';
+    app.appendChild(canvas);
+    const renderer = new THREE.WebGLRenderer({ canvas, preserveDrawingBuffer: true });
+    renderer.setSize(app.clientWidth, app.clientHeight, false);
+    const holder = document.createElement('div');
+    holder.className = 'ug-ui';
+    holder.style.visibility = 'visible';
+    app.appendChild(holder);
+    const { ChinchiroUi } = await import(/* @vite-ignore */ '/src/underground/chinchiro-ui.ts' as string);
+    const w = window as any;
+    w.__chSounds = [];
+    w.__chBets = [];
+    const ui = new ChinchiroUi('me', { bet: (a: number) => w.__chBets.push(a), roll() {}, leave() {}, money: () => 1_542_007 }, renderer, (id: string) => w.__chSounds.push(id));
+    w.__ch = ui;
+    holder.appendChild(ui.el);
+    ui.update(view);
+    for (let i = 0; i < 3; i++) ui.draw(1 / 60);
+    ui.tick();
+  }, view);
+}
+
+for (const [label, kind] of [
+  ['チンチロ 賭け', 'betting'],
+  ['チンチロ 自分の番（目なしのあと）', 'myturn'],
+  ['チンチロ 精算', 'settle'],
+] as const) {
+  test(`カジノの画面が重ならない: ${label}`, async ({ page }) => {
+    await openChinchiro(page, chView(kind));
+    await page.waitForTimeout(200);
+    const overlaps = await page.evaluate(() => {
+      const root = document.querySelector('.cas-ch')!;
+      const sel = '.chx-plate, .cas-av, .chx-throw, .chx-hand, .chx-res, .cas-btn, .cas-coin, .cas-info, .cas-money, .cas-bar, .cas-amount, .chx-rules, .chx-seat.empty';
+      const els = [...root.querySelectorAll<HTMLElement>(sel)].filter((e) => {
+        const r = e.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+      const name = (e: Element) => {
+        const seat = e.closest('[data-ch-seat]');
+        return `${e.className.split(' ')[0]}${seat ? `@${seat.getAttribute('data-ch-seat')}` : ''}:${(e.textContent || '').slice(0, 12)}`;
+      };
+      const res: string[] = [];
+      for (let i = 0; i < els.length; i++) {
+        for (let j = i + 1; j < els.length; j++) {
+          const a = els[i]!, b = els[j]!;
+          if (a.contains(b) || b.contains(a)) continue;
+          const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+          const ox = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
+          const oy = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
+          if (ox > 2 && oy > 2) res.push(`${name(a)} × ${name(b)} (${Math.round(ox)}×${Math.round(oy)})`);
+        }
+      }
+      const cs = getComputedStyle(document.querySelector('.app')!);
+      const sal = parseFloat(cs.getPropertyValue('--sal')) || 0, sar = parseFloat(cs.getPropertyValue('--sar')) || 0, sab = parseFloat(cs.getPropertyValue('--sab')) || 0;
+      for (const e of els) {
+        const r = e.getBoundingClientRect();
+        if (r.left < sal - 1 || r.right > innerWidth - sar + 1 || r.bottom > innerHeight - sab + 1 || r.top < 0) res.push(`OUT ${name(e)} [${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.right)},${Math.round(r.bottom)}]`);
+      }
+      return res;
+    });
+    expect(overlaps, overlaps.join('\n')).toEqual([]);
+    if (kind === 'betting') {
+      // 預かり（5倍）の案内と、賭けるボタン
+      await expect(page.locator('.cas-ch .cas-bar-label').first()).toContainText('預かり ¥5万（5倍');
+      await page.locator('[data-ch-bet]').click();
+      expect(await page.evaluate(() => (window as any).__chBets)).toEqual([10000]);
+    }
+    if (kind === 'myturn') await expect(page.locator('[data-ch-roll]')).toBeEnabled();
+    if (kind === 'settle') {
+      await expect(page.locator('[data-ch-seat="1"] .chx-res')).toContainText('WIN');
+      await expect(page.locator('[data-ch-seat="2"] .chx-res')).toContainText('LOSE');
+    }
+  });
+}
+
+test('チンチロ: 親が振るとサイコロが丼の中を転がって音が鳴り、止まってから役（ピンゾロ）を大きな文字で出す。次の勝負の賭けでサイコロを片付ける', async ({ page }) => {
+  const v = chView('betting');
+  v.phase = 'dealer';
+  v.seats = [null, { pid: 'me', name: long[0], bet: 10000, deposit: 50000, throws: [], hand: null, result: null, mult: 0, net: 0, fee: 0, away: false, leaving: false }, null, null];
+  await openChinchiro(page, v);
+  const v2 = JSON.parse(JSON.stringify(v));
+  v2.dealer = { throws: [{ dice: [1, 1, 1], out: -1, hand: { kind: 'pinzoro', n: 1 }, seq: 9 }], hand: { kind: 'pinzoro', n: 1 } };
+  v2.rollingUntil = Date.now() + 2600;
+  const before = await page.evaluate((v2) => {
+    const ui = (window as any).__ch;
+    ui.update(v2);
+    for (let i = 0; i < 6; i++) ui.draw(1 / 60);
+    return { call: document.querySelectorAll('[data-ch-call]').length, hand: document.querySelectorAll('[data-ch-dealer-hand]').length };
+  }, v2);
+  // 転がっている間は、役を出さない（出目の字も）
+  expect(before).toEqual({ call: 0, hand: 0 });
+  await page.evaluate(() => {
+    const ui = (window as any).__ch;
+    for (let i = 0; i < 200; i++) ui.draw(1 / 60);
+  });
+  await expect(page.locator('[data-ch-call="pinzoro"]')).toContainText('ピンゾロ');
+  await expect(page.locator('[data-ch-call="pinzoro"]')).toContainText('子は 5 倍払い');
+  await expect(page.locator('[data-ch-dealer-hand="pinzoro"]')).toBeVisible();
+  const sounds: string[] = await page.evaluate(() => (window as any).__chSounds);
+  expect(sounds).toContain('diceBowl');
+  expect(sounds).toContain('chinBig');
+  // 次の勝負の賭け: サイコロと大きな文字を片付ける
+  const v3 = JSON.parse(JSON.stringify(v));
+  v3.phase = 'betting';
+  v3.round = 5;
+  await page.evaluate((v3) => (window as any).__ch.update(v3), v3);
+  await expect(page.locator('[data-ch-call]')).toHaveCount(0);
+});

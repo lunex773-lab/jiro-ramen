@@ -36,6 +36,7 @@ import { tableInfo, UgScene } from './scene';
 import { BlackjackUi } from './blackjack-ui';
 import { PokerUi } from './poker-ui';
 import { MahjongUi } from './mahjong-ui';
+import { ChinchiroUi } from './chinchiro-ui';
 import { TradeUi } from './trade-ui';
 import { SlotUi } from './slot-ui';
 import { SlotSound } from './slot-sound';
@@ -139,7 +140,8 @@ export class UndergroundMode {
   private tables = new Map<string, UgTableView>();
   /** 座っている台 */
   private seated: string | null = null;
-  private tableUi: { el: HTMLElement; update(v: UgTableView): void; tick(): void; dispose?(): void; jackpot?(coins: number): void } | null = null;
+  /** 座った台の画面（draw があれば、地下の部屋の代わりにその 3D を描く。チンチロの丼） */
+  private tableUi: { el: HTMLElement; update(v: UgTableView): void; tick(): void; dispose?(): void; jackpot?(coins: number): void; draw?(dt: number): void } | null = null;
   /** スロットの効果音（地下にいる間ずっと。ジャックポットの知らせにも使う）。大きさは地下カジノの効果音の大きさに従う */
   private slotSound = new SlotSound(
     () => this.o.sound?.enabled() ?? true,
@@ -373,6 +375,15 @@ export class UndergroundMode {
       );
       if (!ok) return;
     }
+    if (t.game === 'chinchiro') {
+      const ok = await confirmDialog(
+        this.o.root,
+        t.name,
+        `親はディーラーで、子は 1 人ずつ親と勝負します。賭けるときは、賭け金の5倍を預かり金として会社のお金から預けます（親がピンゾロを出すと子は5倍払いのため）。精算で残りを返し、勝ちからは寺銭5%を引きます。最低賭け金 ${yenStr(t.minBet ?? 1000)}。`,
+        '座る',
+      );
+      if (!ok) return;
+    }
     let amount: number | undefined;
     if (t.game === 'holdem') {
       const bb = t.blinds![1];
@@ -437,6 +448,20 @@ export class UndergroundMode {
         money: () => this.money,
       }, () => this.fxLevel());
       this.tableUi = { el: ui.el, update: (v) => v.game === 'holdem' && ui.update(v), tick: () => ui.tick() };
+    } else if (def?.game === 'chinchiro') {
+      const ui = new ChinchiroUi(
+        this.myId,
+        {
+          bet: (amount) => void this.tableOp(id, { k: 'bet', amount }),
+          roll: () => void this.tableOp(id, { k: 'roll' }),
+          leave: () => void this.tableOp(id, { k: 'leave' }),
+          money: () => this.money,
+        },
+        this.o.renderer,
+        (sid, o) => this.sfx.play(sid, o),
+        () => this.fxLevel(),
+      );
+      this.tableUi = { el: ui.el, update: (v) => v.game === 'chinchiro' && ui.update(v), tick: () => ui.tick(), dispose: () => ui.dispose(), draw: (dt) => ui.draw(dt) };
     } else {
       const ui = new BlackjackUi(this.myId, {
         bet: (amount) => void this.tableOp(id, { k: 'bet', amount }),
@@ -716,7 +741,9 @@ export class UndergroundMode {
       this.sfx.warm();
     }
     this.scene.update(t, dt);
-    this.scene.render();
+    // チンチロの台に座っている間は、地下の部屋の代わりに座卓と丼を描く
+    if (this.tableUi?.draw) this.tableUi.draw(dt);
+    else this.scene.render();
     // 注視している物（1 秒に 10 回）
     this.focusAcc += dt;
     if (this.focusAcc >= 0.1) {
@@ -784,7 +811,7 @@ export class UndergroundMode {
         h('div', { class: 'ug-card-title' }, info.title),
         h('div', { class: 'ug-card-seats' }, `参加 ${seatsOf(this.tables.get(tbl.id)).filter((x) => x).length} / ${tbl.seats.length} 人`),
         ...info.lines.map((l) => h('div', { class: 'ug-card-line' }, l)),
-        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : '「参加」で席に座ります'),
+        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : tbl.game === 'chinchiro' ? '「参加」で座り、勝負ごとに賭けます（預かりは賭け金の5倍）' : '「参加」で席に座ります'),
       );
       this.card.hidden = false;
     }
@@ -910,6 +937,15 @@ export class UndergroundMode {
    */
   private tableSounds(prev: UgTableView | null, v: UgTableView): void {
     if (!prev || !this.welcomed || this.leaving) return;
+    // チンチロ: 座っている台の音は台の画面が鳴らす（サイコロが丼に当たる時に合わせる）。ほかの台は、振ったときに丼の音を台の所から小さく
+    if (v.game === 'chinchiro' && prev.game === 'chinchiro') {
+      if (this.seated === v.id) return;
+      const def = UG_MAP.tables.find((x) => x.id === v.id);
+      if (def && chLastSeq(v) > chLastSeq(prev)) {
+        for (const [d, g] of [[0.35, 0.8], [0.55, 0.5], [0.8, 0.3]] as const) this.sfx.playAt('diceBowl', def.pos, this.ear(), { delay: d, gain: g, ambient: true, maxDist: 12 });
+      }
+      return;
+    }
     let cues: Cue[] = [];
     if (v.game === 'blackjack' && prev.game === 'blackjack') cues = bjCues(prev, v, this.myId);
     else if (v.game === 'holdem' && prev.game === 'holdem') cues = heCues(prev, v, this.myId);
@@ -1097,6 +1133,14 @@ function buyInDialog(root: HTMLElement, name: string, min: number, def: number, 
     );
     root.appendChild(overlay);
   });
+}
+
+/** チンチロの台の、いちばん新しい振りの番号 */
+function chLastSeq(v: Extract<UgTableView, { game: 'chinchiro' }>): number {
+  let m = 0;
+  for (const t of v.dealer.throws) m = Math.max(m, t.seq);
+  for (const s of v.seats) for (const t of s?.throws ?? []) m = Math.max(m, t.seq);
+  return m;
 }
 
 /** 台の席（スロットは 1 席） */

@@ -32,6 +32,11 @@ export type SfxId =
   | 'mjShuffle'
   | 'mjDraw'
   | 'mjEnd'
+  // チンチロ（サイコロが丼・卓に当たる。大きい役・悪い役）
+  | 'diceBowl'
+  | 'diceTable'
+  | 'chinBig'
+  | 'chinBad'
   // 共用の場所・画面
   | 'elevDing'
   | 'door'
@@ -52,12 +57,13 @@ export const SFX_IDS: readonly SfxId[] = [
   'card', 'flip', 'chip', 'chips', 'collect', 'knock', 'stand', 'fold', 'allin', 'pot', 'shuffle',
   'win', 'blackjack', 'bust', 'push',
   'tileDraw', 'tileDiscard', 'tilePlace', 'riichi', 'ron', 'tsumo', 'dora', 'score', 'mjShuffle', 'mjDraw', 'mjEnd',
+  'diceBowl', 'diceTable', 'chinBig', 'chinBad',
   'elevDing', 'door', 'elevHum', 'uiTick', 'uiOpen', 'uiConfirm', 'cash', 'gesture',
   'glass', 'ice', 'pour', 'cup', 'page',
 ];
 
 /** よく続けて鳴る音は 3 通り作る */
-export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2 };
+export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2, diceBowl: 3, diceTable: 2 };
 
 /** 作るときの標本化の周波数（鐘の倍音もこの半分より下に収まる） */
 export const SFX_SR = 24000;
@@ -317,6 +323,52 @@ export function renderSfx(id: SfxId, variant = 0, sr = SFX_SR): Float32Array {
       b.bell(0, 659.3, 0.4, 0.6, 0.5);
       b.bell(0.16, 659.3, 0.35, 0.6, 0.5);
       return b.done(0.34);
+    case 'diceBowl': {
+      // サイコロが丼（磁器）に当たる「チン」: 高く澄んだ、少し響く当たり
+      b = new Buf(sr, 0.4);
+      const k = 0.94 + r() * 0.12;
+      b.noise(0, 0.004, 7000, 7000, 0.8, 0.5, decay(6), r, 'high');
+      b.modes(0, [
+        [3150 * k, 0.09, 1],
+        [4720 * k, 0.06, 0.55],
+        [6980 * k, 0.035, 0.35],
+        [1880 * k, 0.05, 0.3],
+        [9100 * k, 0.02, 0.15],
+      ]);
+      return b.done(0.42);
+    }
+    case 'diceTable': {
+      // サイコロが卓（木）に落ちる「コトッ」
+      b = new Buf(sr, 0.16);
+      const k = 0.92 + r() * 0.16;
+      b.noise(0, 0.006, 2500, 1500, 0.8, 0.6, decay(5), r);
+      b.modes(0, [
+        [520 * k, 0.03, 1],
+        [1240 * k, 0.018, 0.5],
+        [2350 * k, 0.01, 0.3],
+      ]);
+      b.modes(0.045 + r() * 0.01, [[540 * k, 0.015, 0.4], [1300 * k, 0.01, 0.2]], 0.5);
+      return b.done(0.4);
+    }
+    case 'chinBig': {
+      // 大きい役（ピンゾロ・ゾロ目・シゴロ）: 拍子木を 2 回打ち、澄んだ鐘が上がっていく
+      b = new Buf(sr, 2.2);
+      for (const at of [0, 0.16]) {
+        b.noise(at, 0.006, 4200, 4200, 0.9, 0.7, decay(5), r, 'high');
+        b.modes(at, [[1950, 0.03, 1], [3320, 0.018, 0.55], [880, 0.025, 0.4]], 0.9);
+      }
+      b.modes(0.34, [[96, 0.22, 1], [192, 0.1, 0.35]], 0.7);
+      [880, 1046.5, 1318.5, 1760].forEach((f, i) => b.bell(0.36 + i * 0.09, f, 0.45, 1.2));
+      return b.done(0.58);
+    }
+    case 'chinBad':
+      // 悪い役（ヒフミ・ションベン）: 低く鈍い「ドン」と、下がっていく 2 つの音
+      b = new Buf(sr, 1.1);
+      b.modes(0, [[78, 0.25, 1], [156, 0.1, 0.4], [234, 0.05, 0.15]], 0.9);
+      b.noise(0, 0.05, 500, 200, 0.8, 0.3, decay(4), r, 'low');
+      b.bell(0.12, 349.2, 0.35, 0.55, 0.4);
+      b.bell(0.32, 261.6, 0.35, 0.65, 0.4);
+      return b.done(0.48);
     case 'tileDraw':
       b = new Buf(sr, 0.07);
       b.modes(0, [[2200 * (0.96 + r() * 0.08), 0.01, 1], [3500, 0.007, 0.5]]);
@@ -476,6 +528,7 @@ export const SFX_PRIORITY: Record<SfxId, 0 | 1 | 2 | 3 | 4> = {
   card: 2, flip: 2, chip: 2, chips: 2, collect: 2, knock: 2, stand: 3, fold: 2, allin: 1, pot: 1, shuffle: 2,
   win: 1, blackjack: 0, bust: 1, push: 1,
   tileDraw: 2, tileDiscard: 2, tilePlace: 2, riichi: 1, ron: 0, tsumo: 0, dora: 2, score: 2, mjShuffle: 3, mjDraw: 1, mjEnd: 1,
+  diceBowl: 2, diceTable: 2, chinBig: 0, chinBad: 1,
   elevDing: 3, door: 3, elevHum: 3, uiTick: 3, uiOpen: 3, uiConfirm: 3, cash: 3, gesture: 3,
   glass: 4, ice: 4, pour: 4, cup: 4, page: 4,
 };

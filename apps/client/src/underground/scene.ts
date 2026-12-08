@@ -24,6 +24,11 @@ import { createWeapon } from '../render/models/weapons';
 import { SlotCorner } from './slot-scene';
 
 const HORIZONTAL_FOV = 100;
+
+/** チンチロの台の親（座布団に座る NPC） */
+function chinDealer(def: UgNpcDef): boolean {
+  return !!def.tableId && UG_MAP.tables.find((t) => t.id === def.tableId)?.game === 'chinchiro';
+}
 const EYE = 1.58;
 
 function std(key: string, p: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
@@ -160,6 +165,105 @@ function carpetTex(base: string, pattern: string): THREE.CanvasTexture {
   );
 }
 
+/** 畳（い草の細い目と、黒い縁。1 枚 0.9×1.8 を縦横に敷く） */
+function tatamiTex(): THREE.CanvasTexture {
+  return cached('ugtex:tatami', () =>
+    canvasTexture(
+      256,
+      256,
+      (c, w, h) => {
+        // 2 枚（縦に 1 枚・横に 1 枚）で 1 区画。い草の目は細い横線
+        const mat = (x: number, y: number, ww: number, hh: number, across: boolean) => {
+          c.fillStyle = '#8f8a4e';
+          c.fillRect(x, y, ww, hh);
+          c.strokeStyle = 'rgba(60,58,24,0.28)';
+          c.lineWidth = 1;
+          if (across) {
+            for (let i = x + 2; i < x + ww; i += 3) {
+              c.beginPath();
+              c.moveTo(i, y);
+              c.lineTo(i, y + hh);
+              c.stroke();
+            }
+          } else {
+            for (let i = y + 2; i < y + hh; i += 3) {
+              c.beginPath();
+              c.moveTo(x, i);
+              c.lineTo(x + ww, i);
+              c.stroke();
+            }
+          }
+          // 日焼けのむら
+          const g = c.createLinearGradient(x, y, x + ww, y + hh);
+          g.addColorStop(0, 'rgba(255,240,170,0.08)');
+          g.addColorStop(1, 'rgba(40,30,0,0.12)');
+          c.fillStyle = g;
+          c.fillRect(x, y, ww, hh);
+          // 縁（黒い布）
+          c.fillStyle = '#2a241a';
+          if (across) {
+            c.fillRect(x, y, ww, 3);
+            c.fillRect(x, y + hh - 3, ww, 3);
+          } else {
+            c.fillRect(x, y, 3, hh);
+            c.fillRect(x + ww - 3, y, 3, hh);
+          }
+          c.strokeStyle = 'rgba(40,34,20,0.5)';
+          c.strokeRect(x + 0.5, y + 0.5, ww - 1, hh - 1);
+        };
+        mat(0, 0, w / 2, h, false);
+        mat(w / 2, 0, w / 2, h / 2, true);
+        mat(w / 2, h / 2, w / 2, h / 2, true);
+      },
+      { repeat: true },
+    ),
+  );
+}
+
+/** ふすま（古びた生成りの紙に、薄い墨の山並みと、黒い縁・引き手） */
+function fusumaTex(): THREE.CanvasTexture {
+  return cached('ugtex:fusuma', () =>
+    canvasTexture(
+      256,
+      256,
+      (c, w, h) => {
+        c.fillStyle = '#c9b68f';
+        c.fillRect(0, 0, w, h);
+        // 紙のしみ
+        for (let i = 0; i < 24; i++) {
+          c.fillStyle = `rgba(110,80,40,${0.012 + (i % 5) * 0.006})`;
+          const x = (i * 97) % w;
+          const y = (i * 61) % h;
+          c.beginPath();
+          c.ellipse(x, y, 10 + (i % 7) * 4, 6 + (i % 4) * 3, 0, 0, Math.PI * 2);
+          c.fill();
+        }
+        // 墨の山並み（下の方）
+        c.fillStyle = 'rgba(40,36,30,0.16)';
+        c.beginPath();
+        c.moveTo(0, h * 0.72);
+        for (let x = 0; x <= w; x += 16) c.lineTo(x, h * (0.62 + 0.1 * Math.sin(x * 0.045) + 0.05 * Math.sin(x * 0.13)));
+        c.lineTo(w, h);
+        c.lineTo(0, h);
+        c.fill();
+        // 縁と引き手（2 枚で 1 組）
+        c.fillStyle = '#1a120c';
+        c.fillRect(0, 0, 5, h);
+        c.fillRect(w / 2 - 2, 0, 4, h);
+        c.fillRect(w - 5, 0, 5, h);
+        c.fillRect(0, 0, w, 6);
+        c.fillStyle = '#2a1f16';
+        for (const x of [w / 2 - 22, w / 2 + 22]) {
+          c.beginPath();
+          c.arc(x, h * 0.5, 7, 0, Math.PI * 2);
+          c.fill();
+        }
+      },
+      { repeat: true },
+    ),
+  );
+}
+
 const M = {
   wood: () => {
     const t = woodFloorTex();
@@ -172,6 +276,14 @@ const M = {
   carpetGreen: () => std('carpetGreen', { map: carpetTex('#0f241c', 'rgba(140,120,60,0.18)'), roughness: 1 }),
   carpetDark: () => std('carpetDark', { map: carpetTex('#1a1412', 'rgba(110,80,40,0.2)'), roughness: 1 }),
   carpetSlots: () => std('carpetSlots', { map: carpetTex('#10122a', 'rgba(200,160,60,0.28)'), roughness: 1 }),
+  tatami: () => std('tatami', { map: tatamiTex(), roughness: 0.95 }),
+  fusuma: () => std('fusuma', { map: fusumaTex(), roughness: 0.9 }),
+  zabuton: () => std('ugZabuton', { color: '#5a1622', roughness: 0.9 }),
+  zabutonDealer: () => std('ugZabutonDealer', { color: '#1e2a48', roughness: 0.9 }),
+  zataku: () => std('ugZataku', { color: '#4a2a16', roughness: 0.35, metalness: 0.03 }),
+  ceramic: () => std('ugCeramic', { color: '#f3ede2', roughness: 0.25 }),
+  bowlRed: () => std('ugBowlRed', { color: '#9e1a14', roughness: 0.3 }),
+  bulb: () => std('ugBulb', { color: '#fff2c8', emissive: '#ffcf7a', emissiveIntensity: 2.4, roughness: 0.3 }),
   ceiling: () => std('ugCeiling', { color: '#0b0a0a', roughness: 1 }),
   wainscot: () => std('ugWainscot', { color: '#2a1a12', roughness: 0.5, metalness: 0.05 }),
   darkWood: () => std('ugDarkWood', { color: '#24150d', roughness: 0.45, metalness: 0.05 }),
@@ -202,14 +314,22 @@ function floorMat(f: UgFloor): THREE.Material {
       return M.carpetDark();
     case 'slots':
       return M.carpetSlots();
+    case 'chinchiro':
+      return M.tatami();
     default:
       return M.stone();
   }
 }
 
-/** 床の area の壁の素材（ホールとロビーはレンガ、ほかはコンクリート） */
+/** 壁のそばの床（少し外まで見る） */
+function floorNear(x: number, z: number): UgFloor | undefined {
+  return UG_MAP.floors.find((q) => x >= q.x0 - 0.2 && x <= q.x1 + 0.2 && z >= q.z0 - 0.2 && z <= q.z1 + 0.2);
+}
+
+/** 床の area の壁の素材（ホールとロビーはレンガ、チンチロの小部屋はふすま、ほかはコンクリート） */
 function wallMatAt(x: number, z: number): THREE.Material {
-  const f = UG_MAP.floors.find((q) => x >= q.x0 - 0.2 && x <= q.x1 + 0.2 && z >= q.z0 - 0.2 && z <= q.z1 + 0.2);
+  const f = floorNear(x, z);
+  if (f?.area === 'chinchiro') return M.fusuma();
   return f && (f.area === 'hall' || f.area === 'lobby' || f.area === 'lounge') ? M.brick() : M.concrete();
 }
 
@@ -229,7 +349,7 @@ function subtractRect(a: Rect, b: Rect): Rect[] {
 }
 
 /** 床の重なる所を描かない順（部屋が先、通路はあと。先に置いた床の所はあとの床から切り取る） */
-const FLOOR_ORDER = ['hall', 'casino', 'mahjong', 'market', 'lobby', 'lounge', 'slots'];
+const FLOOR_ORDER = ['hall', 'casino', 'mahjong', 'market', 'lobby', 'lounge', 'slots', 'chinchiro'];
 
 /** 部屋の形（床・天井・壁・間接照明の帯）を作る */
 function buildShell(b: GeoBuilder): void {
@@ -255,7 +375,16 @@ function buildShell(b: GeoBuilder): void {
     const cx = (wl.x0 + wl.x1) / 2 - wl.nx * (T / 2);
     const cz = (wl.z0 + wl.z1) / 2 - wl.nz * (T / 2);
     const mat = wallMatAt((wl.x0 + wl.x1) / 2 + wl.nx * 0.3, (wl.z0 + wl.z1) / 2 + wl.nz * 0.3);
-    b.box(mat, alongX ? len : T, wl.h, alongX ? T : len, { x: cx, y: wl.h / 2, z: cz, uv: 1.4 });
+    b.box(mat, alongX ? len : T, wl.h, alongX ? T : len, { x: cx, y: wl.h / 2, z: cz, uv: mat === M.fusuma() ? 1.8 : 1.4 });
+    if (mat === M.fusuma()) {
+      // 和室: 腰板の代わりに畳寄せ（黒い木）と、ふすまの上の長押（なげし）
+      const jx = (wl.x0 + wl.x1) / 2 + wl.nx * 0.02;
+      const jz = (wl.z0 + wl.z1) / 2 + wl.nz * 0.02;
+      b.box(M.darkWood(), alongX ? len : 0.04, 0.05, alongX ? 0.04 : len, { x: jx, y: 0.025, z: jz });
+      b.box(M.darkWood(), alongX ? len : 0.07, 0.09, alongX ? 0.07 : len, { x: jx, y: 1.9, z: jz });
+      b.box(M.wainscot(), alongX ? len : 0.03, wl.h - 1.95, alongX ? 0.03 : len, { x: jx - wl.nx * 0.01, y: 1.95 + (wl.h - 1.95) / 2, z: jz - wl.nz * 0.01 });
+      continue;
+    }
     // 腰板（ダークウッド）と、天井の近くの間接照明の帯（上向きに光る細い棚）
     const ix = (wl.x0 + wl.x1) / 2 + wl.nx * 0.03;
     const iz = (wl.z0 + wl.z1) / 2 + wl.nz * 0.03;
@@ -399,11 +528,33 @@ function chair(b: GeoBuilder, p: Vec2, faceTo: Vec2): void {
   b.box(M.leather(), 0.5, 0.5, 0.1, { x: p.x + bx * 0.22, y: 0.7, z: p.z + bz * 0.22, ry: yaw });
 }
 
+/** チンチロの座卓（低い卓・4 本の脚・まん中の丼）と座布団・裸電球 */
+function buildZataku(b: GeoBuilder, t: UgTableDef): void {
+  const H = 0.33;
+  b.box(M.zataku(), t.w, 0.045, t.d, { x: t.pos.x, y: H - 0.0225, z: t.pos.z });
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.box(M.zataku(), 0.07, H - 0.045, 0.07, { x: t.pos.x + sx * (t.w / 2 - 0.09), y: (H - 0.045) / 2, z: t.pos.z + sz * (t.d / 2 - 0.09) });
+  // 丼（白い器に赤い帯）
+  b.cyl(M.ceramic(), 0.15, 0.065, 0.12, 20, { x: t.pos.x, y: H, z: t.pos.z });
+  b.cyl(M.bowlRed(), 0.152, 0.148, 0.022, 20, { x: t.pos.x, y: H + 0.085, z: t.pos.z, open: true });
+  // 座布団（子は臙脂、親は紺）
+  for (const s of t.seats) b.box(M.zabuton(), 0.55, 0.08, 0.55, { x: s.x, y: 0.04, z: s.z, ry: Math.atan2(t.pos.x - s.x, t.pos.z - s.z) });
+  if (t.dealer) b.box(M.zabutonDealer(), 0.6, 0.09, 0.6, { x: t.dealer.x, y: 0.045, z: t.dealer.z });
+  // 裸電球（天井から 1 本のコードで下がる）
+  const ceil = UG_MAP.floors.find((f) => f.area === 'chinchiro')?.h ?? 2.9;
+  b.cyl(M.black(), 0.005, 0.005, ceil - 1.55, 4, { x: t.pos.x, y: 1.55, z: t.pos.z });
+  b.cyl(M.brass(), 0.022, 0.022, 0.05, 8, { x: t.pos.x, y: 1.5, z: t.pos.z });
+  b.add(M.bulb(), new THREE.SphereGeometry(0.05, 12, 9), { x: t.pos.x, y: 1.46, z: t.pos.z });
+}
+
 /** カジノと麻雀の台 */
 function buildTables(b: GeoBuilder): void {
   for (const t of UG_MAP.tables) {
     // スロットの台は slot-scene.ts（画面が動くので別に作る）
     if (t.game === 'slot') continue;
+    if (t.game === 'chinchiro') {
+      buildZataku(b, t);
+      continue;
+    }
     if (t.game === 'mahjong') {
       // 全自動卓（緑の羅紗・黒い縁・真ちゅうの角）
       b.box(M.black(), t.w, 0.7, t.d, { x: t.pos.x, y: 0.35, z: t.pos.z });
@@ -592,7 +743,8 @@ export class UgScene {
     for (const def of UG_MAP.npcs) {
       const model = createCharacter({ kind: 'customer', seed: hashId(def.id), look: def.role === 'merchant' ? 'merchant' : 'bartender' });
       model.setLabel(def.role === 'merchant' ? '商人' : def.role === 'bartender' ? 'バーテンダー' : null);
-      model.group.position.set(def.pos.x, 0, def.pos.z);
+      // チンチロの親は座布団に座る（座る形のまま床まで下げる。脚は卓と床に隠れる）
+      model.group.position.set(def.pos.x, chinDealer(def) ? -0.34 : 0, def.pos.z);
       model.group.rotation.y = def.yaw;
       this.scene.add(model.group);
       this.npcs.push({ def, model });
@@ -667,7 +819,7 @@ export class UgScene {
       const walking = c.mv || c.shown.distanceTo(c.target) > 0.05;
       c.model.update(c.g === 'sit' && !walking ? 'sit' : walking ? 'walk' : 'stand', t, dt);
     }
-    for (const n of this.npcs) n.model.update(n.def.role === 'bartender' ? 'work' : 'stand', t, dt);
+    for (const n of this.npcs) n.model.update(n.def.role === 'bartender' ? 'work' : chinDealer(n.def) ? 'sit' : 'stand', t, dt);
     // スロットの台の画面・ジャックポットの演出（当たると地下じゅうの照明が金色に脈打つ）
     this.slots.update(t, dt);
     const glow = this.slots.jpGlow;
@@ -708,6 +860,17 @@ export function tableInfo(t: UgTableDef): { title: string; lines: string[] } {
         `1ゲーム ${m.bet}枚（¥${(m.bet * SLOT.coinYen).toLocaleString('ja-JP')}）・1枚 = ¥${SLOT.coinYen}・${m.note}`,
         `BIG ${m.bigCap.toLocaleString('ja-JP')}枚・REG ${m.regCap.toLocaleString('ja-JP')}枚まで（ボーナス中もBETを使う）・JIRO! が光ったら 7・BAR を目押し`,
         '座るときにコインを買い、立つときに残りを円に戻す・共通のジャックポットあり',
+      ],
+    };
+  }
+  if (t.game === 'chinchiro') {
+    const mb = t.minBet ?? 1000;
+    return {
+      title: t.name,
+      lines: [
+        '親はディーラー。子は 4 人まで・1 人ずつ親と勝負（目が出るまで 3 回まで振る）',
+        'ピンゾロ 5倍・ゾロ目 3倍・シゴロ 2倍・目は数で勝負・ヒフミ 2倍払い・目なし/ションベンは負け',
+        `最低賭け金 ¥${mb.toLocaleString('ja-JP')}・預かりは賭け金の5倍（残りは精算で戻る）・勝ちから寺銭5%`,
       ],
     };
   }

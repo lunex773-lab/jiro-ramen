@@ -8,6 +8,7 @@
 //   西: 麻雀（東風戦の卓・半荘戦の卓）
 //   北の端: 闇取引所（商人）
 //   カジノの南: スロットコーナー（3 機種 × 3 台。奥の壁にジャックポットの大きな表示）
+//   カジノの北: チンチロの畳の小部屋（3 卓。オーナーの指示 2026-12-08: 賭場の雰囲気。カジノから短い通路で入る）
 // 西の通路の南・北と、ホールの北東・北西は空けてあり、施設を足せる
 
 import type { Vec2 } from '../types';
@@ -20,7 +21,7 @@ export interface UgRect {
   z1: number;
 }
 
-export type UgArea = 'lobby' | 'lounge' | 'hall' | 'casino' | 'mahjong' | 'market' | 'corridor' | 'slots';
+export type UgArea = 'lobby' | 'lounge' | 'hall' | 'casino' | 'mahjong' | 'market' | 'corridor' | 'slots' | 'chinchiro';
 
 /** 歩ける床（部屋と通路）。重なっていてよい（つながっている所は重ねる） */
 export interface UgFloor extends UgRect {
@@ -30,7 +31,7 @@ export interface UgFloor extends UgRect {
   h: number;
 }
 
-export type UgGame = 'blackjack' | 'holdem' | 'mahjong' | 'slot';
+export type UgGame = 'blackjack' | 'holdem' | 'mahjong' | 'slot' | 'chinchiro';
 
 export interface UgTableDef {
   id: string;
@@ -46,7 +47,7 @@ export interface UgTableDef {
   /** 席（4 つ。プレイヤーが座る所）と、ディーラーの立つ所（麻雀はなし） */
   seats: Vec2[];
   dealer: Vec2 | null;
-  /** ブラックジャック: 最低賭け金 */
+  /** ブラックジャック・チンチロ: 最低賭け金 */
   minBet?: number;
   /** ポーカー（テキサスホールデム）: ブラインド */
   blinds?: [number, number];
@@ -103,6 +104,13 @@ function slotTable(id: string, name: string, pos: Vec2, model: SlotModelId): UgT
   return { id, game: 'slot', name, pos, yaw, w: 0.8, d: 0.6, seats: [local(pos, yaw, 0, -0.85)], dealer: null, slotModel: model };
 }
 
+function chinchiroTable(id: string, name: string, pos: Vec2, minBet: number): UgTableDef {
+  // 畳の上の低い卓（座卓）。奥（+z）に親（ディーラー）、手前と左右に子の 4 席（座布団）。丼は卓の真ん中
+  const yaw = 0;
+  const seats = [local(pos, yaw, -1.25, -0.2), local(pos, yaw, -0.45, -0.95), local(pos, yaw, 0.45, -0.95), local(pos, yaw, 1.25, -0.2)];
+  return { id, game: 'chinchiro', name, pos, yaw, w: 1.7, d: 1.0, seats, dealer: local(pos, yaw, 0, 0.95), minBet };
+}
+
 function mahjongTable(id: string, name: string, pos: Vec2, length: 'tonpu' | 'hanchan', mjRate: number): UgTableDef {
   // 正方形の全自動卓。東南西北の 4 席（席の順は反時計回り）
   const seats = [local(pos, 0, 0, -0.95), local(pos, 0, 0.95, 0), local(pos, 0, 0, 0.95), local(pos, 0, -0.95, 0)];
@@ -124,6 +132,9 @@ export const UG_MAP = (() => {
     // スロットコーナー（オーナーの指示 2026-12-02: カジノの南に専用の部屋）。カジノから短い通路で入る
     { id: 'corrSouth', area: 'corridor', x0: 21, z0: -2, x1: 25, z1: 1.5, h: 3.2 },
     { id: 'slots', area: 'slots', x0: 15, z0: -10.5, x1: 31, z1: -1.5, h: 3.8 },
+    // チンチロの畳の小部屋（オーナーの指示 2026-12-08: カジノの北。低い天井・裸電球・ふすま）。カジノの北の壁のまん中から短い通路で入る
+    { id: 'corrChin', area: 'corridor', x0: 21.5, z0: 18.5, x1: 24.5, z1: 23.5, h: 3.0 },
+    { id: 'chinchiro', area: 'chinchiro', x0: 16, z0: 23, x1: 30, z1: 31, h: 2.9 },
   ];
   const elevator = {
     /** かご（ロビーの南の壁の向こう） */
@@ -157,6 +168,10 @@ export const UG_MAP = (() => {
     mahjongTable('mj4', '麻雀 半荘戦 ¥10,000', { x: -21, z: 13.4 }, 'hanchan', 10_000),
     mahjongTable('mj5', '麻雀 東風戦 ¥100,000', { x: -16.8, z: 6.6 }, 'tonpu', 100_000),
     mahjongTable('mj6', '麻雀 半荘戦 ¥100,000', { x: -16.8, z: 13.4 }, 'hanchan', 100_000),
+    // チンチロ 3 卓（オーナーの指示 2026-12-08: 最低の賭け金 ¥1,000・¥10,000・¥100,000）。入口から見て左から
+    chinchiroTable('ch1', 'チンチロ ¥1,000〜', { x: 19, z: 27.6 }, 1000),
+    chinchiroTable('ch2', 'チンチロ ¥10,000〜', { x: 23, z: 28.2 }, 10_000),
+    chinchiroTable('ch3', 'チンチロ ¥100,000〜', { x: 27, z: 27.6 }, 100_000),
     // スロット 3 機種 × 3 台（オーナーの指示 2026-12-02）。入口に近い列から STANDARD・PREMIUM・HIGH ROLLER
     ...(['standard', 'premium', 'high_roller'] as const).flatMap((model, row) =>
       [21.4, 23, 24.6].map((x, i) =>

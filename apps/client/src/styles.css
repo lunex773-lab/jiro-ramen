@@ -2721,3 +2721,64 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .store-mode-box { margin: 6px 0 10px; }
 .store-mode-box h5 { margin: 0 0 6px; }
 .store-mode-box .seg:disabled { opacity: 0.45; cursor: default; }
+
+/* ───── チンチロ（オーナーの指示 2026-12-08）: まん中は 3D の座卓と丼（透かして見せる）。上に親、左右に子の 4 席 ───── */
+.cas-ch { background: transparent; }
+.cas-ch::before { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 72% 64% at 50% 52%, transparent 58%, rgba(10, 6, 3, 0.5) 100%); }
+.cas-ch .cas-info { background: rgba(30, 18, 10, 0.82); border-color: rgba(255, 214, 150, 0.3); }
+.cas-ch .cas-info b { color: #ffcf7a; }
+.chx-stage { pointer-events: none; }
+.chx-stage > * { pointer-events: auto; }
+.chx-dealer { position: absolute; top: 40px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.chx-who { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
+.chx-oya { background: radial-gradient(circle at 35% 30%, #4a5f9a, #1a2448); font-family: 'Hiragino Mincho ProN', 'Yu Mincho', serif; }
+.chx-plate { flex: 0 1 auto; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; background: rgba(24, 14, 8, 0.8); border: 1px solid rgba(255, 214, 150, 0.28); border-radius: 9px; padding: 2px 8px; font-size: 11px; line-height: 1.25; }
+.chx-plate b { max-width: 100%; font-size: 12px; color: #fff3dc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chx-plate span { color: #e8d6b8; white-space: nowrap; }
+.chx-plate small { color: #ffb4a0; font-size: 10px; white-space: nowrap; }
+.chx-dealer.turn .chx-plate, .chx-seat.turn .chx-plate { border-color: #ffd84a; box-shadow: 0 0 0 2px rgba(255, 216, 74, 0.35), 0 0 14px rgba(255, 200, 60, 0.45); }
+.chx-seat.mine .chx-plate { background: rgba(70, 34, 12, 0.9); border-color: rgba(255, 190, 110, 0.75); }
+.chx-rules { margin-top: 2px; font-size: 10px; line-height: 1.35; color: #f4e6cc; background: rgba(24, 14, 8, 0.72); border-radius: 8px; padding: 2px 8px; text-align: center; white-space: nowrap; pointer-events: none; }
+.chx-seats { position: absolute; inset: 0; pointer-events: none; }
+.chx-seat { position: absolute; width: clamp(130px, 20cqw, 190px); display: flex; flex-direction: column; align-items: flex-start; gap: 3px; pointer-events: auto; }
+.chx-seat.empty { align-items: center; justify-content: center; height: 34px; border: 1px dashed rgba(255, 236, 205, 0.25); border-radius: 10px; color: rgba(255, 236, 205, 0.45); background: rgba(0, 0, 0, 0.18); }
+.chx-seats > :nth-child(1) { left: 6px; top: 27%; }
+.chx-seats > :nth-child(2) { left: 6px; top: 55%; }
+.chx-seats > :nth-child(3) { right: 6px; top: 55%; align-items: flex-end; }
+.chx-seats > :nth-child(4) { right: 6px; top: 27%; align-items: flex-end; }
+.chx-seats > :nth-child(n + 3) .chx-who { flex-direction: row-reverse; }
+.chx-seats > :nth-child(n + 3) .chx-plate { align-items: flex-end; }
+.chx-seats > :nth-child(n + 3) .chx-row { flex-direction: row-reverse; }
+.chx-row { display: flex; align-items: center; gap: 4px; }
+.chx-throws { display: flex; gap: 3px; }
+.chx-throw { display: inline-flex; gap: 1px; background: rgba(250, 244, 230, 0.92); border-radius: 5px; padding: 0 3px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5); }
+.chx-throw:not(:last-child) { opacity: 0.5; }
+.chx-throw:not(:last-child) i { font-size: 12px; }
+.chx-throw i { font-style: normal; font-size: 17px; line-height: 1.1; color: #1d1712; }
+.chx-throw i.red { color: #c81e1e; }
+.chx-throw i.gone { opacity: 0.25; text-decoration: line-through; }
+.chx-hand { font: 900 13px/1.15 'Hiragino Mincho ProN', 'Yu Mincho', serif; padding: 2px 7px; border-radius: 6px; background: rgba(0, 0, 0, 0.72); color: #fff; white-space: nowrap; }
+.chx-hand.t-big { color: #2a1800; background: linear-gradient(#ffe88a, #e0a820); }
+.chx-hand.t-bad { color: #fff; background: linear-gradient(#e2412f, #8a120c); }
+.chx-hand.t-none { color: #c8c0b4; }
+/* 勝ち負け（札の横、卓の側） */
+.chx-res { position: absolute; top: 0; left: calc(100% + 6px); font: 900 clamp(15px, 4.6cqh, 26px) / 1 Arial, sans-serif; letter-spacing: 1px; color: #e8eef8; text-shadow: 0 2px 0 #3a2410, 0 0 8px rgba(0, 0, 0, 0.8); white-space: nowrap; }
+.chx-seats > :nth-child(n + 3) .chx-res { left: auto; right: calc(100% + 6px); text-align: right; }
+.chx-res small { display: block; font-size: 11px; letter-spacing: 0; font-weight: 800; margin-top: 2px; }
+.chx-res.win { color: #fffbe0; text-shadow: 0 2px 0 #8a5a00, 0 0 12px rgba(255, 210, 60, 0.8); }
+.chx-res.draw { color: #cfe8ff; }
+.chx-rollbar { flex-wrap: nowrap; }
+.chx-roll { min-width: 140px; min-height: 50px; font-size: 19px; letter-spacing: 2px; }
+.chx-roll:not(:disabled) { animation: chx-ready 1.1s ease-in-out infinite alternate; }
+@keyframes chx-ready { from { box-shadow: 0 3px 0 rgba(0, 0, 0, 0.4), 0 0 0 rgba(255, 210, 60, 0); } to { box-shadow: 0 3px 0 rgba(0, 0, 0, 0.4), 0 0 18px 4px rgba(255, 210, 60, 0.7); } }
+/* 役の大きな文字（丼の上） */
+.chx-call { position: absolute; left: 0; right: 0; top: 37%; display: flex; justify-content: center; pointer-events: none; z-index: 5; }
+.chx-call-in { display: flex; flex-direction: column; align-items: center; gap: 2px; transition: opacity 0.5s, translate 0.5s; }
+.chx-call-in.out { opacity: 0; translate: 0 -14px; }
+.chx-call-in small { font-size: 12px; font-weight: 800; color: #fff; background: rgba(0, 0, 0, 0.6); border-radius: 999px; padding: 1px 10px; }
+.chx-call-in b { font: 900 clamp(38px, 15cqh, 92px) / 1.05 'Hiragino Mincho ProN', 'Yu Mincho', serif; letter-spacing: 0.04em; color: #fff; -webkit-text-stroke: 2px #1a0d04; paint-order: stroke fill; text-shadow: 0 4px 0 #1a0d04, 0 0 24px rgba(0, 0, 0, 0.8); white-space: nowrap; }
+.chx-call-in span { font-size: clamp(12px, 3.6cqh, 18px); font-weight: 900; color: #fff3dc; text-shadow: 0 2px 4px #000; }
+.chx-call-in.t-big b { background: linear-gradient(#fff6c0, #ffcf3a 50%, #e08a10); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; -webkit-text-stroke: 0; filter: drop-shadow(0 3px 0 #4a2400) drop-shadow(0 0 14px rgba(255, 190, 40, 0.8)); text-shadow: none; }
+.chx-call-in.t-bad b { color: #ff4a36; -webkit-text-stroke: 2px #2a0400; }
+.chx-call-in.t-none b { color: #d8d0c4; }
+.chx-call-in.small b { font-size: clamp(22px, 8cqh, 46px); }
