@@ -11,6 +11,7 @@ import { BALANCE } from '../data/balance';
 import { EQUIPMENT } from '../data/equipment';
 import { GIVEN_NAMES, SURNAMES } from '../data/names';
 import { PREP_RECIPES } from '../data/prep';
+import { staffCapForStage } from '../data/stages';
 import { equipmentCenter, stageOf } from '../geometry';
 import { findPath, isNarrowAt } from '../nav';
 import type {
@@ -383,13 +384,22 @@ export function makeEmployee(s: GameState, c: Candidate): Employee {
   };
 }
 
+/** 今いる店で雇える従業員の上限 */
+export function staffCap(s: GameState): number {
+  return staffCapForStage(s.career.stage);
+}
+
+function fullStaffReason(cap: number): string {
+  return cap >= 24 ? `1店で雇えるのは${cap}人までです` : `この店で雇えるのは${cap}人までです（店を広げると増えます）`;
+}
+
 /** 採用（閉店後・準備時間のみ。採用費は即時、給与は翌営業日から日割りで精算） */
 export function hire(s: GameState, ctx: SimCtx, candidateId: string): { ok: boolean; reason?: string } {
   if (!s.career.unlocked.includes('hiring')) return { ok: false, reason: '採用はまだ解放されていません' };
   if (s.phase === 'open' || s.phase === 'closing') return { ok: false, reason: '営業中は採用できません' };
   const c = s.candidates.find((x) => x.id === candidateId);
   if (!c) return { ok: false, reason: '候補者が見つかりません' };
-  if (s.employees.length >= 12) return { ok: false, reason: 'これ以上雇えません' };
+  if (s.employees.length >= staffCap(s)) return { ok: false, reason: fullStaffReason(staffCap(s)) };
   if (!cash(s, 'hire', -c.profile.hireFee, `${c.profile.name}さんを採用`, `hire:${c.id}`)) return { ok: false, reason: '採用費が足りません' };
   recordPL(s, 'hiring', c.profile.hireFee);
   const e = makeEmployee(s, c);
@@ -429,7 +439,7 @@ export function hireTemp(s: GameState, ctx: SimCtx, role: EmployeeRole): { ok: b
   if (s.phase !== 'prep') return { ok: false, reason: '短期バイトは開店前（仕込みの間）に呼べます' };
   if (!(role in ROLE_LABEL)) return { ok: false, reason: '担当が正しくありません' };
   if (tempsToday(s) >= st.temp.maxPerDay) return { ok: false, reason: `短期バイトは1日${st.temp.maxPerDay}人までです` };
-  if (s.employees.length >= 12) return { ok: false, reason: 'これ以上雇えません' };
+  if (s.employees.length >= staffCap(s)) return { ok: false, reason: fullStaffReason(staffCap(s)) };
   const id = newId(s, 'temp');
   const h = (k: string) => (hashString(`${s.seed}:${id}:${k}`) % 1000) / 1000;
   const sk = (k: string) => st.temp.skillFrom + (st.temp.skillTo - st.temp.skillFrom) * h(k);

@@ -2,6 +2,7 @@
 
 import {
   cleanStoreName,
+  staffCap,
   shelterState,
   countPlaced,
   placeLimit,
@@ -1825,7 +1826,7 @@ export class ManageMenu {
               '採用候補（毎朝入れ替わります）',
               `採用はアルバイトから（時給・シフト制）。採用は閉店後か仕込み時間にできます。手続きと研修があるので、出勤できるのは採用の${BALANCE.staff.hireDelayDays}日後からです。採用費はその場で、給与は働いた時間ぶんを閉店後の精算で支払います。アルバイトには出られる曜日（希望シフト）があります。真面目さや我慢強さは数字では分かりません。働きぶりは勤務の記録で確かめましょう。`,
             ),
-            h('p', { class: 'note' }, `出勤できるのは採用の${BALANCE.staff.hireDelayDays}日後から。`),
+            h('p', { class: 'note' }, `出勤できるのは採用の${BALANCE.staff.hireDelayDays}日後から。この店の従業員は${s.employees.length}人／上限${staffCap(s)}人（店の広さで決まります）。`),
             s.candidates.length === 0 ? h('p', { class: 'note' }, '今日の候補者はいません。') : null,
             s.candidates.map((c) =>
               h(

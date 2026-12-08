@@ -9,7 +9,7 @@ import type { StoreHours } from '../types';
 import { BALANCE } from '../data/balance';
 import { INGREDIENTS } from '../data/ingredients';
 import { PROPERTIES, PROPERTY_CANDIDATES } from '../data/properties';
-import { STAGES } from '../data/stages';
+import { STAGES, staffCapForStage } from '../data/stages';
 import { fillNewStore } from '../state';
 import type { ClosedStore, DayReport, DayStats, Employee, GameState, Id, StoreEntry, StorePolicy } from '../types';
 import { EQUIPMENT } from '../data/equipment';
@@ -381,6 +381,10 @@ export function transferEmployee(s: GameState, ctx: SimCtx, employeeId: Id, toSt
   const e = staffOf(s, from).find((x) => x.id === employeeId)!;
   if (e.profile.temp) return { ok: false, reason: '短期バイトは異動できません（今日だけ来る人です）' };
   if (asManager && e.profile.employment !== 'full') return { ok: false, reason: '店長は社員から選びます' };
+  // 異動先の店の広さで決まる上限（オーナーの判断 2026-12-08）
+  const dest = storeStatus(s, to);
+  const cap = staffCapForStage(dest.stage);
+  if (dest.employees.length >= cap) return { ok: false, reason: `${storeDisplayName(s, to)}はもう${cap}人います（店の広さで決まる上限）` };
   // 元の店から外す（店長・店長代理の任命も外す）
   if (from.id === c.activeStoreId) s.employees = s.employees.filter((x) => x.id !== employeeId);
   else from.snapshot!.employees = from.snapshot!.employees.filter((x) => x.id !== employeeId);

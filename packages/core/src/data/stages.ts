@@ -177,3 +177,15 @@ export function streetQueueSpot(i: number): { x: number; z: number } {
 export function ticketLineSpot(doorX: number, i: number): { x: number; z: number } {
   return i === 0 ? { x: doorX, z: -0.75 } : { x: doorX - 0.55 * Math.min(i, 8), z: -0.95 - 0.5 * Math.floor(i / 9) };
 }
+
+/**
+ * 1店で雇える従業員の上限。店の広さ（席の数）で決まる（オーナーの判断 2026-12-08: 8席12人・12席16人・16席20人・22席24人。
+ * 以前はどの店も12人まで）。短期バイトも数に入る。店長も数に入る
+ */
+export function staffCapForStage(stage: number): number {
+  const seats = STAGES[stage]?.seats.length ?? 8;
+  if (seats <= 8) return 12;
+  if (seats <= 12) return 16;
+  if (seats <= 16) return 20;
+  return 24;
+}
