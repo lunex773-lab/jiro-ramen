@@ -2058,7 +2058,7 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .pk-stack { font-size: 13px; }
 .pk-name { font-size: 10px; color: #ffd84a; font-weight: 800; max-width: 92px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pk-seat.acting .pk-plate { border-color: #4ff0ff; box-shadow: 0 0 0 1px #4ff0ff, 0 0 14px rgba(79, 240, 255, 0.7); }
-.pk-timer { position: absolute; top: -8px; left: -10px; background: #ffd54a; color: #222; border-radius: 999px; padding: 0 5px; font-weight: 900; font-size: 10px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5); }
+.pk-timer { position: absolute; top: -8px; left: 0; background: #ffd54a; color: #222; border-radius: 999px; padding: 0 5px; font-weight: 900; font-size: 10px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5); }
 .pk-hole { display: flex; gap: 2px; }
 .pk-hole.big { gap: 4px; }
 .pk-info { display: flex; gap: 3px; align-items: center; min-height: 0; }
