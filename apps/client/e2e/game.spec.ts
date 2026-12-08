@@ -230,8 +230,8 @@ test('隠し扉と武器庫: 店の外の横の壁を押すと開き、武器を
   const s2 = await state();
   expect(s2.incident?.police).toBe(true);
   expect(s2.players[0]!.hand.kind).toBe('none');
-  // 精算の画面が出たら暗さは消える
-  await expect(page.locator('[data-arrest-fade]')).toBeHidden({ timeout: 5000 });
+  // 精算の画面が出たら暗さは消える（毎フレーム少しずつ明るくするので、描画の遅い CI の機械では時間がかかる）
+  await expect(page.locator('[data-arrest-fade]')).toBeHidden({ timeout: 20_000 });
 });
 
 test('開店すると時計が進み、客が来店する', async ({ page }) => {
