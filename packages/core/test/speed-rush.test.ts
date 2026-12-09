@@ -1,4 +1,4 @@
-// 倍速の解放（実績。オーナーの判断 2026-12-08 案B）と、10倍速を5倍速に戻すきっかけ（設備の故障・在庫切れ・お客さんのトラブル・従業員のトラブル）
+// 倍速の解放（実績。オーナーの判断 2026-12-08 案B）と、10倍速の間に知らせるトラブル（設備の故障・在庫切れ・お客さんのトラブル・従業員のトラブル）
 import { describe, expect, it } from 'vitest';
 import { allowedSpeed, GOALS, nextDay, notify, troubleMark, troubleSince, unlockedSpeeds, UNLOCK_NAMES } from '../src';
 import { newGame } from './helpers';
@@ -35,7 +35,7 @@ describe('倍速の解放', () => {
   });
 });
 
-describe('10倍速を5倍速に戻すきっかけ', () => {
+describe('10倍速の間に知らせるトラブル（2026-12-09 から速さは変えず知らせるだけ）', () => {
   it('設備の故障・在庫切れ', () => {
     const { s } = newGame(3);
     let m = troubleMark(s);

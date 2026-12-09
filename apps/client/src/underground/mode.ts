@@ -379,7 +379,7 @@ export class UndergroundMode {
       const ok = await confirmDialog(
         this.o.root,
         t.name,
-        `親はディーラーで、子は 1 人ずつ親と勝負します。賭けるときは、賭け金の5倍を預かり金として会社のお金から預けます（親がピンゾロを出すと子は5倍払いのため）。精算で残りを返し、勝ちからは寺銭5%を引きます。最低賭け金 ${yenStr(t.minBet ?? 1000)}。`,
+        `親はディーラーで、子は 1 人ずつ親と勝負します。子が全員振ってから親が最後に振り、役の強さで勝ち負けを決めます。賭けるときに払うのは賭け金だけです。負けは最大10倍（ピンゾロ対ヒフミ）で、2倍以上の負けの残りは精算で会社のお金から払い、足りない分はツケ（未払金）になります。ツケは次の日の支払いで払い、払えなければ破産します。勝ちからは寺銭5%を引きます。最低賭け金 ${yenStr(t.minBet ?? 1000)}。`,
         '座る',
       );
       if (!ok) return;
@@ -811,7 +811,7 @@ export class UndergroundMode {
         h('div', { class: 'ug-card-title' }, info.title),
         h('div', { class: 'ug-card-seats' }, `参加 ${seatsOf(this.tables.get(tbl.id)).filter((x) => x).length} / ${tbl.seats.length} 人`),
         ...info.lines.map((l) => h('div', { class: 'ug-card-line' }, l)),
-        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : tbl.game === 'chinchiro' ? '「参加」で座り、勝負ごとに賭けます（預かりは賭け金の5倍）' : '「参加」で席に座ります'),
+        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : tbl.game === 'chinchiro' ? '「参加」で座り、勝負ごとに賭けます（負けの残りが払えなければツケ）' : '「参加」で席に座ります'),
       );
       this.card.hidden = false;
     }

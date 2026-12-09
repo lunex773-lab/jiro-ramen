@@ -324,23 +324,23 @@ for (const [label, kind] of [
   });
 }
 
-/** チンチロの偽の様子（オーナーの指示 2026-12-08。長い名前・目なしの振り直し・ゾロ目・ヒフミ・ションベン・精算） */
+/** チンチロの偽の様子（オーナーの指示 2026-12-08。長い名前・目なしの振り直し・ゾロ目・ヒフミ・ションベン・精算・ツケ。2026-12-09 から子が先・親が最後） */
 function chView(kind: string): any {
   const now = Date.now();
   const hand = (k: string, n = 0) => ({ kind: k, n });
   const th = (dice: number[], k: string, n: number, seq: number, out = -1) => ({ dice, out, hand: hand(k, n), seq });
-  const seat = (pid: string, name: string, o: any = {}) => ({ pid, name, bet: 0, deposit: 0, throws: [], hand: null, result: null, mult: 0, net: 0, fee: 0, away: false, leaving: false, ...o });
+  const seat = (pid: string, name: string, o: any = {}) => ({ pid, name, bet: 0, deposit: 0, throws: [], hand: null, result: null, mult: 0, net: 0, fee: 0, tsuke: 0, away: false, leaving: false, ...o });
   const base = { id: 'ch2', game: 'chinchiro', minBet: 10000, phase: 'betting', deadline: now + 15000, rollingUntil: 0, dealer: { throws: [], hand: null }, turn: null, seats: [null, null, null, null], log: [], round: 3 };
-  const dealer = { throws: [th([4, 4, 2], 'me', 2, 1)], hand: hand('me', 2) };
-  if (kind === 'betting') return { ...base, seats: [seat('a', long[1]!, { bet: 20000, deposit: 100000 }), seat('me', long[0]!), null, seat('c', long[5]!, { away: true, leaving: true })] };
+  // 親は子が全員振ったあと（seq が最後）
+  const dealer = { throws: [th([4, 4, 2], 'me', 2, 8)], hand: hand('me', 2) };
+  if (kind === 'betting') return { ...base, seats: [seat('a', long[1]!, { bet: 20000, deposit: 20000 }), seat('me', long[0]!), null, seat('c', long[5]!, { away: true, leaving: true })] };
   if (kind === 'myturn')
     return {
       ...base,
       phase: 'players',
       round: 4,
       turn: 1,
-      dealer,
-      seats: [seat('a', long[1]!, { bet: 20000, deposit: 100000, throws: [th([1, 2, 5], 'menashi', 0, 2), th([6, 6, 3], 'me', 3, 3)], hand: hand('me', 3) }), seat('me', long[0]!, { bet: 10000, deposit: 50000, throws: [th([1, 3, 6], 'menashi', 0, 4)] }), seat('b', long[3]!, { bet: 10000, deposit: 50000 }), seat('c', long[5]!, { bet: 50000, deposit: 250000 })],
+      seats: [seat('a', long[1]!, { bet: 20000, deposit: 20000, throws: [th([1, 2, 5], 'menashi', 0, 2), th([6, 6, 3], 'me', 3, 3)], hand: hand('me', 3) }), seat('me', long[0]!, { bet: 10000, deposit: 10000, throws: [th([1, 3, 6], 'menashi', 0, 4)] }), seat('b', long[3]!, { bet: 10000, deposit: 10000 }), seat('c', long[5]!, { bet: 50000, deposit: 50000 })],
     };
   return {
     ...base,
@@ -349,12 +349,12 @@ function chView(kind: string): any {
     deadline: now + 5000,
     dealer,
     seats: [
-      seat('a', long[1]!, { bet: 20000, deposit: 100000, throws: [th([6, 6, 3], 'me', 3, 3)], hand: hand('me', 3), result: 'win', mult: 1, net: 19000, fee: 1000 }),
-      seat('me', long[0]!, { bet: 10000, deposit: 50000, throws: [th([1, 3, 6], 'menashi', 0, 4), th([2, 2, 2], 'zorome', 2, 5)], hand: hand('zorome', 2), result: 'win', mult: 3, net: 28500, fee: 1500 }),
-      seat('b', long[3]!, { bet: 1_000_000, deposit: 5_000_000, throws: [th([1, 2, 3], 'hifumi', 0, 6)], hand: hand('hifumi'), result: 'lose', mult: 2, net: -2_000_000 }),
-      seat('c', long[5]!, { bet: 50000, deposit: 250000, throws: [th([5, 1, 2], 'shonben', 0, 7, 1)], hand: hand('shonben'), result: 'lose', mult: 1, net: -50000 }),
+      seat('a', long[1]!, { bet: 20000, deposit: 20000, throws: [th([6, 6, 3], 'me', 3, 3)], hand: hand('me', 3), result: 'win', mult: 1, net: 19000, fee: 1000 }),
+      seat('me', long[0]!, { bet: 10000, deposit: 10000, throws: [th([1, 3, 6], 'menashi', 0, 4), th([2, 2, 2], 'zorome', 2, 5)], hand: hand('zorome', 2), result: 'win', mult: 3, net: 28500, fee: 1500 }),
+      seat('b', long[3]!, { bet: 1_000_000, deposit: 1_000_000, throws: [th([1, 2, 3], 'hifumi', 0, 6)], hand: hand('hifumi'), result: 'lose', mult: 2, net: -2_000_000, tsuke: 750_000 }),
+      seat('c', long[5]!, { bet: 50000, deposit: 50000, throws: [th([5, 1, 2], 'shonben', 0, 7, 1)], hand: hand('shonben'), result: 'lose', mult: 1, net: -50000 }),
     ],
-    log: ['親 2の目', `${long[1]} 3の目 勝ち +¥19,000`, `${long[0]} ゾロ目 3倍 +¥28,500`, `${long[3]} ヒフミ −¥2,000,000`, `${long[5]} ションベン −¥50,000`],
+    log: ['親 2の目', `${long[1]} 3の目 勝ち +¥19,000`, `${long[0]} ゾロ目 3倍 +¥28,500`, `${long[3]} ヒフミ −¥2,000,000`, `${long[5]} ションベン −¥50,000`, `${long[3]}: ¥750,000 はツケ（次の日の支払い。払えなければ破産）`],
   };
 }
 
@@ -430,8 +430,8 @@ for (const [label, kind] of [
     });
     expect(overlaps, overlaps.join('\n')).toEqual([]);
     if (kind === 'betting') {
-      // 預かり（5倍）の案内と、賭けるボタン
-      await expect(page.locator('.cas-ch .cas-bar-label').first()).toContainText('預かり ¥5万（5倍');
+      // 前金はなし。いちばん大きい負け（10倍）とツケの案内と、賭けるボタン
+      await expect(page.locator('.cas-ch .cas-bar-label').first()).toContainText('負けは最大 ¥10万（10倍。払えない分はツケ）');
       await page.locator('[data-ch-bet]').click();
       expect(await page.evaluate(() => (window as any).__chBets)).toEqual([10000]);
     }
@@ -439,40 +439,55 @@ for (const [label, kind] of [
     if (kind === 'settle') {
       await expect(page.locator('[data-ch-seat="1"] .chx-res')).toContainText('WIN');
       await expect(page.locator('[data-ch-seat="2"] .chx-res')).toContainText('LOSE');
+      await expect(page.locator('[data-ch-seat="2"] [data-ch-tsuke]')).toHaveText('うちツケ ¥75万');
     }
   });
 }
 
-test('チンチロ: 親が振るとサイコロが丼の中を転がって音が鳴り、止まってから役（ピンゾロ）を大きな文字で出す。次の勝負の賭けでサイコロを片付ける', async ({ page }) => {
+test('チンチロ: 子が振ったあと親が最後に振る。サイコロが丼の中を転がって音が鳴り、止まってから役（ピンゾロ）を大きな文字で出し、そのあとで席の勝ち負け（ツケ）を出す。次の勝負の賭けでサイコロを片付ける', async ({ page }) => {
   const v = chView('betting');
   v.phase = 'dealer';
-  v.seats = [null, { pid: 'me', name: long[0], bet: 10000, deposit: 50000, throws: [], hand: null, result: null, mult: 0, net: 0, fee: 0, away: false, leaving: false }, null, null];
+  v.round = 4;
+  v.seats = [null, { pid: 'me', name: long[0], bet: 10000, deposit: 10000, throws: [{ dice: [3, 3, 5], out: -1, hand: { kind: 'me', n: 5 }, seq: 8 }], hand: { kind: 'me', n: 5 }, result: null, mult: 0, net: 0, fee: 0, tsuke: 0, away: false, leaving: false }, null, null];
   await openChinchiro(page, v);
+  await expect(page.locator('[data-ch-phase="dealer"]')).toBeVisible();
+  // 親の振り（ピンゾロ）と、続けてすぐ届いた精算（子は 5 倍の負け。払えない分はツケ）
   const v2 = JSON.parse(JSON.stringify(v));
   v2.dealer = { throws: [{ dice: [1, 1, 1], out: -1, hand: { kind: 'pinzoro', n: 1 }, seq: 9 }], hand: { kind: 'pinzoro', n: 1 } };
   v2.rollingUntil = Date.now() + 2600;
-  const before = await page.evaluate((v2) => {
-    const ui = (window as any).__ch;
-    ui.update(v2);
-    for (let i = 0; i < 6; i++) ui.draw(1 / 60);
-    return { call: document.querySelectorAll('[data-ch-call]').length, hand: document.querySelectorAll('[data-ch-dealer-hand]').length };
-  }, v2);
-  // 転がっている間は、役を出さない（出目の字も）
-  expect(before).toEqual({ call: 0, hand: 0 });
+  const v3 = JSON.parse(JSON.stringify(v2));
+  v3.phase = 'settle';
+  Object.assign(v3.seats[1], { result: 'lose', mult: 5, net: -50000, tsuke: 25000 });
+  const before = await page.evaluate(
+    ([v2, v3]) => {
+      const ui = (window as any).__ch;
+      ui.update(v2);
+      for (let i = 0; i < 6; i++) ui.draw(1 / 60);
+      ui.update(v3);
+      for (let i = 0; i < 2; i++) ui.draw(1 / 60);
+      return { call: document.querySelectorAll('[data-ch-call]').length, hand: document.querySelectorAll('[data-ch-dealer-hand]').length, res: document.querySelectorAll('.chx-res').length };
+    },
+    [v2, v3],
+  );
+  // 転がっている間は、役も勝ち負けも出さない（出目の字も）
+  expect(before).toEqual({ call: 0, hand: 0, res: 0 });
   await page.evaluate(() => {
     const ui = (window as any).__ch;
     for (let i = 0; i < 200; i++) ui.draw(1 / 60);
   });
   await expect(page.locator('[data-ch-call="pinzoro"]')).toContainText('ピンゾロ');
-  await expect(page.locator('[data-ch-call="pinzoro"]')).toContainText('子は 5 倍払い');
+  await expect(page.locator('[data-ch-call="pinzoro"]')).toContainText('勝てば 5 倍');
   await expect(page.locator('[data-ch-dealer-hand="pinzoro"]')).toBeVisible();
+  await expect(page.locator('[data-ch-seat="1"] .chx-res')).toContainText('LOSE');
+  await expect(page.locator('[data-ch-seat="1"] .chx-res')).toContainText('（5倍）');
+  await expect(page.locator('[data-ch-seat="1"] [data-ch-tsuke]')).toHaveText('うちツケ ¥2.5万');
   const sounds: string[] = await page.evaluate(() => (window as any).__chSounds);
   expect(sounds).toContain('diceBowl');
   expect(sounds).toContain('chinBig');
   // 次の勝負の賭け: サイコロと大きな文字を片付ける
-  const v3 = JSON.parse(JSON.stringify(v));
-  v3.phase = 'betting';
-  v3.round = 5;
-  await page.evaluate((v3) => (window as any).__ch.update(v3), v3);
+  const v4 = JSON.parse(JSON.stringify(v));
+  v4.phase = 'betting';
+  v4.round = 5;
+  await page.evaluate((v4) => (window as any).__ch.update(v4), v4);
   await expect(page.locator('[data-ch-call]')).toHaveCount(0);
 });

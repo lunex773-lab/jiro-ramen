@@ -125,7 +125,7 @@ export class UndergroundRoom extends DurableObject<Env> {
       this.members.set(a.pid, m);
     }
     this.casino = new UgCasino(ctx.storage, {
-      money: (pid, delta, key, memo, ifKey, partial) => this.marketMoney(pid, delta, key, memo, ifKey, partial),
+      money: (pid, delta, key, memo, ifKey, partial, tsuke) => this.marketMoney(pid, delta, key, memo, ifKey, partial, tsuke),
       // 台の様子は見る人ごと（ホールデムのホールカードは本人だけ）
       onTable: (id) => {
         for (const ws of this.ctx.getWebSockets()) {
@@ -576,16 +576,16 @@ export class UndergroundRoom extends DurableObject<Env> {
     }
   }
 
-  private async marketMoney(ownerId: string, delta: number, key: string, memo: string, ifKey?: string, partial?: boolean): Promise<{ ok: boolean; reason?: string; money?: number; paid?: number; duplicate?: boolean }> {
+  private async marketMoney(ownerId: string, delta: number, key: string, memo: string, ifKey?: string, partial?: boolean, tsuke?: boolean): Promise<{ ok: boolean; reason?: string; money?: number; paid?: number; owed?: number; duplicate?: boolean }> {
     const st = this.market();
     if (!st) return { ok: false, reason: '市場につながりません' };
     const res = await st.fetch('https://market/internal/underground/money', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', [MARKET_IDENTITY.playerId]: 'underground' },
-      body: JSON.stringify({ ownerId, delta, key, memo, ifKey, partial: partial === true }),
+      body: JSON.stringify({ ownerId, delta, key, memo, ifKey, partial: partial === true, ...(tsuke ? { tsuke: true } : {}) }),
     });
-    const b = (await res.json()) as { ok?: boolean; reason?: string; message?: string; money?: number; paid?: number; duplicate?: boolean };
-    return b.ok === true ? { ok: true, money: b.money, paid: b.paid, duplicate: b.duplicate === true } : { ok: false, reason: b.reason ?? b.message ?? 'お金を動かせませんでした' };
+    const b = (await res.json()) as { ok?: boolean; reason?: string; message?: string; money?: number; paid?: number; owed?: number; duplicate?: boolean };
+    return b.ok === true ? { ok: true, money: b.money, paid: b.paid, owed: b.owed, duplicate: b.duplicate === true } : { ok: false, reason: b.reason ?? b.message ?? 'お金を動かせませんでした' };
   }
 
   private async marketTrade(a: string, aGive: TradeGive, b: string, bGive: TradeGive, key: string): Promise<TradeExecResult> {

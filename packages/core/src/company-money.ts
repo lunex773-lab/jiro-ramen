@@ -4,7 +4,7 @@
 //   1. 端末: その日の営業（と閉店後の作業）。日の終わりにまとめて送り、サーバーが前の日の状態から確かめて受け取る（market.ts commitDay・verify.ts）
 //   2. サーバー: このファイルの commitServerOp（とその上の serverCash）を通るものだけ
 //        ・企業間の貸し借り・株式（credit.ts payInCompany / payOutCompany → 端末で営業中なら届け物、そうでなければここ）
-//        ・地下カジノの賭け金・配当（underground/market-link.ts casinoMoney）
+//        ・地下カジノの賭け金・配当・チンチロのツケ（underground/market-link.ts casinoMoney）
 //        ・闇取引所（underground/blackmarket.ts）・プレイヤー間取引（underground/trade.ts）・核ミサイルを撃つ（market-missile.ts）
 //        ・株式の配当・経営指導料・精算（stock/corp.ts・stock/exit.ts）
 //
@@ -17,7 +17,7 @@
 // （日の確定・0時の計算・経営の画面の操作など、まるごと替わった）ときだけ、まるごと読み直す
 
 import type { MarketCompany, MarketState } from './market';
-import type { GameState, Txn, TxnType } from './types';
+import type { Arrear, GameState, Txn, TxnType } from './types';
 import { pushTxn, recordPL, type PLField } from './sim/economy';
 
 /** 保管庫の動き（足す・減らす） */
@@ -41,6 +41,8 @@ export interface ServerOp {
   /** 損益に計上した額（現金は tx で動く） */
   pl?: Partial<Record<PLField, number>>;
   arm?: ArmoryDelta;
+  /** 足した未払金（地下のチンチロのツケ。id はサーバーが鍵から決める。同じ id は二度足さない） */
+  ar?: Arrear[];
   /** 企業間の貸し借りの残り（credit.ts refreshCreditBook）。owed・lent が 0 で blocked が null なら消す */
   credit?: { owed: number; lent: number; blocked: string | null };
 }
@@ -81,6 +83,7 @@ export function applyServerOp(s: GameState, op: ServerOpBody): void {
   for (const t of txs) pushTxn(s, t);
   if (op.pl) for (const [k, v] of Object.entries(op.pl) as [PLField, number][]) if (v) recordPL(s, k, v);
   if (op.arm) applyArmory(s, op.arm);
+  if (op.ar) for (const a of op.ar) if (!s.arrears.some((x) => x.id === a.id)) s.arrears.push({ ...a });
   if (op.credit) {
     const { owed, lent, blocked } = op.credit;
     if (owed === 0 && lent === 0) delete s.companyCredit;

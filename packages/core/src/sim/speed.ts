@@ -140,12 +140,15 @@ export function allowedSpeed(s: GameState, sp: number): number {
   return best;
 }
 
-// ───────────────────────── 10倍速から5倍速に戻すきっかけ（オーナーの判断 2026-12-08） ─────────────────────────
+// ───────────────────────── 10倍速の間のトラブルの知らせ（オーナーの判断 2026-12-08、2026-12-09 に変更） ─────────────────────────
 
-/** 10倍速で何か起きたら、この速さに戻す */
-export const RUSH_FALLBACK = 5;
+/**
+ * この速さより速い（10倍速）とき、トラブルが起きたら知らせる。速さは変えない
+ * （2026-12-08 は5倍速に戻していた。オーナーの指示 2026-12-09「通知だけ行い強制解除はやめよう」）
+ */
+export const RUSH_NOTICE_ABOVE = 5;
 
-/** 10倍速を5倍速に戻すきっかけの種類（オーナーが選んだもの: 設備の故障・在庫切れ・お客さんのトラブル・従業員のトラブル） */
+/** 10倍速の間に知らせるトラブルの種類（オーナーが選んだもの: 設備の故障・在庫切れ・お客さんのトラブル・従業員のトラブル） */
 export type RushTrouble = 'breakdown' | 'stockout' | 'customer' | 'staff';
 
 export const RUSH_TROUBLE_LABEL: Record<RushTrouble, string> = {
@@ -187,7 +190,7 @@ export function troubleMark(s: GameState): TroubleMark {
 }
 
 /**
- * mark のあとに、10倍速を戻すきっかけが起きたか（起きていなければ null）。故障・在庫切れは日の数字で、
+ * mark のあとに、10倍速の間に知らせるトラブルが起きたか（起きていなければ null）。故障・在庫切れは日の数字で、
  * トラブルは新しく出た知らせ（注意・危険）で見る。知らせの「よい知らせ」（修理の完了・珍客の来店など）は数えない
  */
 export function troubleSince(s: GameState, mark: TroubleMark): RushTrouble | null {

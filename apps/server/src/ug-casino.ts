@@ -18,8 +18,8 @@ import {
   chAway,
   chBetKey,
   chBetProblem,
-  chDeposit,
   chNewTable,
+  chNoteTsuke,
   chPayoutsDone,
   chPlaceBet,
   chRefundAll,
@@ -95,6 +95,7 @@ import {
   type BjAction,
   type BjMoney,
   type BjTable,
+  type ChMoney,
   type ChTable,
   type HeAction,
   type HeTable,
@@ -176,8 +177,8 @@ interface Saved {
 }
 
 export interface CasinoHooks {
-  /** 会社のお金を動かす（市場の DO。負は払う） */
-  money(pid: string, delta: number, key: string, memo: string, ifKey?: string, partial?: boolean): Promise<{ ok: boolean; reason?: string; money?: number; paid?: number; duplicate?: boolean }>;
+  /** 会社のお金を動かす（市場の DO。負は払う。tsuke は払えない分を会社の未払金にする: チンチロ） */
+  money(pid: string, delta: number, key: string, memo: string, ifKey?: string, partial?: boolean, tsuke?: boolean): Promise<{ ok: boolean; reason?: string; money?: number; paid?: number; owed?: number; duplicate?: boolean }>;
   /** 台の様子が変わった（見る人ごとの形は viewFor で作る） */
   onTable(id: string): void;
   /** その人の所持金が変わった */
@@ -502,7 +503,7 @@ export class UgCasino {
     }
   }
 
-  /** チンチロの操作: 座る・立つ・賭ける（賭け金の 5 倍を預かる）・振る */
+  /** チンチロの操作: 座る・立つ・賭ける（賭け金を払う。2 倍以上の負けの残りは精算で取り立て、払えない分はツケ）・振る */
   private async chOp(rec: ChRec, pid: string, name: string, companyId: string, tableName: string, op: UgTableOp, now: () => number): Promise<TableOpResult> {
     const t = rec.t;
     switch (op.k) {
@@ -522,22 +523,21 @@ export class UgCasino {
       case 'bet': {
         const bad = chBetProblem(t, pid, op.amount, Number.MAX_SAFE_INTEGER);
         if (bad) return { ok: false, reason: bad };
-        // 同じ人の賭けを 2 つ同時に払わない（あとの賭けで前の預かり金を上書きしないように）
+        // 同じ人の賭けを 2 つ同時に払わない（あとの賭けで前の賭け金を上書きしないように）
         const lock = `chbet:${t.id}:${pid}`;
         if (this.paying.has(lock)) return { ok: false, reason: '前の賭けを処理しています' };
         this.paying.add(lock);
         try {
           const key = chBetKey(t, pid);
-          const dep = chDeposit(op.amount);
-          const r = await this.debit(rec, pid, dep, key, `チンチロ: 預かり金（賭け金 ${yenStr(op.amount)} の${CH.depositMult}倍・${tableName}）`);
-          if (!r.ok) return r.reason === 'お金が足りません' ? { ok: false, reason: `お金が足りません（預かり金として賭け金の${CH.depositMult}倍 ${yenStr(dep)} が要ります）` } : r;
+          const r = await this.debit(rec, pid, op.amount, key, `チンチロ: 賭け金（${tableName}）`);
+          if (!r.ok) return r;
           // 払っている間に締め切りが過ぎた（または席を立った）: 返す（返す列に積む。入れられるまでやり直す）
           if (chBetProblem(t, pid, op.amount, Number.MAX_SAFE_INTEGER)) {
-            t.payouts.push({ key: `${key}:late`, pid, amount: dep, memo: 'チンチロ: 締め切りに間に合わなかった預かり金を返す' });
+            t.payouts.push({ key: `${key}:late`, pid, amount: op.amount, memo: 'チンチロ: 締め切りに間に合わなかった賭け金を返す' });
             this.changed(rec);
             await this.save();
             await this.payOut(rec);
-            return { ok: false, reason: '締め切りに間に合いませんでした（預かり金は返しました）' };
+            return { ok: false, reason: '締め切りに間に合いませんでした（賭け金は返しました）' };
           }
           chPlaceBet(t, pid, op.amount, key);
           this.changed(rec);
@@ -949,11 +949,16 @@ export class UgCasino {
     return r;
   }
 
-  /** 会社にお金を入れる。入れた・入れても無駄（会社がもうない など。記録を残して捨てる）は true。つながらないなどは false（あとで試す） */
-  private async credit(m: BjMoney): Promise<boolean> {
+  /**
+   * 会社にお金を入れる（tsuke つきは取り立てる: 払えるだけ払い、足りない分は会社の未払金。チンチロ）。
+   * 入れた・入れても無駄（会社がもうない など。記録を残して捨てる）は true。つながらないなどは false（あとで試す）。
+   * owed はツケになった額を受け取る（チンチロの精算の画面に出す）
+   */
+  private async credit(m: ChMoney, owed?: (n: number) => void): Promise<boolean> {
     try {
-      const r = await this.hooks.money(m.pid, m.amount, m.key, m.memo);
+      const r = m.tsuke ? await this.hooks.money(m.pid, m.amount, m.key, m.memo, undefined, true, true) : await this.hooks.money(m.pid, m.amount, m.key, m.memo);
       if (r.ok && typeof r.money === 'number') this.hooks.onMoney(m.pid, r.money);
+      if (r.ok && m.tsuke && (r.owed ?? 0) > 0) owed?.(r.owed!);
       if (!r.ok && PERMANENT_REFUSALS.includes(r.reason ?? '')) {
         log('error', 'ug_credit_dropped', { key: m.key, pid: m.pid, amount: m.amount, reason: r.reason ?? '' });
         return true;
@@ -973,7 +978,7 @@ export class UgCasino {
     this.paying.add(rec.t.id);
     try {
       const done: string[] = [];
-      for (const p of [...list]) if (await this.credit(p)) done.push(p.key);
+      for (const p of [...list]) if (await this.credit(p, rec.kind === 'ch' ? (n) => chNoteTsuke(rec.t, p.key, n) : undefined)) done.push(p.key);
       if (done.length < list.length) this.failed(`pay:${rec.t.id}`, now);
       else this.retry.delete(`pay:${rec.t.id}`);
       if (done.length > 0) {

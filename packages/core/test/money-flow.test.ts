@@ -22,6 +22,7 @@ import {
   ugEnter,
   ugLeave,
   ugMoney,
+  TSUKE_REASON,
   WEAPONS,
   type GameState,
   type MarketState,
@@ -138,6 +139,51 @@ describe('地下で稼いだお金はそのまま地上でも一致する（オ�
     expect(d2.r.ok, JSON.stringify(d2.r)).toBe(true);
     expect(c.state.money).toBe(dev.money);
     expect(c.state.transactions.some((t) => t.key === 'local:ad')).toBe(true);
+  });
+
+  it('チンチロのツケ（オーナーの指示 2026-12-09）: 払えるだけ払い、足りない分は未払金。端末も差分で受け取り、次の日の支払いで払えなければ破産', () => {
+    const m = mk();
+    const c = playerCompany(m, 'u1')!;
+    const dev = clone(c.state);
+    const d1 = playAndCommit(m, 'u1', dev, 'tok1', c.progress.stateVersion, T0);
+    expect(d1.r.ok, JSON.stringify(d1.r)).toBe(true);
+    let version = d1.r.ok ? d1.r.stateVersion! : 0;
+    expect(ugEnter(m, 'u1', T0 + 3000, dev.money).ok).toBe(true);
+    const day = c.state.day;
+    // 払える額ならツケにしない（取引だけ）
+    const before = c.state.money;
+    expect(casinoMoney(m, 'u1', -800, 'ch:ch1:1:u1:bet1:owe', 'チンチロ: 2倍の負けの残り', T0 + 3050, undefined, true, true)).toEqual({ ok: true, money: dev.money - 800, paid: 800, owed: 0 });
+    expect(c.state.money).toBe(before - 800);
+    expect(c.state.arrears).toEqual([]);
+    const have = c.state.money;
+    // 所持金より大きな負けの残り: 所持金を全部払い、残りはツケ（期限はその日 = 次の日の支払い）
+    const big = have + 50_000_000;
+    const r = casinoMoney(m, 'u1', -big, 'ch:ch1:2:u1:bet2:owe', 'チンチロ: 10倍の負けの残り', T0 + 3100, undefined, true, true);
+    expect(r).toEqual({ ok: true, money: 0, paid: have, owed: 50_000_000 });
+    expect(c.state.money).toBe(0);
+    expect(c.state.arrears).toEqual([{ id: 'ug:ch:ch1:2:u1:bet2:owe:ar', amount: 50_000_000, reason: TSUKE_REASON, sinceDay: day, dueDay: day }]);
+    // 送り直し（返事が届かなかった）: 二重にしない。ツケの額も返す
+    expect(casinoMoney(m, 'u1', -big, 'ch:ch1:2:u1:bet2:owe', 'チンチロ: 10倍の負けの残り', T0 + 3200, undefined, true, true)).toMatchObject({ ok: true, duplicate: true, paid: have, owed: 50_000_000 });
+    expect(c.state.arrears.length).toBe(1);
+    ugLeave(m, c.id);
+    // 端末は差分で受け取る（所持金・未払金がサーバーと同じ）。同じ差分は二度入れない
+    const sync = marketCatchUp(m, 'u1', version);
+    if (!sync || 'reload' in sync) throw new Error('つながらない');
+    for (const op of sync.ops) applyServerOp(dev, op);
+    for (const op of sync.ops) applyServerOp(dev, op);
+    version = sync.version;
+    expect(dev.money).toBe(c.state.money);
+    expect(dev.arrears).toEqual(c.state.arrears);
+    // 次の日は始められ（期限はまだ）、営業して送ると受け取られる（売上で払える分は払う）
+    const d2 = playAndCommit(m, 'u1', dev, 'tok3', version, T0 + 5000);
+    expect(d2.r.ok, JSON.stringify(d2.r)).toBe(true);
+    expect(dev.arrears.reduce((a, x) => a + x.amount, 0)).toBeGreaterThan(0);
+    expect(dev.arrears.reduce((a, x) => a + x.amount, 0)).toBeLessThan(50_000_000);
+    // その次の日へ進むとき、期限を過ぎたツケを払えない（設備の売却・融資を合わせても）: 破産
+    const v2 = d2.r.ok ? d2.r.stateVersion! : 0;
+    const d3 = playAndCommit(m, 'u1', dev, 'tok4', v2, T0 + 9000);
+    expect(d3.r).toMatchObject({ ok: true, bankrupt: true });
+    expect(c.status).toBe('bankrupt');
   });
 
   it('プレイヤー間取引: 両方の端末が差分で追いつき、次の日も受け取られる', () => {

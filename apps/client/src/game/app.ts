@@ -32,6 +32,8 @@ import {
   storeReport,
   allowedSpeed,
   GAME_SPEEDS,
+  makeCtx,
+  updateFinanceWarnings,
 } from '@jiro/core';
 import { Sfx } from '../audio/sfx';
 import { World } from '../render/world';
@@ -1169,6 +1171,8 @@ export class App {
     const host = this.host;
     if (!mp || !host) return;
     const before = host.state.money;
+    const arrearsOf = (st: GameState) => st.arrears.reduce((a, x) => a + x.amount, 0);
+    const owedBefore = arrearsOf(host.state);
     const r = await mp.session.catchUp(host.state);
     if (this.host !== host || this.marketPlay !== mp) return;
     if (r === 'reload') {
@@ -1182,6 +1186,12 @@ export class App {
     }
     const diff = host.state.money - before;
     if (diff !== 0) toast(this.uiLayer, `地下の収支 ${diff > 0 ? '+' : '−'}¥${Math.abs(diff).toLocaleString('ja-JP')} を所持金に入れました`, diff > 0 ? 'good' : 'info', 3500);
+    // チンチロのツケ（会社の未払金。オーナーの指示 2026-12-09）: 知らせて、資金の警告（未払金）を出し直す
+    const owed = arrearsOf(host.state) - owedBefore;
+    if (owed > 0) {
+      toast(this.uiLayer, `地下のツケ ¥${owed.toLocaleString('ja-JP')} が未払金になりました。次の日の支払いで払い、払えなければ破産します`, 'warn', 6000);
+      updateFinanceWarnings(host.state, makeCtx());
+    }
     // 次の日の条件をもらっておく。地下の札は、地下のサーバーが接続を閉じたあとに外すので、少し待ってもう一度（最大 3 回）。
     // 地下の勝負の途中で立って札が残っている・0時の計算中なら、開店するときにもらう
     const s = host.state;
@@ -1255,10 +1265,10 @@ export class App {
    */
   private trackSpeed(host: GameHost): void {
     if (host.mode !== 'local') return;
-    // 10倍速の間に故障・在庫切れ・トラブルが起きて5倍速に戻ったとき（オーナーの判断 2026-12-08）
-    if (host instanceof LocalHost && host.rushDrop) {
-      toast(this.uiLayer, `${host.rushDrop}が起きたので ×${host.speed} に戻しました`, 'info', 2500);
-      host.rushDrop = null;
+    // 10倍速の間に故障・在庫切れ・トラブルが起きたとき: 知らせるだけ（速さはそのまま。オーナーの指示 2026-12-09）
+    if (host instanceof LocalHost && host.rushNotice) {
+      toast(this.uiLayer, `⚠ ${host.rushNotice}が起きました（×${host.speed} のまま）`, 'warn', 3000);
+      host.rushNotice = null;
     }
     if (host.speed === this.lastSpeed) return;
     // 珍しいことが起きて上限まで下がったとき（等倍か、設定で2倍）

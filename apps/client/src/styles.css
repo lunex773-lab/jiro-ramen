@@ -2767,6 +2767,7 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .chx-res small { display: block; font-size: 11px; letter-spacing: 0; font-weight: 800; margin-top: 2px; }
 .chx-res.win { color: #fffbe0; text-shadow: 0 2px 0 #8a5a00, 0 0 12px rgba(255, 210, 60, 0.8); }
 .chx-res.draw { color: #cfe8ff; }
+.chx-res small.chx-tsuke { color: #ff9a8a; text-shadow: 0 1px 0 #3a0a06, 0 0 6px rgba(0, 0, 0, 0.9); }
 .chx-rollbar { flex-wrap: nowrap; }
 .chx-roll { min-width: 140px; min-height: 50px; font-size: 19px; letter-spacing: 2px; }
 .chx-roll:not(:disabled) { animation: chx-ready 1.1s ease-in-out infinite alternate; }

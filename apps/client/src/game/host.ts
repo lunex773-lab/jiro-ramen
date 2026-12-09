@@ -15,7 +15,7 @@ import {
   type EventSlowConfig,
   type SpeedLimit,
   type TroubleMark,
-  RUSH_FALLBACK,
+  RUSH_NOTICE_ABOVE,
   RUSH_TROUBLE_LABEL,
   speedLimit,
   troubleMark,
@@ -59,9 +59,9 @@ export class LocalHost implements GameHost {
   readonly peers: PeerInfo[] = [];
   speed = 1;
   slow: EventSlowConfig = { on: true };
-  /** 10倍速が5倍速に戻ったきっかけ（画面の知らせに使う。読んだら null にする） */
-  rushDrop: string | null = null;
-  /** 10倍速を戻すきっかけをどこまで見たか（見た状態と一緒に持つ。状態が入れ替わったら見直す） */
+  /** 10倍速の間に起きたトラブル（画面の知らせに使う。読んだら null にする） */
+  rushNotice: string | null = null;
+  /** 10倍速の間のトラブルをどこまで見たか（見た状態と一緒に持つ。状態が入れ替わったら見直す） */
   private mark: { of: GameState; m: TroubleMark } | null = null;
   private ctx: SimCtx = makeCtx();
   private eventCbs = new Set<(ev: GameEvent[]) => void>();
@@ -111,17 +111,15 @@ export class LocalHost implements GameHost {
   }
 
   /**
-   * 10倍速の間に、設備の故障・在庫切れ・お客さんのトラブル・従業員のトラブルが起きたら5倍速に戻す（オーナーの判断 2026-12-08）。
-   * ほかの速さのときに起きたことは数えない（あとで10倍速にしても戻らない）
+   * 10倍速の間に、設備の故障・在庫切れ・お客さんのトラブル・従業員のトラブルが起きたら知らせる（速さは変えない。
+   * オーナーの判断 2026-12-08 は5倍速に戻していた。2026-12-09「通知だけ行い強制解除はやめよう」）。
+   * ほかの速さのときに起きたことは数えない（あとで10倍速にしても知らせない）
    */
   private checkRush(): void {
     const s = this.state;
-    if (this.speed > RUSH_FALLBACK && this.mark?.of === s) {
+    if (this.speed > RUSH_NOTICE_ABOVE && this.mark?.of === s) {
       const k = troubleSince(s, this.mark.m);
-      if (k) {
-        this.speed = RUSH_FALLBACK;
-        this.rushDrop = RUSH_TROUBLE_LABEL[k];
-      }
+      if (k) this.rushNotice = RUSH_TROUBLE_LABEL[k];
     }
     this.mark = { of: s, m: troubleMark(s) };
   }

@@ -7,7 +7,7 @@
 import type { MarketCompany, MarketState } from '../market';
 import { playerCompany, syncPending } from '../market';
 import { chargeCompany, payInCompany } from '../credit';
-import { serverCash } from '../company-money';
+import { commitServerOp, serverCash, serverTxn } from '../company-money';
 import { UG_LEASE_MS } from './protocol';
 import { armorySummary, type ArmorySummary } from './blackmarket';
 
@@ -82,22 +82,27 @@ export function releaseUnstartedDay(c: MarketCompany): boolean {
   return true;
 }
 
-export type CasinoMoneyResult = { ok: true; money: number; duplicate?: boolean; paid?: number } | { ok: false; reason: string };
+export type CasinoMoneyResult = { ok: true; money: number; duplicate?: boolean; paid?: number; owed?: number } | { ok: false; reason: string };
+
+/** チンチロのツケ（会社の未払金）の理由（地上の資金の警告・未払金の一覧に出る） */
+export const TSUKE_REASON = '地下のチンチロのツケ';
 
 /**
  * カジノのお金を動かす（地下のサーバーが呼ぶ。地下の計画 2026-12-01）: 負は賭け金を払う、正は配当・返金を受け取る。
  * key は二重にしない鍵（同じ鍵は一度だけ）。払うのは地下にいて営業中の日がない会社だけ。受け取るのはいつでも（配当は必ず届ける）。
  * ifKey を付けると、その鍵の払いが本当にあったときだけ動かす（払う途中で止まったときの取り消し）。
  * お金は company-money.ts（サーバーが会社の状態を動かすただ一つの入口）で動かす: 版が進み、差分の記録に残る（端末は地上に戻ったとき
- * 差分だけを受け取って、地上の所持金にそのまま入れる）。営業中の日がある（端末が営業している）ときの配当は届け物にする
+ * 差分だけを受け取って、地上の所持金にそのまま入れる）。営業中の日がある（端末が営業している）ときの配当は届け物にする。
+ * tsuke（チンチロの 2 倍以上の負けの残り。オーナーの指示 2026-12-09）: 払えるだけ払い、足りない分は会社の未払金（ツケ）にする。
+ * 期限はその日（次の日の営業の支払いで払い、払えなければ次の日へ進むときに設備の売却・融資、それでも足りなければ破産。sim/day.ts）
  */
-export function casinoMoney(m: MarketState, ownerId: string, delta: number, key: string, memo: string, now: number, ifKey?: string, partial = false): CasinoMoneyResult {
+export function casinoMoney(m: MarketState, ownerId: string, delta: number, key: string, memo: string, now: number, ifKey?: string, partial = false, tsuke = false): CasinoMoneyResult {
   const c = playerCompany(m, ownerId);
   if (!c) return { ok: false, reason: 'この市場に会社がありません' };
   const s = c.state;
   const k = `ug:${key}`;
   const prev = s.transactions.find((t) => t.key === k) ?? (m.creditDeliveries ?? []).find((d) => d.id === k && d.companyId === c.id);
-  if (prev) return { ok: true, money: ugMoney(c), duplicate: true, paid: Math.abs(prev.amount) };
+  if (prev) return { ok: true, money: ugMoney(c), duplicate: true, paid: Math.abs(prev.amount), ...(tsuke ? { owed: s.arrears.find((a) => a.id === `${k}:ar`)?.amount ?? 0 } : {}) };
   // 取り消し（地下のサーバーが払う途中で止まったとき）: 元の払いが本当にあったときだけ戻す
   if (ifKey !== undefined && !s.transactions.some((t) => t.key === `ug:${ifKey}`)) return { ok: true, money: ugMoney(c), duplicate: true };
   if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > 1e13) return { ok: false, reason: '金額が不正です' };
@@ -113,6 +118,23 @@ export function casinoMoney(m: MarketState, ownerId: string, delta: number, key:
       return { ok: true, money: ugMoney(c), paid: pay };
     }
     return { ok: false, reason: '営業中の日があるときは賭けられません' };
+  }
+  // チンチロの負けの残り: 払えるだけ払い、足りない分はツケ（未払金）。払った額が 0 でも取引を残す（ツケの記録・二重にしない鍵）
+  if (tsuke && delta < 0) {
+    if (c.openDay) {
+      // 端末が営業している（ふつうは起きない: 席にいる間は地下のサーバーが札を延ばし続けるので、次の日を始められない）。払えるだけ届け物で引く
+      const pay = Math.min(-delta, Math.max(0, Math.floor(s.money)));
+      if (pay > 0) chargeCompany(m, c, pay, 'casino', memo, k, now);
+      return { ok: true, money: ugMoney(c), paid: pay, owed: 0 };
+    }
+    const pay = Math.min(-delta, Math.max(0, Math.floor(ugSpendable(c))));
+    const owed = -delta - pay;
+    const yen = (n: number) => `¥${n.toLocaleString('ja-JP')}`;
+    commitServerOp(m, c, {
+      tx: [serverTxn(s, 'casino', -pay, owed > 0 ? `${memo}（${yen(owed)} はツケ）` : memo, k)],
+      ...(owed > 0 ? { ar: [{ id: `${k}:ar`, amount: owed, reason: TSUKE_REASON, sinceDay: s.day, dueDay: s.day }] } : {}),
+    });
+    return { ok: true, money: ugMoney(c), paid: pay, owed };
   }
   // 払えるだけ払う（麻雀の預かり金を超えた負け。オーナーの判断: 会社のお金から払える分だけ。地下の外でも負けは負け）
   if (partial && delta < 0) {

@@ -244,7 +244,7 @@ test('開店すると時計が進み、客が来店する', async ({ page }) => 
   await speed.click();
   await expect(speed).toHaveText('×1');
   await expect(page.locator('.toast').filter({ hasText: '×2は実績「初めての黒字」' }).first()).toBeVisible();
-  type H = { __jiro: { host: { speed: number; slow: { on: boolean }; rushDrop: string | null; state: { career: { goalsDone: string[] }; today: { breakdowns: number } } } } };
+  type H = { __jiro: { host: { speed: number; slow: { on: boolean }; rushNotice: string | null; state: { career: { goalsDone: string[] }; today: { breakdowns: number } } } } };
   await page.evaluate(() => {
     const host = (window as unknown as H).__jiro.host;
     host.slow = { on: false };
@@ -259,13 +259,12 @@ test('開店すると時計が進み、客が来店する', async ({ page }) => 
   await speed.click();
   await speed.click();
   await expect(speed).toHaveText('×10');
-  // 10倍速で設備が故障すると5倍速に戻り、知らせが出る
+  // 10倍速で設備が故障しても10倍速のまま、知らせだけ出る（オーナーの指示 2026-12-09「通知だけ行い強制解除はやめよう」）
   await page.evaluate(() => {
     (window as unknown as H).__jiro.host.state.today.breakdowns += 1;
   });
-  await expect(speed).toHaveText('×5');
-  await expect(page.locator('.toast').filter({ hasText: '設備の故障が起きたので ×5 に戻しました' }).first()).toBeVisible();
-  await speed.click();
+  await expect(page.locator('.toast').filter({ hasText: '設備の故障が起きました（×10 のまま）' }).first()).toBeVisible();
+  await expect(speed).toHaveText('×10');
   await speed.click();
   await speed.click();
   await expect(speed).toHaveText('×2');

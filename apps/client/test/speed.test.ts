@@ -58,8 +58,8 @@ describe('爆発事故の間は倍速にしない（オーナーの指示: 発�
   });
 });
 
-describe('10倍速（オーナーの判断 2026-12-08: 設備の故障・在庫切れ・お客さんのトラブル・従業員のトラブルで5倍速に戻る）', () => {
-  it('10倍速で進み、設備が故障すると5倍速に戻ってきっかけを知らせる。5倍速のときに起きたことでは戻さない', () => {
+describe('10倍速（オーナーの判断 2026-12-08、2026-12-09 に変更: 設備の故障・在庫切れ・お客さんのトラブル・従業員のトラブルは知らせるだけで、速さは変えない）', () => {
+  it('10倍速で進み、設備が故障しても10倍速のまま、きっかけを知らせる。5倍速のときに起きたことは知らせない', () => {
     const s = openDay2();
     s.career.goalsDone.push('black_day', 'rep3', 'served300', 'rep4');
     const host = new LocalHost(s, s.players[0]!.id);
@@ -69,22 +69,24 @@ describe('10倍速（オーナーの判断 2026-12-08: 設備の故障・在庫�
     for (let i = 0; i < 30; i++) host.tick(1 / 60);
     expect(s.t - t0).toBeCloseTo(5, 1);
     expect(host.speed).toBe(10);
-    // 故障（日の数字が増える）
+    // 故障（日の数字が増える）: 知らせるが、速さはそのまま
     s.today.breakdowns += 1;
     host.tick(1 / 60);
-    expect(host.speed).toBe(5);
-    expect(host.rushDrop).toBe('設備の故障');
-    host.rushDrop = null;
-    // 5倍速の間に起きた在庫切れは、あとで10倍速にしても戻さない
+    expect(host.speed).toBe(10);
+    expect(host.rushNotice).toBe('設備の故障');
+    host.rushNotice = null;
+    // 5倍速の間に起きた在庫切れは、あとで10倍速にしても知らせない
+    host.speed = 5;
     s.today.stockouts += 1;
     host.tick(1 / 60);
+    expect(host.rushNotice).toBeNull();
     host.speed = 10;
     host.tick(1 / 60);
     expect(host.speed).toBe(10);
-    expect(host.rushDrop).toBeNull();
+    expect(host.rushNotice).toBeNull();
   });
 
-  it('状態が入れ替わったとき（読み直し）は、前の状態の知らせで戻さない', () => {
+  it('状態が入れ替わったとき（読み直し）は、前の状態の知らせで知らせない', () => {
     const s = openDay2();
     const host = new LocalHost(s, s.players[0]!.id);
     host.slow = { on: false };
@@ -95,5 +97,6 @@ describe('10倍速（オーナーの判断 2026-12-08: 設備の故障・在庫�
     (host as unknown as { state: GameState }).state = s2;
     host.tick(1 / 60);
     expect(host.speed).toBe(10);
+    expect(host.rushNotice).toBeNull();
   });
 });

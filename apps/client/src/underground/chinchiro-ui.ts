@@ -1,5 +1,6 @@
 // 地下のチンチロの台の画面（オーナーの指示 2026-12-08: チンチロも作りたい。アニメーションも）。
 // まん中は 3D の座卓と丼（chinchiro-stage.ts。サイコロを投げ込み、ションベンは丼の外へ飛ぶ）。上に親（ディーラー）、下に子の 4 席。
+// 子が全員振ってから親が最後に振る（オーナーの指示 2026-12-09）。勝ち負けは、親のサイコロが止まってから席ごとに出す。
 // 役は、サイコロが止まってから大きな文字で知らせる（ピンゾロ・ゾロ目・シゴロは金色、ヒフミ・ションベンは赤）。
 // 決まりと勝ち負けはサーバーが決める（出目もサーバーの乱数。端末は出目に向かって転がす動きを見せるだけ）
 import * as THREE from 'three';
@@ -23,8 +24,8 @@ export interface ChUiOps {
 const PHASE_LABEL: Record<ChView['phase'], string> = {
   idle: '待っています',
   betting: '賭けてください',
-  dealer: '親が振ります',
   players: '子の番',
+  dealer: '親が振ります',
   settle: '精算',
 };
 
@@ -45,23 +46,23 @@ function tone(hd: ChHand): 'big' | 'bad' | 'me' | 'none' {
   return 'none';
 }
 
-/** 役の説明（大きな文字の下） */
-function handNote(hd: ChHand, dealer: boolean): string {
+/** 役の説明（大きな文字の下）。勝ち負けは親が振ったあとに席ごとに出す（倍率は掛け算: 勝った役 × 負けた方のヒフミ 2） */
+function handNote(hd: ChHand): string {
   switch (hd.kind) {
     case 'pinzoro':
-      return dealer ? '子は 5 倍払い' : '5 倍の勝ち';
+      return '勝てば 5 倍';
     case 'zorome':
-      return dealer ? '子は 3 倍払い' : '3 倍の勝ち';
+      return '勝てば 3 倍';
     case 'shigoro':
-      return dealer ? '子は 2 倍払い' : '2 倍の勝ち';
+      return '勝てば 2 倍';
     case 'hifumi':
-      return dealer ? '親が子に 2 倍払い' : '2 倍払い';
+      return '負ければ倍率が 2 倍';
     case 'shonben':
-      return dealer ? '親の負け（子に 1 倍）' : '負け';
+      return 'サイコロが丼の外へ';
     case 'menashi':
-      return dealer ? '親の負け（子に 1 倍）' : '負け';
+      return '3 回振って目が出ず';
     case 'me':
-      return dealer ? '子が振って目を比べる' : '';
+      return '';
   }
 }
 
@@ -147,7 +148,7 @@ export class ChinchiroUi {
     this.render();
   }
 
-  /** この勝負の振り（親 → 子の順。seq の順） */
+  /** この勝負の振り（seq の順。子 → 親） */
   private throwsOf(v: ChView): { t: ChThrow; dealer: boolean; seat: number; name: string; mine: boolean }[] {
     const out: { t: ChThrow; dealer: boolean; seat: number; name: string; mine: boolean }[] = [];
     for (const t of v.dealer.throws) out.push({ t, dealer: true, seat: -1, name: '親', mine: false });
@@ -171,7 +172,7 @@ export class ChinchiroUi {
     const seat = v?.seats.find((s) => s?.throws.some((x) => x.seq === r.t.seq));
     const final = r.dealer ? !!v?.dealer.hand && v.dealer.throws[v.dealer.throws.length - 1]?.seq === r.t.seq : !!seat?.hand && seat.throws[seat.throws.length - 1]?.seq === r.t.seq;
     const label = hd.kind === 'menashi' && !final ? `目なし（あと${CH.maxThrows - (r.dealer ? (v?.dealer.throws.length ?? 0) : (seat?.throws.length ?? 0))}回）` : chHandLabel(hd);
-    const note = final ? handNote(hd, r.dealer) : '';
+    const note = final ? handNote(hd) : '';
     const call = h('div', { class: `chx-call-in t-${tn}${final ? '' : ' small'}`, 'data-ch-call': hd.kind }, h('small', null, r.dealer ? '親（ディーラー）' : r.name), h('b', null, label), note ? h('span', null, note) : null);
     this.callEl.replaceChildren(call);
     this.anim.begin();
@@ -233,7 +234,9 @@ export class ChinchiroUi {
       { class: `chx-dealer${v.phase === 'dealer' ? ' turn' : ''}`, 'data-ch-dealer': '' },
       h('div', { class: 'chx-who' }, h('div', { class: 'cas-av chx-oya' }, '親'), h('div', { class: 'chx-plate' }, h('b', null, '親（ディーラー）'), h('span', null, '子と1人ずつ勝負'))),
       dealerSeen.length > 0 ? h('div', { class: 'chx-row' }, this.throwRow(dealerSeen), dealerHand ? h('div', { class: `chx-hand t-${tone(dealerHand)}`, 'data-ch-dealer-hand': dealerHand.kind }, chHandLabel(dealerHand)) : null) : null,
-      v.phase === 'betting' || v.phase === 'idle' ? h('div', { class: 'chx-rules' }, 'ピンゾロ5倍・ゾロ目3倍・シゴロ2倍・目は数で勝負', h('br'), 'ヒフミは2倍払い・目なし/ションベンは負け・勝ちから寺銭5%') : null,
+      v.phase === 'betting' || v.phase === 'idle'
+        ? h('div', { class: 'chx-rules' }, '子が全員振ってから親が最後に振る・ピンゾロ5倍・ゾロ目3倍・シゴロ2倍・目は数で勝負', h('br'), `ヒフミで負けると倍率×2（最大${CH.maxMult}倍）・払えない負けはツケ・勝ちから寺銭5%`)
+        : null,
     );
     const seats = h(
       'div',
@@ -261,7 +264,7 @@ export class ChinchiroUi {
         h(
           'div',
           { class: 'cas-bar' },
-          h('span', { class: 'cas-bar-label' }, `賭け金（${yenShort(v.minBet)}〜）・預かり ${yenShort(this.amount * CH.depositMult)}（${CH.depositMult}倍。残りは精算で戻る）`),
+          h('span', { class: 'cas-bar-label' }, `賭け金（${yenShort(v.minBet)}〜）・負けは最大 ${yenShort(this.amount * CH.maxMult)}（${CH.maxMult}倍。払えない分はツケ）`),
           input,
           h('button', { class: 'cas-coin c1', onclick: () => set(this.amount + v.minBet) }, `+${coinLabel(v.minBet)}`),
           h('button', { class: 'cas-coin c3', onclick: () => set(this.amount + v.minBet * 10) }, `+${coinLabel(v.minBet * 10)}`),
@@ -291,10 +294,12 @@ export class ChinchiroUi {
             ? 'ほかの人が賭けるのを待っています'
             : ''
           : v.phase === 'dealer'
-            ? '親が振っています'
+            ? me.bet > 0
+              ? '親が最後に振ります'
+              : '親が振っています'
             : v.phase === 'players'
               ? me.bet > 0 && me.hand
-                ? 'ほかの人が振るのを待っています'
+                ? 'ほかの人が振るのを待っています（親は最後）'
                 : me.bet > 0
                   ? 'あなたの番を待っています'
                   : 'この勝負は見送り'
@@ -356,14 +361,16 @@ export class ChinchiroUi {
     if (!s) return h('div', { class: 'chx-seat empty' }, h('small', null, '空席'));
     const seen = s.throws.filter((t) => this.seen(t));
     const hand = s.hand && seen.length === s.throws.length ? s.hand : null;
-    // 勝ち負けは、その人の振りを見せてから（親の役で決まったときは親の振りのあと）
-    const shown = !!s.result && (s.throws.length === 0 ? v.dealer.throws.every((t) => this.seen(t)) : !!hand);
+    // 勝ち負けは、最後に振る親のサイコロが止まってから（その人の振りも見せたあと）
+    const shown = !!s.result && v.dealer.throws.every((t) => this.seen(t)) && (s.throws.length === 0 || !!hand);
+    const tsuke = s.tsuke ?? 0;
     const res = shown
       ? h(
           'div',
-          { class: `chx-res ${s.result === 'win' ? 'win' : s.result === 'lose' ? 'lose' : 'draw'}` },
+          { class: `chx-res ${s.result === 'win' ? 'win' : s.result === 'lose' ? 'lose' : 'draw'}`, 'data-ch-res': s.result ?? '' },
           s.result === 'win' ? 'WIN' : s.result === 'lose' ? 'LOSE' : 'DRAW',
           h('small', null, s.result === 'push' ? '引き分け' : `${s.net > 0 ? '+' : '−'}${yenShort(Math.abs(s.net))}${s.mult > 1 ? `（${s.mult}倍）` : ''}`),
+          tsuke > 0 ? h('small', { class: 'chx-tsuke', 'data-ch-tsuke': String(tsuke) }, `うちツケ ${yenShort(tsuke)}`) : null,
         )
       : null;
     if (res) this.anim.enter(res, `res:${v.round}:${i}`, 'stamp', { delay: 0.15, dur: 0.42 });
