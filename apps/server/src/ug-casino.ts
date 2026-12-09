@@ -480,25 +480,37 @@ export class UgCasino {
       case 'act': {
         if (!BJ_ACTIONS.includes(op.action)) return { ok: false, reason: 'できない操作です' };
         const action = op.action as BjAction;
-        const c = bjActionCost(t, pid, action, op.amount ?? 0);
-        if ('error' in c) return { ok: false, reason: c.error };
-        let money: number | undefined;
-        if (c.cost > 0) {
-          const key = bjKey(t, pid, `${action}:${this.uid()}`);
-          const r = await this.debit(rec, pid, c.cost, key, `ブラックジャック: ${action === 'double' ? 'ダブルダウン' : action === 'split' ? 'スプリット' : 'インシュランス'}`);
-          if (!r.ok) return r;
-          money = r.money;
-          const again = bjActionCost(t, pid, action, op.amount ?? 0);
-          if ('error' in again || again.cost !== c.cost) {
-            await this.credit({ key: `late:${key}`, pid, amount: c.cost, memo: 'ブラックジャック: 間に合わなかった分を返す' });
-            return { ok: false, reason: '時間切れでした（払った分は返しました）' };
+        // 同じ人の操作は 1 つずつ（オーナーの報告 2026-12-09「スプリット後にヒットなどをする前に勝手に決着」: スプリットの支払いを
+        // 待つ間に押したスタンドが、分ける前の手に当たって勝負が進んでいた。払っている間に届いた操作は断る）
+        const lock = `bjact:${t.id}:${pid}`;
+        if (this.paying.has(lock)) return { ok: false, reason: '前の操作を処理しています' };
+        this.paying.add(lock);
+        try {
+          const turn = t.turn ? { ...t.turn } : null;
+          const c = bjActionCost(t, pid, action, op.amount ?? 0);
+          if ('error' in c) return { ok: false, reason: c.error };
+          let money: number | undefined;
+          if (c.cost > 0) {
+            const key = bjKey(t, pid, `${action}:${this.uid()}`);
+            const r = await this.debit(rec, pid, c.cost, key, `ブラックジャック: ${action === 'double' ? 'ダブルダウン' : action === 'split' ? 'スプリット' : 'インシュランス'}`);
+            if (!r.ok) return r;
+            money = r.money;
+            // 払っている間に時間切れで番が進んだ（同じ人のほかの手に移った場合も）: 当てずに返す
+            const again = bjActionCost(t, pid, action, op.amount ?? 0);
+            const moved = turn !== null && (t.turn?.seat !== turn.seat || t.turn?.hand !== turn.hand);
+            if ('error' in again || again.cost !== c.cost || moved) {
+              await this.credit({ key: `late:${key}`, pid, amount: c.cost, memo: 'ブラックジャック: 間に合わなかった分を返す' });
+              return { ok: false, reason: '時間切れでした（払った分は返しました）' };
+            }
           }
+          const back = bjApply(t, pid, action, now(), op.amount ?? 0);
+          for (const m of back) await this.credit(m);
+          this.changed(rec);
+          await this.payOut(rec);
+          return { ok: true, money };
+        } finally {
+          this.paying.delete(lock);
         }
-        const back = bjApply(t, pid, action, now(), op.amount ?? 0);
-        for (const m of back) await this.credit(m);
-        this.changed(rec);
-        await this.payOut(rec);
-        return { ok: true, money };
       }
     }
   }

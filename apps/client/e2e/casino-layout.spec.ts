@@ -50,10 +50,11 @@ function bjView(kind: string): any {
   ];
   return {
     id: 'bj2', game: 'blackjack', minBet: 10_000,
-    phase: kind === 'settle' ? 'settle' : kind === 'betting' ? 'betting' : 'playing',
+    phase: kind === 'settle' ? 'settle' : kind === 'betting' ? 'betting' : kind === 'dealer' ? 'dealer' : 'playing',
     deadline: Date.now() + 25_000,
-    dealer: kind === 'settle' ? [11, 6, 2] : [11, null],
-    dealerTotal: kind === 'settle' ? 20 : 10,
+    // ディーラーの番: 1 枚ずつ引いて 5 枚・バースト（2026-12-09）
+    dealer: kind === 'settle' ? [11, 6, 2] : kind === 'dealer' ? [1, 2, 3, 4, 12] : [11, null],
+    dealerTotal: kind === 'settle' ? 20 : kind === 'dealer' ? 24 : 10,
     turn: kind === 'myturn' ? { seat: 1, hand: 1 } : kind === 'playing' ? { seat: 0, hand: 0 } : null,
     seats: kind === 'betting' ? seats.map((s, i) => ({ ...s, bet: i === 0 ? 10_000 : 0, hands: [] })) : seats,
     log: kind === 'settle' ? ['子宮規模でパイパン亭: ブラックジャック ¥25,000', '復活のセックス・ピストルズ: 勝ち ¥20,000', 'とても長い名前の会社株式会社: バースト'] : [],
@@ -70,6 +71,7 @@ const SCENES: [string, 'poker' | 'bj', () => any][] = [
   ['ブラックジャック 自分の番（スプリット）', 'bj', () => bjView('myturn')],
   ['ブラックジャック 賭け', 'bj', () => bjView('betting')],
   ['ブラックジャック 精算', 'bj', () => bjView('settle')],
+  ['ブラックジャック ディーラーの番', 'bj', () => bjView('dealer')],
 ];
 
 for (const [label, kind, make] of SCENES) {

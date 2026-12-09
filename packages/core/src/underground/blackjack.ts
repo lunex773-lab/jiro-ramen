@@ -2,10 +2,13 @@
 // 決まり:
 //   ・最大 4 人。全員が個別にディーラー（バーテンダー）と勝負。賭け金は自由（最低 ¥1,000・上限なし）
 //   ・勝ちは賭け金の 2 倍、ブラックジャックは 2.5 倍を返す（賭け金を含めた額）。引き分けは賭け金を返す。バストは負け（ディーラーもバストしても）
-//   ・ダブルダウン可（最初の 2 枚。スプリット後も可）。スプリットは 3 回まで（4 手）。A のスプリットは 1 枚ずつ配って終わり、A の再スプリットなし。
-//     スプリット後の 21 はブラックジャックではない（2 倍）。同じ数のカード（10・J・Q・K は同じ 10）なら分けられる
+//   ・ダブルダウン可（最初の 2 枚。スプリット後も可）。スプリットは 3 回まで（4 手）。A を分けた手も、ほかの手と同じように
+//     ヒット・ダブル・再スプリットできる（オーナーの判断 2026-12-09。前はカジノの標準どおり 1 枚ずつ配って終わりだった）。
+//     スプリット後の 21 はブラックジャックではない（2 倍）。同じ数のカード（10・J・Q・K は同じ 10）なら分けられる。合計 21 の手は自動でスタンド
 //   ・サレンダー（最初の 2 枚のときだけ。賭け金の半分を返して降りる）・インシュランス（ディーラーの表が A のとき、賭け金の半分まで。ディーラーが BJ なら掛けた額の 3 倍が戻る）
 //   ・6 デッキ。ディーラーはソフト 17 で止まる。表が A か 10 のとき、ディーラーは裏を見て BJ ならすぐ精算（サレンダーはそのあと）
+//   ・全員の操作が終わってからディーラーの番。ディーラーは裏のカードをめくり、1 枚ずつ間をあけて引く（オーナーの指示 2026-12-09
+//     「親は一枚ずつカードをめくり、プレイヤーに緊張感を与えられるように」）。段階はサーバーが進める（どの端末でも同じ早さ）
 //   ・賭けは 20 秒、操作は 1 手 30 秒。時間切れはスタンド（切れている人も同じ）。60 秒戻らない人は、その勝負の終わりで席を立つ
 // カードの山はサーバーだけが持ち（端末には送らない）、混ぜるのはサーバーの暗号の乱数。この決まりは純粋な関数で、お金は「払う・返す」の
 // 指示（BjMoney）として返し、地下のサーバーが市場の会社のお金を動かしてから当てる（二重にしない鍵つき）
@@ -18,6 +21,10 @@ export const BJ = {
   actSec: 30,
   /** 精算を見せる時間（次の賭けまで） */
   showSec: 5,
+  /** 全員の操作が終わってから、ディーラーが裏のカードをめくるまで */
+  revealMs: 900,
+  /** ディーラーが 1 枚めくるごとの間（次のカード・精算まで） */
+  dealerStepMs: 1100,
   maxHands: 4,
   /** 山の残りがこれより少なくなったら混ぜ直す（割合） */
   reshuffleAt: 0.25,
@@ -35,7 +42,7 @@ export interface BjHand {
   surrendered: boolean;
   /** スプリットでできた手（21 でもブラックジャックではない） */
   split: boolean;
-  /** A を分けた手（1 枚で終わり） */
+  /** A を分けた手（記録だけ。2026-12-09 からは、ほかの手と同じように続けて引ける） */
   splitAces: boolean;
   /** 精算の結果（settle のあと） */
   result?: 'win' | 'blackjack' | 'push' | 'lose' | 'bust' | 'surrender';
@@ -284,7 +291,14 @@ function nextTurn(t: BjTable, now: number): void {
     }
   }
   t.turn = null;
+  startDealer(t, now);
+}
+
+/** ディーラーの番の始め: 少し間をあけてから裏をめくる（bjTick が 1 枚ずつ進める） */
+function startDealer(t: BjTable, now: number): void {
   t.phase = 'dealer';
+  t.holeOpen = false;
+  t.deadline = now + BJ.revealMs;
 }
 
 export type BjAction = 'hit' | 'stand' | 'double' | 'split' | 'surrender' | 'insurance' | 'noInsurance';
@@ -309,12 +323,11 @@ export function bjActionCost(t: BjTable, pid: string, a: BjAction, amount = 0): 
     case 'stand':
       return { cost: 0 };
     case 'double':
-      if (h.cards.length !== 2 || h.splitAces) return { error: 'ダブルダウンは最初の2枚のときだけです' };
+      if (h.cards.length !== 2) return { error: 'ダブルダウンは最初の2枚のときだけです' };
       return { cost: h.bet };
     case 'split': {
       if (h.cards.length !== 2 || cardPoint(h.cards[0]!) !== cardPoint(h.cards[1]!)) return { error: '同じ数の2枚のときだけ分けられます' };
       if (s.hands.length >= BJ.maxHands) return { error: 'スプリットは3回までです' };
-      if (h.splitAces) return { error: 'A を分けた手は、もう分けられません' };
       return { cost: h.bet };
     }
     case 'surrender':
@@ -362,8 +375,8 @@ export function bjApply(t: BjTable, pid: string, a: BjAction, now: number, amoun
       s.hands.splice(t.turn!.hand + 1, 0, nh);
       h.cards.push(draw(t));
       nh.cards.push(draw(t));
-      // A を分けたら 1 枚ずつで終わり。21 になった手も終わり
-      for (const x of [h, nh]) if (aces || handValue(x.cards).total === 21) x.done = true;
+      // 21 になった手は終わり（A を分けた手も、ほかの手と同じように続けて引ける。オーナーの判断 2026-12-09）
+      for (const x of [h, nh]) if (handValue(x.cards).total === 21) x.done = true;
       break;
     }
     case 'surrender':
@@ -379,16 +392,28 @@ export function bjApply(t: BjTable, pid: string, a: BjAction, now: number, amoun
   return out;
 }
 
-/** ディーラーが引く（ソフト 17 で止まる） */
-function dealerPlay(t: BjTable): void {
-  t.holeOpen = true;
+/** ディーラーが引く必要があるか（勝負の残っている手がある・ソフト 17 未満） */
+function dealerMustDraw(t: BjTable): boolean {
   const live = betting(t).some((s) => s.hands.some((h) => !h.surrendered && handValue(h.cards).total <= 21 && !isNatural(h)));
-  if (!live) return;
-  for (;;) {
-    const v = handValue(t.dealer);
-    if (v.total >= 17) break;
-    t.dealer.push(draw(t));
+  return live && handValue(t.dealer).total < 17;
+}
+
+/**
+ * ディーラーの番を 1 段進める（締め切りごと）: 裏をめくる → 引く必要があれば 1 枚引く → …… → 精算。
+ * 1 段ごとに間をあける（端末はめくる・配る動きを見せる。オーナーの指示 2026-12-09）
+ */
+function dealerStep(t: BjTable, now: number): void {
+  if (!t.holeOpen) {
+    t.holeOpen = true;
+    t.deadline = now + BJ.dealerStepMs;
+    return;
   }
+  if (dealerMustDraw(t)) {
+    t.dealer.push(draw(t));
+    t.deadline = now + BJ.dealerStepMs;
+    return;
+  }
+  settle(t, now);
 }
 
 /** 精算（配当を payouts に入れる。地下のサーバーが会社のお金に入れる） */
@@ -490,13 +515,13 @@ export function bjTick(t: BjTable, now: number, rand: Rand): boolean {
         return true;
       }
       if (!t.turn) {
-        t.phase = 'dealer';
+        startDealer(t, now);
         return true;
       }
       return false;
     case 'dealer':
-      dealerPlay(t);
-      settle(t, now);
+      if (now < t.deadline) return false;
+      dealerStep(t, now);
       return true;
     case 'settle':
       if (now >= t.deadline && t.payouts.length === 0) {

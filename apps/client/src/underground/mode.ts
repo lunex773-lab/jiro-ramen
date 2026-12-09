@@ -465,7 +465,7 @@ export class UndergroundMode {
     } else {
       const ui = new BlackjackUi(this.myId, {
         bet: (amount) => void this.tableOp(id, { k: 'bet', amount }),
-        act: (action, amount) => void this.tableOp(id, { k: 'act', action, amount }),
+        act: (action, amount) => this.tableOp(id, { k: 'act', action, amount }),
         leave: () => void this.tableOp(id, { k: 'leave' }),
         money: () => this.money,
       }, () => this.fxLevel());

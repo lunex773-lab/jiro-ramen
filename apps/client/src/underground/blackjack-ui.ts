@@ -8,7 +8,8 @@ import { FxLayer, TableAnim, type FxLevel } from './casino-anim';
 
 export interface BjUiOps {
   bet(amount: number): void;
-  act(action: BjAction, amount?: number): void;
+  /** 操作を送る（答えが来るまでボタンを止めるため、終わりを返す） */
+  act(action: BjAction, amount?: number): Promise<void> | void;
   leave(): void;
   /** 会社の今の所持金 */
   money(): number;
@@ -56,6 +57,8 @@ export class BlackjackUi {
   private fx: FxLayer;
   /** この描画で出したカード（あとで配る順に並べて動きを付ける） */
   private deals: { el: HTMLElement; key: string; order: number; up: boolean }[] = [];
+  /** 送った操作の答えを待っている（続けて押すと、分ける前の手に操作が届いてしまうので止める。2026-12-09） */
+  private busy = false;
 
   constructor(
     private myId: string,
@@ -88,6 +91,19 @@ export class BlackjackUi {
     this.deals = [];
   }
 
+  /** 操作を送り、答えが来るまでボタンを止める */
+  private send(a: BjAction, amount?: number): void {
+    if (this.busy) return;
+    const p = this.ops.act(a, amount);
+    if (!p) return;
+    this.busy = true;
+    this.render();
+    void p.finally(() => {
+      this.busy = false;
+      this.render();
+    });
+  }
+
   /** 台の様子が変わった */
   update(v: BjView): void {
     this.view = v;
@@ -115,7 +131,7 @@ export class BlackjackUi {
     const myTurn = v.phase === 'playing' && v.turn?.seat === mineIdx;
     const hand = myTurn && me ? me.hands[v.turn!.hand] : null;
     // 同じ様子なら作り直さない（入力中の金額を消さない）
-    const key = JSON.stringify([v.phase, v.round, v.turn, v.dealer, v.seats, v.log, this.amount]);
+    const key = JSON.stringify([v.phase, v.round, v.turn, v.dealer, v.seats, v.log, this.amount, this.busy]);
     if (key === this.lastKey) return;
     this.lastKey = key;
     this.anim.begin();
@@ -129,7 +145,7 @@ export class BlackjackUi {
       'div',
       { class: 'bjx-dealer-spot' },
       h('div', { class: 'bjx-cards fan' }, v.dealer.length > 0 ? v.dealer.map((c, i) => this.card(c, `d:${v.round}:${i}`, i * 5 + 4)) : h('div', { class: 'pc ghost' })),
-      v.dealerTotal !== null ? h('div', { class: 'cas-total', 'data-bj-dealer-total': '' }, String(v.dealerTotal)) : null,
+      v.dealerTotal !== null ? h('div', { class: `cas-total${v.dealerTotal > 21 ? ' bust' : ''}`, 'data-bj-dealer-total': '' }, String(v.dealerTotal)) : null,
     );
     // 羅紗は画面いっぱい（飾り）。カード・席は iPhone の安全な範囲の中（横持ちのとき、左右のカメラの切り欠きの下に入らないように）
     const felt = h('div', { class: 'bjx-felt' });
@@ -182,15 +198,16 @@ export class BlackjackUi {
           'div',
           { class: 'cas-bar' },
           h('span', { class: 'cas-bar-label' }, 'ディーラーの表が A。インシュランス（ディーラーが BJ なら掛けた額の3倍が戻る）'),
-          h('button', { class: 'cas-btn yellow', 'data-bj-act': 'insurance', onclick: () => this.ops.act('insurance', half) }, `掛ける ${yenShort(half)}`),
-          h('button', { class: 'cas-btn', 'data-bj-act': 'noInsurance', onclick: () => this.ops.act('noInsurance') }, '掛けない'),
+          h('button', { class: 'cas-btn yellow', disabled: this.busy, 'data-bj-act': 'insurance', onclick: () => this.send('insurance', half) }, `掛ける ${yenShort(half)}`),
+          h('button', { class: 'cas-btn', disabled: this.busy, 'data-bj-act': 'noInsurance', onclick: () => this.send('noInsurance') }, '掛けない'),
         ),
       );
     }
     if (hand && me) {
       const two = hand.cards.length === 2;
-      const canSplit = two && cardPoint(hand.cards[0]!) === cardPoint(hand.cards[1]!) && me.hands.length < BJ.maxHands && !(me.hands.length > 1 && cardPoint(hand.cards[0]!) === 1);
-      const btn = (a: BjAction, label: string, cls: string, enabled = true) => h('button', { class: `cas-btn ${cls}`, disabled: !enabled, 'data-bj-act': a, onclick: () => this.ops.act(a) }, label);
+      // A を分けた手もふつうの手と同じ（ヒット・ダブル・もう一度スプリットができる。オーナーの判断 2026-12-09）
+      const canSplit = two && cardPoint(hand.cards[0]!) === cardPoint(hand.cards[1]!) && me.hands.length < BJ.maxHands;
+      const btn = (a: BjAction, label: string, cls: string, enabled = true) => h('button', { class: `cas-btn ${cls}`, disabled: this.busy || !enabled, 'data-bj-act': a, onclick: () => this.send(a) }, label);
       controls.push(
         h(
           'div',
@@ -204,7 +221,7 @@ export class BlackjackUi {
       );
     }
     if (controls.length === 0 && v.phase !== 'settle') {
-      const msg = !me ? '' : v.phase === 'betting' ? 'ほかの人が賭けるのを待っています' : v.phase === 'playing' ? 'ほかの人の番です' : v.phase === 'dealer' ? 'ディーラーがカードを引いています' : v.phase === 'idle' ? '次の勝負を待っています' : '';
+      const msg = !me ? '' : v.phase === 'betting' ? 'ほかの人が賭けるのを待っています' : v.phase === 'playing' ? 'ほかの人の番です' : v.phase === 'dealer' ? (v.dealer[1] === null ? 'ディーラーが伏せたカードをめくります' : 'ディーラーがカードを 1 枚ずつ引きます') : v.phase === 'idle' ? '次の勝負を待っています' : '';
       if (msg) controls.push(h('div', { class: 'cas-bar' }, h('span', { class: 'cas-bar-label' }, msg)));
     }
 

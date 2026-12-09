@@ -1088,8 +1088,16 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   };
   await page.routeWebSocket(/\/underground\/ws/, (ws) => {
     const tableView = () => ws.send(JSON.stringify({ t: 'table', view: bjView(bj) }));
-    const settle = () => {
-      for (let i = 0; i < 4; i++) bjTick(bj, Date.now(), () => 0);
+    // ディーラーは 1 枚ずつめくる（本物のサーバーと同じく、間をあけて少しずつ。2026-12-09）
+    const settle = async () => {
+      let now = Date.now();
+      for (let i = 0; i < 20 && bj.phase !== 'settle'; i++) {
+        now += 2000;
+        if (bjTick(bj, now, () => 0) && bj.phase === 'dealer') {
+          tableView();
+          await new Promise((r) => setTimeout(r, 450));
+        }
+      }
       const done: string[] = [];
       for (const p of bj.payouts) {
         const r = casinoMoney(mock.market!, 'u1', p.amount, p.key, p.memo, mock.now());
@@ -1247,7 +1255,7 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
         } else if (o.op.k === 'act') {
           bjApply(bj, 'u1', o.op.action as 'stand', Date.now(), o.op.amount ?? 0);
           res({ ok: true });
-          settle();
+          void settle();
         } else if (o.op.k === 'leave') {
           // 本物のサーバーと同じく、台の様子を先に送ってから答える
           bjStand(bj, 'u1', Date.now());
@@ -1453,6 +1461,8 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await expect(bjp.locator('[data-bj-seat="0"] .pc:not(.back)')).toHaveCount(2);
   await shot(page, '79-ug-blackjack');
   await bjp.locator('[data-bj-act="stand"]').click();
+  // 全員の操作が終わってからディーラーの番。伏せたカードを 1 枚ずつめくる（2026-12-09）
+  await expect(bjp.locator('[data-bj-phase]')).toHaveAttribute('data-bj-phase', 'dealer');
   await expect(bjp.locator('[data-bj-log]')).toContainText('勝ち');
   await expect(bjp.locator('[data-bj-seat="0"] .bjx-res')).toHaveText('WIN');
   // 賭けたチップ・配ったカード・伏せたカードを表に・勝ちの鐘・チップが手元へ
