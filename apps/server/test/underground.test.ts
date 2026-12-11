@@ -65,7 +65,6 @@ describe('地下', () => {
     expect(welA.name).toBe('一号店');
     // 最近の大当たりがなければ送らない（統合カジノ G3）
     expect(welA.wins).toBeUndefined();
-    expect(welA.b2).toBeUndefined();
     expect(Math.hypot(welA.spawn.x - UG_MAP.elevator.spawn.x, welA.spawn.z - UG_MAP.elevator.spawn.z)).toBeLessThan(1.5);
 
     const eb = await enter(b, m.marketId);

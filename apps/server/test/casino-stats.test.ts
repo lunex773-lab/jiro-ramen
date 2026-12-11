@@ -210,11 +210,6 @@ describe('カジノの収支の記録（地下の DO）', () => {
     // 名前が変わったら、記録の名前もそろえる（集計はプレイヤー ID のまま）
     await casino.me('v', '新V社', now + 4000);
     expect(storage.data.get('cs:v')).toMatchObject({ name: '新V社', fee: 100_000_000 });
-    // 入ったときの知らせ用（統合カジノ G3）: 行ったことがあるか。記録を全部読んでいない別の起動でも、その人の 1 行だけで答える
-    expect([await casino.visitedB2('v'), await casino.visitedB2('nobody')]).toEqual([true, false]);
-    const fresh = casinoWith(storage, {});
-    await fresh.load(now);
-    expect([await fresh.visitedB2('v'), await fresh.visitedB2('nobody')]).toEqual([true, false]);
   });
 
   it('遊び続けている間は、記録の書き込みを 30 秒に 1 回までにまとめる', async () => {

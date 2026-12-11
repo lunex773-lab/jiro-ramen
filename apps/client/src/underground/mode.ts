@@ -201,8 +201,6 @@ export class UndergroundMode {
   private menu: CasinoMenu;
   /** 大当たりの知らせ（統合カジノ G3。いる場所で形を変える・当てた本人は全画面） */
   private bw: BigWinFx;
-  /** 地下 2 階に行ったことがある（大当たりの場所をぼかさない） */
-  private knowsB2 = false;
   private jpBanner: HTMLElement | null = null;
   /** プレイヤー間取引の画面 */
   private trade: { id: string; ui: TradeUi | null } | null = null;
@@ -292,12 +290,14 @@ export class UndergroundMode {
     this.bw = new BigWinFx({
       root: this.el,
       myId: () => this.myId,
-      knowsB2: () => this.knowsB2 || this.level === 2,
+      // 地下 2 階の大当たりの場所は、地下 2 階（VIP もふくむ）にいる間だけ出す（オーナーの指示 2026-12-11）
+      knowsB2: () => this.level === 2,
       area: () => this.area,
       play: (id) => this.sfx.play(id),
       duck: (level, sec) => this.bgm.duck(level, sec),
     });
-    this.scene.placeB1 = (w) => bigWinPlace(w, this.knowsB2 || this.level === 2);
+    // 地下 1 階のモニターは地下 1 階にいる人だけが見るので、地下 2 階の場所はいつもぼかす
+    this.scene.placeB1 = (w) => bigWinPlace(w, false);
     this.conn = new UgConnection(o.url, { onMessage: (m) => this.onMessage(m), onClosed: (r) => this.onClosed(r) });
     this.conn.open();
   }
@@ -318,8 +318,7 @@ export class UndergroundMode {
         this.sfx.play('elevDing', { gain: 0.8 });
         this.sfx.play('door', { delay: 0.35, gain: 0.8 });
         this.syncMembers();
-        // 最近の大当たり（大型モニター）と、地下 2 階に行ったことがあるか（統合カジノ G3）
-        this.knowsB2 = m.b2 === true;
+        // 最近の大当たり（大型モニター。統合カジノ G3）
         if (m.wins) this.scene.setBigWins(m.wins);
         break;
       case 'members':
@@ -990,8 +989,8 @@ export class UndergroundMode {
     const lv = ugLevelOf(this.pos);
     if (lv !== this.level) {
       this.level = lv;
-      if (lv === 2) this.knowsB2 = true;
       this.scene.setLevel(lv);
+      this.menu.levelChanged();
       this.syncMembers();
     }
     const area = ugAreaAt(this.pos);

@@ -93,7 +93,7 @@ export type UgServerMsg =
   // 生きている知らせ（hb）への自動の返事（サーバーを起こさずに返す。端末は読み捨てる）
   | { t: 'hbok' }
   /** wins: 最近の大当たり（大型モニター用。統合カジノ G3。古いサーバーは送らない） */
-  | { t: 'welcome'; you: string; name: string; members: UgMemberView[]; spawn: { x: number; z: number; yaw: number }; wins?: BigWin[]; /** 地下 2 階に行ったことがある（大当たりの場所をぼかすかどうか。統合カジノ G3） */ b2?: true }
+  | { t: 'welcome'; you: string; name: string; members: UgMemberView[]; spawn: { x: number; z: number; yaw: number }; wins?: BigWin[] }
   | { t: 'members'; m: UgMemberView[] }
   | { t: 'part'; pid: string }
   /** 動いてはいけない所・速すぎる動きだった。この位置に戻す */

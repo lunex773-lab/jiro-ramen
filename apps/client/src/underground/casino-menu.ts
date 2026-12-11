@@ -2,8 +2,9 @@
 // 項目: 週間収支ランキング・生涯収支ランキング・自分のカジノ収支・ゲーム履歴・VIP・会員情報・施設案内。
 // ゲーム中（台の全画面）でも開ける。後ろを覆う幕は出さず、メニューの板の外はそのまま触れる（ゲームの操作を妨げない）。
 // 閉じれば元の画面に戻る。数字はサーバー（地下の DO）の記録を WebSocket で頼んで出す（開いたときだけ。10 秒は前の答えを使う）。
-// 地下 2 階（高級カジノ）と VIP の案内は、地下 2 階に行ったことのある人だけに出す（隠しエレベーターは秘密。オーナーの指示 2026-12-11）
-// G3: 「最近の大当たり」（最近の 20 件。オーナーの指示 2026-12-11）。地下 2 階の大当たりは、行ったことのない人には場所をぼかす
+// 地下 2 階（高級カジノ）と VIP のこと（VIP・会員情報・入場料の欄・施設案内の地下 2 階・大当たりの地下 2 階の基準と場所）は、
+// 地下 2 階（VIP もふくむ）にいる間だけ出す。地下 1 階では、行ったことのある人にも出さない（隠しエレベーターは秘密。オーナーの指示 2026-12-11）
+// G3: 「最近の大当たり」（最近の 20 件。オーナーの指示 2026-12-11）。地下 1 階にいる間は、地下 2 階の大当たりの場所をぼかす
 
 import { BIGWIN, BIGWIN_LABEL, CSTAT, GRAND, SLOT_MODELS, UG_GAME_NAME, UG_MAP, jstParts, scopeRange, ugLevelOf, ugTable, type BigWin, type CsMe, type CsPeriod, type CsRanking, type UgGame, type UgServerMsg, type UgTableDef } from '@jiro/core';
 import { bigWinPlace } from './bigwin-fx';
@@ -111,8 +112,6 @@ export class CasinoMenu {
     this.btn.classList.add('on');
     this.btn.setAttribute('aria-expanded', 'true');
     window.addEventListener('keydown', this.keyHandler, true);
-    // VIP の項目を出すかどうか（地下 2 階に行ったことがあるか）を知るため、自分の記録を頼んでおく
-    this.fetchMe();
     this.show(view);
     this.o.onToggle?.(true);
   }
@@ -132,9 +131,16 @@ export class CasinoMenu {
     this.panel.remove();
   }
 
-  /** 地下 2 階・VIP の案内を出す人（行ったことがある・今地下 2 階にいる） */
+  /** 地下 2 階・VIP のことを出すか（今地下 2 階・VIP にいる間だけ） */
   private b2(): boolean {
-    return this.o.level() === 2 || !!this.me?.v.b2;
+    return this.o.level() === 2;
+  }
+
+  /** 階が変わった（開いていれば描き直す。地下 1 階へ戻ったら VIP の画面は一覧へ） */
+  levelChanged(): void {
+    if (!this.isOpen()) return;
+    if (this.view === 'vip' && !this.b2()) this.view = 'list';
+    this.render();
   }
 
   /** サーバーの答え */
@@ -300,7 +306,8 @@ export class CasinoMenu {
       tabs,
       head,
       list,
-      h('p', { class: 'cm-note' }, period === 'life' ? '確定した勝負で受け取った額 − 賭けた額（プラスもマイナスも）。VIP の入場料はふくみません。' : '確定した勝負だけを数えます。日本時間の月曜 0:00 に切り替わります。VIP の入場料はふくみません。'),
+      // VIP・高級カジノのことは書かない（オーナーの指示 2026-12-11。地下 2 階は秘密）
+      h('p', { class: 'cm-note' }, period === 'life' ? '確定した勝負で受け取った額 − 賭けた額（プラスもマイナスも）。' : '確定した勝負だけを数えます。日本時間の月曜 0:00 に切り替わります。'),
     );
   }
 

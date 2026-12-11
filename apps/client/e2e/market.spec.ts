@@ -2026,7 +2026,8 @@ test('カジノの ☰ メニュー（統合カジノ G2 2026-12-11）: 右上�
   const items = panel.locator('[data-cm-item]');
   await expect(items).toHaveCount(6);
   await expect(panel.locator('[data-cm-item="vip"]')).toHaveCount(0);
-  await expect.poll(() => asked.includes('me')).toBe(true);
+  // 開いただけでは問い合わせない（開いた画面の分だけ頼む）
+  expect(asked).toEqual([]);
   const pb = (await panel.boundingBox())!;
   expect(pb.x + pb.width).toBeLessThanOrEqual(vp.width);
   expect(pb.y + pb.height).toBeLessThanOrEqual(vp.height);
@@ -2042,6 +2043,8 @@ test('カジノの ☰ メニュー（統合カジノ G2 2026-12-11）: 右上�
   await expect(list).toContainText('−¥1,500,000');
   await expect(list).toContainText('±¥0');
   await expect(panel).toContainText('月曜 0:00');
+  // VIP・高級カジノのことは書かない（オーナーの指示 2026-12-11）
+  await expect(panel).not.toContainText('VIP');
   await shot(page, 'menu-2-week');
   // 先週
   await panel.locator('[data-cm-period="last"]').click();
@@ -2055,6 +2058,7 @@ test('カジノの ☰ メニュー（統合カジノ G2 2026-12-11）: 右上�
   await expect(life.locator('[data-cm-rank-row]').first()).toContainText('株式会社とんこつ');
   await expect(life.locator('[data-cm-rank-row]').filter({ hasText: 'ライバル亭' })).toContainText('+¥1,700,000');
   await expect(life.locator('[data-cm-rank-row]').filter({ hasText: '大富豪亭' })).toContainText('+¥522,700');
+  await expect(panel).not.toContainText('VIP');
   await shot(page, 'menu-3-life');
   // 自分の収支: 今週・先週・生涯・最大の勝ち（入場料の欄は地下2階に行った人だけ）
   await panel.locator('[data-cm-back]').click();
@@ -2127,7 +2131,7 @@ test('カジノの ☰ メニュー（統合カジノ G2 2026-12-11）: 右上�
   await expect(panel).toBeHidden();
 });
 
-test('カジノの ☰ メニュー（統合カジノ G2）: 地下2階に行ったことのある人には VIP・会員情報と地下2階の案内を出し、入場料はゲームの収支と分けて出す', async ({ page }) => {
+test('カジノの ☰ メニュー（統合カジノ G2）: VIP・会員情報・地下2階の案内・入場料の欄は地下2階にいる間だけ出す（地下1階では、行ったことのある人にも出さない。オーナーの指示 2026-12-11）。入場料はゲームの収支と分けて出す', async ({ page }) => {
   test.setTimeout(120_000);
   const mock = mockMarket(page);
   await mock.install();
@@ -2142,8 +2146,9 @@ test('カジノの ☰ メニュー（統合カジノ G2）: 地下2階に行っ
         ws.send(JSON.stringify({ t: 'welcome', you: 'u1', name: '大富豪亭', spawn: { x: 0, z: -3.8, yaw: 0 }, members: [{ pid: 'u1', name: '大富豪亭', x: 0, z: -3.8, yaw: 0, mv: false, g: null, gs: 0 }] }));
       }
       if (m.t === 'menu') {
-        const q = m as unknown as { q: 'rank' | 'me'; period?: 'week' | 'last' | 'life' };
-        if (q.q === 'rank') ws.send(JSON.stringify({ t: 'menu', q: 'rank', rank: csRanking([row], q.period!, Date.now(), 'u1') }));
+        const q = m as unknown as { q: 'rank' | 'me' | 'wins'; period?: 'week' | 'last' | 'life' };
+        if (q.q === 'wins') ws.send(JSON.stringify({ t: 'menu', q: 'wins', wins: [] }));
+        else if (q.q === 'rank') ws.send(JSON.stringify({ t: 'menu', q: 'rank', rank: csRanking([row], q.period!, Date.now(), 'u1') }));
         else ws.send(JSON.stringify({ t: 'menu', q: 'me', me: csMe(row, Date.now()) }));
       }
       if (m.t === 'leave') {
@@ -2164,7 +2169,7 @@ test('カジノの ☰ メニュー（統合カジノ G2）: 地下2階に行っ
   await lobby.locator('[data-create-market]').click();
   await page.locator('.screen.market [data-market-play]').click();
   await expect(page.locator('.hud-top')).toBeVisible();
-  type App = { host: { state: GameState; speed: number; tick(dt: number): void; act(a: Action): Promise<{ ok: boolean }> }; debugFace(id: string): boolean };
+  type App = { host: { state: GameState; speed: number; tick(dt: number): void; act(a: Action): Promise<{ ok: boolean }> }; debugFace(id: string): boolean; ug: { pos: { x: number; z: number }; area: string | null } | null };
   await page.evaluate(async () => {
     const h = (window as unknown as { __jiro: App }).__jiro.host;
     await h.act({ type: 'openShop' });
@@ -2179,7 +2184,36 @@ test('カジノの ☰ メニュー（統合カジノ G2）: 地下2階に行っ
   await expect(ug).toBeVisible();
   await expect(ug.locator('.ug-fade')).toBeHidden();
   const panel = ug.locator('[data-cm-panel]');
+  // 地下1階: 行ったことがあっても、VIP・地下2階のことは出さない
   await ug.locator('[data-cm-btn]').click();
+  await expect(panel.locator('[data-cm-item]')).toHaveCount(6);
+  await expect(panel.locator('[data-cm-item="vip"]')).toHaveCount(0);
+  await panel.locator('[data-cm-item="me"]').click();
+  await expect(panel.locator('[data-cm-me-life]')).toContainText('+¥1,250,000');
+  await expect(panel.locator('[data-cm-me-fee]')).toHaveCount(0);
+  await panel.locator('[data-cm-back]').click();
+  await panel.locator('[data-cm-item="guide"]').click();
+  await expect(panel.locator('[data-cm-guide-b2]')).toHaveCount(0);
+  await panel.locator('[data-cm-back]').click();
+  await panel.locator('[data-cm-item="wins"]').click();
+  await expect(panel.locator('.cm-note')).toBeVisible();
+  await panel.locator('[data-cm-back]').click();
+  for (const v of ['week', 'life', 'hist']) {
+    await panel.locator(`[data-cm-item="${v}"]`).click();
+    await expect(panel.locator('.cm-note').first()).toBeVisible();
+    await expect(panel).not.toContainText('VIP');
+    await expect(panel).not.toContainText('地下2階');
+    await expect(panel).not.toContainText('高級');
+    await panel.locator('[data-cm-back]').click();
+  }
+  await expect(panel).not.toContainText('VIP');
+  await panel.locator('[data-cm-close]').click();
+  // 地下2階（高級カジノ）にいる間は出す（開いたまま階が変わっても描き直す）
+  await ug.locator('[data-cm-btn]').click();
+  await page.evaluate((z) => {
+    (window as unknown as { __jiro: App }).__jiro.ug!.pos = { x: 0, z };
+  }, UG_B2_Z + 9);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.area)).toBe('grand');
   await expect(panel.locator('[data-cm-item]')).toHaveCount(7);
   await panel.locator('[data-cm-item="vip"]').click();
   await expect(panel.locator('[data-cm-vip]')).toHaveAttribute('data-cm-vip', 'paid');

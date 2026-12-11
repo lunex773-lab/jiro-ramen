@@ -1130,17 +1130,6 @@ export class UgCasino {
     await this.flushStats(now, true);
   }
 
-  /** 地下 2 階に行ったことがあるか（入ったときの知らせ用。記録を全部読んでいなければ、その人の 1 行だけ読む） */
-  async visitedB2(pid: string): Promise<boolean> {
-    try {
-      if (this.stats) return !!this.stats.get(pid)?.b2;
-      const row = await this.storage.get<CasinoStatRow>(`cs:${pid}`);
-      return !!row?.b2;
-    } catch {
-      return false;
-    }
-  }
-
   /** VIP の入場料を払った（ゲームの収支とは別に持つ）。すぐ書く */
   async noteFee(pid: string, name: string, amount: number, now: number): Promise<void> {
     const map = await this.loadStats();

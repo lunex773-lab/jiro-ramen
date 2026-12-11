@@ -429,8 +429,7 @@ export class UndergroundRoom extends DurableObject<Env> {
     }
     // 最近の大当たり（大型モニター用。統合カジノ G3。なければ送らない）
     const wins = await this.casino.recentWins(BIGWIN.welcome);
-    const b2 = await this.casino.visitedB2(a.pid);
-    this.send(ws, { t: 'welcome', you: a.pid, name: a.name, members: [...this.members.values()].map(view), spawn: { x: a.x, z: a.z, yaw: a.yaw }, ...(wins.length > 0 ? { wins } : {}), ...(b2 ? { b2: true as const } : {}) });
+    this.send(ws, { t: 'welcome', you: a.pid, name: a.name, members: [...this.members.values()].map(view), spawn: { x: a.x, z: a.z, yaw: a.yaw }, ...(wins.length > 0 ? { wins } : {}) });
     for (const id of this.casino.ids()) {
       const v = this.casino.viewFor(id, a.pid);
       if (v) this.send(ws, { t: 'table', view: v });
