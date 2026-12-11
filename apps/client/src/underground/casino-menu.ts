@@ -6,7 +6,7 @@
 // 地下 2 階（VIP もふくむ）にいる間だけ出す。地下 1 階では、行ったことのある人にも出さない（隠しエレベーターは秘密。オーナーの指示 2026-12-11）
 // G3: 「最近の大当たり」（最近の 20 件。オーナーの指示 2026-12-11）。地下 1 階にいる間は、地下 2 階の大当たりの場所をぼかす
 
-import { BIGWIN, BIGWIN_LABEL, CSTAT, GRAND, SLOT_MODELS, UG_GAME_NAME, UG_MAP, jstParts, scopeRange, ugLevelOf, ugTable, type BigWin, type CsMe, type CsPeriod, type CsRanking, type UgGame, type UgServerMsg, type UgTableDef } from '@jiro/core';
+import { BIGWIN, BIGWIN_LABEL, CSTAT, GRAND, SLOT, SLOT_MODELS, UG_GAME_NAME, UG_MAP, jstParts, scopeRange, ugLevelOf, ugTable, type BigWin, type CsMe, type CsPeriod, type CsRanking, type UgGame, type UgServerMsg, type UgTableDef } from '@jiro/core';
 import { bigWinPlace } from './bigwin-fx';
 import { h, replace } from '../ui/dom';
 
@@ -456,7 +456,8 @@ function gameLines(tables: UgTableDef[]): string[] {
     if (g === 'blackjack' || g === 'chinchiro') detail = `最低賭け金 ${range(ts.map((t) => t.minBet ?? 0), yen)}`;
     else if (g === 'holdem') detail = `ブラインド ${range(ts.map((t) => t.blinds?.[1] ?? 0), (n) => `${yen(n / 2)}/${yen(n)}`)}`;
     else if (g === 'mahjong') detail = `1,000点 ${range(ts.map((t) => t.mjRate ?? 1000), yen)}`;
-    else detail = [...new Set(ts.map((t) => SLOT_MODELS[t.slotModel ?? 'standard'].name))].join('・');
+    // スロット: 機種と 1 枚の円（地下 2 階の高額台は ¥10,000。統合カジノ G4）
+    else detail = `${[...new Set(ts.map((t) => SLOT_MODELS[t.slotModel ?? 'standard'].name))].join('・')}・1枚 ${range(ts.map((t) => t.coinYen ?? SLOT.coinYen), yen)}`;
     out.push(`${icon[g]} ${UG_GAME_NAME[g]} ${ts.length}${g === 'slot' ? '台' : g === 'blackjack' ? '台' : '卓'}（${detail}）`);
   }
   return out;

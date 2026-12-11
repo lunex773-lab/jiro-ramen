@@ -2229,7 +2229,11 @@ test('カジノの ☰ メニュー（統合カジノ G2）: VIP・会員情報�
   await panel.locator('[data-cm-back]').click();
   await panel.locator('[data-cm-item="guide"]').click();
   await expect(panel.locator('[data-cm-guide-b2]')).toContainText('VIP HIGH ROLLER');
-  await expect(panel.locator('[data-cm-guide-b2]')).toContainText('準備中');
+  // 高額台（統合カジノ G4）: 地図の台から自動で並ぶ
+  await expect(panel.locator('[data-cm-guide-b2]')).toContainText('ブラックジャック 2台（最低賭け金 ¥100,000〜¥1,000,000）');
+  await expect(panel.locator('[data-cm-guide-b2]')).toContainText('ポーカー 1卓（ブラインド ¥1,000,000/¥2,000,000）');
+  await expect(panel.locator('[data-cm-guide-b2]')).toContainText('スロット 3台（STANDARD・PREMIUM・HIGH ROLLER・1枚 ¥10,000）');
+  await expect(panel.locator('[data-cm-guide-b2]')).not.toContainText('準備中');
   await shot(page, 'menu-9-guide-b2');
 });
 
