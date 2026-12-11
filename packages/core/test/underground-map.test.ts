@@ -1,6 +1,6 @@
 // 地下の地図（地下の計画 2026-12-01）: エレベーターを降りた所から、すべての台・商人・バー・エレベーターへ歩いて行ける
 import { describe, expect, it } from 'vitest';
-import { BALANCE, UG_GRAND_SLOT_COIN, UG_MAP, ugEscape, ugGate, ugLevelOf, ugMove, ugWalkable, ugWalls, type Vec2 } from '../src';
+import { BALANCE, UG_B2_Z, UG_GRAND_SLOT_COIN, UG_MAP, tableRect, ugAreaAt, ugEscape, ugGate, ugLevelOf, ugMove, ugWalkable, ugWalls, type Vec2 } from '../src';
 
 const R = BALANCE.player.radius;
 
@@ -124,7 +124,30 @@ describe('地下の地図', () => {
     }
     // 高額スロットは東の壁ぞいで、椅子は台の西（中央の側）
     for (const t of sl) expect(t.seats[0]!.x).toBeLessThan(t.pos.x);
-    // これから台を置く所（G5〜G8）は、台・柱とぶつからない
+    // これから台を置く所（G6〜G8）は、台・柱とぶつからない
     for (const p of UG_MAP.grand.spots) expect(ugWalkable(p, R), `${p.x},${p.z}`).toBe(true);
+  });
+
+  it('高級カジノのルーレット（統合カジノ G5・オーナーの決定 2026-12-11）: 1 台・最低 ¥1,000,000・4 席。中央の手前の西（BJ の側）で、赤い通路（x −1.5〜1.5）をふさがない。席には歩いて行ける', () => {
+    const rl = UG_MAP.tables.filter((t) => t.game === 'roulette');
+    expect(rl.map((t) => [t.id, t.minBet, t.seats.length, t.pos])).toEqual([['grl1', 1_000_000, 4, { x: -4.5, z: UG_B2_Z + 9.5 }]]);
+    const t = rl[0]!;
+    expect(ugLevelOf(t.pos)).toBe(2);
+    expect(ugAreaAt(t.pos)).toBe('grand');
+    // 置いた所は予約から外した（残り 6 か所）
+    expect(UG_MAP.grand.spots.some((p) => p.x === t.pos.x && p.z === t.pos.z)).toBe(false);
+    expect(UG_MAP.grand.spots).toHaveLength(6);
+    // 台・席・ディーラーは赤い通路にかからない。台は敷物（±2.1 × ±2.4）の中
+    const box = tableRect(t);
+    expect(box.x1).toBeLessThan(-1.5 - R);
+    for (const p of [...t.seats, t.dealer!]) expect(p.x).toBeLessThan(-1.5 - R);
+    expect(box.x0 >= t.pos.x - 2.1 && box.x1 <= t.pos.x + 2.1 && box.z0 >= t.pos.z - 2.4 && box.z1 <= t.pos.z + 2.4).toBe(true);
+    // 席は通路の側（東）、ディーラーは BJ の側（西）
+    for (const p of t.seats) expect(p.x).toBeGreaterThan(t.pos.x);
+    expect(t.dealer!.x).toBeLessThan(t.pos.x);
+    // 地下 2 階に着いた所から、どの席にも歩いて行ける
+    const ok = reachable(ugGate('liftB1')!.to);
+    const G = 0.2;
+    for (const p of t.seats) expect(ok.has(`${Math.round(p.x / G)},${Math.round(p.z / G)}`), `${p.x},${p.z}`).toBe(true);
   });
 });

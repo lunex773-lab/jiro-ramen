@@ -16,6 +16,7 @@ import {
   BIGWIN,
   GRAND,
   UG_GAME_NAME,
+  RL_SPOTS,
   bigWinToMarket,
   UG_CLOSE,
   UG_GESTURES,
@@ -868,6 +869,21 @@ function parseTableOp(o: Record<string, unknown>): UgTableOp | null {
     case 'mj': {
       const a = isObj(o.action) ? parseMjAction(o.action) : null;
       return a ? { k: 'mj', action: a } : null;
+    }
+    case 'roulette': {
+      // ルーレット（統合カジノ G5）: 置いたチップをまとめて賭ける・取り消す。所の ID と額はここで確かめる（決まりは core で）
+      if (!isObj(o.action)) return null;
+      const a = o.action;
+      if (a.k === 'clear') return { k: 'roulette', action: { k: 'clear' } };
+      if (a.k !== 'bet' || !isObj(a.bets)) return null;
+      const entries = Object.entries(a.bets);
+      if (entries.length === 0 || entries.length > RL_SPOTS.size) return null;
+      const bets: Record<string, number> = {};
+      for (const [k, v] of entries) {
+        if (!RL_SPOTS.has(k) || !isAmount(v)) return null;
+        bets[k] = v;
+      }
+      return { k: 'roulette', action: { k: 'bet', bets } };
     }
     case 'slot': {
       if (!isObj(o.action)) return null;

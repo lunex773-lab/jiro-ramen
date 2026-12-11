@@ -88,6 +88,7 @@ export * from './underground/trade';
 export * from './underground/mahjong';
 export * from './underground/slot';
 export * from './underground/chinchiro';
+export * from './underground/roulette';
 export * from './underground/grand';
 export * from './underground/casino-stats';
 export * from './underground/bigwin';
