@@ -1784,24 +1784,28 @@ test('地下2階（統合カジノ 2026-12-11）: 闇取引所の棚の隠しエ
     );
   const act = ug.locator('.ug-act');
   const card = ug.locator('[data-ug-gate-card]');
-  // 闇取引所の東の棚（棚に見える扉）。誰にでも見えて、近づくと条件が出る
+  const anyCard = ug.locator('.ug-card');
+  // 闇取引所の東の棚（棚に見える扉）。視点を合わせても名前・照準の印・案内は出ず、右下の「乗る」だけ（オーナーの指示 2026-12-11）
   const lift = ugGate('liftB1')!;
   await stand(lift.door.x0 - 3.2, (lift.door.z0 + lift.door.z1) / 2 + 0.6, Math.PI / 2 + 0.2, -0.08);
   await page.waitForTimeout(800);
   await shot(page, 'grand-1-hidden-lift');
   await stand(lift.door.x0 - 1.0, (lift.door.z0 + lift.door.z1) / 2, Math.PI / 2, -0.05);
-  await expect(card).toHaveAttribute('data-ug-gate-card', 'liftB1');
-  await expect(card).toContainText('隠しエレベーター');
-  await expect(card).toContainText('総資産 ¥100,000,000 以上');
   await expect(act).toHaveAttribute('aria-label', '乗る');
-  await shot(page, 'grand-2-hidden-lift-card');
-  // 総資産が足りない: 断られ、扉の案内に今の総資産と足りない額が出る
+  await expect(act).toBeVisible();
+  await expect(ug.locator('.focus-label')).toHaveText('');
+  await expect(ug.locator('.crosshair')).not.toHaveClass(/active|far/);
+  await expect(anyCard).toBeHidden();
+  await expect(ug).not.toContainText('隠しエレベーター');
+  await shot(page, 'grand-2-hidden-lift-act');
+  // 総資産が足りない: 「乗る権利がないようだ…」とだけ出る（条件・今の総資産は出さない）
   await act.click();
-  await expect(page.locator('.toast').filter({ hasText: '総資産' })).toBeVisible();
-  await expect(card).toContainText('あなたの総資産');
-  await expect(card).toContainText('あと');
+  await expect(page.locator('.toast').filter({ hasText: '乗る権利がないようだ…' })).toBeVisible();
+  await expect(page.locator('.toast').filter({ hasText: '総資産' })).toHaveCount(0);
+  await expect(anyCard).toBeHidden();
   await expect(ug).toHaveAttribute('data-ug-level', 'b1');
   expect(gates).toEqual([{ gate: 'liftB1', pay: false }]);
+  await shot(page, 'grand-2b-hidden-lift-refused');
   // 総資産を 2億円に（純資産で数える）。乗ると地下2階へ
   c().state.money = 200_000_000;
   await page.waitForTimeout(1100);

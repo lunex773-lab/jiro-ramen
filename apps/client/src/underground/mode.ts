@@ -71,6 +71,8 @@ interface UgTarget {
   say?: string;
   /** 地下何階にあるか（今いる階の物だけ選べる） */
   level: UgLevel;
+  /** 名前・照準の印・案内を出さない（隠しエレベーター。右下のボタンだけ出す） */
+  secret?: boolean;
 }
 
 const yen = (n: number) => `¥${Math.round(n).toLocaleString('ja-JP')}`;
@@ -92,7 +94,11 @@ function targets(): UgTarget[] {
   const bc = UG_MAP.bar.counter;
   out.push({ id: 'bartender', kind: 'bartender', name: 'バーテンダー', box: { id: 'bartender', min: [bc.x0, 0, bc.z0], max: [bc.x1, 1.9, bc.z1] }, reach: 1.2, level: 1 });
   // 階を移る扉（統合カジノ 2026-12-11）
-  for (const g of UG_MAP.gates) out.push({ id: `gate:${g.id}`, kind: 'gate', name: g.name, box: { id: g.id, min: [g.door.x0, 0, g.door.z0], max: [g.door.x1, g.doorH, g.door.z1] }, reach: g.reach, gate: g, level: g.level });
+  // 隠しエレベーターは視点を合わせても名前・案内を出さず、右下の「乗る」だけ（オーナーの指示 2026-12-11）
+  for (const g of UG_MAP.gates) {
+    const secret = g.id === 'liftB1';
+    out.push({ id: `gate:${g.id}`, kind: 'gate', name: secret ? '' : g.name, box: { id: g.id, min: [g.door.x0, 0, g.door.z0], max: [g.door.x1, g.doorH, g.door.z1] }, reach: g.reach, gate: g, level: g.level, secret });
+  }
   const gb = UG_MAP.grand.bar;
   out.push({ id: 'grandBar', kind: 'npc', name: 'バーテンダー', box: { id: 'grandBar', min: [gb.x0, 0, gb.z0], max: [gb.x1, 1.9, gb.z1] }, reach: 1.2, say: 'バーテンダー「JIRO GRAND CASINO へようこそ。ごゆっくりお楽しみください」', level: 2 });
   const cg = UG_MAP.npcs.find((n) => n.id === 'concierge')!.pos;
@@ -734,7 +740,8 @@ export class UndergroundMode {
         return;
       }
       this.sfx.play('uiTick');
-      toast(this.o.root, r.reason ?? '通れませんでした', 'warn', 4500);
+      // 隠しエレベーター: 総資産が足りないときは条件を出さない（オーナーの指示 2026-12-11）
+      toast(this.o.root, g.id === 'liftB1' && r.gate?.code === 'assets' ? '乗る権利がないようだ…' : (r.reason ?? '通れませんでした'), 'warn', 4500);
       return;
     }
     if (typeof r.money === 'number') this.setMoney(r.money);
@@ -772,11 +779,8 @@ export class UndergroundMode {
     const mine = info ? [`あなたの総資産 ${yen(info.value)}${info.value < info.need ? `（あと ${yen(info.need - info.value)}）` : ''}`] : [];
     switch (g.id) {
       case 'liftB1':
-        return {
-          title: '🛗 隠しエレベーター（関係者以外立入禁止）',
-          lines: ['地下2階 高級カジノ「JIRO GRAND CASINO」へ', `総資産 ${yen(GRAND.minAssets)} 以上の方専用`, '総資産 = 純資産（現金・設備・在庫など − 借金・未払金）＋ 持っている他社株', ...mine],
-          note: '乗るたびに総資産を確かめます',
-        };
+        // 隠しエレベーターは案内を出さない（secret）
+        return { title: '', lines: [], note: '' };
       case 'vipIn':
         return {
           title: '👑 VIP HIGH ROLLER',
@@ -973,8 +977,9 @@ export class UndergroundMode {
     }
     const inReach = !!best && distToBox(this.pos, best.box) <= best.reach && !this.seated && !this.traveling;
     this.focus = inReach ? best : null;
-    this.crosshair.className = `crosshair${best ? (inReach ? ' active' : ' far') : ''}`;
-    this.focusLabel.textContent = best ? best.name : '';
+    const shown = best && !best.secret ? best : null;
+    this.crosshair.className = `crosshair${shown ? (inReach ? ' active' : ' far') : ''}`;
+    this.focusLabel.textContent = shown ? shown.name : '';
     const f = this.focus;
     if (!f || this.leaving) {
       this.actBtn.hidden = true;
@@ -998,7 +1003,7 @@ export class UndergroundMode {
       this.actBtn.setAttribute('aria-label', label);
     }
     // 扉の案内（条件）
-    const gt = f?.kind === 'gate' ? f.gate! : null;
+    const gt = f?.kind === 'gate' && !f.secret ? f.gate! : null;
     if (gt) {
       if (this.cardFor !== `gate:${gt.id}`) {
         this.cardFor = `gate:${gt.id}`;
