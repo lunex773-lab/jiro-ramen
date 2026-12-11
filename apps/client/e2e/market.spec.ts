@@ -75,6 +75,18 @@ import {
   slotStop,
   slotView,
   type MjAction,
+  RL,
+  rlBetProblem,
+  rlBetsTotal,
+  rlClearBets,
+  rlNewTable,
+  rlPayoutsDone,
+  rlPlaceBets,
+  rlSit,
+  rlStand,
+  rlTick,
+  rlView,
+  type RlBets,
   joinMarket as joinMarketCore,
   tradeExecute,
   ugEnter as ugEnterCore,
@@ -2630,4 +2642,225 @@ test('高級カジノの高額台（統合カジノ G4 2026-12-11）: 西に BJ�
   await expect(slp).toHaveCount(0);
   expect(c().state.money).toBe(before - 5_000_000 + credits * coin);
   await expect(ug).toHaveAttribute('data-bgm', 'grand');
+});
+
+test('ルーレット（統合カジノ G5 2026-12-11）: 高級カジノの手前の西の台。盤にチップを置いて「賭ける」で1回だけ送り、ほかの人の賭けも見え、玉が回って出た数字のポケットに止まり、配当が会社のお金に入る。最低額の決まりはその場で知らせ、リピートで前の賭けをもう一度置ける', async ({ page }) => {
+  test.setTimeout(420_000);
+  const mock = mockMarket(page);
+  await mock.install();
+  const t = rlNewTable('grl1', 1_000_000);
+  // 出る数字は 17（黒）に決めておく（本物はサーバーの乱数）
+  const rand = (n: number) => (n === 37 ? 17 : 0);
+  const sent: { k: string; bets?: RlBets }[] = [];
+  let push: ((m: unknown) => void) | null = null;
+  const view = () => push?.({ t: 'table', view: rlView(t) });
+  const c = () => playerCompany(mock.market!, 'u1')!;
+  const payAll = () => {
+    const keys: string[] = [];
+    for (const m of t.payouts) {
+      if (m.pid === 'u1') casinoMoney(mock.market!, 'u1', m.amount, m.key, m.memo, mock.now());
+      keys.push(m.key);
+    }
+    rlPayoutsDone(t, keys);
+    push?.({ t: 'money', money: c().state.money });
+  };
+  await page.routeWebSocket(/\/underground\/ws/, (ws) => {
+    push = (m) => ws.send(JSON.stringify(m));
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw)) as { t: string; table?: string };
+      if (m.t === 'hello') {
+        ws.send(JSON.stringify({ t: 'welcome', you: 'u1', name: '大富豪亭', spawn: { x: 0, z: -3.8, yaw: 0 }, members: [{ pid: 'u1', name: '大富豪亭', x: 0, z: -3.8, yaw: 0, mv: false, g: null, gs: 0 }] }));
+        view();
+      }
+      if (m.t === 'table' && m.table === 'grl1') {
+        const o = m as unknown as { rid: string; op: { k: string; action?: { k: string; bets?: RlBets } } };
+        const res = (r: Record<string, unknown>) => ws.send(JSON.stringify({ t: 'res', rid: o.rid, ...r }));
+        if (o.op.k === 'sit') {
+          const r = rlSit(t, 'u1', '大富豪亭');
+          if ('error' in r) return res({ ok: false, reason: r.error });
+          rlTick(t, Date.now(), rand);
+          res({ ok: true, seat: r.seat });
+          view();
+        } else if (o.op.k === 'roulette') {
+          sent.push({ k: o.op.action!.k, bets: o.op.action!.bets });
+          if (o.op.action!.k === 'bet') {
+            const bets = o.op.action!.bets!;
+            const problem = rlBetProblem(t, 'u1', bets);
+            if (problem) return res({ ok: false, reason: problem });
+            const r = casinoMoney(mock.market!, 'u1', -rlBetsTotal(bets), `rl:bet:${o.rid}`, 'ルーレット: 賭け', mock.now());
+            if (!r.ok) return res({ ok: false, reason: r.reason });
+            rlPlaceBets(t, 'u1', bets, Date.now());
+            res({ ok: true, money: r.money });
+            view();
+          } else {
+            rlClearBets(t, 'u1', o.rid);
+            payAll();
+            res({ ok: true });
+            view();
+          }
+        } else if (o.op.k === 'leave') {
+          rlStand(t, 'u1', o.rid);
+          payAll();
+          res({ ok: true });
+          view();
+        }
+        return;
+      }
+      if (m.t === 'leave') {
+        ws.close();
+        setTimeout(() => ugLeaveCore(mock.market!, playerCompany(mock.market!, 'u1')!.id), 400);
+      }
+    });
+  });
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('大富豪亭');
+  await lobby.locator('[data-create-market]').click();
+  await page.locator('.screen.market [data-market-play]').click();
+  await expect(page.locator('.hud-top')).toBeVisible();
+  type App = { host: { state: GameState; speed: number; tick(dt: number): void; act(a: Action): Promise<{ ok: boolean }> }; debugFace(id: string): boolean; ug: { pos: { x: number; z: number }; area: string | null } | null; controls: { yaw: number; pitch: number } };
+  await page.evaluate(async () => {
+    const h = (window as unknown as { __jiro: App }).__jiro.host;
+    await h.act({ type: 'openShop' });
+    h.speed = 3;
+    for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
+  });
+  await expect.poll(() => mock.commits.length).toBe(1);
+  await expect.poll(() => playerCompany(mock.market!, 'u1')!.openDay?.gameDate ?? null).toBe(2);
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('elevator'))).toBe(true);
+  await page.locator('.act[aria-label^="エレベーターに乗る"]').click();
+  const ug = page.locator('[data-underground]');
+  await expect(ug).toBeVisible();
+  await expect(ug.locator('.ug-fade')).toBeHidden();
+  c().state.money = 500_000_000;
+  push!({ t: 'money', money: c().state.money });
+  await expect(ug.locator('[data-ug-money]')).toHaveText('¥500,000,000');
+  const goTo = async (x: number, z: number, yaw: number, pitch: number) => {
+    await page.evaluate(
+      ([x, z, yaw, pitch]) => {
+        const a = (window as unknown as { __jiro: App }).__jiro;
+        a.ug!.pos = { x, z };
+        a.controls.yaw = yaw;
+        a.controls.pitch = pitch;
+      },
+      [x, z, yaw, pitch] as const,
+    );
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.area)).toBe('grand');
+    await page.waitForTimeout(900);
+  };
+  const B2 = UG_B2_Z;
+  const grl1 = UG_MAP.tables.find((x) => x.id === 'grl1')!;
+  expect(grl1.pos).toEqual({ x: -4.5, z: B2 + 9.5 });
+  // 入口の方から台を見る（手前の西。赤い通路の西）
+  await goTo(-1.2, B2 + 6.4, -0.95, -0.2);
+  await shot(page, 'g5-1-table-far');
+  // 席の側から: 台の案内
+  await goTo(grl1.pos.x + 2.1, grl1.pos.z + 0.2, -Math.PI / 2 + 0.25, -0.5);
+  const card = ug.locator('.ug-card');
+  await expect(card).toContainText('ルーレット ¥1,000,000〜');
+  await expect(card).toContainText('ヨーロピアン');
+  await expect(card).toContainText('1 か所 ¥100,000〜');
+  await shot(page, 'g5-2-table-near');
+  // ほかの人（ラーメン大王）が先に座って賭けている
+  rlSit(t, 'u2', 'ラーメン大王');
+  rlTick(t, Date.now(), rand);
+  rlPlaceBets(t, 'u2', { red: 3_000_000, '16-17-19-20': 500_000, '31': 500_000 }, Date.now() + 60_000);
+  // 締め切りは u1 が来るまで延ばしておく（試験の都合。最初の賭けから 20 秒）
+  t.deadline = Date.now() + 120_000;
+  view();
+  // 座る: 決まりの説明を確かめて座る
+  await goTo(grl1.seats[1]!.x + 0.35, grl1.seats[1]!.z, -Math.PI / 2, -0.45);
+  await ug.locator('.ug-act[aria-label="参加"]').click();
+  const dlg = page.locator('.modal').last();
+  await expect(dlg).toContainText('ヨーロピアン');
+  await expect(dlg).toContainText('1 か所 ¥100,000 から');
+  await expect(dlg).toContainText('1目36倍');
+  await dlg.getByRole('button', { name: '座る' }).click();
+  const rl = page.locator('[data-rl]');
+  await expect(rl).toBeVisible();
+  const board = rl.locator('[data-rl-board]');
+  await expect(rl.locator('[data-rl-min]')).toHaveText('最低 ¥100万');
+  await expect(rl.locator('[data-rl-seat]')).toHaveCount(2);
+  // ほかの人のチップ（席の色）が盤に見える
+  await expect(board.locator('.rlx-chip.other')).toHaveCount(3);
+  // 外側に ¥10万は置けるが、送れない（外側は 1 か所 ¥100万から）
+  await rl.locator('[data-rl-chip="0"]').click();
+  await board.locator('[data-rl-spot="red"]').click();
+  await expect(rl.locator('[data-rl-note]')).toHaveText('赤は ¥1,000,000 からです');
+  await expect(rl.locator('[data-rl-bet]')).toBeDisabled();
+  await rl.locator('[data-rl-undo]').click();
+  // 1 目（17）¥100万・2 目（17-20）¥50万・赤 ¥100万・0-1-2-3 ¥10万
+  await rl.locator('[data-rl-chip="2"]').click();
+  await board.locator('[data-rl-spot="17"]').click();
+  await rl.locator('[data-rl-chip="1"]').click();
+  await board.locator('[data-rl-spot="17-20"]').click();
+  await rl.locator('[data-rl-chip="2"]').click();
+  await board.locator('[data-rl-spot="red"]').click();
+  await rl.locator('[data-rl-chip="0"]').click();
+  await board.locator('[data-rl-spot="0-1-2-3"]').click();
+  await expect(board.locator('.rlx-chip.mine.draft')).toHaveCount(4);
+  await expect(rl.locator('[data-rl-bet]')).toHaveText('賭ける ¥260万');
+  await expect(rl.locator('[data-rl-bet]')).toBeEnabled();
+  // まだ送っていない（通信は 0 回）
+  expect(sent).toHaveLength(0);
+  await shot(page, 'g5-3-betting');
+  const before = c().state.money;
+  await rl.locator('[data-rl-bet]').click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).toEqual({ k: 'bet', bets: { '17': 1_000_000, '17-20': 500_000, red: 1_000_000, '0-1-2-3': 100_000 } });
+  await expect.poll(() => c().state.money).toBe(before - 2_600_000);
+  await expect(board.locator('.rlx-chip.mine.draft')).toHaveCount(0);
+  await expect(board.locator('.rlx-chip.mine')).toHaveCount(4);
+  // 全員が賭けたので締め切って回す（サーバーの次の時を進める）
+  rlTick(t, Date.now(), rand);
+  expect(t.phase).toBe('spinning');
+  view();
+  await expect(rl.locator('[data-rl-phase]')).toHaveText('ノーモアベット');
+  await expect(rl.locator('[data-rl-panel]')).toHaveClass(/mini/);
+  await page.waitForTimeout(3000);
+  await shot(page, 'g5-4-spinning');
+  // 玉が止まると出た数字を大きく出す（BALL_T.settle = 8.4 秒）
+  await expect(rl.locator('[data-rl-result]')).toHaveAttribute('data-rl-result', '17', { timeout: 12_000 });
+  await expect(rl.locator('[data-rl-result]')).toContainText('黒');
+  await page.waitForTimeout(1500);
+  await shot(page, 'g5-5-result');
+  // 精算（回し始めて 10 秒）
+  await page.waitForTimeout(Math.max(0, t.deadline - Date.now()) + 50);
+  rlTick(t, Date.now(), rand);
+  expect(t.phase).toBe('settle');
+  payAll();
+  view();
+  // 17: 36 × 100万 + 17-20: 18 × 50万 = 4,500万（賭けた 260万を含む）
+  await expect.poll(() => c().state.money).toBe(before - 2_600_000 + 45_000_000);
+  await expect(rl.locator('.rlx-seat.mine [data-rl-net]')).toHaveText('+¥4,240万');
+  await expect(board.locator('[data-rl-spot="17"]')).toHaveClass(/win/);
+  await expect(board.locator('.rlx-chip.mine.hit')).toHaveCount(2);
+  await expect(board.locator('.rlx-chip.mine.lost')).toHaveCount(2);
+  await expect(rl.locator('[data-rl-log]')).toContainText('大富豪亭: +¥42,400,000');
+  await expect(rl.locator('[data-rl-hist] .rlx-pill.last')).toHaveText('17');
+  await page.waitForTimeout(800);
+  await shot(page, 'g5-6-settle');
+  // 次の勝負: リピートで前の賭けを置き直せる（まだ送らない）
+  t.deadline = Date.now() - 1;
+  rlTick(t, Date.now(), rand);
+  expect(t.phase).toBe('betting');
+  view();
+  await expect(rl.locator('[data-rl-phase]')).toHaveText('賭けてください');
+  await expect(rl.locator('[data-rl-repeat]')).toBeEnabled();
+  await rl.locator('[data-rl-repeat]').click();
+  await expect(rl.locator('[data-rl-bet]')).toHaveText('賭ける ¥260万');
+  await rl.locator('[data-rl-clear]').click();
+  await expect(rl.locator('[data-rl-bet]')).toHaveText('賭ける');
+  expect(sent).toHaveLength(1);
+  // 席を立つ
+  await rl.locator('[data-rl-leave]').click();
+  await expect(rl).toHaveCount(0);
+  expect(t.seats.some((x) => x?.pid === 'u1')).toBe(false);
+  expect(RL.spinMs).toBe(10_000);
 });

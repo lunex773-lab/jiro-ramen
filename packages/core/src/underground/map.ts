@@ -153,13 +153,13 @@ function chinchiroTable(id: string, name: string, pos: Vec2, minBet: number): Ug
   return { id, game: 'chinchiro', name, pos, yaw, w: 1.7, d: 1.0, seats, dealer: local(pos, yaw, 0, 0.95), minBet };
 }
 
-/** ルーレット台（統合カジノ G5）: ホイールが置く位置（台の中心からの左右 a。ディーラーはその横・台の奥）。描画と同じ値 */
-export const UG_RL_WHEEL_A = 1.15;
+/** ルーレット台（統合カジノ G5）: ホイールの位置（台の中心からの左右 a。席から見て左の端）。ディーラーはその横・台の奥。描画と同じ値 */
+export const UG_RL_WHEEL_A = -1.15;
 
 function rouletteTable(id: string, name: string, pos: Vec2, yaw: number, minBet: number): UgTableDef {
-  // 長い台: 片方の端にホイール、残りに賭けの盤。ディーラーは奥（ホイールの横）、手前の長い辺に 4 席
-  const seats = [-1.3, -0.6, 0.1, 0.8].map((a) => local(pos, yaw, a, -1.0));
-  return { id, game: 'roulette', name, pos, yaw, w: 3.6, d: 1.3, seats, dealer: local(pos, yaw, UG_RL_WHEEL_A - 0.8, 0.95), minBet };
+  // 長い台: 席から見て左の端にホイール、残りに賭けの盤（0 がホイールの側）。ディーラーは奥（ホイールの横）、手前の長い辺に 4 席
+  const seats = [-0.65, 0.05, 0.75, 1.45].map((a) => local(pos, yaw, a, -1.0));
+  return { id, game: 'roulette', name, pos, yaw, w: 3.6, d: 1.3, seats, dealer: local(pos, yaw, UG_RL_WHEEL_A + 0.8, 0.95), minBet };
 }
 
 function mahjongTable(id: string, name: string, pos: Vec2, length: 'tonpu' | 'hanchan', mjRate: number): UgTableDef {
@@ -252,7 +252,7 @@ export const UG_MAP = (() => {
     bjTable('gbj2', 'ブラックジャック ¥1,000,000〜', { x: -11.5, z: B2 + 16.5 }, -Math.PI / 2, 1_000_000),
     pokerTable('gpk1', 'ポーカー ¥1,000,000/2,000,000', { x: -11.5, z: B2 + 23 }, 0, [1_000_000, 2_000_000]),
     // 中央の手前の西にルーレット 1 台（統合カジノ G5 2026-12-11。オーナーの決定: 1 台・最低 ¥1,000,000・手前の西）。
-    // ディーラーは西（BJ の側）、席は東（赤い通路の側）。ホイールは南の端（入口から見える）
+    // ディーラーは西（BJ の側）、席は東（赤い通路の側）。ホイールは北の端（席から見て左）
     rouletteTable('grl1', 'ルーレット ¥1,000,000〜', { x: -4.5, z: B2 + 9.5 }, -Math.PI / 2, 1_000_000),
     // 東の壁ぞいに高額スロット 3 機種 × 1 台（1 コイン ¥10,000。オーナーの決定 2026-12-11）。台の前は西（中央）を向く
     ...(['standard', 'premium', 'high_roller'] as const).map((model, i) =>

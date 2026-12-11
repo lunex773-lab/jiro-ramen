@@ -294,7 +294,11 @@ export class DiceStage {
     const r = this.roll;
     if (!r || this.settled) return;
     this.t += dt;
-    while (this.nextImpact < r.impacts.length && r.impacts[this.nextImpact]!.t <= this.t) this.onImpact?.(r.impacts[this.nextImpact++]!);
+    while (this.nextImpact < r.impacts.length && r.impacts[this.nextImpact]!.t <= this.t) {
+      const im = r.impacts[this.nextImpact]!;
+      this.nextImpact++;
+      this.onImpact?.(im);
+    }
     if (this.t >= r.duration) {
       this.t = r.duration;
       this.settled = true;

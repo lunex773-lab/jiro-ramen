@@ -5,9 +5,10 @@
 // 台の下の敷物、壁の絵と壁付け灯、鉢植え。スロットの台は slot-scene.ts
 
 import * as THREE from 'three';
-import { UG_B2_Z, UG_MAP, ugLevelOf, type UgArea, type UgRect, type UgTableDef, type Vec2 } from '@jiro/core';
+import { rlColor, UG_B2_Z, UG_MAP, UG_RL_WHEEL_A, ugLevelOf, type UgArea, type UgRect, type UgTableDef, type Vec2 } from '@jiro/core';
 import { cached, GeoBuilder, meshesFromMerged } from '../render/models/common';
 import { canvasTexture } from '../render/models/textures';
+import { RLW } from './roulette-wheel';
 
 const B2 = UG_B2_Z;
 
@@ -415,6 +416,195 @@ function pokerFeltMat(id: string): THREE.MeshStandardMaterial {
   });
 }
 
+/** ルーレットの羅紗の範囲（台の向きでの a: 左右・b: 手前 − / 奥 +）。ホイールの側（a の小さい方）が 0 */
+export const RL_FELT = { a0: -0.64, a1: 1.72, b0: -0.39, b1: 0.58 } as const;
+
+/**
+ * ルーレットの羅紗（賭けの盤を印刷）。手前（プレイヤーの側）から普通に読める向きで描く。
+ * 盤の並びは台の画面（roulette-ui.ts）と同じ: 0 が左（ホイールの側）、上の段が 3・6・9…、下に 1st 12 と赤黒など
+ */
+function rouletteFeltMat(id: string, minBet: number): THREE.MeshStandardMaterial {
+  return cached('uggfelt:' + id, () => {
+    // 羅紗の縦横の比（2.36 m × 0.97 m）に合わせた絵
+    const tex = canvasTexture(
+      1024,
+      420,
+      (c, W, H) => {
+        c.fillStyle = FELT[id] ?? '#0d4a33';
+        c.fillRect(0, 0, W, H);
+        for (let i = 0; i < 2600; i++) {
+          c.fillStyle = `rgba(0,0,0,${0.03 + ((i * 7) % 5) * 0.01})`;
+          c.fillRect((i * 53) % W, (i * 97) % H, 2, 2);
+        }
+        const u = (W - 40) / 14;
+        const ox = 20;
+        const oy = H - 22 - u * 4.5;
+        const X = (x: number) => ox + x * u;
+        const Y = (y: number) => oy + y * u;
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        // 数字のマス（赤・黒の色の札）
+        for (let n = 1; n <= 36; n++) {
+          const col = Math.floor((n - 1) / 3);
+          const row = 2 - ((n - 1) % 3);
+          c.fillStyle = rlColor(n) === 'red' ? '#a3191a' : '#141210';
+          c.fillRect(X(1 + col) + 4, Y(row) + 4, u - 8, u - 8);
+          c.fillStyle = '#f4ead2';
+          c.font = `700 ${Math.round(u * 0.42)}px Georgia, 'Times New Roman', serif`;
+          c.fillText(String(n), X(1.5 + col), Y(row + 0.52));
+        }
+        // 0（緑）
+        c.fillStyle = '#167a3c';
+        c.beginPath();
+        c.moveTo(X(1) - 4, Y(0) + 4);
+        c.lineTo(X(0.35), Y(0) + 4);
+        c.lineTo(X(0) + 6, Y(1.5));
+        c.lineTo(X(0.35), Y(3) - 4);
+        c.lineTo(X(1) - 4, Y(3) - 4);
+        c.closePath();
+        c.fill();
+        c.fillStyle = '#f4ead2';
+        c.font = `700 ${Math.round(u * 0.5)}px Georgia, 'Times New Roman', serif`;
+        c.fillText('0', X(0.55), Y(1.5));
+        // 金の線（マスの枠・外側の枠）
+        c.strokeStyle = PRINT;
+        c.lineWidth = 2;
+        for (let x = 1; x <= 13; x++) {
+          c.beginPath();
+          c.moveTo(X(x), Y(0));
+          c.lineTo(X(x), Y(x === 1 || x === 13 ? 4.5 : 3));
+          c.stroke();
+        }
+        for (const y of [0, 1, 2, 3]) {
+          c.beginPath();
+          c.moveTo(X(1), Y(y));
+          c.lineTo(X(14), Y(y));
+          c.stroke();
+        }
+        c.strokeRect(X(13), Y(0), u, u * 3);
+        c.beginPath();
+        c.moveTo(X(1), Y(3.75));
+        c.lineTo(X(13), Y(3.75));
+        c.moveTo(X(1), Y(4.5));
+        c.lineTo(X(13), Y(4.5));
+        for (const x of [5, 9]) {
+          c.moveTo(X(x), Y(3));
+          c.lineTo(X(x), Y(3.75));
+        }
+        for (const x of [3, 5, 7, 9, 11]) {
+          c.moveTo(X(x), Y(3.75));
+          c.lineTo(X(x), Y(4.5));
+        }
+        c.stroke();
+        c.lineWidth = 3;
+        c.beginPath();
+        c.moveTo(X(1), Y(0));
+        c.lineTo(X(0.35), Y(0));
+        c.lineTo(X(0), Y(1.5));
+        c.lineTo(X(0.35), Y(3));
+        c.lineTo(X(1), Y(3));
+        c.stroke();
+        // 外側の字
+        c.fillStyle = PRINT;
+        c.font = `700 ${Math.round(u * 0.3)}px Georgia, 'Times New Roman', serif`;
+        for (let r = 0; r < 3; r++) c.fillText('2 to 1', X(13.5), Y(r + 0.5));
+        c.font = `700 ${Math.round(u * 0.36)}px Georgia, 'Times New Roman', serif`;
+        ['1st 12', '2nd 12', '3rd 12'].forEach((t, i) => c.fillText(t, X(3 + i * 4), Y(3.38)));
+        c.font = `700 ${Math.round(u * 0.32)}px Georgia, 'Times New Roman', serif`;
+        ['1 - 18', 'EVEN', '', '', 'ODD', '19 - 36'].forEach((t, i) => t && c.fillText(t, X(2 + i * 2), Y(4.13)));
+        // 赤と黒のひし形
+        for (const [i, col] of [[2, '#a3191a'], [3, '#141210']] as const) {
+          const cx = X(2 + i * 2);
+          const cy = Y(4.13);
+          c.fillStyle = col;
+          c.beginPath();
+          c.moveTo(cx - u * 0.42, cy);
+          c.lineTo(cx, cy - u * 0.24);
+          c.lineTo(cx + u * 0.42, cy);
+          c.lineTo(cx, cy + u * 0.24);
+          c.closePath();
+          c.fill();
+          c.strokeStyle = PRINT;
+          c.lineWidth = 1.5;
+          c.stroke();
+        }
+        // 奥（ディーラーの側）: 紋章と最低額
+        c.fillStyle = PRINT;
+        c.font = "700 28px Georgia, 'Times New Roman', serif";
+        c.fillText('♛  JIRO GRAND CASINO  ♛', W * 0.62, oy * 0.36);
+        c.font = "600 18px Georgia, 'Times New Roman', serif";
+        c.fillText(`EUROPEAN ROULETTE  ·  MINIMUM ¥${minBet.toLocaleString('en-US')}`, W * 0.62, oy * 0.36 + 28);
+      },
+      { mipmaps: true },
+    );
+    return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 });
+  });
+}
+
+/** ルーレットの台（長い台。席から見て左の端にホイールの台座。ホイールそのものは動くので roulette-corner.ts） */
+function rouletteTableGeo(b: GeoBuilder, t: UgTableDef, ceil: number): void {
+  const fx = Math.sin(t.yaw);
+  const fz = Math.cos(t.yaw);
+  const at = (a: number, bb: number) => ({ x: t.pos.x + fx * bb - fz * a, z: t.pos.z + fz * bb + fx * a });
+  // 台の向きの箱（a の長さ w・b の長さ d）。ry = yaw + π で、箱の x が a の向き（(-fz, fx)）・z が b の向きになる（羅紗と同じ）
+  const ry = t.yaw + Math.PI;
+  const box = (m: THREE.Material, a: number, bb: number, la: number, ld: number, y: number, hgt: number) => {
+    const p = at(a, bb);
+    b.box(m, la, hgt, ld, { x: p.x, y, z: p.z, ry });
+  };
+  // 黒い漆の土台と金の帯（y は箱のまん中）
+  box(G.lacquer(), 0, 0, t.w - 0.3, t.d - 0.32, 0.38, 0.72);
+  box(G.gold(), 0, 0, t.w - 0.27, t.d - 0.29, 0.6, 0.04);
+  // 天板: 手前の茶の革の縁と、奥の木（羅紗の下）。ホイールの所は丸く抜く（ホイールを沈めるため）
+  const WA = UG_RL_WHEEL_A;
+  const cut = WA + 0.6;
+  const half = t.w / 2;
+  const b0 = -0.39;
+  const b1 = b0 + (t.d - 0.26);
+  box(G.leatherBrown(), 0, -0.52, t.w, 0.26, 0.775, 0.1);
+  box(G.darkWood(), (cut + half) / 2, (b0 + b1) / 2, half - cut, b1 - b0, 0.77, 0.1);
+  {
+    // 形の (x, y) が台の (a, b)（ホイールのまん中から）。押し出して上へ 0.1
+    const s = new THREE.Shape();
+    s.moveTo(-half - WA, b0);
+    s.lineTo(cut - WA, b0);
+    s.lineTo(cut - WA, b1);
+    s.lineTo(-half - WA, b1);
+    s.closePath();
+    const hole = new THREE.Path();
+    hole.absarc(0, 0, RLW.rim + 0.002, 0, Math.PI * 2, true);
+    s.holes.push(hole);
+    const g = new THREE.ExtrudeGeometry(s, { depth: 0.1, bevelEnabled: false, curveSegments: 40 });
+    // 寝かせると形の y は -z になり、ry（yaw + π）で回すと -z が b の向きになる
+    g.rotateX(-Math.PI / 2);
+    const p = at(WA, 0);
+    b.add(G.darkWood(), g, { x: p.x, y: 0.72, z: p.z, ry });
+  }
+  box(G.gold(), (cut + half - 0.01) / 2, -0.392, half - 0.01 - cut, 0.012, 0.826, 0.006);
+  // 羅紗（盤の印刷）
+  const fa = (RL_FELT.a0 + RL_FELT.a1) / 2;
+  const fb = (RL_FELT.b0 + RL_FELT.b1) / 2;
+  const fp = at(fa, fb);
+  const felt = new THREE.PlaneGeometry(RL_FELT.a1 - RL_FELT.a0, RL_FELT.b1 - RL_FELT.b0);
+  felt.rotateX(-Math.PI / 2);
+  b.add(rouletteFeltMat(t.id, t.minBet ?? 0), felt, { x: fp.x, y: 0.822, z: fp.z, ry: t.yaw + Math.PI });
+  // ホイールの台座（木の輪と金の縁。まん中は空けてホイールを沈める。ホイールは roulette-corner.ts）
+  const wp = at(UG_RL_WHEEL_A, 0);
+  b.cyl(G.darkWood(), 0.58, 0.6, 0.12, 40, { x: wp.x, y: 0.71, z: wp.z, open: true });
+  b.add(G.darkWood(), new THREE.RingGeometry(0.445, 0.58, 40).rotateX(-Math.PI / 2), { x: wp.x, y: 0.83, z: wp.z });
+  b.add(G.gold(), new THREE.TorusGeometry(0.585, 0.012, 6, 48).rotateX(Math.PI / 2), { x: wp.x, y: 0.83, z: wp.z });
+  // 奥のチップの台（色ごとの山。ディーラーの前）
+  const colors = ['#b8262a', '#1f4fd0', '#1d7a3c', '#6a2aa8', '#e8e2d4', '#c9a24a'];
+  colors.forEach((col, i) => {
+    const p = at(-0.42 + i * 0.12, 0.47);
+    const m = std('rlchip:' + col, { color: col, roughness: 0.45 });
+    b.cyl(m, 0.038, 0.038, 0.05 + (i % 3) * 0.02, 14, { x: p.x, y: 0.822, z: p.z });
+  });
+  box(G.gold(), -0.12, 0.47, 0.8, 0.11, 0.824, 0.006);
+  limitSign(b, t, [{ text: 'ROULETTE', size: 74 }, { text: `MIN ¥${(t.minBet ?? 0).toLocaleString('en-US')}`, size: 60, color: '#fff0c8' }, { text: '上限なし', size: 46 }], 1.58, 0.45, 0.822);
+  tableLamp(b, t, ceil, 'ROULETTE', `¥${(t.minBet ?? 0).toLocaleString('ja-JP')}〜`);
+}
+
 /** 革張りの椅子（金の脚・ボルドーの座面と背もたれ・金の縁）。卓に向く */
 function grandChair(b: GeoBuilder, p: Vec2, faceTo: Vec2): void {
   const yaw = Math.atan2(faceTo.x - p.x, faceTo.z - p.z);
@@ -431,7 +621,7 @@ function grandChair(b: GeoBuilder, p: Vec2, faceTo: Vec2): void {
 /** 台の上の吊り灯（真ちゅうの竿・黒い漆の傘・光る下面）と、傘の両側の看板 */
 function tableLamp(b: GeoBuilder, t: UgTableDef, ceil: number, title: string, sub: string): void {
   const side = Math.abs(Math.sin(t.yaw)) > 0.5;
-  const len = t.game === 'holdem' ? 2.3 : 1.9;
+  const len = t.game === 'holdem' ? 2.3 : t.game === 'roulette' ? 3.0 : 1.9;
   const y = 3.05;
   const w = side ? 0.56 : len;
   const d = side ? len : 0.56;
@@ -469,8 +659,16 @@ function limitSign(b: GeoBuilder, t: UgTableDef, lines: { text: string; size: nu
 function buildGrandTables(b: GeoBuilder): void {
   const ceil = UG_MAP.floors.find((f) => f.id === 'grand')!.h;
   for (const t of UG_MAP.tables) {
-    if (ugLevelOf(t.pos) !== 2 || (t.game !== 'blackjack' && t.game !== 'holdem')) continue;
+    if (ugLevelOf(t.pos) !== 2 || (t.game !== 'blackjack' && t.game !== 'holdem' && t.game !== 'roulette')) continue;
     const side = Math.abs(Math.sin(t.yaw)) > 0.5;
+    if (t.game === 'roulette') {
+      rouletteTableGeo(b, t, ceil);
+      // 椅子は台に向ける（席の正面の台の縁）
+      const fx = Math.sin(t.yaw);
+      const fz = Math.cos(t.yaw);
+      for (const s of t.seats) grandChair(b, s, { x: s.x + fx * 2, z: s.z + fz * 2 });
+      continue;
+    }
     if (t.game === 'blackjack') {
       // 半円の台（平らな側がディーラー）: 黒い漆の土台・金の帯・茶の革の縁・印刷した羅紗
       const ry = t.yaw + Math.PI / 2;

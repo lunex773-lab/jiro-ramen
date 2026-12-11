@@ -45,6 +45,7 @@ import { BlackjackUi } from './blackjack-ui';
 import { PokerUi } from './poker-ui';
 import { MahjongUi } from './mahjong-ui';
 import { ChinchiroUi } from './chinchiro-ui';
+import { RouletteUi } from './roulette-ui';
 import { TradeUi } from './trade-ui';
 import { CasinoMenu } from './casino-menu';
 import { BigWinFx, bigWinPlace, bigWinStyleFor } from './bigwin-fx';
@@ -361,6 +362,7 @@ export class UndergroundMode {
         this.tableSounds(this.tables.get(m.view.id) ?? null, m.view);
         this.tables.set(m.view.id, m.view);
         if (m.view.game === 'slot') this.scene.slots.setView(m.view);
+        if (m.view.game === 'roulette') this.scene.roulette.setView(m.view);
         this.onTable(m.view);
         break;
       case 'jackpot':
@@ -497,6 +499,16 @@ export class UndergroundMode {
       );
       if (!ok) return;
     }
+    if (t.game === 'roulette') {
+      const mb = t.minBet ?? 1_000_000;
+      const ok = await confirmDialog(
+        this.o.root,
+        t.name,
+        `ヨーロピアン（0 が 1 つ）のルーレットです。盤にチップを置いて「賭ける」で送ります（そのときに会社のお金から払います）。最初の賭けから20秒で締め切り、玉を回します（全員が賭ければすぐ）。数字の賭けは 1 か所 ${yenStr(Math.ceil(mb / 10))} から・合計 ${yenStr(mb)} から、外側（赤黒・偶数奇数・1〜18/19〜36・ダース・列）は 1 か所 ${yenStr(mb)} から。上限なし。配当は賭け金を含めて 1目36倍・2目18倍・3目12倍・4目9倍・6目6倍・ダース/列3倍・赤黒など2倍。`,
+        '座る',
+      );
+      if (!ok) return;
+    }
     let amount: number | undefined;
     if (t.game === 'holdem') {
       const bb = t.blinds![1];
@@ -575,6 +587,26 @@ export class UndergroundMode {
         () => this.fxLevel(),
       );
       this.tableUi = { el: ui.el, update: (v) => v.game === 'chinchiro' && ui.update(v), tick: () => ui.tick(), dispose: () => ui.dispose(), draw: (dt) => ui.draw(dt) };
+    } else if (def?.game === 'roulette') {
+      const ui = new RouletteUi(
+        this.myId,
+        {
+          bet: async (bets) => {
+            const r = await this.requestTable(id, { k: 'roulette', action: { k: 'bet', bets } });
+            if (r.ok && typeof r.money === 'number') this.setMoney(r.money);
+            if (!r.ok) toast(this.o.root, r.reason ?? '賭けられませんでした', 'warn', 3000);
+            return r.ok;
+          },
+          clear: () => void this.tableOp(id, { k: 'roulette', action: { k: 'clear' } }),
+          leave: () => void this.tableOp(id, { k: 'leave' }),
+          money: () => this.money,
+          say: (text) => this.sfx.say(text, 0.95),
+        },
+        this.o.renderer,
+        (sid, o) => this.sfx.play(sid, o),
+        () => this.fxLevel(),
+      );
+      this.tableUi = { el: ui.el, update: (v) => v.game === 'roulette' && ui.update(v), tick: () => ui.tick(), dispose: () => ui.dispose(), draw: (dt) => ui.draw(dt) };
     } else {
       const ui = new BlackjackUi(this.myId, {
         bet: (amount) => void this.tableOp(id, { k: 'bet', amount }),
@@ -586,6 +618,8 @@ export class UndergroundMode {
     }
     this.el.append(this.tableUi.el);
     this.el.classList.add('ug-seated');
+    // 3D の台（チンチロ・ルーレット）は画面の後ろが透けるので、歩く間の上の帯を隠す（ほかの台は不透明な画面が覆う）
+    this.el.classList.toggle('ug-stage', !!this.tableUi.draw);
     // 台の画面のボタン: チップのボタンはチップの音、ほかは小さなクリック（スロットは台の音がある）
     if (def?.game !== 'slot') {
       this.tableUi.el.addEventListener(
@@ -644,7 +678,7 @@ export class UndergroundMode {
     this.tableUi?.el.remove();
     this.tableUi?.dispose?.();
     this.tableUi = null;
-    this.el.classList.remove('ug-seated');
+    this.el.classList.remove('ug-seated', 'ug-stage');
     this.o.controls.pitch = 0;
   }
 
@@ -1092,7 +1126,7 @@ export class UndergroundMode {
         h('div', { class: 'ug-card-title' }, info.title),
         h('div', { class: 'ug-card-seats' }, `参加 ${seatsOf(this.tables.get(tbl.id)).filter((x) => x).length} / ${tbl.seats.length} 人`),
         ...info.lines.map((l) => h('div', { class: 'ug-card-line' }, l)),
-        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : tbl.game === 'chinchiro' ? '「参加」で座り、勝負ごとに賭けます（負けの残りが払えなければツケ）' : '「参加」で席に座ります'),
+        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : tbl.game === 'chinchiro' ? '「参加」で座り、勝負ごとに賭けます（負けの残りが払えなければツケ）' : tbl.game === 'roulette' ? '「参加」で座り、盤にチップを置いて賭けます（賭けたときに払う）' : '「参加」で席に座ります'),
       );
       this.card.hidden = false;
     }
@@ -1224,6 +1258,19 @@ export class UndergroundMode {
       const def = UG_MAP.tables.find((x) => x.id === v.id);
       if (def && chLastSeq(v) > chLastSeq(prev)) {
         for (const [d, g] of [[0.35, 0.8], [0.55, 0.5], [0.8, 0.3]] as const) this.sfx.playAt('diceBowl', def.pos, this.ear(), { delay: d, gain: g, ambient: true, maxDist: 12 });
+      }
+      return;
+    }
+    // ルーレット: 座っている台の音は台の画面が鳴らす（玉の動きに合わせる）。ほかの人には、回し始めと止まるときの音を台の所から小さく
+    if (v.game === 'roulette' && prev.game === 'roulette') {
+      if (this.seated === v.id) return;
+      const def = UG_MAP.tables.find((x) => x.id === v.id);
+      if (def && v.phase === 'spinning' && prev.phase !== 'spinning') {
+        const at = { ...this.ear() };
+        this.sfx.playAt('rlLaunch', def.pos, at, { gain: 0.8, ambient: true, maxDist: 12 });
+        this.sfx.playAt('rlRoll', def.pos, at, { gain: 0.7, ambient: true, maxDist: 12 });
+        this.sfx.playAt('rlDrop', def.pos, at, { delay: 5.6, gain: 0.6, ambient: true, maxDist: 12 });
+        for (const [d, g] of [[7.0, 0.7], [7.45, 0.5], [7.8, 0.35]] as const) this.sfx.playAt('rlClack', def.pos, at, { delay: d, gain: g, ambient: true, maxDist: 12 });
       }
       return;
     }

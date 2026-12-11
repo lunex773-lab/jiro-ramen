@@ -40,8 +40,8 @@ describe('地下カジノの効果音の波形', () => {
         expect(bad, id).toBe(0);
         expect(peak, id).toBeGreaterThan(0.1);
         expect(peak, id).toBeLessThanOrEqual(0.62);
-        // 長くても 2.5 秒（結果の鐘）。最後の 5 ミリ秒はほぼ無音
-        expect(d.length / SFX_SR, id).toBeLessThanOrEqual(2.5);
+        // 長くても 2.5 秒（結果の鐘）。ルーレットの玉が溝を回る音だけは 1 回の回転の長さ（6 秒まで）。最後の 5 ミリ秒はほぼ無音
+        expect(d.length / SFX_SR, id).toBeLessThanOrEqual(id === 'rlRoll' ? 6 : 2.5);
         const tail = d.subarray(d.length - Math.floor(SFX_SR * 0.005));
         expect(Math.max(...Array.from(tail, Math.abs)), id).toBeLessThan(0.05);
         expect(Array.from(renderSfx(id, v).subarray(0, 200))).toEqual(Array.from(d.subarray(0, 200)));

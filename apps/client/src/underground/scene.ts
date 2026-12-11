@@ -31,6 +31,7 @@ import { SlotCorner } from './slot-scene';
 import { BigWinBoard } from './bigwin-board';
 import { bigWinPlace } from './bigwin-fx';
 import { buildGrand, G, grandFloorMat, grandWallMat } from './grand-scene';
+import { RouletteCorner } from './roulette-corner';
 
 const HORIZONTAL_FOV = 100;
 
@@ -831,6 +832,8 @@ export class UgScene {
   private viewH = 0;
   /** スロットコーナー（台の画面・ジャックポットの演出） */
   readonly slots = new SlotCorner();
+  /** ルーレットのホイール（地下 2 階。台の様子に合わせて玉を回す） */
+  readonly roulette = new RouletteCorner();
   private hemi: THREE.HemisphereLight;
   /** 階ごとの物（今いる階だけ描く。iPhone の重さ） */
   private levels: Record<UgLevel, THREE.Group> = { 1: new THREE.Group(), 2: new THREE.Group() };
@@ -888,6 +891,7 @@ export class UgScene {
     L2.add(grand.group);
     L2.add(el2.group);
     L2.add(this.slots.groups[2]);
+    L2.add(this.roulette.group);
     // 大当たりの大型モニター（統合カジノ G3）
     const mon = UG_MAP.grand.monitor;
     this.boards = {
@@ -1052,6 +1056,7 @@ export class UgScene {
     }
     // スロットの台の画面・ジャックポットの演出（当たると地下じゅうの照明が金色に脈打つ）
     this.slots.update(t, dt);
+    this.roulette.update(dt);
     const glow = this.slots.jpGlow;
     // 地下 2 階は少し明るい金色の環境光（大理石と金が映えるように）
     const base = this.level === 2 ? '#fff0d6' : '#ffd6a8';
@@ -1101,6 +1106,7 @@ export class UgScene {
 
   dispose(): void {
     this.slots.dispose();
+    this.roulette.dispose();
     this.boards[1].dispose();
     this.boards[2].dispose();
     for (const c of this.members.values()) c.model.dispose();
@@ -1127,6 +1133,17 @@ export function tableInfo(t: UgTableDef): { title: string; lines: string[] } {
         `1ゲーム ${m.bet}枚（¥${(m.bet * coin).toLocaleString('ja-JP')}）・1枚 = ¥${coin.toLocaleString('ja-JP')}・${m.note}`,
         `BIG ${m.bigCap.toLocaleString('ja-JP')}枚・REG ${m.regCap.toLocaleString('ja-JP')}枚まで（ボーナス中もBETを使う）・JIRO! が光ったら 7・BAR を目押し`,
         grand ? '座るときにコインを買い、立つときに残りを円に戻す・この階だけのジャックポットあり' : '座るときにコインを買い、立つときに残りを円に戻す・共通のジャックポットあり',
+      ],
+    };
+  }
+  if (t.game === 'roulette') {
+    const mb = t.minBet ?? 1_000_000;
+    return {
+      title: t.name,
+      lines: [
+        'ヨーロピアン（0 が 1 つ）・4 席・ディーラー: 高級カジノのディーラー',
+        `数字は 1 か所 ¥${Math.ceil(mb / 10).toLocaleString('ja-JP')}〜・合計 ¥${mb.toLocaleString('ja-JP')}〜／外側は 1 か所 ¥${mb.toLocaleString('ja-JP')}〜（上限なし）`,
+        '1目36倍・2目18倍・3目12倍・4目9倍・6目6倍・ダース/列3倍・赤黒/偶奇/前後半2倍（賭け金を含む）',
       ],
     };
   }

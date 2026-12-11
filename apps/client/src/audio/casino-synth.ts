@@ -37,6 +37,12 @@ export type SfxId =
   | 'diceTable'
   | 'chinBig'
   | 'chinBad'
+  // ルーレット（統合カジノ G5）: 玉を投げ入れる・溝を回る（1 回の回転の長さ）・斜面を落ちる・仕切りに当たる・数字が決まる
+  | 'rlLaunch'
+  | 'rlRoll'
+  | 'rlDrop'
+  | 'rlClack'
+  | 'rlWin'
   // 共用の場所・画面
   | 'elevDing'
   | 'door'
@@ -62,13 +68,14 @@ export const SFX_IDS: readonly SfxId[] = [
   'win', 'blackjack', 'bust', 'push',
   'tileDraw', 'tileDiscard', 'tilePlace', 'riichi', 'ron', 'tsumo', 'dora', 'score', 'mjShuffle', 'mjDraw', 'mjEnd',
   'diceBowl', 'diceTable', 'chinBig', 'chinBad',
+  'rlLaunch', 'rlRoll', 'rlDrop', 'rlClack', 'rlWin',
   'elevDing', 'door', 'elevHum', 'uiTick', 'uiOpen', 'uiConfirm', 'cash', 'gesture',
   'bigWin', 'megaWin', 'chime',
   'glass', 'ice', 'pour', 'cup', 'page',
 ];
 
 /** よく続けて鳴る音は 3 通り作る */
-export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2, diceBowl: 3, diceTable: 2 };
+export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2, diceBowl: 3, diceTable: 2, rlClack: 3 };
 
 /** 作るときの標本化の周波数（鐘の倍音もこの半分より下に収まる） */
 export const SFX_SR = 24000;
@@ -374,6 +381,81 @@ export function renderSfx(id: SfxId, variant = 0, sr = SFX_SR): Float32Array {
       b.bell(0.12, 349.2, 0.35, 0.55, 0.4);
       b.bell(0.32, 261.6, 0.35, 0.65, 0.4);
       return b.done(0.48);
+    case 'rlLaunch': {
+      // ディーラーが玉を指ではじいて溝へ入れる: 短い「シュッ」と、玉が縁に当たる小さな「コッ」
+      b = new Buf(sr, 0.45);
+      b.noise(0, 0.2, 1800, 4200, 1.2, 0.6, (x) => (x < 0.2 ? x / 0.2 : (1 - x) ** 2), r);
+      b.modes(0.05, [[2950, 0.012, 1], [4600, 0.008, 0.5]], 0.5);
+      b.modes(0.16, [[3300, 0.01, 1], [5200, 0.007, 0.4], [1100, 0.02, 0.3]], 0.35);
+      return b.done(0.3);
+    }
+    case 'rlRoll': {
+      // 玉が木の溝を回る音（BALL_T.drop の 5.6 秒）。速いうちは高く細かく、遅くなると低く大きく揺れる。
+      // 1 周ごとの揺れ（近づいて遠ざかる）と、溝の細かいざらつき
+      const len = 5.7;
+      b = new Buf(sr, len);
+      const n = b.len;
+      // 帯域の雑音を 0.1 秒ずつ（中心の周波数を少しずつ下げる）
+      const seg = 0.1;
+      for (let t0 = 0; t0 < len - 0.02; t0 += seg) {
+        const x = t0 / len;
+        const f = 2600 - 1500 * x;
+        b.noise(t0, seg + 0.012, f, f - 1500 * (seg / len), 1.6, 1, (u) => (u < 0.1 ? u / 0.1 : u > 0.9 ? (1 - u) / 0.1 : 1), r);
+        b.noise(t0, seg + 0.012, 420 - 160 * x, 420 - 160 * (x + seg / len), 1.2, 0.5, (u) => (u < 0.1 ? u / 0.1 : u > 0.9 ? (1 - u) / 0.1 : 1), r);
+      }
+      // 溝のざらつき（小さな当たり。だんだんまばらに）
+      let t = 0.05;
+      while (t < len - 0.3) {
+        const x = t / len;
+        b.modes(t, [[3600 + r() * 900, 0.004, 1]], 0.12 + r() * 0.08);
+        t += 0.012 + x * 0.05 + r() * 0.02;
+      }
+      // 大きさ: 立ち上がり・1 周ごとの揺れ（速さが落ちると揺れが遅く大きく）・終わりは斜面へ落ちる前に少し弱く
+      let ph = 0;
+      for (let i = 0; i < n; i++) {
+        const tt = i / sr;
+        const x = tt / len;
+        const lap = 3.2 - 2.2 * x;
+        ph += (TAU * lap) / sr;
+        const am = 1 - (0.18 + 0.3 * x) * (0.5 + 0.5 * Math.sin(ph));
+        const env = Math.min(1, tt / 0.12) * (0.85 + 0.15 * (1 - x)) * (x > 0.94 ? Math.max(0, (1 - x) / 0.06) : 1);
+        b.d[i] = b.d[i]! * am * env;
+      }
+      return b.done(0.3);
+    }
+    case 'rlDrop': {
+      // 溝を外れて斜面を落ちる: ころころ転がる音と、だんだん速くなる小さな当たり（ダイヤの前まで）
+      b = new Buf(sr, 0.75);
+      b.noise(0, 0.7, 1500, 900, 1.3, 0.7, (x) => (x < 0.08 ? x / 0.08 : (1 - x) ** 1.2), r);
+      let t = 0.04;
+      let gap = 0.11;
+      while (t < 0.62) {
+        b.modes(t, [[2500 + r() * 600, 0.008, 1], [4100 + r() * 500, 0.005, 0.5], [900, 0.012, 0.3]], 0.35 + r() * 0.2);
+        t += gap;
+        gap *= 0.82;
+      }
+      return b.done(0.34);
+    }
+    case 'rlClack': {
+      // 玉（樹脂）が金属の仕切り・ダイヤに当たる「カチッ」と、ポケットの木の底の「コッ」
+      b = new Buf(sr, 0.22);
+      const k = 0.93 + r() * 0.14;
+      b.noise(0, 0.004, 7000, 7000, 0.8, 0.6, decay(6), r, 'high');
+      b.modes(0, [
+        [3420 * k, 0.025, 1],
+        [5130 * k, 0.016, 0.6],
+        [7480 * k, 0.01, 0.35],
+        [1180 * k, 0.02, 0.45],
+      ]);
+      b.modes(0.004, [[640 * k, 0.03, 0.5], [1450 * k, 0.015, 0.25]], 0.7);
+      return b.done(0.42);
+    }
+    case 'rlWin':
+      // 数字が決まった: 柔らかい鐘を 2 つ（明るく、控えめに）
+      b = new Buf(sr, 1.3);
+      b.bell(0, 783.99, 0.45, 0.9, 0.6);
+      b.bell(0.12, 1174.66, 0.4, 1.0, 0.5);
+      return b.done(0.36);
     case 'tileDraw':
       b = new Buf(sr, 0.07);
       b.modes(0, [[2200 * (0.96 + r() * 0.08), 0.01, 1], [3500, 0.007, 0.5]]);
@@ -559,6 +641,7 @@ export const SFX_PRIORITY: Record<SfxId, 0 | 1 | 2 | 3 | 4> = {
   win: 1, blackjack: 0, bust: 1, push: 1,
   tileDraw: 2, tileDiscard: 2, tilePlace: 2, riichi: 1, ron: 0, tsumo: 0, dora: 2, score: 2, mjShuffle: 3, mjDraw: 1, mjEnd: 1,
   diceBowl: 2, diceTable: 2, chinBig: 0, chinBad: 1,
+  rlLaunch: 2, rlRoll: 2, rlDrop: 2, rlClack: 2, rlWin: 1,
   elevDing: 3, door: 3, elevHum: 3, uiTick: 3, uiOpen: 3, uiConfirm: 3, cash: 3, gesture: 3,
   bigWin: 0, megaWin: 0, chime: 1,
   glass: 4, ice: 4, pour: 4, cup: 4, page: 4,
