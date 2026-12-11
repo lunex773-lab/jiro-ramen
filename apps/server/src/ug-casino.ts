@@ -11,10 +11,29 @@
 //     ジャックポットの基金はこの地下（市場ごと）に 1 つ。切れて 5 分・放置 10 分で精算して席を空ける（当たりは台に残る）
 //   ・チンチロ（オーナーの指示 2026-12-08）: 賭けるときに賭け金の 5 倍を預かり（親のピンゾロで 5 倍払うため）、精算で残りと勝ち分を返す。
 //     預かり金の鍵はサーバーの通し番号で作る（端末の送る番号を使い回して払わずに賭けることができないように）。途中で止まったら預かり金を全額返す
+//   ・カジノの収支（統合カジノ G2 2026-12-11。core の casino-stats.ts）: 確定した勝負だけを、プレイヤーごとのキー `cs:<ID>` に記録する。
+//     BJ・チンチロは精算、ポーカーは手の終わり、スロットは精算して立つとき、麻雀は終局の精算。一度数えた勝負は台の印（mark）で覚え、
+//     台の保存と一緒に書く（止まって戻っても二重に数えない）。記録は遊んでいる間はまとめて 30 秒ごと、席を立ったら・勝負がなくなったらすぐ書く。
+//     読むのは要るとき（記録する・☰ メニューを開く）に一度だけ（無料枠の読み取りを使わない）
 
 import {
   BJ,
   CH,
+  CSTAT,
+  bjRoundResults,
+  chRoundResults,
+  csFee,
+  csMe,
+  csNewRow,
+  csRanking,
+  csRecord,
+  heHandResults,
+  type CasinoResult,
+  type CasinoStatRow,
+  type CsMe,
+  type CsPeriod,
+  type CsRanking,
+  type UgGame,
   chAway,
   chBetKey,
   chBetProblem,
@@ -161,9 +180,10 @@ type SlotRec = {
   seq: number;
 };
 
-type ChRec = { kind: 'ch'; t: ChTable; pending: PendingDebit[] };
+/** mark: 収支に数えた最後の勝負（BJ・チンチロは勝負の番号、ポーカーは手の番号。統合カジノ G2）。台と一緒に保存して二重に数えない */
+type ChRec = { kind: 'ch'; t: ChTable; pending: PendingDebit[]; mark?: string };
 
-type TableRec = { kind: 'bj'; t: BjTable; pending: PendingDebit[] } | { kind: 'he'; t: HeTable; pending: PendingDebit[] } | MjRec | SlotRec | ChRec;
+type TableRec = { kind: 'bj'; t: BjTable; pending: PendingDebit[]; mark?: string } | { kind: 'he'; t: HeTable; pending: PendingDebit[]; mark?: string } | MjRec | SlotRec | ChRec;
 
 /** 対局の前に座ったまま切れた人を立たせる（預かり金を返す）までの時間 */
 const MJ_WAIT_AWAY_MS = 60_000;
@@ -208,18 +228,18 @@ const PERMANENT_REFUSALS: readonly string[] = ['この市場に会社があり�
 function tableSig(r: TableRec): unknown {
   if (r.kind === 'bj') {
     const t = r.t;
-    return ['bj', t.phase === 'idle' ? 0 : 1, t.round, t.seats.map((s) => s && [s.pid, s.bet, s.insurance, s.leaving, s.hands.map((h) => [h.bet, h.surrendered, h.result ?? null, h.payout ?? 0])]), t.payouts.map((p) => p.key), r.pending];
+    return ['bj', t.phase === 'idle' ? 0 : 1, t.round, t.seats.map((s) => s && [s.pid, s.bet, s.insurance, s.leaving, s.hands.map((h) => [h.bet, h.surrendered, h.result ?? null, h.payout ?? 0])]), t.payouts.map((p) => p.key), r.pending, r.mark ?? null];
   }
   if (r.kind === 'he') {
     const t = r.t;
     // 手の途中は、賭けたチップが手元から場へ動くだけ（合わせた額は変わらない）。手の終わり・持ち込み・戻しで変わる
-    return ['he', t.seats.map((s) => s && [s.pid, s.stack + s.committed, s.leaving]), t.cashouts.map((p) => p.key), r.pending];
+    return ['he', t.seats.map((s) => s && [s.pid, s.stack + s.committed, s.leaving]), t.cashouts.map((p) => p.key), r.pending, r.mark ?? null];
   }
   if (r.kind === 'slot') return ['slot', slotSig(r.t), r.payouts.map((p) => p.key), r.pending];
   if (r.kind === 'ch') {
     const t = r.t;
     // 勝負の途中の出目は保存しない（止まったら中止して預かり金を返す）。賭け・預かり金の鍵・精算の払い戻しが変わったときだけ
-    return ['ch', t.phase === 'idle' ? 0 : 1, t.round, t.nonce, t.seats.map((s) => s && [s.pid, s.bet, s.betKey, s.leaving]), t.payouts.map((p) => p.key), r.pending];
+    return ['ch', t.phase === 'idle' ? 0 : 1, t.round, t.nonce, t.seats.map((s) => s && [s.pid, s.bet, s.betKey, s.leaving]), t.payouts.map((p) => p.key), r.pending, r.mark ?? null];
   }
   const t = r.t;
   return ['mj', t.phase === 'waiting' ? 0 : t.phase === 'ended' ? 2 : 1, t.game, t.seats.map((s) => s?.pid ?? null), r.deposits, r.payouts.map((p) => p.key), r.settle, t.final, r.pending];
@@ -238,6 +258,17 @@ export class UgCasino {
   jp: SlotJackpot = slotNewJackpot();
   /** お金の鍵の通し番号（鍵はサーバーが毎回新しく作る。端末の依頼番号は使わない: 同じ番号を送り直すと「もう払った」扱いになり、払わずに座れた） */
   private keySeq = 0;
+  /** カジノの収支（プレイヤー ID → 記録）。null はまだ読んでいない（読むのは要るときだけ） */
+  private stats: Map<string, CasinoStatRow> | null = null;
+  private statsLoading: Promise<Map<string, CasinoStatRow>> | null = null;
+  /** 確定したが、まだ記録に入れていない結果（記録を読む前に出た分） */
+  private statQueue: CasinoResult[] = [];
+  /** 保存していない記録の人と、最初に保存しなくなった時刻 */
+  private statDirty = new Set<string>();
+  private statDirtyAt = 0;
+  /** 次の保存ですぐ書く（入場料・地下 2 階の初めての訪問） */
+  private statForce = false;
+  private statFlushing = false;
 
   constructor(
     private storage: DurableObjectStorage,
@@ -732,9 +763,14 @@ export class UgCasino {
 
   /** スロットの精算: 席を立たせ、残りのコインを円にして会社に入れる（入れるのは payOut）。当たり・ボーナスの続きは台に残る */
   private slotCashOut(rec: SlotRec, now: number, why: string): void {
-    const pid = rec.t.seat?.pid;
-    if (!pid) return;
+    const seat = rec.t.seat;
+    const pid = seat?.pid;
+    if (!seat || !pid) return;
     const coins = slotLeave(rec.t, now);
+    // 収支: 座ってから買ったコインと、立つときのコインの差（前の保存で買った数がわからない座りは数えない）
+    if (seat.bought !== undefined && ((seat.spins ?? 0) > 0 || coins !== seat.bought)) {
+      this.record('slot', rec.t.id, [{ pid, name: seat.name, net: (coins - seat.bought) * SLOT.coinYen, n: Math.max(1, seat.spins ?? 0) }], now);
+    }
     rec.seq += 1;
     if (coins > 0) rec.payouts.push({ key: `slot:${rec.t.id}:${pid}:cash:${rec.seq}`, pid, amount: coins * SLOT.coinYen, memo: `スロット: ${why}（${coins.toLocaleString('ja-JP')}枚を円に戻す）` });
     this.dirty = true;
@@ -873,6 +909,12 @@ export class UgCasino {
           return `精算 ${r.name}: ${net > 0 ? '+' : net < 0 ? '−' : '±'}${yenStr(net)}${short ? (r.yen >= 0 ? '（負けた人のお金が足りず減額）' : '（払えた分だけ）') : ''}`;
         }),
       ];
+      // 収支: 実際に動いたお金（勝った人は受け取った分、負けた人は取られた分）
+      this.record(
+        'mahjong',
+        t.id,
+        st.rows.map((r) => ({ pid: r.pid, name: r.name, net: r.yen >= 0 ? (r.share ?? 0) : -(r.collected ?? 0) })),
+      );
       rec.deposits = {};
       rec.settle = null;
       mjReset(t);
@@ -906,6 +948,8 @@ export class UgCasino {
     }
     this.unseatCheck();
     await this.save();
+    // 収支: 勝負をしている台がなくなったら、すぐ書く（休止する前に）
+    await this.flushStats(now, !this.busy());
   }
 
   /** 勝負をしている台がある（DO を起こしておく） */
@@ -917,7 +961,143 @@ export class UgCasino {
 
   private changed(rec: TableRec): void {
     this.dirty = true;
+    this.observe(rec);
     this.hooks.onTable(rec.t.id);
+  }
+
+  // ───────────────────────── カジノの収支（統合カジノ G2） ─────────────────────────
+
+  /** 勝負が確定していたら（まだ数えていなければ）収支に入れる。印は台と一緒に保存する */
+  private observe(rec: TableRec): void {
+    if (rec.kind === 'bj' && rec.t.phase === 'settle') {
+      const m = `r${rec.t.round}`;
+      if (rec.mark === m) return;
+      rec.mark = m;
+      this.record('blackjack', rec.t.id, bjRoundResults(rec.t));
+    } else if (rec.kind === 'ch' && rec.t.phase === 'settle') {
+      const m = `r${rec.t.round}`;
+      if (rec.mark === m) return;
+      rec.mark = m;
+      this.record('chinchiro', rec.t.id, chRoundResults(rec.t));
+    } else if (rec.kind === 'he' && rec.t.phase === 'showdown') {
+      const m = `h${rec.t.hand}`;
+      if (rec.mark === m) return;
+      rec.mark = m;
+      this.record('holdem', rec.t.id, heHandResults(rec.t));
+    }
+  }
+
+  /** 確定した結果を記録に入れる列に積む（書くのは flushStats） */
+  private record(game: UgGame, table: string, results: { pid: string; name: string; net: number; n?: number }[], at = Date.now()): void {
+    for (const r of results) this.statQueue.push({ pid: r.pid, name: r.name, game, table, net: r.net, n: r.n ?? 1, at });
+    if (results.length > 0) this.dirty = true;
+  }
+
+  /** 記録を読む（一度だけ。同時に頼まれても 1 回） */
+  private async loadStats(): Promise<Map<string, CasinoStatRow>> {
+    if (this.stats) return this.stats;
+    this.statsLoading ??= (async () => {
+      const got = await this.storage.list<CasinoStatRow>({ prefix: 'cs:' });
+      const map = new Map<string, CasinoStatRow>();
+      for (const row of got.values()) if (row && typeof row.pid === 'string') map.set(row.pid, { ...csNewRow(row.pid, row.name ?? '', row.first ?? 0), ...row, hist: Array.isArray(row.hist) ? row.hist : [] });
+      this.stats = map;
+      return map;
+    })();
+    try {
+      return await this.statsLoading;
+    } finally {
+      this.statsLoading = null;
+    }
+  }
+
+  private rowOf(map: Map<string, CasinoStatRow>, pid: string, name: string, now: number): CasinoStatRow {
+    let row = map.get(pid);
+    if (!row) {
+      row = csNewRow(pid, name, now);
+      map.set(pid, row);
+    }
+    return row;
+  }
+
+  private touch(pid: string, now: number): void {
+    if (this.statDirty.size === 0) this.statDirtyAt = now;
+    this.statDirty.add(pid);
+  }
+
+  /**
+   * 積んだ結果を記録に入れ、変わった人の記録を書く（遊んでいる間は CSTAT.flushMs ごとにまとめて。force ならすぐ）。
+   * 書くのは変わった人のキーだけ（1 回の put にまとめる）
+   */
+  async flushStats(now: number, force = false): Promise<void> {
+    if (this.statQueue.length === 0 && this.statDirty.size === 0) return;
+    if (this.statFlushing) return;
+    this.statFlushing = true;
+    try {
+      const map = await this.loadStats();
+      const q = this.statQueue;
+      this.statQueue = [];
+      for (const r of q) {
+        csRecord(this.rowOf(map, r.pid, r.name, r.at), r);
+        this.touch(r.pid, now);
+      }
+      if (this.statDirty.size === 0) return;
+      if (!force && !this.statForce && now - this.statDirtyAt < CSTAT.flushMs) return;
+      const pids = [...this.statDirty];
+      this.statDirty.clear();
+      this.statForce = false;
+      for (let i = 0; i < pids.length; i += 100) {
+        const entries: Record<string, CasinoStatRow> = {};
+        for (const pid of pids.slice(i, i + 100)) {
+          const row = map.get(pid);
+          if (row) entries[`cs:${pid}`] = row;
+        }
+        await this.storage.put(entries);
+      }
+    } catch (e) {
+      log('warn', 'ug_stats_flush_failed', { error: String(e) });
+    } finally {
+      this.statFlushing = false;
+    }
+  }
+
+  /** 地下 2 階（高級カジノ）に着いた（施設案内・VIP の案内を出す人）。初めてのときだけ書く */
+  async noteVisit(pid: string, name: string, now: number): Promise<void> {
+    const map = await this.loadStats();
+    const row = this.rowOf(map, pid, name, now);
+    if (row.b2) return;
+    row.b2 = true;
+    this.touch(pid, now);
+    this.statForce = true;
+    await this.flushStats(now, true);
+  }
+
+  /** VIP の入場料を払った（ゲームの収支とは別に持つ）。すぐ書く */
+  async noteFee(pid: string, name: string, amount: number, now: number): Promise<void> {
+    const map = await this.loadStats();
+    csFee(this.rowOf(map, pid, name, now), amount, now);
+    this.touch(pid, now);
+    this.statForce = true;
+    await this.flushStats(now, true);
+  }
+
+  /** ☰ メニュー: 収支のランキング（この市場の全員） */
+  async rank(period: CsPeriod, pid: string, now: number): Promise<CsRanking> {
+    await this.flushStats(now);
+    const map = await this.loadStats();
+    return csRanking(map.values(), period, now, pid);
+  }
+
+  /** ☰ メニュー: 自分の収支・履歴・VIP の様子（名前は今の会社名にそろえる。書くのは次の保存のとき） */
+  async me(pid: string, name: string, now: number): Promise<CsMe> {
+    await this.flushStats(now);
+    const map = await this.loadStats();
+    const row = map.get(pid);
+    if (row && name && row.name !== name) {
+      row.name = name;
+      this.touch(pid, now);
+      await this.flushStats(now, true);
+    }
+    return csMe(row, now);
   }
 
   /** 席を立った人（勝負の終わり・戻らない）の会社の札を外せるように知らせる */
@@ -926,6 +1106,8 @@ export class UgCasino {
       if (this.isSeated(pid)) continue;
       this.companies.delete(pid);
       this.dirty = true;
+      // 席を立った人の収支は、次の見回りですぐ書く
+      if (this.statDirty.has(pid) || this.statQueue.some((r) => r.pid === pid)) this.statForce = true;
       this.hooks.onUnseat(pid, cid);
     }
   }

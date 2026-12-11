@@ -268,6 +268,10 @@ describe('地下', () => {
     const moved = await w.next('correct');
     expect([moved.x, moved.z]).toEqual([to.x, to.z]);
     expect(await where()).toMatchObject({ x: to.x, z: to.z });
+    // 地下 2 階に着いた人として覚える（☰ メニューの施設案内・VIP の案内を出す）
+    w.send({ t: 'menu', q: 'me' });
+    const visited = await w.next('menu', (x) => x.q === 'me');
+    expect(visited.q === 'me' && [visited.me.b2, visited.me.fee]).toEqual([true, 0]);
     // 端末が勝手に地下 1 階へ戻ろうとしても、位置の確かめで戻される
     w.send({ t: 'pos', x: 5.6, z: 32, yaw: 0, mv: true });
     const back = await w.next('correct');
@@ -309,6 +313,13 @@ describe('地下', () => {
     expect(c.fees).toBe(1);
     expect(c.money).toBe(before - GRAND.vipFee);
     expect(c.vipDay).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    // ☰ メニュー（統合カジノ G2）: 入場料はゲームの収支と分けて、自分の収支に 1 回だけ出る。ランキングには入らない
+    w.send({ t: 'menu', q: 'me' });
+    const me = await w.next('menu', (x) => x.q === 'me');
+    expect(me.q === 'me' && [me.me.fee, me.me.feeN, me.me.vipToday, me.me.b2, me.me.net, me.me.games]).toEqual([GRAND.vipFee, 1, true, true, 0, 0]);
+    w.send({ t: 'menu', q: 'rank', period: 'life' });
+    const life = await w.next('menu', (x) => x.q === 'rank');
+    expect(life.q === 'rank' && life.rank.total).toBe(0);
     // 続けて押すと、市場への問い合わせを 1 秒に 1 回に抑える
     await w.next('correct');
     w.send({ t: 'gate', rid: 'v6', gate: 'vipOut' });
@@ -380,6 +391,25 @@ describe('地下', () => {
       expect(s.money).toBe(101_000);
       expect(s.ledger?.casino).toEqual([2000, -1000, 2]);
     });
+    // ☰ メニュー（統合カジノ G2）: この勝負が収支に入る（+1,000 円・1 ゲーム）。会社名で載り、本人の印がつく
+    w.send({ t: 'menu', q: 'rank', period: 'week' });
+    const rank = await w.next('menu', (x) => x.q === 'rank');
+    expect(rank.q === 'rank' && rank.rank.rows).toEqual([{ rank: 1, name: ea.body.companyName, net: 1000, games: 1, me: true }]);
+    w.send({ t: 'menu', q: 'me' });
+    const me = await w.next('menu', (x) => x.q === 'me');
+    expect(me.q === 'me' && [me.me.wNet, me.me.net, me.me.games, me.me.hist.length, me.me.hist[0]?.tb, me.me.b2]).toEqual([1000, 1000, 1, 1, 'bj1', false]);
+    // 形の不正な問い合わせは無視する
+    w.send({ t: 'menu', q: 'rank', period: 'month' });
+    // 席を立つと、記録がすぐ保存される（プレイヤーごとのキー）
+    w.send({ t: 'table', rid: 'l1', table: 'bj1', op: { k: 'leave' } });
+    expect((await w.next('res', (x) => x.rid === 'l1')).ok).toBe(true);
+    let saved: { net: number; games: number } | undefined;
+    for (let i = 0; i < 40 && !saved; i++) {
+      await sleep(100);
+      saved = await runInDurableObject(ug, (x: unknown) => (x as { ctx: DurableObjectState }).ctx.storage.get<{ net: number; games: number }>(`cs:${a.playerId}`));
+    }
+    expect(saved).toMatchObject({ net: 1000, games: 1 });
+    expect(w.queue.filter((x) => x.t === 'menu')).toHaveLength(0);
   });
 
   it('ホールデム: 持ち込み（20BB 以上）で座り、2人そろうと手が始まる。ホールカードは本人だけ。降りると相手がポットを取り、席を立つとチップが会社に戻る', async () => {

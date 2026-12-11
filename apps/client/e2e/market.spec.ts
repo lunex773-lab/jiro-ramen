@@ -42,6 +42,12 @@ import {
   bjTick,
   bjView,
   casinoMoney,
+  csFee,
+  csMe,
+  csNewRow,
+  csRanking,
+  csRecord,
+  type CasinoStatRow,
   heAct,
   heCashoutsDone,
   heLeave,
@@ -1255,7 +1261,6 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
           const r = casinoMoney(mock.market!, 'u1', -(o.op.amount ?? 0), bjKey(bj, 'u1', 'bet'), 'ブラックジャック: 賭け金', mock.now());
           if (!r.ok) return res({ ok: false, reason: r.reason });
           bjPlaceBet(bj, 'u1', o.op.amount ?? 0);
-          bjTick(bj, Date.now(), () => 0);
           res({ ok: true, money: r.money });
           tableView();
         } else if (o.op.k === 'act') {
@@ -1899,4 +1904,291 @@ test('地下2階（統合カジノ 2026-12-11）: 闇取引所の棚の隠しエ
   expect(fees).toHaveLength(1);
   expect(fees[0]!.type).toBe('casino');
   expect(fees[0]!.amount).toBe(-100_000_000);
+});
+
+test('カジノの ☰ メニュー（統合カジノ G2 2026-12-11）: 右上の金色のボタンで、週間・先週・生涯の収支ランキング（プラスもマイナスも）・自分の収支・履歴・施設案内を出す。ゲーム中も開け、板の外の操作はそのまま。地下2階に行ったことがなければ VIP と地下2階の案内は出さない', async ({ page }) => {
+  test.setTimeout(120_000);
+  const mock = mockMarket(page);
+  await mock.install();
+  // サーバーの記録（core の決まりで作る）。今週と先週・生涯
+  const now = Date.now();
+  const week = 7 * 86_400_000;
+  const rows = new Map<string, CasinoStatRow>();
+  const play = (pid: string, name: string, net: number, at: number, game: 'blackjack' | 'holdem' | 'slot' | 'mahjong' | 'chinchiro' = 'blackjack', table = 'bj1', n = 1) => {
+    const r = rows.get(pid) ?? csNewRow(pid, name, at);
+    csRecord(r, { pid, name, game, table, net, n, at });
+    rows.set(pid, r);
+  };
+  play('u2', 'ライバル亭', 3_200_000, now - week - 3_600_000);
+  play('u3', 'ラーメン大王', -800_000, now - week - 3_000_000, 'holdem', 'pk2');
+  play('u1', '大富豪亭', 150_000, now - week - 2_000_000, 'chinchiro', 'ch1');
+  play('u1', '大富豪亭', -45_000, now - 3_600_000, 'blackjack', 'bj2');
+  play('u1', '大富豪亭', 20_000, now - 3_500_000, 'blackjack', 'bj2');
+  play('u1', '大富豪亭', -12_300, now - 1_200_000, 'slot', 'sl4', 186);
+  play('u1', '大富豪亭', 410_000, now - 600_000, 'mahjong', 'mj2');
+  play('u2', 'ライバル亭', -1_500_000, now - 900_000, 'holdem', 'pk3');
+  play('u4', '株式会社とんこつ', 2_750_000, now - 800_000, 'holdem', 'pk3');
+  play('u5', '油そば本舗', 0, now - 700_000, 'chinchiro', 'ch2');
+  for (let i = 0; i < 6; i++) play(`n${i}`, `新店${i + 1}号`, 90_000 - i * 37_000, now - 500_000 + i, 'slot', `sl${i + 1}`, 40);
+  const asked: string[] = [];
+  const bj = bjNewTable('bj1', 1000, () => 0);
+  await page.routeWebSocket(/\/underground\/ws/, (ws) => {
+    const tableView = () => ws.send(JSON.stringify({ t: 'table', view: bjView(bj) }));
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw)) as { t: string; [k: string]: unknown };
+      if (m.t === 'hello') {
+        ws.send(
+          JSON.stringify({
+            t: 'welcome',
+            you: 'u1',
+            name: '大富豪亭',
+            spawn: { x: 0, z: -3.8, yaw: 0 },
+            members: [{ pid: 'u1', name: '大富豪亭', x: 0, z: -3.8, yaw: 0, mv: false, g: null, gs: 0 }],
+          }),
+        );
+        tableView();
+      }
+      if (m.t === 'menu') {
+        const q = m as unknown as { q: 'rank' | 'me'; period?: 'week' | 'last' | 'life' };
+        asked.push(q.q === 'rank' ? `rank:${q.period}` : 'me');
+        const at = Date.now();
+        if (q.q === 'rank') ws.send(JSON.stringify({ t: 'menu', q: 'rank', rank: csRanking(rows.values(), q.period!, at, 'u1') }));
+        else ws.send(JSON.stringify({ t: 'menu', q: 'me', me: csMe(rows.get('u1'), at) }));
+      }
+      if (m.t === 'table') {
+        const o = m as unknown as { rid: string; op: { k: string } };
+        const res = (r: Record<string, unknown>) => ws.send(JSON.stringify({ t: 'res', rid: o.rid, ...r }));
+        if (o.op.k === 'sit') {
+          const r = bjSit(bj, 'u1', '大富豪亭', Date.now());
+          if ('error' in r) return res({ ok: false, reason: r.error });
+          const seat = UG_MAP.tables[0]!.seats[r.seat]!;
+          ws.send(JSON.stringify({ t: 'correct', x: seat.x, z: seat.z }));
+          res({ ok: true, seat: r.seat });
+          tableView();
+        } else if (o.op.k === 'leave') {
+          bjStand(bj, 'u1', Date.now());
+          tableView();
+          res({ ok: true });
+        }
+      }
+      if (m.t === 'leave') {
+        ws.close();
+        setTimeout(() => ugLeaveCore(mock.market!, playerCompany(mock.market!, 'u1')!.id), 400);
+      }
+    });
+  });
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('大富豪亭');
+  await lobby.locator('[data-create-market]').click();
+  await page.locator('.screen.market [data-market-play]').click();
+  await expect(page.locator('.hud-top')).toBeVisible();
+  type App = { host: { state: GameState; speed: number; tick(dt: number): void; act(a: Action): Promise<{ ok: boolean }> }; debugFace(id: string): boolean; ug: { pos: { x: number; z: number } } | null; controls: { yaw: number; pitch: number } };
+  await page.evaluate(async () => {
+    const h = (window as unknown as { __jiro: App }).__jiro.host;
+    await h.act({ type: 'openShop' });
+    h.speed = 3;
+    for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
+  });
+  await expect.poll(() => mock.commits.length).toBe(1);
+  await expect.poll(() => playerCompany(mock.market!, 'u1')!.openDay?.gameDate ?? null).toBe(2);
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('elevator'))).toBe(true);
+  await page.locator('.act[aria-label^="エレベーターに乗る"]').click();
+  const ug = page.locator('[data-underground]');
+  await expect(ug).toBeVisible();
+  await expect(ug.locator('.ug-fade')).toBeHidden();
+  const btn = ug.locator('[data-cm-btn]');
+  const panel = ug.locator('[data-cm-panel]');
+  const vp = page.viewportSize()!;
+  const box = async (sel: string) => (await ug.locator(sel).first().boundingBox())!;
+  const overlap = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  // 右上の金色のボタン（画面の中・上の帯と重ならない）
+  await expect(btn).toBeVisible();
+  const bb = await box('[data-cm-btn]');
+  expect(bb.x + bb.width).toBeLessThanOrEqual(vp.width);
+  expect(bb.y).toBeLessThan(40);
+  expect(bb.x).toBeGreaterThan(vp.width * 0.7);
+  for (const sel of ['[data-ug-money]', '[data-ug-bgm-btn]', '.ug-title']) expect(overlap(bb, await box(sel)), sel).toBe(false);
+  await expect(panel).toBeHidden();
+  await btn.click();
+  await expect(panel).toBeVisible();
+  // 地下2階に行ったことがないので、VIP の項目は出さない
+  const items = panel.locator('[data-cm-item]');
+  await expect(items).toHaveCount(5);
+  await expect(panel.locator('[data-cm-item="vip"]')).toHaveCount(0);
+  await expect.poll(() => asked.includes('me')).toBe(true);
+  const pb = (await panel.boundingBox())!;
+  expect(pb.x + pb.width).toBeLessThanOrEqual(vp.width);
+  expect(pb.y + pb.height).toBeLessThanOrEqual(vp.height);
+  await shot(page, 'menu-1-list');
+  // 週間収支ランキング: 今週。プラスもマイナスも、本人の行に印
+  await panel.locator('[data-cm-item="week"]').click();
+  const list = panel.locator('[data-cm-rank="week"]');
+  await expect(list).toBeVisible();
+  await expect(list.locator('[data-cm-rank-row]').first()).toContainText('株式会社とんこつ');
+  await expect(list.locator('[data-cm-rank-row]').first()).toContainText('+¥2,750,000');
+  await expect(list.locator('.cm-rank-row.me')).toContainText('大富豪亭');
+  await expect(list.locator('.cm-rank-row.me')).toContainText('+¥372,700');
+  await expect(list).toContainText('−¥1,500,000');
+  await expect(list).toContainText('±¥0');
+  await expect(panel).toContainText('月曜 0:00');
+  await shot(page, 'menu-2-week');
+  // 先週
+  await panel.locator('[data-cm-period="last"]').click();
+  await expect(panel.locator('[data-cm-rank="last"] [data-cm-rank-row]')).toHaveCount(3);
+  await expect(panel.locator('[data-cm-rank="last"] [data-cm-rank-row]').first()).toContainText('ライバル亭');
+  // 生涯（同じ人は 1 行。ライバル亭は 3,200,000 − 1,500,000）
+  await panel.locator('[data-cm-back]').click();
+  await panel.locator('[data-cm-item="life"]').click();
+  const life = panel.locator('[data-cm-rank="life"]');
+  await expect(life).toBeVisible();
+  await expect(life.locator('[data-cm-rank-row]').first()).toContainText('株式会社とんこつ');
+  await expect(life.locator('[data-cm-rank-row]').filter({ hasText: 'ライバル亭' })).toContainText('+¥1,700,000');
+  await expect(life.locator('[data-cm-rank-row]').filter({ hasText: '大富豪亭' })).toContainText('+¥522,700');
+  await shot(page, 'menu-3-life');
+  // 自分の収支: 今週・先週・生涯・最大の勝ち（入場料の欄は地下2階に行った人だけ）
+  await panel.locator('[data-cm-back]').click();
+  await panel.locator('[data-cm-item="me"]').click();
+  await expect(panel.locator('[data-cm-me-week]')).toContainText('+¥372,700');
+  await expect(panel.locator('[data-cm-me-last]')).toContainText('+¥150,000');
+  await expect(panel.locator('[data-cm-me-life]')).toContainText('+¥522,700');
+  await expect(panel.locator('[data-cm-me-best]')).toContainText('麻雀');
+  await expect(panel.locator('[data-cm-me-fee]')).toHaveCount(0);
+  await shot(page, 'menu-4-me');
+  // ゲーム履歴: 同じ台で続けた分は 1 行
+  await panel.locator('[data-cm-back]').click();
+  await panel.locator('[data-cm-item="hist"]').click();
+  const hist = panel.locator('[data-cm-hist-row]');
+  await expect(hist).toHaveCount(4);
+  await expect(hist.first()).toContainText('麻雀');
+  await expect(hist.nth(1)).toContainText('スロット');
+  await expect(hist.nth(1)).toContainText('186ゲーム');
+  await expect(hist.nth(2)).toContainText('ブラックジャック');
+  await expect(hist.nth(2)).toContainText('2回');
+  await expect(hist.nth(2)).toContainText('−¥25,000');
+  await shot(page, 'menu-5-hist');
+  // 施設案内: 地下1階だけ（地下2階は秘密）
+  await panel.locator('[data-cm-back]').click();
+  await panel.locator('[data-cm-item="guide"]').click();
+  await expect(panel.locator('[data-cm-guide-b1]')).toContainText('ブラックジャック');
+  await expect(panel.locator('[data-cm-guide-b2]')).toHaveCount(0);
+  await expect(panel).not.toContainText('地下2階');
+  await shot(page, 'menu-6-guide');
+  // 閉じる（✕）と元の画面
+  await panel.locator('[data-cm-close]').click();
+  await expect(panel).toBeHidden();
+  // ゲーム中: ブラックジャックの台に座る → 全画面の台の上にもボタンが出て、台の上の帯と重ならない
+  await page.evaluate(() => {
+    const a = (window as unknown as { __jiro: App }).__jiro;
+    a.ug!.pos = { x: 20.4, z: 5.2 };
+    a.controls.yaw = -Math.PI / 2;
+    a.controls.pitch = -0.35;
+  });
+  await ug.locator('.ug-act[aria-label="参加"]').click();
+  const bjp = page.locator('[data-bj-panel]');
+  await expect(bjp).toBeVisible();
+  await expect(bjp).toContainText('賭けてください');
+  await expect(btn).toBeVisible();
+  const gb = (await btn.boundingBox())!;
+  const leave = (await bjp.locator('[data-bj-leave]').boundingBox())!;
+  const money = (await bjp.locator('.cas-money').boundingBox())!;
+  expect(overlap(gb, leave)).toBe(false);
+  expect(overlap(gb, money)).toBe(false);
+  await btn.click();
+  await expect(panel).toBeVisible();
+  await panel.locator('[data-cm-item="week"]').click();
+  await expect(panel.locator('[data-cm-rank="week"]')).toBeVisible();
+  await shot(page, 'menu-7-in-game');
+  // 板の外（台の「席を立つ」）はそのまま押せる。メニューは開いたまま
+  await bjp.locator('[data-bj-leave]').click();
+  await expect(bjp).toHaveCount(0);
+  await expect(panel).toBeVisible();
+  // Esc で閉じる
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  // 10 秒のうちに開き直しても、同じランキングは問い合わせない
+  const weekAsks = () => asked.filter((x) => x === 'rank:week').length;
+  const n = weekAsks();
+  await btn.click();
+  await panel.locator('[data-cm-item="week"]').click();
+  await expect(panel.locator('[data-cm-rank="week"]')).toBeVisible();
+  expect(weekAsks()).toBe(n);
+  await btn.click();
+  await expect(panel).toBeHidden();
+});
+
+test('カジノの ☰ メニュー（統合カジノ G2）: 地下2階に行ったことのある人には VIP・会員情報と地下2階の案内を出し、入場料はゲームの収支と分けて出す', async ({ page }) => {
+  test.setTimeout(120_000);
+  const mock = mockMarket(page);
+  await mock.install();
+  const now = Date.now();
+  const row = csNewRow('u1', '大富豪亭', now);
+  csRecord(row, { pid: 'u1', name: '大富豪亭', game: 'blackjack', table: 'bj3', net: 1_250_000, n: 3, at: now - 60_000 });
+  csFee(row, 100_000_000, now - 30_000);
+  await page.routeWebSocket(/\/underground\/ws/, (ws) => {
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw)) as { t: string; [k: string]: unknown };
+      if (m.t === 'hello') {
+        ws.send(JSON.stringify({ t: 'welcome', you: 'u1', name: '大富豪亭', spawn: { x: 0, z: -3.8, yaw: 0 }, members: [{ pid: 'u1', name: '大富豪亭', x: 0, z: -3.8, yaw: 0, mv: false, g: null, gs: 0 }] }));
+      }
+      if (m.t === 'menu') {
+        const q = m as unknown as { q: 'rank' | 'me'; period?: 'week' | 'last' | 'life' };
+        if (q.q === 'rank') ws.send(JSON.stringify({ t: 'menu', q: 'rank', rank: csRanking([row], q.period!, Date.now(), 'u1') }));
+        else ws.send(JSON.stringify({ t: 'menu', q: 'me', me: csMe(row, Date.now()) }));
+      }
+      if (m.t === 'leave') {
+        ws.close();
+        setTimeout(() => ugLeaveCore(mock.market!, playerCompany(mock.market!, 'u1')!.id), 400);
+      }
+    });
+  });
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('大富豪亭');
+  await lobby.locator('[data-create-market]').click();
+  await page.locator('.screen.market [data-market-play]').click();
+  await expect(page.locator('.hud-top')).toBeVisible();
+  type App = { host: { state: GameState; speed: number; tick(dt: number): void; act(a: Action): Promise<{ ok: boolean }> }; debugFace(id: string): boolean };
+  await page.evaluate(async () => {
+    const h = (window as unknown as { __jiro: App }).__jiro.host;
+    await h.act({ type: 'openShop' });
+    h.speed = 3;
+    for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
+  });
+  await expect.poll(() => mock.commits.length).toBe(1);
+  await expect.poll(() => playerCompany(mock.market!, 'u1')!.openDay?.gameDate ?? null).toBe(2);
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('elevator'))).toBe(true);
+  await page.locator('.act[aria-label^="エレベーターに乗る"]').click();
+  const ug = page.locator('[data-underground]');
+  await expect(ug).toBeVisible();
+  await expect(ug.locator('.ug-fade')).toBeHidden();
+  const panel = ug.locator('[data-cm-panel]');
+  await ug.locator('[data-cm-btn]').click();
+  await expect(panel.locator('[data-cm-item]')).toHaveCount(6);
+  await panel.locator('[data-cm-item="vip"]').click();
+  await expect(panel.locator('[data-cm-vip]')).toHaveAttribute('data-cm-vip', 'paid');
+  await expect(panel).toContainText('お支払い済み');
+  await expect(panel).toContainText('¥100,000,000（1回）');
+  await shot(page, 'menu-8-vip');
+  await panel.locator('[data-cm-back]').click();
+  await panel.locator('[data-cm-item="me"]').click();
+  await expect(panel.locator('[data-cm-me-life]')).toContainText('+¥1,250,000');
+  await expect(panel.locator('[data-cm-me-fee]')).toContainText('¥100,000,000');
+  await panel.locator('[data-cm-back]').click();
+  await panel.locator('[data-cm-item="guide"]').click();
+  await expect(panel.locator('[data-cm-guide-b2]')).toContainText('VIP HIGH ROLLER');
+  await expect(panel.locator('[data-cm-guide-b2]')).toContainText('準備中');
+  await shot(page, 'menu-9-guide-b2');
 });

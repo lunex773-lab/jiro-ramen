@@ -284,6 +284,10 @@ export interface SlotSeat {
   lastAct: number;
   /** 切れた時刻 */
   awaySince: number | null;
+  /** 座ってから買ったコイン（立つときの収支に使う。統合カジノ G2 2026-12-11。前の保存にはない） */
+  bought?: number;
+  /** 座ってからレバーを引いた数 */
+  spins?: number;
 }
 
 /** 回しているゲーム（内部の当たりは画面に出さない） */
@@ -401,7 +405,7 @@ export type SlotResult<T = object> = ({ ok: true } & T) | { ok: false; reason: s
 /** 座る（コインは先に買ってある） */
 export function slotSit(m: SlotMachine, pid: string, name: string, coins: number, now: number): SlotResult {
   if (m.seat) return { ok: false, reason: 'ほかの人が座っています' };
-  m.seat = { pid, name, credits: coins, lastAct: now, awaySince: null };
+  m.seat = { pid, name, credits: coins, lastAct: now, awaySince: null, bought: coins, spins: 0 };
   m.lastLever = 0;
   m.ck += 1;
   return { ok: true };
@@ -421,6 +425,7 @@ export function slotLeave(m: SlotMachine, now: number): number {
 export function slotAddCoins(m: SlotMachine, coins: number, now: number): void {
   if (!m.seat) return;
   m.seat.credits += coins;
+  if (m.seat.bought !== undefined) m.seat.bought += coins;
   m.seat.lastAct = now;
   m.ck += 1;
 }
@@ -445,6 +450,7 @@ export function slotSpin(m: SlotMachine, jp: SlotJackpot, now: number, rand: Ran
   if (seat.credits < paid) return { ok: false, reason: 'コインが足りません' };
   seat.credits -= paid;
   seat.lastAct = now;
+  seat.spins = (seat.spins ?? 0) + 1;
   m.replay = false;
   m.lastLever = now;
   m.lastPay = 0;

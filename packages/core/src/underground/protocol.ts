@@ -5,6 +5,7 @@
 import type { ArmorySummary } from './blackmarket';
 import type { BjAction, BjView } from './blackjack';
 import type { ChView } from './chinchiro';
+import type { CsMe, CsPeriod, CsRanking } from './casino-stats';
 import type { UgGateCode, UgGateInfo } from './grand';
 import type { UgGateId } from './map';
 import type { HeAction, HeView } from './holdem';
@@ -80,6 +81,9 @@ export type UgClientMsg =
   | { t: 'trade'; rid: string; op: UgTradeOp }
   /** 階を移る扉（隠しエレベーター・VIP の扉）を使う。条件はサーバーが確かめる。pay: VIP の今日の入場料を払ってよい */
   | { t: 'gate'; rid: string; gate: UgGateId; pay?: boolean }
+  /** ☰ メニュー（統合カジノ G2 2026-12-11）: 収支のランキング（今週・先週・生涯）・自分の収支と履歴と VIP の様子 */
+  | { t: 'menu'; q: 'rank'; period: CsPeriod }
+  | { t: 'menu'; q: 'me' }
   | { t: 'leave' };
 
 export type UgServerMsg =
@@ -101,7 +105,10 @@ export type UgServerMsg =
   /** 地下から出される（理由つき） */
   | { t: 'bye'; code: UgByeCode; message: string }
   /** スロットのジャックポット（地下にいる全員に。派手に知らせる） */
-  | { t: 'jackpot'; name: string; coins: number; machine: string; at: number };
+  | { t: 'jackpot'; name: string; coins: number; machine: string; at: number }
+  /** ☰ メニューの答え（頼んだ人にだけ） */
+  | { t: 'menu'; q: 'rank'; rank: CsRanking }
+  | { t: 'menu'; q: 'me'; me: CsMe };
 
 export type UgByeCode = 'full' | 'replaced' | 'version' | 'left' | 'closed' | 'idle';
 

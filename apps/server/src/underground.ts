@@ -13,6 +13,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
   BALANCE,
+  GRAND,
   UG_CLOSE,
   UG_GESTURES,
   UG_MAP,
@@ -336,6 +337,13 @@ export class UndergroundRoom extends DurableObject<Env> {
         this.startLoop();
         return;
       }
+      case 'menu': {
+        // ☰ メニュー（統合カジノ G2）: 記録はこの DO のメモリから（読むのは最初の 1 回だけ）。頼んだ人にだけ返す
+        const at = Date.now();
+        if (msg.q === 'rank') this.send(ws, { t: 'menu', q: 'rank', rank: await this.casino.rank(msg.period, a.pid, at) });
+        else this.send(ws, { t: 'menu', q: 'me', me: await this.casino.me(a.pid, a.name, at) });
+        return;
+      }
       case 'trade': {
         const r = await this.trades.op(a.pid, msg.op);
         this.send(ws, { t: 'res', rid: msg.rid, ok: r.ok, reason: r.reason });
@@ -469,6 +477,7 @@ export class UndergroundRoom extends DurableObject<Env> {
     if (this.gating.has(a.pid)) return { ok: false, reason: '前の操作を処理しています' };
     let money: number | undefined;
     let gate: UgGateInfo | undefined;
+    let charged = false;
     if (g.need) {
       const now = Date.now();
       if (now - (this.gateAt.get(a.pid) ?? 0) < 1000) return { ok: false, reason: '少し待ってからもう一度お試しください' };
@@ -479,10 +488,14 @@ export class UndergroundRoom extends DurableObject<Env> {
         if (!r.ok) return { ok: false, reason: r.reason, ...(r.info ? { gate: { ...r.info, code: r.code } } : {}) };
         money = r.money;
         gate = r.info;
+        charged = r.charged;
       } finally {
         this.gating.delete(a.pid);
       }
     }
+    // 収支の記録（統合カジノ G2）: VIP の入場料はゲームの収支と分けて持つ。地下 2 階に着いた人には施設案内・VIP の案内を出す
+    if (charged) await this.casino.noteFee(a.pid, a.name, GRAND.vipFee, Date.now());
+    else if (g.id === 'liftB1') await this.casino.noteVisit(a.pid, a.name, Date.now());
     // 問い合わせの間に出た・席に着いた（VIP の入場料を払っていれば、今日のうちはまた入れる）
     const cur = this.members.get(a.pid);
     if (!cur || this.casino.isSeated(a.pid)) return { ok: false, reason: '乗れませんでした。もう一度お試しください', money };
@@ -806,6 +819,9 @@ export function parseUgMsg(v: unknown): UgClientMsg | null {
       return typeof v.rid === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v.rid) && typeof v.gate === 'string' && GATE_IDS.has(v.gate) && (v.pay === undefined || typeof v.pay === 'boolean')
         ? { t: 'gate', rid: v.rid, gate: v.gate as UgGateId, ...(v.pay === true ? { pay: true } : {}) }
         : null;
+    case 'menu':
+      if (v.q === 'me') return { t: 'menu', q: 'me' };
+      return v.q === 'rank' && (v.period === 'week' || v.period === 'last' || v.period === 'life') ? { t: 'menu', q: 'rank', period: v.period } : null;
     case 'leave':
       return { t: 'leave' };
     default:

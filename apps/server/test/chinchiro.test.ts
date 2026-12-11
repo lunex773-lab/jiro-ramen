@@ -36,7 +36,8 @@ function bank(money: Record<string, number>) {
           seen.add(key);
           const pay = Math.min(-delta, Math.max(0, money[pid] ?? 0));
           money[pid] = (money[pid] ?? 0) - pay;
-          owed[pid] = (owed[pid] ?? 0) + (-delta - pay);
+          // 払いきれた分は未払金にしない（0 の記録を残さない）
+          if (-delta - pay > 0) owed[pid] = (owed[pid] ?? 0) + (-delta - pay);
           moves.push({ pid, delta: -pay, key });
           return { ok: true, money: money[pid], paid: pay, owed: -delta - pay };
         }

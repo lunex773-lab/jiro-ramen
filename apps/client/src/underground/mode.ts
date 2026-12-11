@@ -44,6 +44,7 @@ import { PokerUi } from './poker-ui';
 import { MahjongUi } from './mahjong-ui';
 import { ChinchiroUi } from './chinchiro-ui';
 import { TradeUi } from './trade-ui';
+import { CasinoMenu } from './casino-menu';
 import { SlotUi } from './slot-ui';
 import { SlotSound } from './slot-sound';
 import { UgBgm, bgmSpaceFor } from '../audio/bgm/engine';
@@ -193,6 +194,8 @@ export class UndergroundMode {
   private bgm: UgBgm;
   private bgmBtn: HTMLButtonElement;
   private bgmPanel: HTMLElement | null = null;
+  /** 右上の金色の ☰ メニュー（統合カジノ G2。ランキング・自分の収支・履歴・VIP・施設案内。ゲーム中も開ける） */
+  private menu: CasinoMenu;
   private jpBanner: HTMLElement | null = null;
   /** プレイヤー間取引の画面 */
   private trade: { id: string; ui: TradeUi | null } | null = null;
@@ -247,6 +250,15 @@ export class UndergroundMode {
     const gestBtn = h('button', { class: 'act ug-gest-btn', type: 'button', 'aria-label': 'ジェスチャー' }, h('span', { class: 'act-icon' }, '🙋'), h('span', { class: 'act-label' }, '動作'));
     gestBtn.addEventListener('click', () => (this.gestPanel.hidden = !this.gestPanel.hidden));
     this.fade = h('div', { class: 'ug-fade' });
+    this.menu = new CasinoMenu({
+      ask: (q, period) => this.conn.menu(q, period),
+      level: () => this.level,
+      onToggle: (open) => {
+        // BGM の小さな画面と重ならないように
+        if (open && this.bgmPanel) this.toggleBgmPanel();
+      },
+      tick: () => this.sfx.play('uiTick'),
+    });
     this.titleEl = h('span', { class: 'ug-title' }, `🥃 地下 · ${o.companyName}`);
     this.el = h(
       'div',
@@ -263,6 +275,8 @@ export class UndergroundMode {
       this.focusLabel,
       this.card,
       h('div', { class: 'ug-actions' }, this.gestPanel, gestBtn, this.actBtn),
+      this.menu.btn,
+      this.menu.panel,
       this.fade,
     );
     o.root.append(this.el);
@@ -332,6 +346,9 @@ export class UndergroundMode {
         break;
       case 'jackpot':
         this.onJackpot(m);
+        break;
+      case 'menu':
+        this.menu.onAnswer(m);
         break;
       case 'money':
         this.setMoney(m.money);
@@ -1226,6 +1243,7 @@ export class UndergroundMode {
       this.bgmPanel = null;
       return;
     }
+    this.menu.close();
     this.bgmPanel = h('div', { class: 'ug-bgm-panel', 'data-ug-bgm-panel': '' });
     this.el.append(this.bgmPanel);
     this.renderBgmPanel();
@@ -1277,6 +1295,7 @@ export class UndergroundMode {
 
   dispose(): void {
     this.conn.close();
+    this.menu.dispose();
     this.tableUi?.dispose?.();
     this.bgm.dispose();
     this.slotSound.dispose();
