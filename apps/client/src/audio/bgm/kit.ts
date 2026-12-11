@@ -820,6 +820,57 @@ export function pad(env: TrackEnv, ch: Ch, ms: number[], t: number, dur: number,
   }
 }
 
+export interface StringsOpt {
+  gain: number;
+  /** 弓の立ち上がり（秒） */
+  attack?: number;
+  release?: number;
+  /** ローパス（Hz。pad と同じく決めた値のまま） */
+  cutoff?: number;
+  /** ビブラートの深さ（セント） */
+  vib?: number;
+}
+
+/**
+ * 弦楽合奏（高級カジノの曲。統合カジノ G4）: 少しずつ音程のずれたのこぎり波 3 本（低負荷は 1 本）→ ローパス。
+ * 弓でゆっくり立ち上がり、少し遅れてビブラートが掛かる（ビブラートは 1 回の和音で 1 つを共有して軽くする）。胴鳴りの山は通り道（Ch の peaks）で足す
+ */
+export function strings(env: TrackEnv, ch: Ch, ms: number[], t: number, dur: number, o: StringsOpt): void {
+  const c = env.ctx;
+  const att = o.attack ?? 0.5;
+  const rel = o.release ?? 1.2;
+  const end = t + dur + rel * 1.4;
+  const lp = c.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.Q.value = 0.6;
+  lp.frequency.value = o.cutoff ?? 2800;
+  const g = envGain(c, t, o.gain / Math.sqrt(ms.length), att, dur, rel);
+  lp.connect(g).connect(ch.input);
+  const lfo = c.createOscillator();
+  lfo.frequency.value = 5.2 + (env.rand() - 0.5) * 0.5;
+  const depth = c.createGain();
+  depth.gain.setValueAtTime(0, t);
+  depth.gain.linearRampToValueAtTime(0, t + Math.min(0.35, dur * 0.3));
+  depth.gain.linearRampToValueAtTime(o.vib ?? 7, t + Math.min(1.1, dur * 0.7));
+  lfo.connect(depth);
+  lfo.start(t);
+  lfo.stop(end);
+  const dets = env.lowLoad ? [0] : [-10, 0, 9];
+  for (const m of ms) {
+    for (const d of dets) {
+      const osc = c.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.value = mtof(m);
+      osc.detune.value = d + (env.rand() - 0.5) * 4;
+      depth.connect(osc.detune);
+      osc.connect(lp);
+      // 奏者ごとに弓の入りが少しずれる
+      osc.start(t + env.rand() * 0.025);
+      osc.stop(end);
+    }
+  }
+}
+
 /** 低い持続音（正弦波＋5 度上の三角波。ゆっくり膨らむ） */
 export function drone(env: TrackEnv, ch: Ch, m: number, t: number, dur: number, gain: number): void {
   const c = env.ctx;

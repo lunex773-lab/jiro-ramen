@@ -48,10 +48,17 @@ describe('曲の選び方（オーナーの判断 2026-12-02）', () => {
     expect(bgmSpaceFor('slots', null)).toBe('slot');
     for (const a of ['lobby', 'lounge', 'hall', 'corridor', 'market', null] as const) expect(bgmSpaceFor(a, null)).toBe('lounge');
   });
-  it('6 つの空間すべてに別の曲がある', () => {
+  it('地下2階（高級カジノ・VIP）を歩く間は GRAND CASINO。座ったら今までどおりその台のゲームの曲（統合カジノ G4）', () => {
+    expect(bgmSpaceFor('grand', null)).toBe('grand');
+    expect(bgmSpaceFor('vip', null)).toBe('grand');
+    expect(bgmSpaceFor('grand', 'blackjack')).toBe('blackjack');
+    expect(bgmSpaceFor('grand', 'holdem')).toBe('poker');
+    expect(bgmSpaceFor('grand', 'slot')).toBe('slot');
+  });
+  it('7 つの空間すべてに別の曲がある', () => {
     const titles = Object.values(TRACKS).map((t) => t.title);
-    expect(new Set(titles).size).toBe(6);
-    expect(titles).toEqual(['CASINO LOUNGE', 'THE SELECTION', 'BLACKJACK', 'POKER ROOM', 'MAHJONG ROOM', 'SLOT FLOOR']);
+    expect(new Set(titles).size).toBe(7);
+    expect(titles).toEqual(['CASINO LOUNGE', 'THE SELECTION', 'BLACKJACK', 'POKER ROOM', 'MAHJONG ROOM', 'SLOT FLOOR', 'GRAND CASINO']);
   });
 });
 

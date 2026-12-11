@@ -7,6 +7,7 @@
 //   MAHJONG ROOM   和風アンビエント（琴・尺八風の笛・現代的な電子音のベルとパッド）66 BPM・D の陰旋法/都節
 //   SLOT FLOOR     ダークエレクトロ（低いシンセベース・控えめな電子のリズム・機械的な音色）112 BPM・F マイナー。
 //                  ボーナス中は盛り上げた版（setEnergy 1 = REG、2 = BIG）。曲は止めずに、次の小節から重ねる音が増える
+//   GRAND CASINO   弦楽合奏とジャズのピアノトリオ・サックス（地下2階の高級カジノ。統合カジノ G4）72 BPM・E♭
 
 import {
   Ch,
@@ -22,6 +23,7 @@ import {
   pick,
   pluck,
   sax,
+  strings,
   synthBass,
   type TrackEnv,
 } from './kit';
@@ -590,7 +592,132 @@ class Slot extends Bars {
   }
 }
 
-export type BgmSpace = 'lounge' | 'selection' | 'blackjack' | 'poker' | 'mahjong' | 'slot';
+// ───────────── GRAND CASINO（統合カジノ G4・オーナーの判断 2026-12-11「弦＋ジャズ」） ─────────────
+//
+// 弦楽合奏とジャズのピアノトリオ・サックス。ゆったりした映画のような 72 BPM・E♭。32 小節（A A B A）:
+// A はサックスかピアノが旋律、B は弦が旋律を受け、最後の A は弦の対旋律が重なって大きくなる。はじめの 2 小節はピアノと弦だけの前奏
+
+const GRAND: Form = form([
+  // A1
+  'Ebmaj7', 'Cm7', 'Fm7', 'Bb7sus Bb7', 'Gm7', 'C7b9', 'Fm7', 'Bb7',
+  // A2
+  'Ebmaj7', 'Ab7', 'Gm7', 'C7b9', 'Fm7', 'Bb7', 'Ebmaj7 Cm7', 'Fm7 Bb7',
+  // B
+  'Abmaj7', 'Abm7 Db7', 'Ebmaj7', 'Cm7', 'Fm7', 'Bb7', 'Gm7 C7b9', 'Fm7 Bb7alt',
+  // A3
+  'Ebmaj7', 'Cm7', 'Fm7', 'Bb7sus Bb7', 'Gm7', 'C7b9', 'Fm7 Bb7', 'Ebmaj7 Bb7sus',
+]);
+
+class Grand extends Bars {
+  private str: Ch;
+  private strHi: Ch;
+  private piano: Ch;
+  private bass: Ch;
+  private horn: Ch;
+  private kit: Ch;
+  private pb = 39;
+  private cv: number[] | null = null;
+  private pv: number[] | null = null;
+  private mel = 70;
+  private hi = 79;
+  private readonly swing = 0.58;
+
+  constructor(env: TrackEnv, t0: number) {
+    super(env, t0, 60 / 72);
+    // 弦: 和音（中音域）と、旋律・対旋律（高音。オクターブで重ねる）
+    this.str = new Ch(env, { name: 'str', gain: 0.34, pan: 0.18, verb: 0.5, lp: 5200, peaks: [[400, 1.2, 1], [2600, 2, 1.4]] });
+    this.strHi = new Ch(env, { name: 'strHi', gain: 0.42, pan: -0.22, verb: 0.55, lp: 6400, peaks: [[2800, 2.5, 1.4]] });
+    this.piano = new Ch(env, { name: 'piano', gain: 0.7, pan: -0.12, verb: 0.32 });
+    this.bass = new Ch(env, { name: 'bass', gain: 0.8, pan: 0.04, verb: 0.08 });
+    this.horn = new Ch(env, { name: 'horn', gain: 0.62, pan: 0.1, verb: 0.42, lp: 4000, peaks: [[620, 5, 1.2], [1650, 4, 1.6]] });
+    this.kit = new Ch(env, { name: 'kit', gain: 0.8, pan: 0.06, verb: 0.16 });
+  }
+
+  get beatSec(): number {
+    return this.beat;
+  }
+
+  protected compose(bar: number, t: number): void {
+    const e = this.env;
+    const r = this.r;
+    const i = bar % GRAND.length;
+    const chorus = Math.floor(bar / GRAND.length);
+    const sec = Math.floor(i / 8);
+    const cs = GRAND[i]!;
+    const next = chordAt(GRAND, bar + 1, 0);
+    const intro = chorus === 0 && i < 2;
+    const half = (this.barSec / cs.length) * 0.98;
+    // 弦の和音（B は明るく高め、最後の A は上にオクターブを足して厚く）
+    cs.forEach((c, k) => {
+      this.pv = voicing(c, sec === 2 ? 64 : 61, this.pv);
+      const notes = sec === 3 && !e.lowLoad ? [...this.pv, this.pv[this.pv.length - 1]! + 12] : this.pv;
+      strings(e, this.str, notes, t + k * half, half, { gain: sec === 3 ? 0.2 : intro ? 0.15 : 0.16, attack: k === 0 ? 0.8 : 0.45, release: 1.5, cutoff: sec === 2 ? 3400 : 2600, vib: 7 });
+    });
+    // 前奏: ピアノがゆっくり和音を下から鳴らす（拍に縛られない）
+    if (intro) {
+      const v = voicing(cs[0]!, 62, null);
+      const notes = [fold(cs[0]!.root + 36, 36, 47), ...v, v[v.length - 1]! + (i === 0 ? 3 : 5)];
+      notes.forEach((m, k) => note(e, this.piano, 'piano', m, t + k * 0.21 + r() * 0.03, { gain: between(r, 0.38, 0.5), dur: this.barSec * 1.2, rel: 1.4 }));
+      return;
+    }
+    // ベース: A はツーフィール、B と後半の A はウォーキング
+    const walk = sec === 2 || (sec === 3 && chorus % 2 === 1);
+    if (walk) {
+      const ms = walkBar(r, cs, next, this.pb);
+      ms.forEach((m, k) => note(e, this.bass, 'bass', m, this.at(t, k, this.swing), { gain: k % 2 === 0 ? 0.86 : 0.76, dur: this.beat * 0.92, rel: 0.1 }));
+      this.pb = ms[3]!;
+    } else {
+      const root = fold(nearest(cs[0]!.root, this.pb), 31, 48);
+      const second = cs.length > 1 ? fold(nearest(cs[1]!.root, root), 31, 48) : chance(r, 0.6) ? fold(root + 7, 31, 48) : fold(nearest(next.root, root) + (chance(r, 0.5) ? 1 : -1), 31, 48);
+      note(e, this.bass, 'bass', root, this.at(t, 0, this.swing), { gain: 0.9, dur: this.beat * 1.9, rel: 0.12 });
+      note(e, this.bass, 'bass', second, this.at(t, 2, this.swing), { gain: 0.8, dur: this.beat * 1.85, rel: 0.12 });
+      this.pb = second;
+    }
+    // ブラシ（B だけ、ライドを小さく足す）
+    for (let k = 0; k < 4; k++) drum(e, this.kit, 'brushSwish', this.at(t, k - 0.12, 0.5, 0.01), 0.36);
+    for (const k of [1, 3]) {
+      drum(e, this.kit, 'brushTap', this.at(t, k, this.swing), 0.42);
+      drum(e, this.kit, 'hatPedal', this.at(t, k, this.swing), 0.18);
+    }
+    if (sec === 2) for (const [b, g] of [[0, 0.16], [1, 0.2], [1.5, 0.1], [2, 0.16], [3, 0.2], [3.5, 0.1]] as const) drum(e, this.kit, 'ride', this.at(t, b, this.swing), g, 0.9);
+    if (chance(r, 0.4)) drum(e, this.kit, 'kickSoft', this.at(t, 0, this.swing), 0.26);
+    if (i === 31 || i === 15) drum(e, this.kit, 'brushTap', this.at(t, 3.5, this.swing), 0.3);
+    // 旋律: A はサックスかピアノ（コーラスごとに入れ替わる）。B は弦。最後の A はサックスに弦の対旋律
+    const saxA = chorus % 2 === 0 ? sec === 0 || sec === 3 : sec === 1 || sec === 3;
+    const pianoLead = sec !== 2 && !saxA;
+    this.cv = comp(this, e, this.piano, 'piano', cs, t, this.swing, 60, this.cv, pianoLead ? 0.3 : 0.4, pianoLead ? 0.3 : 0.15);
+    if (i % 4 === 0) {
+      const ca = (b: number) => chordAt(GRAND, bar + Math.floor(b / 4), b % 4);
+      if (sec === 2) {
+        // 弦の旋律（4 小節ずつ。長い音でうたう。オクターブ下を重ねる）
+        const notes = phrase(r, { bars: 4, chordAt: ca, lo: 67, hi: 86, start: this.hi, density: 0.08, restEnd: 1 });
+        const last = this.melody(notes, t, 0.5, (m, time, dur, vel) => strings(e, this.strHi, [m, m - 12], time, Math.max(dur, this.beat * 0.9), { gain: 0.22 * vel, attack: 0.18, release: 0.9, cutoff: 4200, vib: 9 }));
+        if (last !== null) this.hi = last;
+      } else if (saxA || chance(r, 0.85)) {
+        const sx = saxA;
+        const notes = phrase(r, { bars: 4, chordAt: ca, lo: sx ? 60 : 67, hi: sx ? 79 : 86, start: this.mel, density: sx ? 0.22 : 0.3, restEnd: 2 });
+        const last = this.melody(notes, t, this.swing, (m, time, dur, vel) => {
+          if (sx) sax(e, this.horn, m, time, dur, vel);
+          else note(e, this.piano, 'piano', m, time, { gain: 0.6 * vel, dur, rel: 0.4 });
+        });
+        if (last !== null) this.mel = last;
+      }
+      // 最後の A: 弦の対旋律（2 分音符くらいのゆっくりした線）
+      if (sec === 3) {
+        const notes = phrase(r, { bars: 4, chordAt: ca, lo: 74, hi: 89, start: this.hi, density: 0, restEnd: 1 }).filter((n) => n.dur >= 1 || chance(r, 0.4));
+        const last = this.melody(notes, t, 0.5, (m, time, dur, vel) => strings(e, this.strHi, [m], time, Math.max(dur, this.beat * 1.5), { gain: 0.15 * vel, attack: 0.35, release: 1.2, cutoff: 4600, vib: 8 }));
+        if (last !== null) this.hi = last;
+      }
+    }
+    // 最後の A へ入る前（B の終わりの 4 拍目）: ピアノが次の和音を下から上へ駆け上がる（ハープのように）
+    if (i === 23) {
+      const tones = chordTones(next, 58, 86);
+      tones.forEach((m, k) => note(e, this.piano, 'piano', m, t + this.beat * 3 + (k * this.beat) / tones.length, { gain: 0.22 + k * 0.012, dur: this.beat * 2, rel: 0.8 }));
+    }
+  }
+}
+
+export type BgmSpace = 'lounge' | 'selection' | 'blackjack' | 'poker' | 'mahjong' | 'slot' | 'grand';
 
 export interface TrackDef {
   /** 設計書の曲名 */
@@ -607,4 +734,5 @@ export const TRACKS: Record<BgmSpace, TrackDef> = {
   poker: { title: 'POKER ROOM', make: (e, t) => new Poker(e, t), level: 1.08 },
   mahjong: { title: 'MAHJONG ROOM', make: (e, t) => new Mahjong(e, t), level: 1.28 },
   slot: { title: 'SLOT FLOOR', make: (e, t) => new Slot(e, t), level: 0.8 },
+  grand: { title: 'GRAND CASINO', make: (e, t) => new Grand(e, t), level: 0.7 },
 };

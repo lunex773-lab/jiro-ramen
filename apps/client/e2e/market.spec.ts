@@ -2553,6 +2553,8 @@ test('高級カジノの高額台（統合カジノ G4 2026-12-11）: 西に BJ�
   // 入口から西の列（BJ 2 台・ポーカー）を見渡す
   await goTo(-2.5, B2 + 6.2, -0.72, -0.06);
   await expect(ug).toHaveAttribute('data-ug-level', 'grand');
+  // 地下2階を歩く間は「弦＋ジャズ」の GRAND CASINO（オーナーの判断 2026-12-11）
+  await expect(ug).toHaveAttribute('data-bgm', 'grand');
   await shot(page, 'g4-1-west');
   // BJ ¥100,000〜（緑のフェルト）: 席の側から
   const gbj1 = UG_MAP.tables.find((t) => t.id === 'gbj1')!;
@@ -2594,6 +2596,8 @@ test('高級カジノの高額台（統合カジノ G4 2026-12-11）: 西に BJ�
   await dlg.locator('[data-slot-buy-ok]').click();
   const slp = page.locator('[data-slot-panel]');
   await expect(slp).toBeVisible();
+  // 座ったら今までどおりスロットの曲
+  await expect(ug).toHaveAttribute('data-bgm', 'slot');
   expect(c().state.money).toBe(before - 5_000_000);
   await expect(slp.locator('[data-slot-credit]')).toHaveText('500');
   await expect(slp.locator('[data-slot-jp]')).toContainText('JIRO GRAND JACKPOT');
@@ -2621,4 +2625,5 @@ test('高級カジノの高額台（統合カジノ G4 2026-12-11）: 西に BJ�
   await slp.locator('[data-slot-leave]').click();
   await expect(slp).toHaveCount(0);
   expect(c().state.money).toBe(before - 5_000_000 + credits * coin);
+  await expect(ug).toHaveAttribute('data-bgm', 'grand');
 });

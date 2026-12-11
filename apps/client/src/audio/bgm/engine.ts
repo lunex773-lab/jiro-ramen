@@ -27,7 +27,7 @@ const BUS_LEVEL = 0.9;
 /**
  * いる所の曲（オーナーの判断 2026-12-02）: 座っている間はその台のゲームの曲。歩いている間は部屋で決める。
  * カジノの部屋（BJ・ポーカーの台が並ぶ所）は「台を選ぶ場所」として THE SELECTION、麻雀の部屋とスロットコーナーは入ったときからその曲、
- * ロビー・バー・休憩所・通路・闇取引所は CASINO LOUNGE
+ * ロビー・バー・休憩所・通路・闇取引所は CASINO LOUNGE。地下2階（高級カジノ・VIP）は GRAND CASINO（統合カジノ G4）
  */
 export function bgmSpaceFor(area: UgArea | null, seated: UgGame | null): BgmSpace {
   switch (seated) {
@@ -52,6 +52,10 @@ export function bgmSpaceFor(area: UgArea | null, seated: UgGame | null): BgmSpac
       return 'slot';
     case 'chinchiro':
       return 'mahjong';
+    case 'grand':
+    case 'vip':
+      // 地下2階の高級カジノ（エレベーターを降りた所から）。VIP の曲は G9 で作るまで同じ曲（オーナーの判断 2026-12-11「弦＋ジャズ」）
+      return 'grand';
     default:
       return 'lounge';
   }
