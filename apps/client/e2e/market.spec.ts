@@ -72,6 +72,10 @@ import {
   tradeExecute,
   ugEnter as ugEnterCore,
   ugLeave as ugLeaveCore,
+  ugGate,
+  ugGateCheck,
+  ugRenew,
+  type UgGateId,
   UG_MAP,
   ugEnter,
   validCheckpoint,
@@ -1691,4 +1695,204 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   // 日報・翌日の仕込みへ
   await page.locator('[data-open-results]').click();
   await expect(page.getByRole('button', { name: '翌日の仕込みへ →' })).toBeVisible();
+});
+
+test('地下2階（統合カジノ 2026-12-11）: 闇取引所の棚の隠しエレベーターは総資産1億円から乗れ、高級カジノへ移り、VIP は100億円から入場料1億円（その日は出入り自由）で入れ、地下1階へ戻れる', async ({ page }) => {
+  test.setTimeout(120_000);
+  const mock = mockMarket(page);
+  await mock.install();
+  const gates: { gate: string; pay: boolean }[] = [];
+  await page.routeWebSocket(/\/underground\/ws/, (ws) => {
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw)) as { t: string; [k: string]: unknown };
+      if (m.t === 'hello') {
+        ws.send(
+          JSON.stringify({
+            t: 'welcome',
+            you: 'u1',
+            name: '大富豪亭',
+            spawn: { x: 0, z: -3.8, yaw: 0 },
+            members: [{ pid: 'u1', name: '大富豪亭', x: 0, z: -3.8, yaw: 0, mv: false, g: null, gs: 0 }],
+          }),
+        );
+      }
+      if (m.t === 'gate') {
+        // 本物のサーバーと同じく、core の決まりで確かめてから位置を移す（移した位置を先に送り、あとで答える）
+        const o = m as unknown as { rid: string; gate: UgGateId; pay?: boolean };
+        gates.push({ gate: o.gate, pay: o.pay === true });
+        const g = ugGate(o.gate)!;
+        const res = (x: Record<string, unknown>) => ws.send(JSON.stringify({ t: 'res', rid: o.rid, ...x }));
+        let money: number | undefined;
+        let info: unknown;
+        if (g.need) {
+          const c = playerCompany(mock.market!, 'u1')!;
+          ugRenew(mock.market!, [c.id], mock.now());
+          const r = ugGateCheck(mock.market!, 'u1', g.need, o.pay === true, mock.now());
+          if (!r.ok) {
+            res({ ok: false, reason: r.reason, ...(r.info ? { gate: { ...r.info, code: r.code } } : {}) });
+            return;
+          }
+          money = r.money;
+          info = r.info;
+        }
+        ws.send(JSON.stringify({ t: 'correct', x: g.to.x, z: g.to.z }));
+        res({ ok: true, money, ...(info ? { gate: info } : {}) });
+      }
+      if (m.t === 'leave') {
+        ws.close();
+        setTimeout(() => ugLeaveCore(mock.market!, playerCompany(mock.market!, 'u1')!.id), 400);
+      }
+    });
+  });
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('大富豪亭');
+  await lobby.locator('[data-create-market]').click();
+  await page.locator('.screen.market [data-market-play]').click();
+  await expect(page.locator('.hud-top')).toBeVisible();
+  type App = { host: { state: GameState; speed: number; tick(dt: number): void; act(a: Action): Promise<{ ok: boolean }> }; debugFace(id: string): boolean; ug: { pos: { x: number; z: number } } | null; controls: { yaw: number; pitch: number } };
+  await page.evaluate(async () => {
+    const h = (window as unknown as { __jiro: App }).__jiro.host;
+    await h.act({ type: 'openShop' });
+    h.speed = 3;
+    for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
+  });
+  await expect.poll(() => mock.commits.length).toBe(1);
+  await expect.poll(() => playerCompany(mock.market!, 'u1')!.openDay?.gameDate ?? null).toBe(2);
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('elevator'))).toBe(true);
+  await page.locator('.act[aria-label^="エレベーターに乗る"]').click();
+  const ug = page.locator('[data-underground]');
+  await expect(ug).toBeVisible();
+  await expect(ug.locator('.ug-fade')).toBeHidden();
+  await expect(ug).toHaveAttribute('data-ug-level', 'b1');
+  const c = () => playerCompany(mock.market!, 'u1')!;
+  const stand = (x: number, z: number, yaw: number, pitch = 0) =>
+    page.evaluate(
+      ([x, z, yaw, pitch]) => {
+        const a = (window as unknown as { __jiro: App }).__jiro;
+        a.ug!.pos = { x, z };
+        a.controls.yaw = yaw;
+        a.controls.pitch = pitch;
+      },
+      [x, z, yaw, pitch] as const,
+    );
+  const act = ug.locator('.ug-act');
+  const card = ug.locator('[data-ug-gate-card]');
+  // 闇取引所の東の棚（棚に見える扉）。誰にでも見えて、近づくと条件が出る
+  const lift = ugGate('liftB1')!;
+  await stand(lift.door.x0 - 3.2, (lift.door.z0 + lift.door.z1) / 2 + 0.6, Math.PI / 2 + 0.2, -0.08);
+  await page.waitForTimeout(800);
+  await shot(page, 'grand-1-hidden-lift');
+  await stand(lift.door.x0 - 1.0, (lift.door.z0 + lift.door.z1) / 2, Math.PI / 2, -0.05);
+  await expect(card).toHaveAttribute('data-ug-gate-card', 'liftB1');
+  await expect(card).toContainText('隠しエレベーター');
+  await expect(card).toContainText('総資産 ¥100,000,000 以上');
+  await expect(act).toHaveAttribute('aria-label', '乗る');
+  await shot(page, 'grand-2-hidden-lift-card');
+  // 総資産が足りない: 断られ、扉の案内に今の総資産と足りない額が出る
+  await act.click();
+  await expect(page.locator('.toast').filter({ hasText: '総資産' })).toBeVisible();
+  await expect(card).toContainText('あなたの総資産');
+  await expect(card).toContainText('あと');
+  await expect(ug).toHaveAttribute('data-ug-level', 'b1');
+  expect(gates).toEqual([{ gate: 'liftB1', pay: false }]);
+  // 総資産を 2億円に（純資産で数える）。乗ると地下2階へ
+  c().state.money = 200_000_000;
+  await page.waitForTimeout(1100);
+  await act.click();
+  await expect(ug).toHaveAttribute('data-ug-level', 'grand');
+  await expect(ug.locator('.ug-title')).toContainText('GRAND CASINO');
+  await expect(ug.locator('.ug-fade')).toBeHidden();
+  await expect(page.locator('.toast').filter({ hasText: 'JIRO GRAND CASINO へようこそ' })).toBeVisible();
+  const p1 = await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.pos);
+  expect(p1).toEqual(lift.to);
+  // 高級カジノを見回す（ブロックアウト）
+  await stand(0, 101.4, 0, 0.05);
+  await page.waitForTimeout(800);
+  await shot(page, 'grand-3-hall');
+  await stand(0.3, 103.6, Math.PI, 0.12);
+  await page.waitForTimeout(800);
+  await shot(page, 'grand-3b-lift');
+  await stand(-13, 107, 0.75, 0.02);
+  await page.waitForTimeout(800);
+  await shot(page, 'grand-4-floor');
+  await stand(12.5, 109, -0.35, 0.02);
+  await page.waitForTimeout(800);
+  await shot(page, 'grand-5-bar');
+  // VIP の扉: 100億円に届かないと断られる
+  const vipIn = ugGate('vipIn')!;
+  await stand(0.4, vipIn.door.z0 - 3.4, 0, 0.1);
+  await page.waitForTimeout(800);
+  await shot(page, 'grand-6-vip-door');
+  await stand(0, vipIn.door.z0 - 1.0, 0, 0);
+  await expect(card).toHaveAttribute('data-ug-gate-card', 'vipIn');
+  await expect(card).toContainText('VIP HIGH ROLLER');
+  await expect(act).toHaveAttribute('aria-label', '入る');
+  await act.click();
+  await expect(page.locator('.toast').filter({ hasText: '総資産' }).last()).toBeVisible();
+  await expect(ug).toHaveAttribute('data-ug-level', 'grand');
+  // 総資産 120億円: 入場料 1億円を払うか確かめてから入る
+  c().state.money = 12_000_000_000;
+  await page.waitForTimeout(1100);
+  await act.click();
+  const dlg = page.locator('.modal').last();
+  await expect(dlg).toContainText('本日の入場料 ¥100,000,000');
+  await dlg.getByRole('button', { name: '払って入る' }).click();
+  await expect(ug).toHaveAttribute('data-ug-level', 'vip');
+  await expect(ug.locator('.ug-title')).toContainText('VIP HIGH ROLLER');
+  await expect(page.locator('.toast').filter({ hasText: '入場料' }).last()).toBeVisible();
+  expect(c().state.money).toBe(11_900_000_000);
+  await expect(ug.locator('[data-ug-money]')).toHaveText('¥11,900,000,000');
+  expect(c().ugVipDay).toBe(jstDateKey(mock.now()));
+  expect(gates.slice(-2)).toEqual([
+    { gate: 'vipIn', pay: false },
+    { gate: 'vipIn', pay: true },
+  ]);
+  await ug.locator('.ug-fade').waitFor({ state: 'hidden' });
+  await stand(2.2, 130.6, -0.8, -0.08);
+  await page.waitForTimeout(800);
+  await shot(page, 'grand-7-vip');
+  await stand(-2, 137.5, 2.4, 0);
+  await page.waitForTimeout(800);
+  await shot(page, 'grand-8-vip-back');
+  // VIP から出て、また入る（今日のうちは入場料なし）
+  const vipOut = ugGate('vipOut')!;
+  await stand(0, vipOut.door.z1 + 1.0, Math.PI, 0);
+  await expect(card).toHaveAttribute('data-ug-gate-card', 'vipOut');
+  await act.click();
+  await expect(ug).toHaveAttribute('data-ug-level', 'grand');
+  await ug.locator('.ug-fade').waitFor({ state: 'hidden' });
+  await stand(0, vipIn.door.z0 - 1.0, 0, 0);
+  await expect(card).toContainText('本日の入場料はお支払い済みです');
+  await page.waitForTimeout(1100);
+  await act.click();
+  await expect(ug).toHaveAttribute('data-ug-level', 'vip');
+  expect(c().state.money).toBe(11_900_000_000);
+  await expect(page.locator('.modal')).toHaveCount(0);
+  await ug.locator('.ug-fade').waitFor({ state: 'hidden' });
+  // VIP を出て、地下2階のエレベーターで地下1階へ（隠しエレベーターの前に出る）
+  await stand(0, vipOut.door.z1 + 1.0, Math.PI, 0);
+  await act.click();
+  await expect(ug).toHaveAttribute('data-ug-level', 'grand');
+  await ug.locator('.ug-fade').waitFor({ state: 'hidden' });
+  const back = ugGate('liftB2')!;
+  await stand(0, back.door.z1 + 1.1, Math.PI, 0);
+  await expect(card).toHaveAttribute('data-ug-gate-card', 'liftB2');
+  await expect(act).toHaveAttribute('aria-label', '地下1階へ');
+  await act.click();
+  await expect(ug).toHaveAttribute('data-ug-level', 'b1');
+  await expect(ug.locator('.ug-title')).toContainText('🥃 地下');
+  const p2 = await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.pos);
+  expect(p2).toEqual(back.to);
+  // 入場料は 1 回だけ
+  const fees = c().state.transactions.filter((t) => t.key?.startsWith('ug:vipfee:'));
+  expect(fees).toHaveLength(1);
+  expect(fees[0]!.type).toBe('casino');
+  expect(fees[0]!.amount).toBe(-100_000_000);
 });

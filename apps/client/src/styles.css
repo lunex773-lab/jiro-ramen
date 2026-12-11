@@ -1814,6 +1814,12 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .ug-card-title { font-size: 15px; font-weight: 900; color: #ffd98a; }
 .ug-card-seats { font-weight: 800; margin: 2px 0 4px; }
 .ug-card-note { margin-top: 6px; color: #c9b59a; }
+/* 横向きのスマホ（高さが低い）: 台・扉の案内は下の端にそろえる（行が多くても画面の外にはみ出さないように） */
+@container app (max-height: 500px) {
+  .ug-card { top: auto; bottom: calc(var(--sab) + 10px); max-width: min(440px, 56cqw); padding: 7px 12px; font-size: 11px; line-height: 1.4; }
+  .ug-card-title { font-size: 13px; }
+  .ug-card-note { margin-top: 3px; }
+}
 .ug-actions {
   position: absolute;
   right: calc(var(--sar) + 12px);

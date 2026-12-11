@@ -136,6 +136,8 @@ export interface MarketCompany {
    * 地下の画面には端末と同じ所持金を出し、賭けられるのは少ない方まで。company-money.ts）
    */
   underground?: { until: number; offset?: number } | null;
+  /** VIP HIGH ROLLER の入場料を払った日（日本時間の日付。その日のうちは出入り自由。統合カジノ 2026-12-11。前の版にはない） */
+  ugVipDay?: string;
 }
 
 /**

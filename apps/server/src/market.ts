@@ -47,6 +47,7 @@ import {
   giveShapeProblem,
   tradeExecute,
   ugEnter,
+  ugGateCheck,
   ugLeave,
   ugRenew,
   ugJackpotNews,
@@ -796,6 +797,19 @@ export class MarketRoom extends DurableObject<Env> {
       ugRenew(m, ids, now);
       this.save();
       return json({ ok: true });
+    }
+    // 隠しエレベーター・VIP の扉の条件（地下の DO から。統合カジノ 2026-12-11）: 総資産を計算して返す。VIP は pay なら今日の入場料を払う（日付で一度だけ）
+    if (url.pathname === '/internal/underground/gate' && req.method === 'POST') {
+      if (this.syncBusy) return json({ ok: false, code: 'state', reason: '0時の計算中です。少しあとでもう一度お試しください' });
+      const body = safeJsonParse(await req.text());
+      if (!isObj(body) || typeof body.ownerId !== 'string' || (body.kind !== 'grand' && body.kind !== 'vip')) return json({ ok: false, code: 'state', reason: '形式が不正です' });
+      const r = ugGateCheck(m, body.ownerId, body.kind, body.pay === true, now);
+      if (r.ok && r.charged) {
+        const c = playerCompany(m, body.ownerId);
+        if (c) this.dirtyCompanies.add(c.id);
+        this.save();
+      }
+      return json(r);
     }
     // スロットのジャックポットの知らせ（地下の DO から。地上の市場の画面に出す）
     if (url.pathname === '/internal/underground/jackpot' && req.method === 'POST') {

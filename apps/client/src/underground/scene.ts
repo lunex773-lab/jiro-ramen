@@ -9,8 +9,13 @@ import {
   SLOT_MODELS,
   UG_GESTURES,
   UG_MAP,
+  ugAreaAt,
+  ugLevelOf,
   ugWalls,
   type UgFloor,
+  type UgGateId,
+  type UgLevel,
+  type UgRect,
   type UgGesture,
   type UgMemberView,
   type UgNpcDef,
@@ -22,6 +27,7 @@ import { cached, GeoBuilder, meshesFromMerged } from '../render/models/common';
 import { canvasTexture } from '../render/models/textures';
 import { createWeapon } from '../render/models/weapons';
 import { SlotCorner } from './slot-scene';
+import { buildGrand, G, grandFloorMat, grandWallMat } from './grand-scene';
 
 const HORIZONTAL_FOV = 100;
 
@@ -301,7 +307,13 @@ const M = {
   bottle: (i: number) => std('ugBottle' + (i % 5), { color: ['#5a2a0a', '#1f4a2a', '#6a4a12', '#2a2a5a', '#7a1a1a'][i % 5]!, emissive: ['#3a1806', '#0e2a14', '#4a2a06', '#141a3a', '#4a0a0a'][i % 5]!, emissiveIntensity: 0.6, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.88 }),
 };
 
+/** エレベーターのかご（歩けない床のうち、lift の付く物） */
+const isCar = (f: UgFloor | undefined) => !!f && f.walk === false && f.id.startsWith('lift');
+
 function floorMat(f: UgFloor): THREE.Material {
+  if (isCar(f)) return M.darkWood();
+  const g = grandFloorMat(f.area);
+  if (g) return g;
   switch (f.area) {
     case 'hall':
     case 'lobby':
@@ -329,6 +341,9 @@ function floorNear(x: number, z: number): UgFloor | undefined {
 /** 床の area の壁の素材（ホールとロビーはレンガ、チンチロの小部屋はふすま、ほかはコンクリート） */
 function wallMatAt(x: number, z: number): THREE.Material {
   const f = floorNear(x, z);
+  if (isCar(f)) return M.leather();
+  const g = f ? grandWallMat(f.area, f.id === 'b2Hall') : null;
+  if (g) return g;
   if (f?.area === 'chinchiro') return M.fusuma();
   return f && (f.area === 'hall' || f.area === 'lobby' || f.area === 'lounge') ? M.brick() : M.concrete();
 }
@@ -351,31 +366,48 @@ function subtractRect(a: Rect, b: Rect): Rect[] {
 /** 床の重なる所を描かない順（部屋が先、通路はあと。先に置いた床の所はあとの床から切り取る） */
 const FLOOR_ORDER = ['hall', 'casino', 'mahjong', 'market', 'lobby', 'lounge', 'slots', 'chinchiro'];
 
-/** 部屋の形（床・天井・壁・間接照明の帯）を作る */
-function buildShell(b: GeoBuilder): void {
+/** 部屋の形（床・天井・壁・間接照明の帯）を作る（地下 1 階は b1、地下 2 階は b2 へ） */
+function buildShell(b1: GeoBuilder, b2: GeoBuilder): void {
   // 床どうしが同じ高さで重なると、ちらついて見える（オーナーの指摘 2026-12-02: 地下の床がバグって見える）。重なる所は 1 枚だけにする
   const floors = [...UG_MAP.floors].sort((p, q) => (FLOOR_ORDER.indexOf(p.id) + 99) % 99 - ((FLOOR_ORDER.indexOf(q.id) + 99) % 99));
   const placed: Rect[] = [];
   for (const f of floors) {
+    const b = f.level === 2 ? b2 : b1;
     let pieces: Rect[] = [{ x0: f.x0, z0: f.z0, x1: f.x1, z1: f.z1 }];
     for (const p of placed) pieces = pieces.flatMap((r) => subtractRect(r, p));
     for (const r of pieces) {
       const w = r.x1 - r.x0;
       const d = r.z1 - r.z0;
-      b.box(floorMat(f), w, 0.04, d, { x: (r.x0 + r.x1) / 2, y: -0.02, z: (r.z0 + r.z1) / 2, uv: 1.6 });
-      b.box(M.ceiling(), w, 0.04, d, { x: (r.x0 + r.x1) / 2, y: f.h + 0.02, z: (r.z0 + r.z1) / 2 });
+      b.box(floorMat(f), w, 0.04, d, { x: (r.x0 + r.x1) / 2, y: -0.02, z: (r.z0 + r.z1) / 2, uv: f.area === 'grand' || f.area === 'vip' ? 1 : 1.6 });
+      b.box(f.level === 2 ? G.ceiling() : M.ceiling(), w, 0.04, d, { x: (r.x0 + r.x1) / 2, y: f.h + 0.02, z: (r.z0 + r.z1) / 2 });
     }
+    // エレベーターのかごの天井の明かり
+    if (isCar(f)) b.box(M.glow(), (f.x1 - f.x0) * 0.6, 0.01, (f.z1 - f.z0) * 0.6, { x: (f.x0 + f.x1) / 2, y: f.h - 0.01, z: (f.z0 + f.z1) / 2 });
     placed.push({ x0: f.x0, z0: f.z0, x1: f.x1, z1: f.z1 });
   }
   const T = 0.2;
-  for (const wl of ugWalls()) {
+  const walkable = (x: number, z: number) => UG_MAP.floors.some((q) => q.walk !== false && x > q.x0 && x < q.x1 && z > q.z0 && z < q.z1);
+  for (const w0 of ugWalls()) {
+    let wl = w0;
+    // かご・通路（歩けない床）の横の壁は、開口の側の端を少し短くする（端の面が向こうの壁の面と重なってちらつかないように）
+    if (floorNear((w0.x0 + w0.x1) / 2 + w0.nx * 0.3, (w0.z0 + w0.z1) / 2 + w0.nz * 0.3)?.walk === false) {
+      const l0 = Math.hypot(w0.x1 - w0.x0, w0.z1 - w0.z0);
+      const ux = (w0.x1 - w0.x0) / l0;
+      const uz = (w0.z1 - w0.z0) / l0;
+      const cut0 = walkable(w0.x0 - ux * 0.1 - w0.nx * 0.1, w0.z0 - uz * 0.1 - w0.nz * 0.1) ? 0.015 : 0;
+      const cut1 = walkable(w0.x1 + ux * 0.1 - w0.nx * 0.1, w0.z1 + uz * 0.1 - w0.nz * 0.1) ? 0.015 : 0;
+      wl = { ...w0, x0: w0.x0 + ux * cut0, z0: w0.z0 + uz * cut0, x1: w0.x1 - ux * cut1, z1: w0.z1 - uz * cut1 };
+    }
     const len = Math.hypot(wl.x1 - wl.x0, wl.z1 - wl.z0);
     if (len < 0.05) continue;
+    const b = ugLevelOf({ x: (wl.x0 + wl.x1) / 2, z: (wl.z0 + wl.z1) / 2 }) === 2 ? b2 : b1;
     const alongX = Math.abs(wl.z1 - wl.z0) < 1e-6;
     const cx = (wl.x0 + wl.x1) / 2 - wl.nx * (T / 2);
     const cz = (wl.z0 + wl.z1) / 2 - wl.nz * (T / 2);
     const mat = wallMatAt((wl.x0 + wl.x1) / 2 + wl.nx * 0.3, (wl.z0 + wl.z1) / 2 + wl.nz * 0.3);
     b.box(mat, alongX ? len : T, wl.h, alongX ? T : len, { x: cx, y: wl.h / 2, z: cz, uv: mat === M.fusuma() ? 1.8 : 1.4 });
+    // エレベーターのかごの内張り（革）は飾りなし
+    if (mat === M.leather()) continue;
     if (mat === M.fusuma()) {
       // 和室: 腰板の代わりに畳寄せ（黒い木）と、ふすまの上の長押（なげし）
       const jx = (wl.x0 + wl.x1) / 2 + wl.nx * 0.02;
@@ -397,6 +429,28 @@ function buildShell(b: GeoBuilder): void {
       b.box(M.glowSoft(), alongX ? len - 0.1 : 0.03, 0.02, alongX ? 0.03 : len - 0.1, { x: sx + wl.nx * 0.06, y: wl.h - 0.385, z: sz + wl.nz * 0.06 });
     }
   }
+  // 天井の高さが違う開口（隠しエレベーターのかご・地下 2 階のエレベーターのかご・VIP の通路）の上をふさぐ壁。
+  // 高い側の壁と同じ仕上げで、面は境目にそろえる（扉の枠より上は見えないように）
+  const fl = (id: string) => UG_MAP.floors.find((f) => f.id === id)!;
+  const lift1 = fl('liftB1Car');
+  const lift2 = fl('liftB2Car');
+  const pass = fl('vipPass');
+  /** 境目の線（x0,z0〜x1,z1）の上の y0〜y1 をふさぐ（面は 3mm だけ部屋の側。かごの天井の端と重ならないように）。n は部屋の側。上の端には壁と同じ間接照明の帯 */
+  const patch = (b: GeoBuilder, x0: number, z0: number, x1: number, z1: number, nx: number, nz: number, y0: number, y1: number) => {
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const alongX = Math.abs(z1 - z0) < 1e-6;
+    const mx = (x0 + x1) / 2;
+    const mz = (z0 + z1) / 2;
+    b.box(wallMatAt(mx + nx * 0.3, mz + nz * 0.3), alongX ? len : 0.06, y1 - y0, alongX ? 0.06 : len, { x: mx - nx * 0.027, y: (y0 + y1) / 2, z: mz - nz * 0.027, uv: 1.4 });
+    const sx = mx + nx * 0.09;
+    const sz = mz + nz * 0.09;
+    b.box(M.darkWood(), alongX ? len : 0.16, 0.05, alongX ? 0.16 : len, { x: sx, y: y1 - 0.42, z: sz });
+    b.box(M.glowSoft(), alongX ? len : 0.03, 0.02, alongX ? 0.03 : len, { x: sx + nx * 0.06, y: y1 - 0.385, z: sz + nz * 0.06 });
+  };
+  patch(b1, lift1.x0, lift1.z0, lift1.x0, lift1.z1, -1, 0, 2.4, fl('market').h);
+  patch(b2, lift2.x0, lift2.z1, lift2.x1, lift2.z1, 0, 1, 2.18, fl('b2Hall').h);
+  patch(b2, pass.x0, pass.z0, pass.x1, pass.z0, 0, -1, 2.8, fl('grand').h);
+  patch(b2, pass.x0, pass.z1, pass.x1, pass.z1, 0, 1, 2.76, fl('vip').h);
 }
 
 /** 中央の地下バー（島形のカウンター・奥の酒棚・スツール・ペンダントライト） */
@@ -601,21 +655,45 @@ function buildTables(b: GeoBuilder): void {
   }
 }
 
-/** 闇取引所（カウンター・両側の棚・奥の壁の武器・赤い明かり） */
-function buildMarket(b: GeoBuilder, group: THREE.Group): void {
+/** 闇取引所（カウンター・両側の棚・奥の壁の武器・赤い明かり）。東の棚のまん中は隠しエレベーターの扉（下へ沈んで開く）を返す */
+function buildMarket(b: GeoBuilder, group: THREE.Group): THREE.Group {
   const c = UG_MAP.market.counter;
   const cx = (c.x0 + c.x1) / 2;
   const cz = (c.z0 + c.z1) / 2;
   b.box(M.darkWood(), c.x1 - c.x0, 1.0, c.z1 - c.z0, { x: cx, y: 0.5, z: cz });
   b.box(M.counterTop(), c.x1 - c.x0 + 0.1, 0.05, c.z1 - c.z0 + 0.1, { x: cx, y: 1.02, z: cz });
-  // 両側の棚（木箱が積んである）
-  for (const sx of [-1, 1]) {
-    const x = sx * 6.6;
-    b.box(M.darkWood(), 0.8, 2.4, 6, { x, y: 1.2, z: 32 });
-    for (let i = 0; i < 6; i++) {
-      for (let k = 0; k < 3; k++) b.box(M.wainscot(), 0.6, 0.45, 0.8, { x: x - sx * 0.05, y: 0.3 + k * 0.75, z: 29.6 + i * 0.95 });
-    }
-  }
+  // 両側の棚（奥の板・棚板・柱の組み棚に木箱が積んである）。東の棚のまん中は隠しエレベーターの扉なので別に作る
+  const hd = UG_MAP.hidden;
+  const D = 0.8;
+  /** 組み棚の 1 区画。x は棚の中心、sx は壁の側（+1: 東の壁）。z0〜z1 の長さ。dz はグループの中の位置に直すため */
+  const unit = (bb: GeoBuilder, x: number, sx: number, z0: number, z1: number, dz = 0) => {
+    const zc = (z0 + z1) / 2 - dz;
+    bb.box(M.darkWood(), 0.05, 2.4, z1 - z0, { x: x + sx * (D / 2 - 0.025), y: 1.2, z: zc });
+    for (const y of [0.05, 0.8, 1.55, 2.375]) bb.box(M.darkWood(), D, 0.05, z1 - z0, { x, y, z: zc });
+    for (const ez of [z0 + 0.03, z1 - 0.03]) bb.box(M.darkWood(), D, 2.4, 0.06, { x, y: 1.2, z: ez - dz });
+  };
+  const crates = (bb: GeoBuilder, x: number, sx: number, zs: number[], dz = 0) => {
+    for (const z of zs) for (let k = 0; k < 3; k++) bb.box(M.wainscot(), 0.6, 0.45, 0.8, { x: x - sx * 0.05, y: 0.3 + k * 0.75, z: z - dz });
+  };
+  const all = [0, 1, 2, 3, 4, 5].map((i) => 29.6 + i * 0.95);
+  unit(b, -6.6, -1, 29, 32);
+  unit(b, -6.6, -1, 32, 35);
+  crates(b, -6.6, -1, all);
+  unit(b, 6.6, 1, 29, hd.z0);
+  unit(b, 6.6, 1, hd.z1, 35);
+  crates(b, 6.6, 1, all.filter((z) => z < hd.z0 || z > hd.z1));
+  // 隠しエレベーターの扉（ほかと同じ組み棚に見える。柱の真ちゅうの小さな板と赤い灯だけが目印）
+  const door = new THREE.Group();
+  const db = new GeoBuilder();
+  const dzc = (hd.z0 + hd.z1) / 2;
+  const half = (hd.z1 - hd.z0) / 2;
+  unit(db, 0, 1, hd.z0 + 0.01, hd.z1 - 0.01, dzc);
+  crates(db, 0, 1, all.filter((z) => z > hd.z0 && z < hd.z1), dzc);
+  db.box(M.brass(), 0.012, 0.14, 0.05, { x: -D / 2 - 0.006, y: 1.25, z: half - 0.04 });
+  db.add(M.glowRed(), new THREE.SphereGeometry(0.012, 8, 6), { x: -D / 2 - 0.014, y: 1.36, z: half - 0.04 });
+  door.add(meshesFromMerged(db.merged()));
+  door.position.set(6.6, 0, dzc);
+  group.add(door);
   // 奥の壁の武器の板（暗い板に武器を掛ける）と赤い明かり
   b.box(M.black(), 6, 2.2, 0.06, { x: 0, y: 1.6, z: 35.9 });
   b.box(M.glowRed(), 6, 0.03, 0.04, { x: 0, y: 2.72, z: 35.85 });
@@ -632,37 +710,40 @@ function buildMarket(b: GeoBuilder, group: THREE.Group): void {
     b.cyl(M.black(), 0.006, 0.006, 1.2, 4, { x, y: 3.4 - 0.6, z: 33.8 });
     b.add(M.glow(), new THREE.SphereGeometry(0.07, 10, 8), { x, y: 3.4 - 1.25, z: 33.8 });
   }
+  return door;
 }
 
-/** ロビーのエレベーター（南の壁。扉は +z を向く） */
-function buildElevator(b: GeoBuilder): { leafL: THREE.Group; leafR: THREE.Group } & { group: THREE.Group } {
-  const car = UG_MAP.elevator.car;
+/** エレベーター（南の壁。扉は +z を向く）。interior: かごの中も作る（かごが床として地図にあるときは buildShell が作る） */
+function buildElevator(b: GeoBuilder, car: UgRect = UG_MAP.elevator.car, interior = true): { leafL: THREE.Group; leafR: THREE.Group } & { group: THREE.Group } {
   const zDoor = car.z1;
+  const cxm = (car.x0 + car.x1) / 2;
   const W = 1.1;
   const H = 2.1;
   // 枠
-  b.box(M.brass(), 0.08, H + 0.08, 0.08, { x: -W / 2 - 0.04, y: (H + 0.08) / 2, z: zDoor + 0.02 });
-  b.box(M.brass(), 0.08, H + 0.08, 0.08, { x: W / 2 + 0.04, y: (H + 0.08) / 2, z: zDoor + 0.02 });
-  b.box(M.brass(), W + 0.16, 0.08, 0.08, { x: 0, y: H + 0.04, z: zDoor + 0.02 });
-  b.box(M.glowRed(), 0.3, 0.06, 0.02, { x: 0, y: H + 0.22, z: zDoor + 0.04 });
+  b.box(M.brass(), 0.08, H + 0.08, 0.08, { x: cxm - W / 2 - 0.04, y: (H + 0.08) / 2, z: zDoor + 0.02 });
+  b.box(M.brass(), 0.08, H + 0.08, 0.08, { x: cxm + W / 2 + 0.04, y: (H + 0.08) / 2, z: zDoor + 0.02 });
+  b.box(M.brass(), W + 0.16, 0.08, 0.08, { x: cxm, y: H + 0.04, z: zDoor + 0.02 });
+  b.box(M.glowRed(), 0.3, 0.06, 0.02, { x: cxm, y: H + 0.22, z: zDoor + 0.04 });
   // 呼び出しボタン
-  b.box(M.brass(), 0.1, 0.22, 0.02, { x: W / 2 + 0.3, y: 1.15, z: zDoor + 0.02 });
-  b.cyl(M.glow(), 0.018, 0.018, 0.012, 12, { x: W / 2 + 0.3, y: 1.15, z: zDoor + 0.035, rx: Math.PI / 2 });
+  b.box(M.brass(), 0.1, 0.22, 0.02, { x: cxm + W / 2 + 0.3, y: 1.15, z: zDoor + 0.02 });
+  b.cyl(M.glow(), 0.018, 0.018, 0.012, 12, { x: cxm + W / 2 + 0.3, y: 1.15, z: zDoor + 0.035, rx: Math.PI / 2 });
   // かご（扉の開いた奥。地上と同じ内装）
-  const cw = car.x1 - car.x0;
-  const cd = car.z1 - car.z0;
-  b.box(M.darkWood(), cw, 0.03, cd, { x: 0, y: 0.015, z: (car.z0 + car.z1) / 2 });
-  b.box(M.leather(), cw, H + 0.2, 0.03, { x: 0, y: (H + 0.2) / 2, z: car.z0 });
-  for (const sx of [-1, 1]) b.box(M.leather(), 0.03, H + 0.2, cd, { x: (sx * cw) / 2, y: (H + 0.2) / 2, z: (car.z0 + car.z1) / 2 });
-  b.box(M.glow(), cw * 0.6, 0.01, cd * 0.6, { x: 0, y: H + 0.19, z: (car.z0 + car.z1) / 2 });
-  b.box(M.ceiling(), cw, 0.03, cd, { x: 0, y: H + 0.2, z: (car.z0 + car.z1) / 2 });
+  if (interior) {
+    const cw = car.x1 - car.x0;
+    const cd = car.z1 - car.z0;
+    b.box(M.darkWood(), cw, 0.03, cd, { x: cxm, y: 0.015, z: (car.z0 + car.z1) / 2 });
+    b.box(M.leather(), cw, H + 0.2, 0.03, { x: cxm, y: (H + 0.2) / 2, z: car.z0 });
+    for (const sx of [-1, 1]) b.box(M.leather(), 0.03, H + 0.2, cd, { x: cxm + (sx * cw) / 2, y: (H + 0.2) / 2, z: (car.z0 + car.z1) / 2 });
+    b.box(M.glow(), cw * 0.6, 0.01, cd * 0.6, { x: cxm, y: H + 0.19, z: (car.z0 + car.z1) / 2 });
+    b.box(M.ceiling(), cw, 0.03, cd, { x: cxm, y: H + 0.2, z: (car.z0 + car.z1) / 2 });
+  }
   const group = new THREE.Group();
   const leaf = (sx: number) => {
     const g = new THREE.Group();
     const lb = new GeoBuilder();
     lb.box(M.steel(), W / 2, H, 0.04, { x: (sx * W) / 4, y: H / 2 });
     g.add(meshesFromMerged(lb.merged()));
-    g.position.set(0, 0, zDoor - 0.03);
+    g.position.set(cxm, 0, zDoor - 0.03);
     group.add(g);
     return g;
   };
@@ -677,6 +758,27 @@ interface CharEntry {
   mv: boolean;
   g: UgGesture | null;
 }
+
+/** 点光源の置き場所（階ごと 6 個。x, y, z, 色, 強さ, 届く距離） */
+const LIGHTS: Record<UgLevel, (readonly [number, number, number, string, number, number])[]> = {
+  1: [
+    [0, 3.4, 10, '#ffb866', 30, 18],
+    [18.5, 3.0, 10, '#ffc27a', 22, 13],
+    [27.5, 3.0, 10, '#ffc27a', 22, 13],
+    [-21, 2.9, 10, '#ffd49a', 22, 13],
+    [0, 2.7, 32, '#ff8a5a', 28, 13],
+    [3, 2.6, -2.5, '#ffb070', 14, 10],
+  ],
+  // 地下 2 階: シャンデリアの下 2 つ・東西の壁ぞい・VIP・エレベーターホール
+  2: [
+    [0, 4.6, 110.5, '#ffe2b0', 42, 20],
+    [0, 4.6, 122.5, '#ffe2b0', 42, 20],
+    [-10.5, 4.2, 116.5, '#ffd49a', 26, 15],
+    [10.5, 4.2, 116.5, '#ffd49a', 26, 15],
+    [0, 3.6, 134, '#ffb27a', 30, 14],
+    [0, 3.2, 103, '#ffdcae', 18, 10],
+  ],
+};
 
 const GESTURE_ACT: Record<UgGesture, CharacterAct | null> = { greet: 'bow', wave: 'wave', clap: 'clap', yes: 'nod', no: 'shake', sit: null };
 
@@ -702,53 +804,96 @@ export class UgScene {
   /** スロットコーナー（台の画面・ジャックポットの演出） */
   readonly slots = new SlotCorner();
   private hemi: THREE.HemisphereLight;
+  /** 階ごとの物（今いる階だけ描く。iPhone の重さ） */
+  private levels: Record<UgLevel, THREE.Group> = { 1: new THREE.Group(), 2: new THREE.Group() };
+  private level: UgLevel = 1;
+  /** 点光源（6 個。階を移ると置き場所を変える。数を変えるとシェーダーを作り直すので、数は変えない） */
+  private lights: THREE.PointLight[] = [];
+  /** 階を移る扉を開けておく（乗るとき・着いたとき）。liftB1 = 棚の扉、liftB2 = 地下 2 階のエレベーター、vipIn = VIP の外の扉、vipOut = 中の扉 */
+  readonly doors: Record<UgGateId, boolean> = { liftB1: false, liftB2: false, vipIn: false, vipOut: false };
+  private doorT: Record<UgGateId, number> = { liftB1: 0, liftB2: 0, vipIn: 0, vipOut: 0 };
+  private hidden: THREE.Group;
+  private b2LeafL: THREE.Group;
+  private b2LeafR: THREE.Group;
+  private vipOuter: { g: THREE.Group; sign: number }[];
+  private vipInner: { g: THREE.Group; sign: number }[];
 
   constructor(private renderer: THREE.WebGLRenderer) {
     this.camera.rotation.order = 'YXZ';
     this.scene.background = new THREE.Color('#050404');
     this.scene.fog = new THREE.Fog('#050404', 18, 52);
     const b = new GeoBuilder();
-    buildShell(b);
+    const b2 = new GeoBuilder();
+    buildShell(b, b2);
     buildBar(b);
     buildPillars(b);
     buildLounge(b);
     buildTables(b);
     const extra = new THREE.Group();
-    buildMarket(b, extra);
+    this.hidden = buildMarket(b, extra);
     const el = buildElevator(b);
     this.leafL = el.leafL;
     this.leafR = el.leafR;
-    this.scene.add(meshesFromMerged(b.merged()));
-    this.scene.add(extra);
-    this.scene.add(el.group);
-    this.scene.add(this.slots.group);
+    const L1 = this.levels[1];
+    L1.add(meshesFromMerged(b.merged()));
+    L1.add(extra);
+    L1.add(el.group);
+    L1.add(this.slots.group);
+    // 地下 2 階（高級カジノ・VIP）
+    const L2 = this.levels[2];
+    const grand = buildGrand(b2);
+    const car2 = UG_MAP.floors.find((f) => f.id === 'liftB2Car')!;
+    const el2 = buildElevator(b2, car2, false);
+    this.b2LeafL = el2.leafL;
+    this.b2LeafR = el2.leafR;
+    this.vipOuter = grand.vipOuter;
+    this.vipInner = grand.vipInner;
+    L2.add(meshesFromMerged(b2.merged()));
+    L2.add(grand.group);
+    L2.add(el2.group);
+    this.scene.add(L1, L2);
     // 明かり: 暖色の環境光と、少しの点光源（バー・カジノ・麻雀・闇取引所）
     this.hemi = new THREE.HemisphereLight('#ffd6a8', '#3a2418', 1.35);
     this.scene.add(this.hemi);
     this.scene.add(new THREE.AmbientLight('#ffe2c0', 0.35));
-    // 点光源は 6 個まで（iPhone の重さ）。暖色で、場所ごとに 1 つ
-    for (const [x, y, z, color, intensity, dist] of [
-      [0, 3.4, 10, '#ffb866', 30, 18],
-      [18.5, 3.0, 10, '#ffc27a', 22, 13],
-      [27.5, 3.0, 10, '#ffc27a', 22, 13],
-      [-21, 2.9, 10, '#ffd49a', 22, 13],
-      [0, 2.7, 32, '#ff8a5a', 28, 13],
-      [3, 2.6, -2.5, '#ffb070', 14, 10],
-    ] as const) {
-      const l = new THREE.PointLight(color, intensity, dist, 1.6);
-      l.position.set(x, y, z);
+    // 点光源は 6 個まで（iPhone の重さ）。暖色で、場所ごとに 1 つ。階を移ると置き場所を変える
+    for (let i = 0; i < LIGHTS[1].length; i++) {
+      const l = new THREE.PointLight('#ffffff', 1, 10, 1.6);
       this.scene.add(l);
+      this.lights.push(l);
     }
-    // NPC（バーテンダー・ディーラー・商人）
+    // NPC（バーテンダー・ディーラー・商人・VIP の受付）
     for (const def of UG_MAP.npcs) {
       const model = createCharacter({ kind: 'customer', seed: hashId(def.id), look: def.role === 'merchant' ? 'merchant' : 'bartender' });
-      model.setLabel(def.role === 'merchant' ? '商人' : def.role === 'bartender' ? 'バーテンダー' : null);
+      model.setLabel(def.role === 'merchant' ? '商人' : def.role === 'bartender' ? 'バーテンダー' : def.role === 'concierge' ? 'VIP 受付' : null);
       // チンチロの親は座布団に座る（座る形のまま床まで下げる。脚は卓と床に隠れる）
       model.group.position.set(def.pos.x, chinDealer(def) ? -0.34 : 0, def.pos.z);
       model.group.rotation.y = def.yaw;
-      this.scene.add(model.group);
+      this.levels[ugLevelOf(def.pos)].add(model.group);
       this.npcs.push({ def, model });
     }
+    this.applyLevel();
+  }
+
+  /** 今いる階（その階だけ描き、明かりをその階に置く） */
+  setLevel(level: UgLevel): void {
+    if (level === this.level) return;
+    this.level = level;
+    this.applyLevel();
+  }
+
+  private applyLevel(): void {
+    const lv = this.level;
+    this.levels[1].visible = lv === 1;
+    this.levels[2].visible = lv === 2;
+    LIGHTS[lv].forEach(([x, y, z, color, intensity, dist], i) => {
+      const l = this.lights[i]!;
+      l.position.set(x, y, z);
+      l.color.set(color);
+      l.intensity = intensity;
+      l.distance = dist;
+    });
+    (this.scene.fog as THREE.Fog).far = lv === 2 ? 62 : 52;
   }
 
   /** 画面の大きさに合わせる（お店の画面と同じ画角の決め方） */
@@ -794,6 +939,8 @@ export class UgScene {
         this.members.set(m.pid, c);
       }
       c.target.set(m.x, 0, m.z);
+      // 扉で移った（遠くへ飛んだ）ときは、間をつながずにそこへ置く
+      if (c.shown.distanceTo(c.target) > 4) c.shown.copy(c.target);
       c.yaw = m.yaw;
       c.mv = m.mv;
       if (c.g !== m.g) c.model.setAct(m.g ? GESTURE_ACT[m.g] : null);
@@ -809,7 +956,15 @@ export class UgScene {
 
   update(t: number, dt: number): void {
     this.fit();
+    // 地下 2 階の VIP の部屋は扉で仕切られた別の部屋。高級カジノとの間では、相手の部屋の人・NPC を描かない（名札が壁越しに見えないように）
+    const room = this.level === 2 ? ugAreaAt({ x: this.camera.position.x, z: this.camera.position.z }) : null;
+    const sameRoom = (p: Vec2): boolean => {
+      if (!room) return true;
+      const a = ugAreaAt(p);
+      return !a || (a === 'vip') === (room === 'vip');
+    };
     for (const c of this.members.values()) {
+      c.model.group.visible = sameRoom({ x: c.target.x, z: c.target.z });
       // 4Hz で届く位置の間をなめらかにつなぐ
       c.shown.lerp(c.target, Math.min(1, dt * 8));
       c.model.group.position.copy(c.shown);
@@ -819,17 +974,40 @@ export class UgScene {
       const walking = c.mv || c.shown.distanceTo(c.target) > 0.05;
       c.model.update(c.g === 'sit' && !walking ? 'sit' : walking ? 'walk' : 'stand', t, dt);
     }
-    for (const n of this.npcs) n.model.update(n.def.role === 'bartender' ? 'work' : chinDealer(n.def) ? 'sit' : 'stand', t, dt);
+    for (const n of this.npcs) {
+      if (ugLevelOf(n.def.pos) !== this.level) continue;
+      n.model.group.visible = sameRoom(n.def.pos);
+      if (n.model.group.visible) n.model.update(n.def.role === 'bartender' ? 'work' : chinDealer(n.def) ? 'sit' : 'stand', t, dt);
+    }
     // スロットの台の画面・ジャックポットの演出（当たると地下じゅうの照明が金色に脈打つ）
     this.slots.update(t, dt);
     const glow = this.slots.jpGlow;
-    this.hemi.color.set(glow > 0 ? (Math.sin(t * 8) > 0 ? '#ffd54a' : '#fff0c0') : '#ffd6a8');
-    this.hemi.intensity = glow > 0 ? 1.35 + 0.9 * Math.max(0, Math.sin(t * 8)) * Math.min(1, glow / 2) : 1.35;
+    // 地下 2 階は少し明るい金色の環境光（大理石と金が映えるように）
+    const base = this.level === 2 ? '#fff0d6' : '#ffd6a8';
+    const baseI = this.level === 2 ? 1.5 : 1.35;
+    this.hemi.color.set(glow > 0 ? (Math.sin(t * 8) > 0 ? '#ffd54a' : '#fff0c0') : base);
+    this.hemi.intensity = glow > 0 ? baseI + 0.9 * Math.max(0, Math.sin(t * 8)) * Math.min(1, glow / 2) : baseI;
     const target = this.elevatorOpen ? 0.53 : 0;
     const dd = target - this.slide;
     this.slide += Math.sign(dd) * Math.min(Math.abs(dd), dt * 0.7);
     this.leafL.position.x = -this.slide;
     this.leafR.position.x = this.slide;
+    // 階を移る扉（0 = 閉じている、1 = 開いている）
+    for (const id of Object.keys(this.doorT) as UgGateId[]) {
+      const goal = this.doors[id] ? 1 : 0;
+      const d = goal - this.doorT[id];
+      this.doorT[id] += Math.sign(d) * Math.min(Math.abs(d), dt * (id === 'liftB1' ? 0.75 : 1.1));
+    }
+    // 棚の扉: 少し奥へ引っ込んでから、床の下へ沈む
+    const h = this.doorT.liftB1;
+    const hz = (UG_MAP.hidden.z0 + UG_MAP.hidden.z1) / 2;
+    this.hidden.position.set(6.6 + Math.min(1, h * 5) * 0.06, -Math.max(0, h * 1.1 - 0.1) * 2.45, hz);
+    const s2 = this.doorT.liftB2 * 0.53;
+    this.b2LeafL.position.x = -s2;
+    this.b2LeafR.position.x = s2;
+    const ease = (v: number) => v * v * (3 - 2 * v);
+    for (const l of this.vipOuter) l.g.rotation.y = l.sign * ease(this.doorT.vipIn) * 1.35;
+    for (const l of this.vipInner) l.g.rotation.y = l.sign * ease(this.doorT.vipOut) * 1.35;
   }
 
   render(): void {

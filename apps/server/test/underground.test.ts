@@ -1,7 +1,7 @@
 // 地下（地下の計画 2026-12-01。UndergroundRoom Durable Object と API）:
 // 共通市場の会社だけが閉店後に入れ、同じ市場の人の位置とジェスチャーが届き、壁抜けや速すぎる動きは戻され、
 // 地下にいる間は次の日を始められない（出れば始められる）
-import { MJ, playerCompany, SLOT, UG_MAP, UG_PROTOCOL, WEAPONS, marketView, type BjView, type HeView, type MjTable, type MjView, type SlotMachine, type SlotView, type UgServerMsg } from '@jiro/core';
+import { GRAND, MJ, playerCompany, SLOT, UG_MAP, UG_PROTOCOL, WEAPONS, enterpriseValue, marketView, ugGate, type BjView, type HeView, type MjTable, type MjView, type SlotMachine, type SlotView, type UgServerMsg } from '@jiro/core';
 import { runDurableObjectAlarm, runInDurableObject, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import type { MarketRoom } from '../src/market';
@@ -215,6 +215,120 @@ describe('地下', () => {
       expect(s.money).toBe(10_000_000 - WEAPONS.pistol!.price - WEAPONS.pistol!.ammoPrice! * 5);
       expect(s.armory?.ammo?.pistol).toBe(5);
     });
+  });
+
+  it('地下 2 階（統合カジノ 2026-12-11）: 隠しエレベーターは扉の近くで、総資産 1 億円以上なら地下 2 階へ移す。VIP は 100 億円以上で入場料 1 億円を一度だけ払い、扉で行き来する', async () => {
+    const a = await newPlayer('ご');
+    const m = await market(a);
+    const ea = await enter(a, m.marketId);
+    const mstub = env.MARKETS.get(env.MARKETS.idFromName(m.marketId));
+    const setMoney = (v: number) =>
+      runInDurableObject(mstub, (x: MarketRoom) => {
+        const mm = (x as unknown as { market: Parameters<typeof playerCompany>[0] }).market;
+        const s = playerCompany(mm, a.playerId)!.state;
+        s.money = v - (enterpriseValue(s) - s.money);
+      });
+    const company = () =>
+      runInDurableObject(mstub, (x: MarketRoom) => {
+        const mm = (x as unknown as { market: Parameters<typeof playerCompany>[0] }).market;
+        const c = playerCompany(mm, a.playerId)!;
+        return { money: c.state.money, fees: c.state.transactions.filter((t) => t.key?.startsWith('ug:vipfee:')).length, vipDay: c.ugVipDay };
+      });
+    await setMoney(99_000_000);
+    const w = await UgClient.open(m.marketId, ea.body.token);
+    w.send({ t: 'hello', v: UG_PROTOCOL });
+    const wel = await w.next('welcome');
+    const ug = env.UNDERGROUND.get(env.UNDERGROUND.idFromName(m.marketId));
+    const place = (x: number, z: number) =>
+      runInDurableObject(ug, (o: unknown) => {
+        const me = (o as { members: Map<string, { x: number; z: number }> }).members.get(wel.you)!;
+        me.x = x;
+        me.z = z;
+      });
+    const where = () => runInDurableObject(ug, (o: unknown) => ({ ...(o as { members: Map<string, { x: number; z: number }> }).members.get(wel.you)! }));
+    // 扉から遠いと乗れない（市場にも問い合わせない）
+    w.send({ t: 'gate', rid: 'g0', gate: 'liftB1' });
+    const far = await w.next('res', (x) => x.rid === 'g0');
+    expect(far.ok).toBe(false);
+    expect(far.reason).toContain('離れて');
+    // 闇取引所の棚の前へ。総資産 9,900 万円: 乗れず、今の額と必要な額が返る
+    await place(5.6, 32);
+    w.send({ t: 'gate', rid: 'g1', gate: 'liftB1' });
+    const poor = await w.next('res', (x) => x.rid === 'g1');
+    expect(poor.ok).toBe(false);
+    expect(poor.gate).toMatchObject({ code: 'assets', need: GRAND.minAssets, value: 99_000_000 });
+    expect((await where()).z).toBe(32);
+    // 1 億円: 乗れる → 地下 2 階のエレベーターホールへ移る
+    await setMoney(100_000_000);
+    await sleep(1100);
+    w.send({ t: 'gate', rid: 'g2', gate: 'liftB1' });
+    const ok = await w.next('res', (x) => x.rid === 'g2');
+    expect(ok.ok, JSON.stringify(ok)).toBe(true);
+    const to = ugGate('liftB1')!.to;
+    const moved = await w.next('correct');
+    expect([moved.x, moved.z]).toEqual([to.x, to.z]);
+    expect(await where()).toMatchObject({ x: to.x, z: to.z });
+    // 端末が勝手に地下 1 階へ戻ろうとしても、位置の確かめで戻される
+    w.send({ t: 'pos', x: 5.6, z: 32, yaw: 0, mv: true });
+    const back = await w.next('correct');
+    expect(back.z).toBe(to.z);
+    // VIP の扉の前へ。総資産 1 億円では入れない
+    await place(0, ugGate('vipIn')!.door.z0 - 0.5);
+    await sleep(1100);
+    w.send({ t: 'gate', rid: 'v1', gate: 'vipIn' });
+    const vpoor = await w.next('res', (x) => x.rid === 'v1');
+    expect(vpoor.ok).toBe(false);
+    expect(vpoor.gate).toMatchObject({ code: 'assets', need: GRAND.vipMinAssets });
+    // 120 億円: 入場料の確認を求める（まだ払わない）
+    await setMoney(12_000_000_000);
+    await sleep(1100);
+    w.send({ t: 'gate', rid: 'v2', gate: 'vipIn' });
+    const ask = await w.next('res', (x) => x.rid === 'v2');
+    expect(ask.ok).toBe(false);
+    expect(ask.gate).toMatchObject({ code: 'fee', fee: GRAND.vipFee });
+    expect((await company()).fees).toBe(0);
+    const before = (await company()).money;
+    // 払う → VIP の中へ。所持金が 1 億円減る
+    await sleep(1100);
+    w.send({ t: 'gate', rid: 'v3', gate: 'vipIn', pay: true });
+    const paid = await w.next('res', (x) => x.rid === 'v3');
+    expect(paid.ok, JSON.stringify(paid)).toBe(true);
+    expect(paid.money).toBe(before - GRAND.vipFee);
+    expect(paid.gate?.paidToday).toBe(true);
+    await w.next('correct');
+    expect((await where()).z).toBe(ugGate('vipIn')!.to.z);
+    // 中から出て、もう一度入る: 同じ日は払わない
+    w.send({ t: 'gate', rid: 'v4', gate: 'vipOut' });
+    expect((await w.next('res', (x) => x.rid === 'v4')).ok).toBe(true);
+    await w.next('correct');
+    await sleep(1100);
+    w.send({ t: 'gate', rid: 'v5', gate: 'vipIn', pay: true });
+    const again = await w.next('res', (x) => x.rid === 'v5');
+    expect(again.ok).toBe(true);
+    const c = await company();
+    expect(c.fees).toBe(1);
+    expect(c.money).toBe(before - GRAND.vipFee);
+    expect(c.vipDay).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    // 続けて押すと、市場への問い合わせを 1 秒に 1 回に抑える
+    await w.next('correct');
+    w.send({ t: 'gate', rid: 'v6', gate: 'vipOut' });
+    await w.next('res', (x) => x.rid === 'v6');
+    w.send({ t: 'gate', rid: 'v7', gate: 'vipIn' });
+    w.send({ t: 'gate', rid: 'v8', gate: 'vipIn' });
+    const r7 = await w.next('res', (x) => x.rid === 'v7');
+    const r8 = await w.next('res', (x) => x.rid === 'v8');
+    expect([r7.ok, r8.ok].filter(Boolean).length).toBeLessThanOrEqual(1);
+    // 形の不正な扉の操作は無視する
+    w.send({ t: 'gate', rid: 'x1', gate: 'nowhere' });
+    // エレベーターで地下 1 階へ戻る（条件なし）
+    await sleep(200);
+    w.queue = w.queue.filter((x) => x.t !== 'correct');
+    await place(0, ugGate('liftB2')!.door.z1 + 0.8);
+    w.send({ t: 'gate', rid: 'b1', gate: 'liftB2' });
+    expect((await w.next('res', (x) => x.rid === 'b1')).ok).toBe(true);
+    const down = await w.next('correct');
+    expect(down.z).toBe(ugGate('liftB2')!.to.z);
+    expect(w.queue.some((x) => x.t === 'res' && x.rid === 'x1')).toBe(false);
   });
 
   it('ブラックジャック: 台に座って賭け、配られ、スタンドすると精算され、配当が会社のお金に入る（賭け金・配当は市場の会社の取引に残る）', async () => {

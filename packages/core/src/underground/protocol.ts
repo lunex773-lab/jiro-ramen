@@ -5,6 +5,8 @@
 import type { ArmorySummary } from './blackmarket';
 import type { BjAction, BjView } from './blackjack';
 import type { ChView } from './chinchiro';
+import type { UgGateCode, UgGateInfo } from './grand';
+import type { UgGateId } from './map';
 import type { HeAction, HeView } from './holdem';
 import type { MjAction, MjView } from './mahjong/game';
 import type { SlotView } from './slot';
@@ -15,7 +17,8 @@ import type { TradeGive } from './trade';
 // 3: スロット（台の画面・回す/止める・ジャックポットの知らせ。2026-12-02）
 // 4: チンチロ（畳の小部屋・3 卓・振る操作・台の画面。2026-12-08）
 // 5: チンチロの決まりの変更（子が先・親が最後・掛け算の倍率・前金なしでツケ）・BJ の親が 1 枚ずつめくる（2026-12-09）
-export const UG_PROTOCOL = 5;
+// 6: 地下 2 階（隠しエレベーター・高級カジノ・VIP の扉。扉の操作 gate。2026-12-11）
+export const UG_PROTOCOL = 6;
 /** 地下に同時にいられる人数（オーナーの設計書 4-1） */
 export const UG_MAX_MEMBERS = 16;
 /** 位置を送る・配る間隔（秒） */
@@ -75,6 +78,8 @@ export type UgClientMsg =
   | { t: 'table'; rid: string; table: string; op: UgTableOp }
   /** プレイヤー間取引 */
   | { t: 'trade'; rid: string; op: UgTradeOp }
+  /** 階を移る扉（隠しエレベーター・VIP の扉）を使う。条件はサーバーが確かめる。pay: VIP の今日の入場料を払ってよい */
+  | { t: 'gate'; rid: string; gate: UgGateId; pay?: boolean }
   | { t: 'leave' };
 
 export type UgServerMsg =
@@ -91,8 +96,8 @@ export type UgServerMsg =
   | { t: 'money'; money: number }
   /** プレイヤー間取引の様子（申し込み・中身・承認・成立・取り消し） */
   | { t: 'trade'; view: UgTradeView }
-  /** 操作（買う など）の答え。money と armory は会社の今の所持金と保管庫 */
-  | { t: 'res'; rid: string; ok: boolean; reason?: string; money?: number; armory?: ArmorySummary }
+  /** 操作（買う など）の答え。money と armory は会社の今の所持金と保管庫。gate は扉の条件の様子（扉の操作のときだけ） */
+  | { t: 'res'; rid: string; ok: boolean; reason?: string; money?: number; armory?: ArmorySummary; gate?: UgGateInfo & { code?: UgGateCode } }
   /** 地下から出される（理由つき） */
   | { t: 'bye'; code: UgByeCode; message: string }
   /** スロットのジャックポット（地下にいる全員に。派手に知らせる） */

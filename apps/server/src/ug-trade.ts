@@ -55,9 +55,9 @@ export class UgTrades {
   }
 
   /** 切れた・地下から出た人の取引は取り消し */
-  drop(pid: string): void {
+  drop(pid: string, reason = '相手が地下を出たので、取引は取り消しになりました'): void {
     const s = this.of(pid);
-    if (s) this.close(s, '相手が地下を出たので、取引は取り消しになりました');
+    if (s) this.close(s, reason);
   }
 
   async op(pid: string, op: UgTradeOp): Promise<{ ok: boolean; reason?: string }> {

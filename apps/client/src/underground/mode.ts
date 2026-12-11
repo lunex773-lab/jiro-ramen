@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import {
   BALANCE,
+  GRAND,
   SLOT,
   SLOT_MODELS,
   blackMarketItems,
@@ -15,7 +16,12 @@ import {
   UG_MAX_MEMBERS,
   ugAreaAt,
   ugEscape,
+  ugLevelOf,
   ugMove,
+  type UgArea,
+  type UgGateDef,
+  type UgGateInfo,
+  type UgLevel,
   type UgGesture,
   type UgMemberView,
   type UgServerMsg,
@@ -47,7 +53,7 @@ import { bjCues, DISTANT_OK, heCues, mjCues, type Cue } from './casino-cues';
 import type { FxLevel } from './casino-anim';
 import { TRACKS } from '../audio/bgm/tracks';
 
-type TargetKind = 'elevator' | 'table' | 'merchant' | 'bartender' | 'player';
+type TargetKind = 'elevator' | 'table' | 'merchant' | 'bartender' | 'player' | 'gate' | 'npc';
 
 interface UgTarget {
   id: string;
@@ -59,26 +65,53 @@ interface UgTarget {
   table?: UgTableDef;
   /** ほかのプレイヤー（取引） */
   pid?: string;
+  /** 階を移る扉（隠しエレベーター・VIP の扉） */
+  gate?: UgGateDef;
+  /** 話しかけたときの言葉（地下 2 階のバーテンダー・VIP の受付） */
+  say?: string;
+  /** 地下何階にあるか（今いる階の物だけ選べる） */
+  level: UgLevel;
 }
+
+const yen = (n: number) => `¥${Math.round(n).toLocaleString('ja-JP')}`;
 
 const EYE = 1.58;
 
 function targets(): UgTarget[] {
   const out: UgTarget[] = [];
   const car = UG_MAP.elevator.car;
-  out.push({ id: 'elevator', kind: 'elevator', name: 'エレベーター', box: { id: 'elevator', min: [car.x0 - 0.1, 0, car.z1 - 0.15], max: [car.x1 + 0.45, 2.2, car.z1 + 0.1] }, reach: 1.4 });
+  out.push({ id: 'elevator', kind: 'elevator', name: 'エレベーター', box: { id: 'elevator', min: [car.x0 - 0.1, 0, car.z1 - 0.15], max: [car.x1 + 0.45, 2.2, car.z1 + 0.1] }, reach: 1.4, level: 1 });
   for (const t of UG_MAP.tables) {
     const r = tableRect(t);
     // スロットの台は背が高い（画面を見て選べるように）
-    out.push({ id: t.id, kind: 'table', name: t.name, box: { id: t.id, min: [r.x0 - 0.1, 0, r.z0 - 0.1], max: [r.x1 + 0.1, t.game === 'slot' ? 2.3 : 1.0, r.z1 + 0.1] }, reach: 1.6, table: t });
+    out.push({ id: t.id, kind: 'table', name: t.name, box: { id: t.id, min: [r.x0 - 0.1, 0, r.z0 - 0.1], max: [r.x1 + 0.1, t.game === 'slot' ? 2.3 : 1.0, r.z1 + 0.1] }, reach: 1.6, table: t, level: ugLevelOf(t.pos) });
   }
   const mc = UG_MAP.market.counter;
   const mp = UG_MAP.market.merchant;
-  out.push({ id: 'merchant', kind: 'merchant', name: '商人（闇取引所）', box: { id: 'merchant', min: [mc.x0, 0, mc.z0 - 0.05], max: [mc.x1, 1.9, mp.z + 0.4] }, reach: 1.4 });
+  out.push({ id: 'merchant', kind: 'merchant', name: '商人（闇取引所）', box: { id: 'merchant', min: [mc.x0, 0, mc.z0 - 0.05], max: [mc.x1, 1.9, mp.z + 0.4] }, reach: 1.4, level: 1 });
   const bc = UG_MAP.bar.counter;
-  out.push({ id: 'bartender', kind: 'bartender', name: 'バーテンダー', box: { id: 'bartender', min: [bc.x0, 0, bc.z0], max: [bc.x1, 1.9, bc.z1] }, reach: 1.2 });
+  out.push({ id: 'bartender', kind: 'bartender', name: 'バーテンダー', box: { id: 'bartender', min: [bc.x0, 0, bc.z0], max: [bc.x1, 1.9, bc.z1] }, reach: 1.2, level: 1 });
+  // 階を移る扉（統合カジノ 2026-12-11）
+  for (const g of UG_MAP.gates) out.push({ id: `gate:${g.id}`, kind: 'gate', name: g.name, box: { id: g.id, min: [g.door.x0, 0, g.door.z0], max: [g.door.x1, g.doorH, g.door.z1] }, reach: g.reach, gate: g, level: g.level });
+  const gb = UG_MAP.grand.bar;
+  out.push({ id: 'grandBar', kind: 'npc', name: 'バーテンダー', box: { id: 'grandBar', min: [gb.x0, 0, gb.z0], max: [gb.x1, 1.9, gb.z1] }, reach: 1.2, say: 'バーテンダー「JIRO GRAND CASINO へようこそ。ごゆっくりお楽しみください」', level: 2 });
+  const cg = UG_MAP.npcs.find((n) => n.id === 'concierge')!.pos;
+  out.push({
+    id: 'concierge',
+    kind: 'npc',
+    name: 'VIP 受付',
+    box: { id: 'concierge', min: [cg.x - 0.3, 0, cg.z - 0.3], max: [cg.x + 0.3, 1.85, cg.z + 0.3] },
+    reach: 1.4,
+    say: `VIP 受付「VIP HIGH ROLLER は総資産 ${yen(GRAND.vipMinAssets)} 以上の方専用です。入場料は日本時間の1日ごとに ${yen(GRAND.vipFee)}、その日のうちは出入り自由です」`,
+    level: 2,
+  });
   return out;
 }
+
+/** 扉の操作ボタンの絵と言葉 */
+const GATE_ACT: Record<UgGateDef['id'], [string, string]> = { liftB1: ['🛗', '乗る'], liftB2: ['🛗', '地下1階へ'], vipIn: ['👑', '入る'], vipOut: ['🚪', '出る'] };
+/** 着いた側で開く扉 */
+const ARRIVE_DOOR: Record<UgGateDef['id'], UgGateDef['id']> = { liftB1: 'liftB2', liftB2: 'liftB1', vipIn: 'vipOut', vipOut: 'vipIn' };
 
 /** 箱の縁までの水平の距離 */
 function distToBox(p: Vec2, b: Box): number {
@@ -158,6 +191,15 @@ export class UndergroundMode {
   /** プレイヤー間取引の画面 */
   private trade: { id: string; ui: TradeUi | null } | null = null;
   private ridSeq = 0;
+  /** 今いる階と場所（統合カジノ 2026-12-11） */
+  private level: UgLevel = 1;
+  private area: UgArea | null = null;
+  private titleEl: HTMLElement;
+  /** 扉で移っている途中（暗転している間。サーバーが戻した位置は暗くなってから入れる） */
+  private traveling = false;
+  private travelPos: Vec2 | null = null;
+  /** 扉の条件の最後の答え（台の案内の代わりに出す。地下にいる間だけ） */
+  private gateInfo: Partial<Record<'grand' | 'vip', UgGateInfo>> = {};
 
   constructor(private o: UgModeOptions) {
     this.scene = new UgScene(o.renderer);
@@ -199,13 +241,14 @@ export class UndergroundMode {
     const gestBtn = h('button', { class: 'act ug-gest-btn', type: 'button', 'aria-label': 'ジェスチャー' }, h('span', { class: 'act-icon' }, '🙋'), h('span', { class: 'act-label' }, '動作'));
     gestBtn.addEventListener('click', () => (this.gestPanel.hidden = !this.gestPanel.hidden));
     this.fade = h('div', { class: 'ug-fade' });
+    this.titleEl = h('span', { class: 'ug-title' }, `🥃 地下 · ${o.companyName}`);
     this.el = h(
       'div',
-      { class: 'ug-ui', 'data-underground': '1' },
+      { class: 'ug-ui', 'data-underground': '1', 'data-ug-level': 'b1' },
       h(
         'div',
         { class: 'ug-top' },
-        h('span', { class: 'ug-title' }, `🥃 地下 · ${o.companyName}`),
+        this.titleEl,
         this.topCount,
         this.moneyEl,
         this.bgmBtn,
@@ -253,6 +296,11 @@ export class UndergroundMode {
         this.syncMembers();
         break;
       case 'correct':
+        // 扉で移る途中は、暗くなってから入れる（明るいまま景色が飛ばないように）
+        if (this.traveling) {
+          this.travelPos = { x: m.x, z: m.z };
+          break;
+        }
         this.pos = { x: m.x, z: m.z };
         this.conn.corrected(m.x, m.z);
         break;
@@ -553,7 +601,11 @@ export class UndergroundMode {
   }
 
   private syncMembers(): void {
-    this.scene.syncMembers(this.members.values(), this.myId);
+    // 描くのは同じ階の人だけ（人数は地下全体）
+    this.scene.syncMembers(
+      [...this.members.values()].filter((m) => ugLevelOf(m) === this.level),
+      this.myId,
+    );
     this.topCount.textContent = `👥 ${Math.max(1, this.members.size)}/${UG_MAX_MEMBERS}`;
   }
 
@@ -618,9 +670,123 @@ export class UndergroundMode {
         this.sfx.playAt('glass', UG_MAP.bar.center, this.ear(), { gain: 1.2 });
         toast(this.o.root, 'バーテンダー「いらっしゃいませ。ごゆっくりどうぞ」', 'info', 2600);
         return;
+      case 'npc':
+        this.sfx.play('uiOpen');
+        toast(this.o.root, t.say ?? '', 'info', 4200);
+        return;
+      case 'gate':
+        void this.useGate(t.gate!, false);
+        return;
       case 'player':
         void this.askTrade(t.pid!, t.name);
         return;
+    }
+  }
+
+  // ───────────── 階を移る扉（統合カジノ 2026-12-11） ─────────────
+
+  private requestGate(g: UgGateDef, pay: boolean): Promise<Extract<UgServerMsg, { t: 'res' }>> {
+    const rid = `g${Date.now().toString(36)}${(++this.ridSeq).toString(36)}`;
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        this.pending.delete(rid);
+        resolve({ t: 'res', rid, ok: false, reason: '応答がありません。通信を確かめてください' });
+      }, 10_000);
+      this.pending.set(rid, (r) => {
+        window.clearTimeout(timer);
+        resolve(r);
+      });
+      this.conn.gate(rid, g.id, pay);
+    });
+  }
+
+  /**
+   * 扉を使う: 扉が開き、暗くなる間にサーバーが条件を確かめて位置を移す。通れなければ扉を閉め、条件（今の総資産）を出す。
+   * VIP の今日の入場料がまだなら、払うかを確かめてからもう一度頼む
+   */
+  private async useGate(g: UgGateDef, pay: boolean): Promise<void> {
+    if (this.traveling || this.leaving || this.exited) return;
+    this.traveling = true;
+    this.travelPos = null;
+    this.o.controls.releaseAll();
+    this.gestPanel.hidden = true;
+    const started = performance.now();
+    this.scene.doors[g.id] = true;
+    this.sfx.play('door', { gain: 0.8 });
+    this.fadeTarget = 1;
+    const r = await this.requestGate(g, pay);
+    if (r.gate && g.need) this.gateInfo[g.need] = r.gate;
+    this.cardFor = null;
+    if (!r.ok) {
+      this.scene.doors[g.id] = false;
+      this.fadeTarget = 0;
+      this.traveling = false;
+      // サーバーが位置を移していた（応答が遅れたなど）なら、そのまま入れる
+      if (this.travelPos) this.applyTravelPos();
+      if (r.gate?.code === 'fee' && g.need === 'vip') {
+        const ok = await confirmDialog(
+          this.o.root,
+          '👑 VIP HIGH ROLLER',
+          `本日の入場料 ${yen(GRAND.vipFee)} をお支払いください。日本時間の今日のうちは出入り自由です（返金はありません）。\nあなたの総資産: ${yen(r.gate.value)}`,
+          '払って入る',
+        );
+        if (ok) await this.useGate(g, true);
+        return;
+      }
+      this.sfx.play('uiTick');
+      toast(this.o.root, r.reason ?? '通れませんでした', 'warn', 4500);
+      return;
+    }
+    if (typeof r.money === 'number') this.setMoney(r.money);
+    // 暗くなるまで待つ（少なくとも 0.75 秒）
+    const wait = Math.max(0, 750 - (performance.now() - started));
+    await new Promise((res) => window.setTimeout(res, wait));
+    if (this.exited) return;
+    this.scene.doors[g.id] = false;
+    this.applyTravelPos();
+    this.o.controls.yaw = g.yaw;
+    this.o.controls.pitch = 0;
+    // 着いた側の扉が開いてから明るくなる
+    const arrive = ARRIVE_DOOR[g.id];
+    this.scene.doors[arrive] = true;
+    window.setTimeout(() => (this.scene.doors[arrive] = false), 2600);
+    this.sfx.play(g.id === 'liftB1' || g.id === 'liftB2' ? 'elevDing' : 'door', { gain: 0.8 });
+    this.fadeTarget = 0;
+    this.traveling = false;
+    if (g.id === 'liftB1') toast(this.o.root, '♛ 地下2階 JIRO GRAND CASINO へようこそ', 'good', 3200);
+    else if (g.id === 'vipIn') toast(this.o.root, r.gate?.paidToday && pay ? `👑 VIP HIGH ROLLER へようこそ（本日の入場料 ${yen(GRAND.vipFee)} をお支払いいただきました）` : '👑 VIP HIGH ROLLER へようこそ', 'good', 3600);
+  }
+
+  /** サーバーが移した位置を入れる（暗転の間に届いていれば） */
+  private applyTravelPos(): void {
+    const p = this.travelPos;
+    this.travelPos = null;
+    if (!p) return;
+    this.pos = { x: p.x, z: p.z };
+    this.conn.corrected(p.x, p.z);
+  }
+
+  /** 扉の案内（条件と、最後に確かめた総資産） */
+  private gateCard(g: UgGateDef): { title: string; lines: string[]; note: string } {
+    const info = g.need ? this.gateInfo[g.need] : undefined;
+    const mine = info ? [`あなたの総資産 ${yen(info.value)}${info.value < info.need ? `（あと ${yen(info.need - info.value)}）` : ''}`] : [];
+    switch (g.id) {
+      case 'liftB1':
+        return {
+          title: '🛗 隠しエレベーター（関係者以外立入禁止）',
+          lines: ['地下2階 高級カジノ「JIRO GRAND CASINO」へ', `総資産 ${yen(GRAND.minAssets)} 以上の方専用`, '総資産 = 純資産（現金・設備・在庫など − 借金・未払金）＋ 持っている他社株', ...mine],
+          note: '乗るたびに総資産を確かめます',
+        };
+      case 'vipIn':
+        return {
+          title: '👑 VIP HIGH ROLLER',
+          lines: [`総資産 ${yen(GRAND.vipMinAssets)} 以上の方専用`, `入場料 ${yen(GRAND.vipFee)}（日本時間の1日ごと・その日のうちは出入り自由・返金なし）`, ...mine],
+          note: info?.paidToday ? '本日の入場料はお支払い済みです' : '「入る」で総資産を確かめ、入場料をお支払いいただきます',
+        };
+      case 'liftB2':
+        return { title: '🛗 エレベーター', lines: ['地下1階（闇取引所）へ戻ります'], note: '地上へは、地下1階のエレベーターから戻れます' };
+      case 'vipOut':
+        return { title: '🚪 高級カジノへ戻る', lines: ['今日のうちは、入場料を払わずにまた入れます'], note: '' };
     }
   }
 
@@ -706,7 +872,7 @@ export class UndergroundMode {
 
   frame(dt: number, t: number): void {
     const c = this.o.controls;
-    c.enabled = this.welcomed && !this.leaving && !this.shop && !this.trade?.ui;
+    c.enabled = this.welcomed && !this.leaving && !this.traveling && !this.shop && !this.trade?.ui;
     c.update();
     let moving = false;
     // 席を立った・台にめり込んだ: いちばん近い歩ける所へ出す（椅子にめり込んで動けなくなっていた。オーナーの指摘 2026-12-02）
@@ -728,7 +894,8 @@ export class UndergroundMode {
         this.pos = ugMove(this.pos, dx, dz, BALANCE.player.radius);
       }
     }
-    if (this.welcomed && !this.leaving) this.conn.updatePos(dt, this.pos.x, this.pos.z, c.yaw, moving);
+    if (this.welcomed && !this.leaving && !this.traveling) this.conn.updatePos(dt, this.pos.x, this.pos.z, c.yaw, moving);
+    this.updateLevel();
     if (this.doorTimer > 0) {
       this.doorTimer -= dt;
       if (this.doorTimer <= 0) this.scene.elevatorOpen = false;
@@ -757,12 +924,30 @@ export class UndergroundMode {
     this.fade.hidden = this.fadeLevel <= 0.001;
   }
 
+  /** 階・場所が変わったら、描く階と上の見出しを変える */
+  private updateLevel(): void {
+    const lv = ugLevelOf(this.pos);
+    if (lv !== this.level) {
+      this.level = lv;
+      this.scene.setLevel(lv);
+      this.syncMembers();
+    }
+    const area = ugAreaAt(this.pos);
+    if (area && area !== this.area) {
+      this.area = area;
+      const tag = area === 'vip' ? 'vip' : lv === 2 ? 'grand' : 'b1';
+      this.el.dataset.ugLevel = tag;
+      this.titleEl.textContent = `${tag === 'vip' ? '👑 VIP HIGH ROLLER' : tag === 'grand' ? '♛ 地下2階 GRAND CASINO' : '🥃 地下'} · ${this.o.companyName}`;
+    }
+  }
+
   private updateFocus(): void {
     const eye: [number, number, number] = [this.pos.x, EYE, this.pos.z];
     const dir = this.scene.viewDir();
     let best: UgTarget | null = null;
     let bestD = Infinity;
     for (const tg of this.targets) {
+      if (tg.level !== this.level) continue;
       const d = rayBox(eye, dir, tg.box);
       if (d < bestD && d < 6) {
         bestD = d;
@@ -771,22 +956,22 @@ export class UndergroundMode {
     }
     // ほかのプレイヤー（近くにいる人。取引）
     for (const mm of this.members.values()) {
-      if (mm.pid === this.myId) continue;
+      if (mm.pid === this.myId || ugLevelOf(mm) !== this.level) continue;
       const box: Box = { id: mm.pid, min: [mm.x - 0.3, 0, mm.z - 0.3], max: [mm.x + 0.3, 1.8, mm.z + 0.3] };
       const d = rayBox(eye, dir, box);
       if (d < bestD && d < 6) {
         bestD = d;
-        best = { id: `player:${mm.pid}`, kind: 'player', name: mm.name, box, reach: 1.8, pid: mm.pid };
+        best = { id: `player:${mm.pid}`, kind: 'player', name: mm.name, box, reach: 1.8, pid: mm.pid, level: this.level };
       }
     }
     // 視線が当たっていなくても、台のすぐそばなら台を選ぶ（スマホで狙いやすく）
     if (!best) {
       for (const tg of this.targets) {
-        if (tg.kind !== 'table') continue;
+        if (tg.kind !== 'table' || tg.level !== this.level) continue;
         if (distToBox(this.pos, tg.box) < 0.7) best = tg;
       }
     }
-    const inReach = !!best && distToBox(this.pos, best.box) <= best.reach && !this.seated;
+    const inReach = !!best && distToBox(this.pos, best.box) <= best.reach && !this.seated && !this.traveling;
     this.focus = inReach ? best : null;
     this.crosshair.className = `crosshair${best ? (inReach ? ' active' : ' far') : ''}`;
     this.focusLabel.textContent = best ? best.name : '';
@@ -795,10 +980,40 @@ export class UndergroundMode {
       this.actBtn.hidden = true;
     } else {
       this.actBtn.hidden = false;
-      const [icon, label] = f.kind === 'elevator' ? ['🛗', '地上へ'] : f.kind === 'table' ? ['🎲', '参加'] : f.kind === 'merchant' ? ['💼', '取引'] : f.kind === 'player' ? ['🤝', '取引を申し込む'] : ['🥃', '話す'];
+      const [icon, label] =
+        f.kind === 'elevator'
+          ? ['🛗', '地上へ']
+          : f.kind === 'gate'
+            ? GATE_ACT[f.gate!.id]
+            : f.kind === 'table'
+              ? ['🎲', '参加']
+              : f.kind === 'merchant'
+                ? ['💼', '取引']
+                : f.kind === 'player'
+                  ? ['🤝', '取引を申し込む']
+                  : f.kind === 'npc'
+                    ? ['💬', '話す']
+                    : ['🥃', '話す'];
       this.actBtn.replaceChildren(h('span', { class: 'act-icon' }, icon), h('span', { class: 'act-label' }, label));
       this.actBtn.setAttribute('aria-label', label);
     }
+    // 扉の案内（条件）
+    const gt = f?.kind === 'gate' ? f.gate! : null;
+    if (gt) {
+      if (this.cardFor !== `gate:${gt.id}`) {
+        this.cardFor = `gate:${gt.id}`;
+        const info = this.gateCard(gt);
+        this.card.replaceChildren(
+          h('div', { class: 'ug-card-title' }, info.title),
+          ...info.lines.map((l) => h('div', { class: 'ug-card-line' }, l)),
+          ...(info.note ? [h('div', { class: 'ug-card-note' }, info.note)] : []),
+        );
+        this.card.dataset.ugGateCard = gt.id;
+        this.card.hidden = false;
+      }
+      return;
+    }
+    delete this.card.dataset.ugGateCard;
     // 台の案内
     const tbl = f?.kind === 'table' ? f.table! : null;
     if (!tbl) {

@@ -10,6 +10,11 @@
 //   カジノの南: スロットコーナー（3 機種 × 3 台。奥の壁にジャックポットの大きな表示）
 //   カジノの北: チンチロの畳の小部屋（3 卓。オーナーの指示 2026-12-08: 賭場の雰囲気。カジノから短い通路で入る）
 // 西の通路の南・北と、ホールの北東・北西は空けてあり、施設を足せる
+//
+// 地下 2 階（統合カジノの計画 docs/GRAND_CASINO_PLAN.md。オーナーの回答 2026-12-11）:
+//   闇取引所の東の棚の一部が「棚に見える扉」の隠しエレベーター。資産の条件を満たす人だけ乗れる（サーバーが確かめて位置を移す）
+//   地下 2 階は同じ地図の、地下 1 階と重ならない所（z を UG_B2_Z ずらす）。歩いてはつながっていない（行き来はエレベーターだけ）
+//   南: エレベーターホール → 北へ高級カジノ「JIRO GRAND CASINO」→ 北の壁の扉の奥に VIP HIGH ROLLER（扉もサーバーが確かめて位置を移す）
 
 import type { Vec2 } from '../types';
 import type { SlotModelId } from './slot';
@@ -21,7 +26,7 @@ export interface UgRect {
   z1: number;
 }
 
-export type UgArea = 'lobby' | 'lounge' | 'hall' | 'casino' | 'mahjong' | 'market' | 'corridor' | 'slots' | 'chinchiro';
+export type UgArea = 'lobby' | 'lounge' | 'hall' | 'casino' | 'mahjong' | 'market' | 'corridor' | 'slots' | 'chinchiro' | 'grand' | 'vip';
 
 /** 歩ける床（部屋と通路）。重なっていてよい（つながっている所は重ねる） */
 export interface UgFloor extends UgRect {
@@ -29,6 +34,37 @@ export interface UgFloor extends UgRect {
   area: UgArea;
   /** 天井の高さ（描画用） */
   h: number;
+  /** 地下何階か（なければ 1） */
+  level?: UgLevel;
+  /** false: 見えるが歩けない床（エレベーターのかご。壁は作らず、開いた扉の奥に見える） */
+  walk?: false;
+}
+
+/** 地下何階か */
+export type UgLevel = 1 | 2;
+
+/** 地下 2 階の床は、地下 1 階から z をこれだけずらした所に置く（地下 1 階は z −11〜37） */
+export const UG_B2_Z = 100;
+
+/** 階を移る扉（隠しエレベーター・VIP の扉）。乗る・入ると、サーバーが条件を確かめてから位置を移す */
+export type UgGateId = 'liftB1' | 'liftB2' | 'vipIn' | 'vipOut';
+
+export interface UgGateDef {
+  id: UgGateId;
+  /** 近づいたときに出す名前 */
+  name: string;
+  /** 扉（操作する所。ぶつかる箱の床の形） */
+  door: UgRect;
+  /** 扉の高さ（狙う箱） */
+  doorH: number;
+  /** 扉の縁からどこまで近づけば操作できるか（サーバーは少し甘く見る） */
+  reach: number;
+  /** 出る所と向き */
+  to: Vec2;
+  yaw: number;
+  /** 条件: grand = 高級カジノ（総資産）、vip = VIP（総資産と 1 日ごとの入場料）、null = なし */
+  need: 'grand' | 'vip' | null;
+  level: UgLevel;
 }
 
 export type UgGame = 'blackjack' | 'holdem' | 'mahjong' | 'slot' | 'chinchiro';
@@ -61,7 +97,8 @@ export interface UgTableDef {
 
 export interface UgNpcDef {
   id: string;
-  role: 'bartender' | 'merchant' | 'dealer';
+  /** concierge: 高級カジノの VIP の受付（立っているだけ） */
+  role: 'bartender' | 'merchant' | 'dealer' | 'concierge';
   name: string;
   pos: Vec2;
   yaw: number;
@@ -117,6 +154,10 @@ function mahjongTable(id: string, name: string, pos: Vec2, length: 'tonpu' | 'ha
   return { id, game: 'mahjong', name, pos, yaw: 0, w: 1.05, d: 1.05, seats, dealer: null, length, mjRate };
 }
 
+/** 隠しエレベーターの扉（闇取引所の東の棚のまん中。棚 x 6.2〜7 のうち z 31.05〜32.95） */
+const HIDDEN = { x0: 6.2, z0: 31.05, x1: 7, z1: 32.95 };
+const B2 = UG_B2_Z;
+
 /** 地下の地図（1 つだけ。どの市場の地下も同じ形） */
 export const UG_MAP = (() => {
   const floors: UgFloor[] = [
@@ -135,6 +176,19 @@ export const UG_MAP = (() => {
     // チンチロの畳の小部屋（オーナーの指示 2026-12-08: カジノの北。低い天井・裸電球・ふすま）。カジノの北の壁のまん中から短い通路で入る
     { id: 'corrChin', area: 'corridor', x0: 21.5, z0: 18.5, x1: 24.5, z1: 23.5, h: 3.0 },
     { id: 'chinchiro', area: 'chinchiro', x0: 16, z0: 23, x1: 30, z1: 31, h: 2.9 },
+    // 隠しエレベーターのかご（闇取引所の東の壁の奥。棚の扉が開くと見える。歩けない）
+    { id: 'liftB1Car', area: 'market', x0: 7, z0: HIDDEN.z0 + 0.1, x1: 8.7, z1: HIDDEN.z1 - 0.1, h: 2.5, walk: false },
+    // ── 地下 2 階 ──
+    // エレベーターホール（着く所）。北で高級カジノにつながる
+    { id: 'b2Hall', area: 'grand', x0: -4, z0: B2 + 0, x1: 4, z1: B2 + 6, h: 3.8, level: 2 },
+    // 高級カジノ（30m × 22m・天井 6m）
+    { id: 'grand', area: 'grand', x0: -15, z0: B2 + 5.5, x1: 15, z1: B2 + 27.5, h: 6, level: 2 },
+    // VIP HIGH ROLLER（16m × 10m。高級カジノとは壁で分かれ、扉で行き来する）
+    { id: 'vip', area: 'vip', x0: -8, z0: B2 + 29, x1: 8, z1: B2 + 39, h: 4.5, level: 2 },
+    // 地下 2 階のエレベーターのかご（ホールの南の壁の奥。歩けない。幅は扉の枠に合わせる）
+    { id: 'liftB2Car', area: 'grand', x0: -0.62, z0: B2 - 1.6, x1: 0.62, z1: B2, h: 2.5, level: 2, walk: false },
+    // VIP の扉の奥の短い通路（両側の扉が開くと見える。歩けない。行き来は扉の操作でサーバーが位置を移す）
+    { id: 'vipPass', area: 'vip', x0: -1.1, z0: B2 + 27.5, x1: 1.1, z1: B2 + 29, h: 3.0, level: 2, walk: false },
   ];
   const elevator = {
     /** かご（ロビーの南の壁の向こう） */
@@ -179,9 +233,50 @@ export const UG_MAP = (() => {
       ),
     ),
   ];
+  // 地下 2 階: 高級カジノのバー（北東の角）と VIP の扉
+  const grand = {
+    /** バーのカウンター（北の壁ぞい） */
+    bar: { x0: 8.6, z0: B2 + 24.6, x1: 14.2, z1: B2 + 25.8 } as UgRect,
+    /** 大型モニター（北の壁の西。大当たりの知らせを出す所） */
+    monitor: { x: -8, z: B2 + 27.45, y: 3.7, w: 8, h: 2.3 },
+    /** VIP の扉（北の壁のまん中）と、VIP の中の扉（VIP の南の壁） */
+    vipDoor: { x0: -1.1, z0: B2 + 27.3, x1: 1.1, z1: B2 + 27.5 } as UgRect,
+    vipDoorIn: { x0: -1.1, z0: B2 + 29, x1: 1.1, z1: B2 + 29.2 } as UgRect,
+    /** シャンデリア（中央の通路の上） */
+    chandeliers: [
+      { x: 0, z: B2 + 10.5 },
+      { x: 0, z: B2 + 16.5 },
+      { x: 0, z: B2 + 22.5 },
+    ] as Vec2[],
+    /** 柱 */
+    pillars: [
+      { x: -7.5, z: B2 + 12 },
+      { x: 7.5, z: B2 + 12 },
+      { x: -7.5, z: B2 + 21 },
+      { x: 7.5, z: B2 + 21 },
+    ] as Vec2[],
+  };
+  const vip = {
+    /** L 字のソファ（西の壁ぞい）と低いテーブル */
+    sofas: [
+      { x0: -7.7, z0: B2 + 31.5, x1: -6.8, z1: B2 + 37 },
+      { x0: -7.7, z0: B2 + 37.8, x1: -3.5, z1: B2 + 38.7 },
+    ] as UgRect[],
+    table: { x0: -5.6, z0: B2 + 33.6, x1: -4, z1: B2 + 35.6 } as UgRect,
+    /** 東の壁の酒棚 */
+    shelf: { x0: 7.3, z0: B2 + 31.5, x1: 7.95, z1: B2 + 36.5 } as UgRect,
+  };
+  const gates: UgGateDef[] = [
+    { id: 'liftB1', name: '隠しエレベーター', door: { x0: HIDDEN.x0 - 0.1, z0: HIDDEN.z0, x1: HIDDEN.x1, z1: HIDDEN.z1 }, doorH: 2.3, reach: 1.2, to: { x: 0, z: B2 + 1.4 }, yaw: 0, need: 'grand', level: 1 },
+    { id: 'liftB2', name: 'エレベーター（地下1階 闇取引所へ）', door: { x0: -0.85, z0: B2 - 0.15, x1: 0.85, z1: B2 + 0.1 }, doorH: 2.2, reach: 1.4, to: { x: 5.3, z: (HIDDEN.z0 + HIDDEN.z1) / 2 }, yaw: -Math.PI / 2, need: null, level: 2 },
+    { id: 'vipIn', name: 'VIP HIGH ROLLER', door: grand.vipDoor, doorH: 2.6, reach: 1.4, to: { x: 0, z: B2 + 30.3 }, yaw: 0, need: 'vip', level: 2 },
+    { id: 'vipOut', name: '高級カジノへ', door: grand.vipDoorIn, doorH: 2.6, reach: 1.4, to: { x: 0, z: B2 + 26.2 }, yaw: Math.PI, need: null, level: 2 },
+  ];
   const npcs: UgNpcDef[] = [
     { id: 'bartender', role: 'bartender', name: 'バーテンダー', pos: { x: 0, z: 10 }, yaw: Math.PI },
     { id: 'merchant', role: 'merchant', name: '商人', pos: market.merchant, yaw: Math.PI },
+    { id: 'grandBartender', role: 'bartender', name: 'バーテンダー', pos: { x: 11.4, z: B2 + 26.7 }, yaw: Math.PI },
+    { id: 'concierge', role: 'concierge', name: 'VIP 受付', pos: { x: 2.7, z: B2 + 26.7 }, yaw: Math.PI },
     ...tables
       .filter((t) => t.dealer)
       .map((t): UgNpcDef => ({ id: `dealer:${t.id}`, role: 'dealer', name: 'ディーラー', pos: t.dealer!, yaw: yawTo(t.dealer!, t.pos), tableId: t.id })),
@@ -202,14 +297,39 @@ export const UG_MAP = (() => {
     { x0: 4, z0: -5.6, x1: 9.6, z1: -4.7 },
     { x0: 8.7, z0: -5.6, x1: 9.6, z1: -1.2 },
     { x0: 5.6, z0: -3.9, x1: 7.6, z1: -2.6 },
-    // 闇取引所の両側の棚
+    // 闇取引所の両側の棚（東の棚のまん中は隠しエレベーターの扉）
     { x0: -7, z0: 29, x1: -6.2, z1: 35 },
     { x0: 6.2, z0: 29, x1: 7, z1: 35 },
+    // ── 地下 2 階 ──
+    grand.bar,
+    ...grand.pillars.map((p) => ({ x0: p.x - 0.45, z0: p.z - 0.45, x1: p.x + 0.45, z1: p.z + 0.45 })),
+    // VIP の扉の両わきのベルベットのロープの柱
+    { x0: -1.95, z0: B2 + 26.75, x1: -1.65, z1: B2 + 27.05 },
+    { x0: 1.65, z0: B2 + 26.75, x1: 1.95, z1: B2 + 27.05 },
+    ...vip.sofas,
+    vip.table,
+    vip.shelf,
   ];
   // スロットコーナーの奥の壁の、ジャックポットの大きな表示
   const slots = { board: { x: 23, z: -10.4, y: 3.08, w: 6.4, h: 1.2 } };
-  return { floors, elevator, bar, market, tables, npcs, obstacles, slots };
+  return { floors, elevator, bar, market, tables, npcs, obstacles, slots, gates, grand, vip, hidden: HIDDEN };
 })();
+
+/** その場所が地下何階か（地下 2 階は z が UG_B2_Z の近くより北） */
+export function ugLevelOf(p: Vec2): UgLevel {
+  return p.z >= UG_B2_Z - 20 ? 2 : 1;
+}
+
+export function ugGate(id: string): UgGateDef | undefined {
+  return UG_MAP.gates.find((g) => g.id === id);
+}
+
+/** 扉の縁までの水平の距離 */
+export function ugGateDist(g: UgGateDef, p: Vec2): number {
+  const dx = Math.max(g.door.x0 - p.x, 0, p.x - g.door.x1);
+  const dz = Math.max(g.door.z0 - p.z, 0, p.z - g.door.z1);
+  return Math.hypot(dx, dz);
+}
 
 /** 台のぶつかる箱（台の向きに合わせる。向きは 90° 単位） */
 export function tableRect(t: Pick<UgTableDef, 'pos' | 'yaw' | 'w' | 'd'>): UgRect {
@@ -225,14 +345,19 @@ export function ugTable(id: string): UgTableDef | undefined {
 
 const inside = (p: Vec2, r: UgRect, pad = 0) => p.x > r.x0 - pad && p.x < r.x1 + pad && p.z > r.z0 - pad && p.z < r.z1 + pad;
 
-/** 床の上か（どれかの床の中） */
+/** 床の上か（どれかの歩ける床の中） */
 export function ugOnFloor(p: Vec2): boolean {
+  return UG_MAP.floors.some((f) => f.walk !== false && p.x >= f.x0 && p.x <= f.x1 && p.z >= f.z0 && p.z <= f.z1);
+}
+
+/** 壁を作らない所か（歩ける床と、エレベーターのかご） */
+function ugInsideShell(p: Vec2): boolean {
   return UG_MAP.floors.some((f) => p.x >= f.x0 && p.x <= f.x1 && p.z >= f.z0 && p.z <= f.z1);
 }
 
 /** どの場所か（床が重なる所は先に書いた方） */
 export function ugAreaAt(p: Vec2): UgArea | null {
-  return UG_MAP.floors.find((f) => p.x >= f.x0 && p.x <= f.x1 && p.z >= f.z0 && p.z <= f.z1)?.area ?? null;
+  return UG_MAP.floors.find((f) => f.walk !== false && p.x >= f.x0 && p.x <= f.x1 && p.z >= f.z0 && p.z <= f.z1)?.area ?? null;
 }
 
 /**
@@ -331,8 +456,8 @@ export function ugWalls(): UgWall[] {
       for (let i = 0; i < n; i++) {
         const t = (i + 0.5) / n;
         const p = { x: e.a.x + (e.b.x - e.a.x) * t + e.out.x * 0.05, z: e.a.z + (e.b.z - e.a.z) * t + e.out.z * 0.05 };
-        // 外側が床でなく、内側（床の中）は床 → 壁
-        const wall = !ugOnFloor(p);
+        // 外側が床（かごも含む）でなく、内側（床の中）は床 → 壁
+        const wall = !ugInsideShell(p);
         if (wall && run === null) run = i;
         if (!wall) flush(i);
       }

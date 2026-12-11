@@ -22,9 +22,15 @@ import {
   UG_RENEW_MS,
   SLOT,
   giveShapeProblem,
+  ugGate,
+  ugGateDist,
   ugTable,
   ugWalkable,
   UG_IDLE_MS,
+  type UgGateCode,
+  type UgGateId,
+  type UgGateInfo,
+  type UgGateResult,
   type ArmorySummary,
   type MjAction,
   type MjCall,
@@ -105,6 +111,10 @@ export class UndergroundRoom extends DurableObject<Env> {
   private casino: UgCasino;
   private trades: UgTrades;
   private ticking = false;
+  /** 扉（隠しエレベーター・VIP）の条件を市場に問い合わせ中の人 */
+  private gating = new Set<string>();
+  /** 扉の問い合わせの最後の時刻（市場の DO への問い合わせは 1 人 1 秒に 1 回まで。無料枠） */
+  private gateAt = new Map<string, number>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -320,6 +330,12 @@ export class UndergroundRoom extends DurableObject<Env> {
         this.startLoop();
         return;
       }
+      case 'gate': {
+        const r = await this.useGate(ws, a, msg.gate, msg.pay === true);
+        this.send(ws, { t: 'res', rid: msg.rid, ...r });
+        this.startLoop();
+        return;
+      }
       case 'trade': {
         const r = await this.trades.op(a.pid, msg.op);
         this.send(ws, { t: 'res', rid: msg.rid, ok: r.ok, reason: r.reason });
@@ -415,6 +431,7 @@ export class UndergroundRoom extends DurableObject<Env> {
     if (this.members.delete(a.pid)) {
       this.broadcast({ t: 'part', pid: a.pid });
       this.trades.drop(a.pid);
+      this.gateAt.delete(a.pid);
       // 台の席にいる人は、勝負が自動で続く（戻れば続きから。60秒戻らなければ勝負の終わりで席を立つ）。札は席を立つまで延ばす
       if (this.casino.isSeated(a.pid)) this.casino.away(a.pid, true, Date.now());
       else await this.leaveMarket(a.companyId);
@@ -434,6 +451,77 @@ export class UndergroundRoom extends DurableObject<Env> {
       // もう閉じている
     }
     void this.drop(ws);
+  }
+
+  // ───────────────────────── 階を移る扉（統合カジノ 2026-12-11） ─────────────────────────
+
+  /**
+   * 扉を使う: 扉の近くにいて席に着いていなければ、条件（隠しエレベーター: 総資産 1 億円以上、VIP: 100 億円以上と今日の入場料）を
+   * 市場の DO で確かめ、通れれば向こう側へ位置を移す（端末が勝手に移っても、位置の確かめで戻される）
+   */
+  private async useGate(ws: WebSocket, a: Attachment, id: UgGateId, pay: boolean): Promise<{ ok: boolean; reason?: string; money?: number; gate?: UgGateInfo & { code?: UgGateCode } }> {
+    const g = ugGate(id);
+    const me = this.members.get(a.pid);
+    if (!g || !me) return { ok: false, reason: '扉がありません' };
+    // 端末の手の届く距離より少し甘く見る（位置は 4Hz でしか届かない）
+    if (ugGateDist(g, me) > g.reach + 0.8) return { ok: false, reason: '扉から離れています。近づいてからもう一度お試しください' };
+    if (this.casino.isSeated(a.pid)) return { ok: false, reason: '台の席を立ってからお使いください' };
+    if (this.gating.has(a.pid)) return { ok: false, reason: '前の操作を処理しています' };
+    let money: number | undefined;
+    let gate: UgGateInfo | undefined;
+    if (g.need) {
+      const now = Date.now();
+      if (now - (this.gateAt.get(a.pid) ?? 0) < 1000) return { ok: false, reason: '少し待ってからもう一度お試しください' };
+      this.gateAt.set(a.pid, now);
+      this.gating.add(a.pid);
+      try {
+        const r = await this.marketGate(a.pid, g.need, pay);
+        if (!r.ok) return { ok: false, reason: r.reason, ...(r.info ? { gate: { ...r.info, code: r.code } } : {}) };
+        money = r.money;
+        gate = r.info;
+      } finally {
+        this.gating.delete(a.pid);
+      }
+    }
+    // 問い合わせの間に出た・席に着いた（VIP の入場料を払っていれば、今日のうちはまた入れる）
+    const cur = this.members.get(a.pid);
+    if (!cur || this.casino.isSeated(a.pid)) return { ok: false, reason: '乗れませんでした。もう一度お試しください', money };
+    const now = Date.now();
+    cur.x = g.to.x;
+    cur.z = g.to.z;
+    cur.yaw = g.yaw;
+    cur.mv = false;
+    cur.g = null;
+    cur.gUntil = 0;
+    cur.posAt = now;
+    cur.dirty = true;
+    a.x = g.to.x;
+    a.z = g.to.z;
+    a.yaw = g.yaw;
+    a.g = null;
+    ws.serializeAttachment(a);
+    // 取引の途中なら取り消す（別の階・部屋へ行った）
+    this.trades.drop(a.pid, '相手がほかの階へ移ったので、取引は取り消しになりました');
+    this.send(ws, { t: 'correct', x: g.to.x, z: g.to.z });
+    return { ok: true, money, ...(gate ? { gate } : {}) };
+  }
+
+  private async marketGate(ownerId: string, kind: 'grand' | 'vip', pay: boolean): Promise<UgGateResult> {
+    const st = this.market();
+    if (!st) return { ok: false, code: 'state', reason: '市場につながりません' };
+    try {
+      const res = await st.fetch('https://market/internal/underground/gate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [MARKET_IDENTITY.playerId]: 'underground' },
+        body: JSON.stringify({ ownerId, kind, pay }),
+      });
+      const b = (await res.json()) as UgGateResult & { message?: string };
+      if (b.ok === true) return b;
+      return { ok: false, code: b.code ?? 'state', reason: b.reason ?? b.message ?? '乗れませんでした', ...(b.info ? { info: b.info } : {}) };
+    } catch (e) {
+      log('warn', 'ug_gate_failed', { error: String(e) });
+      return { ok: false, code: 'state', reason: '市場につながりませんでした。もう一度お試しください' };
+    }
   }
 
   // ───────────────────────── 配る ─────────────────────────
@@ -714,12 +802,18 @@ export function parseUgMsg(v: unknown): UgClientMsg | null {
       const op = parseTradeOp(v.op);
       return op ? { t: 'trade', rid: v.rid, op } : null;
     }
+    case 'gate':
+      return typeof v.rid === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v.rid) && typeof v.gate === 'string' && GATE_IDS.has(v.gate) && (v.pay === undefined || typeof v.pay === 'boolean')
+        ? { t: 'gate', rid: v.rid, gate: v.gate as UgGateId, ...(v.pay === true ? { pay: true } : {}) }
+        : null;
     case 'leave':
       return { t: 'leave' };
     default:
       return null;
   }
 }
+
+const GATE_IDS = new Set<string>(UG_MAP.gates.map((g) => g.id));
 
 const TABLE_ACTIONS = new Set(['hit', 'stand', 'double', 'split', 'surrender', 'insurance', 'noInsurance', 'fold', 'check', 'call', 'raise', 'allin']);
 const isAmount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= 1e13;
