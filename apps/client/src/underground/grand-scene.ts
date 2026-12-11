@@ -325,21 +325,11 @@ export function buildGrand(b: GeoBuilder): GrandParts {
     b.cyl(G.gold(), 0.16, 0.18, 0.03, 16, { x: sx, y: 0, z: sz });
     b.cyl(G.leatherRed(), 0.2, 0.2, 0.08, 16, { x: sx, y: 0.72, z: sz });
   }
-  // 大型モニター（北の壁の西。大当たりの知らせを出す所。G3）
+  // 大型モニター（北の壁の西。大当たりの知らせを出す所。G3）。枠だけここで作り、画面は動く板（bigwin-board.ts）を UgScene で貼る
   const mon = UG_MAP.grand.monitor;
   b.box(G.black(), mon.w + 0.3, mon.h + 0.3, 0.12, { x: mon.x, y: mon.y, z: mon.z - 0.06 });
   b.box(G.gold(), mon.w + 0.36, 0.05, 0.14, { x: mon.x, y: mon.y + mon.h / 2 + 0.17, z: mon.z - 0.06 });
   b.box(G.gold(), mon.w + 0.36, 0.05, 0.14, { x: mon.x, y: mon.y - mon.h / 2 - 0.17, z: mon.z - 0.06 });
-  b.box(
-    signMat('monitor', [
-      { text: 'JIRO GRAND CASINO', size: 96 },
-      { text: 'WIN 1,000万 ・ BIG WIN 1億 ・ MEGA WIN 10億 ・ JACKPOT 100億', size: 34, color: '#e8dcc0' },
-    ]),
-    mon.w,
-    mon.h,
-    0.02,
-    { x: mon.x, y: mon.y, z: mon.z - 0.13 },
-  );
   // VIP の入口: 金のアーチの枠・看板・ベルベットのロープ
   const vd = rectC(UG_MAP.grand.vipDoor);
   const doorH = 2.6;

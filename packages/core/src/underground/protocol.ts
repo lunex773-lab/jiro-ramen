@@ -6,6 +6,7 @@ import type { ArmorySummary } from './blackmarket';
 import type { BjAction, BjView } from './blackjack';
 import type { ChView } from './chinchiro';
 import type { CsMe, CsPeriod, CsRanking } from './casino-stats';
+import type { BigWin } from './bigwin';
 import type { UgGateCode, UgGateInfo } from './grand';
 import type { UgGateId } from './map';
 import type { HeAction, HeView } from './holdem';
@@ -84,12 +85,15 @@ export type UgClientMsg =
   /** ☰ メニュー（統合カジノ G2 2026-12-11）: 収支のランキング（今週・先週・生涯）・自分の収支と履歴と VIP の様子 */
   | { t: 'menu'; q: 'rank'; period: CsPeriod }
   | { t: 'menu'; q: 'me' }
+  /** ☰ メニュー（統合カジノ G3）: 最近の大当たり */
+  | { t: 'menu'; q: 'wins' }
   | { t: 'leave' };
 
 export type UgServerMsg =
   // 生きている知らせ（hb）への自動の返事（サーバーを起こさずに返す。端末は読み捨てる）
   | { t: 'hbok' }
-  | { t: 'welcome'; you: string; name: string; members: UgMemberView[]; spawn: { x: number; z: number; yaw: number } }
+  /** wins: 最近の大当たり（大型モニター用。統合カジノ G3。古いサーバーは送らない） */
+  | { t: 'welcome'; you: string; name: string; members: UgMemberView[]; spawn: { x: number; z: number; yaw: number }; wins?: BigWin[]; /** 地下 2 階に行ったことがある（大当たりの場所をぼかすかどうか。統合カジノ G3） */ b2?: true }
   | { t: 'members'; m: UgMemberView[] }
   | { t: 'part'; pid: string }
   /** 動いてはいけない所・速すぎる動きだった。この位置に戻す */
@@ -108,7 +112,10 @@ export type UgServerMsg =
   | { t: 'jackpot'; name: string; coins: number; machine: string; at: number }
   /** ☰ メニューの答え（頼んだ人にだけ） */
   | { t: 'menu'; q: 'rank'; rank: CsRanking }
-  | { t: 'menu'; q: 'me'; me: CsMe };
+  | { t: 'menu'; q: 'me'; me: CsMe }
+  | { t: 'menu'; q: 'wins'; wins: BigWin[] }
+  /** 大当たり（統合カジノ G3。地下にいる全員に一度だけ。スロットの JP は今までどおり jackpot で知らせる） */
+  | { t: 'bigwin'; w: BigWin };
 
 export type UgByeCode = 'full' | 'replaced' | 'version' | 'left' | 'closed' | 'idle';
 

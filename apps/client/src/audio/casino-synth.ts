@@ -46,6 +46,10 @@ export type SfxId =
   | 'uiConfirm'
   | 'cash'
   | 'gesture'
+  // 大当たり（統合カジノ G3）: BIG WIN・MEGA WIN 以上・館内放送のチャイム
+  | 'bigWin'
+  | 'megaWin'
+  | 'chime'
   // 環境音（ときどき 1 回だけ鳴る。鳴り続ける音は作らない）
   | 'glass'
   | 'ice'
@@ -59,6 +63,7 @@ export const SFX_IDS: readonly SfxId[] = [
   'tileDraw', 'tileDiscard', 'tilePlace', 'riichi', 'ron', 'tsumo', 'dora', 'score', 'mjShuffle', 'mjDraw', 'mjEnd',
   'diceBowl', 'diceTable', 'chinBig', 'chinBad',
   'elevDing', 'door', 'elevHum', 'uiTick', 'uiOpen', 'uiConfirm', 'cash', 'gesture',
+  'bigWin', 'megaWin', 'chime',
   'glass', 'ice', 'pour', 'cup', 'page',
 ];
 
@@ -457,6 +462,31 @@ export function renderSfx(id: SfxId, variant = 0, sr = SFX_SR): Float32Array {
       b.modes(0, [[72, 1.2, 1], [144, 0.8, 0.35], [216, 0.6, 0.12]], 1, 0.5);
       b.noise(0, 2.0, 180, 240, 1, 0.25, swell, r, 'low');
       return b.done(0.22);
+    case 'bigWin': {
+      // BIG WIN: 低く温かい鐘の上に、明るい長三和音が駆け上がり、きらめきが降る
+      b = new Buf(sr, 2.4);
+      b.modes(0, [[98, 0.35, 1], [196, 0.18, 0.35]], 0.5, 0.004);
+      b.bell(0, 261.6, 0.35, 1.8, 0.6);
+      [523.3, 659.3, 784, 1046.5, 1318.5].forEach((f, i) => b.bell(0.04 + i * 0.09, f, 0.5, 1.3));
+      for (let i = 0; i < 10; i++) b.bell(0.55 + i * 0.08 + r() * 0.03, 2093 + r() * 1400, 0.1, 0.5, 0.5);
+      return b.done(0.58);
+    }
+    case 'megaWin': {
+      // MEGA WIN 以上: 太鼓のような低い一打と、2 つの和音（属和音 → 主和音）のファンファーレ、長く降るきらめき
+      b = new Buf(sr, 2.5);
+      b.modes(0, [[62, 0.5, 1], [124, 0.25, 0.45], [186, 0.12, 0.2]], 0.7, 0.003);
+      b.noise(0, 0.08, 900, 300, 0.8, 0.35, decay(4), r, 'low');
+      [392, 493.9, 587.3, 784].forEach((f, i) => b.bell(0.02 + i * 0.05, f, 0.42, 0.7));
+      b.modes(0.5, [[65.4, 0.45, 1], [130.8, 0.2, 0.4]], 0.6, 0.003);
+      [523.3, 659.3, 784, 1046.5, 1568].forEach((f, i) => b.bell(0.5 + i * 0.06, f, 0.5, 1.5));
+      for (let i = 0; i < 18; i++) b.bell(0.9 + i * 0.07 + r() * 0.03, 2349 + r() * 1800, 0.09, 0.45, 0.5);
+      return b.done(0.6);
+    }
+    case 'chime':
+      // 館内放送のチャイム（4 つの音で上がる。オリジナル）
+      b = new Buf(sr, 2.2);
+      [698.5, 880, 1046.5, 1396.9].forEach((f, i) => b.bell(i * 0.3, f, 0.45, 1.0, 0.45));
+      return b.done(0.42);
     case 'uiTick':
       b = new Buf(sr, 0.03);
       b.modes(0, [[3000, 0.004, 1], [1500, 0.003, 0.3]]);
@@ -530,5 +560,6 @@ export const SFX_PRIORITY: Record<SfxId, 0 | 1 | 2 | 3 | 4> = {
   tileDraw: 2, tileDiscard: 2, tilePlace: 2, riichi: 1, ron: 0, tsumo: 0, dora: 2, score: 2, mjShuffle: 3, mjDraw: 1, mjEnd: 1,
   diceBowl: 2, diceTable: 2, chinBig: 0, chinBad: 1,
   elevDing: 3, door: 3, elevHum: 3, uiTick: 3, uiOpen: 3, uiConfirm: 3, cash: 3, gesture: 3,
+  bigWin: 0, megaWin: 0, chime: 1,
   glass: 4, ice: 4, pour: 4, cup: 4, page: 4,
 };

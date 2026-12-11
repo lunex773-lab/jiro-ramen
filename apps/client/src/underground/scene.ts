@@ -21,12 +21,15 @@ import {
   type UgNpcDef,
   type UgTableDef,
   type Vec2,
+  type BigWin,
 } from '@jiro/core';
 import { createCharacter, type CharacterAct, type CharacterModel } from '../render/models/character';
 import { cached, GeoBuilder, meshesFromMerged } from '../render/models/common';
 import { canvasTexture } from '../render/models/textures';
 import { createWeapon } from '../render/models/weapons';
 import { SlotCorner } from './slot-scene';
+import { BigWinBoard } from './bigwin-board';
+import { bigWinPlace } from './bigwin-fx';
 import { buildGrand, G, grandFloorMat, grandWallMat } from './grand-scene';
 
 const HORIZONTAL_FOV = 100;
@@ -513,8 +516,9 @@ function buildBar(b: GeoBuilder): void {
     stool(c.x0 - 0.45, z);
     stool(c.x1 + 0.45, z);
   }
-  // ペンダントライト（カウンターの上に一列）
+  // ペンダントライト（カウンターの上に一列）。まん中の 2 つは外す（大当たりの大型モニターの前をあける。統合カジノ G3）
   for (let i = 0; i < 5; i++) {
+    if (i === 2) continue;
     const x = c.x0 + 0.6 + (i * (w - 1.2)) / 4;
     for (const z of [c.z0 + 0.25, c.z1 - 0.25]) {
       b.cyl(M.black(), 0.006, 0.006, 1.4, 4, { x, y: 4.6 - 0.7, z });
@@ -522,6 +526,30 @@ function buildBar(b: GeoBuilder): void {
       b.cyl(M.glow(), 0.13, 0.13, 0.01, 14, { x, y: 4.6 - 1.545, z });
     }
   }
+}
+
+/** 地下 1 階のバーの上の大型モニター（統合カジノ G3。天井から 4 本の棒でつるした 4 面の箱。ペンダントライトの 2 列の間） */
+const BAR_MON = { y: 3.62, w: 2.2, h: 1.02 };
+
+function buildBarMonitor(b: GeoBuilder): void {
+  const { x, z } = UG_MAP.bar.center;
+  const { y, w, h } = BAR_MON;
+  b.box(M.black(), w - 0.02, h + 0.1, w - 0.02, { x, y, z });
+  b.box(M.brass(), w + 0.06, 0.04, w + 0.06, { x, y: y + h / 2 + 0.05, z });
+  b.box(M.brass(), w + 0.06, 0.04, w + 0.06, { x, y: y - h / 2 - 0.05, z });
+  const top = y + h / 2 + 0.07;
+  for (const [sx, sz] of [
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ] as const)
+    b.cyl(M.brass(), 0.014, 0.014, 4.6 - top, 6, { x: x + sx * w * 0.36, y: top, z: z + sz * w * 0.36 });
+}
+
+/** 大当たりの板を貼る面（光に左右されない） */
+function boardMesh(board: BigWinBoard, w: number, h: number): THREE.Mesh {
+  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: board.tex }));
 }
 
 /** ホールの柱（黒いコンクリートに真ちゅうの壁付け灯） */
@@ -817,6 +845,13 @@ export class UgScene {
   private b2LeafR: THREE.Group;
   private vipOuter: { g: THREE.Group; sign: number }[];
   private vipInner: { g: THREE.Group; sign: number }[];
+  /** 大当たりの大型モニター（統合カジノ G3）。1 = 地下 1 階のバーの上、2 = 高級カジノの北の壁 */
+  private boards: Record<UgLevel, BigWinBoard>;
+  /** 地下 1 階のモニターの場所の言い方（地下 2 階を知らない人にはぼかす。UgMode が決める） */
+  placeB1: (w: BigWin) => string = (w) => bigWinPlace(w, false);
+  /** 高級カジノのシャンデリアが光る残りの秒数 */
+  private bwGlow = 0;
+  private time = 0;
 
   constructor(private renderer: THREE.WebGLRenderer) {
     this.camera.rotation.order = 'YXZ';
@@ -829,6 +864,7 @@ export class UgScene {
     buildPillars(b);
     buildLounge(b);
     buildTables(b);
+    buildBarMonitor(b);
     const extra = new THREE.Group();
     this.hidden = buildMarket(b, extra);
     const el = buildElevator(b);
@@ -851,6 +887,24 @@ export class UgScene {
     L2.add(meshesFromMerged(b2.merged()));
     L2.add(grand.group);
     L2.add(el2.group);
+    // 大当たりの大型モニター（統合カジノ G3）
+    const mon = UG_MAP.grand.monitor;
+    this.boards = {
+      1: new BigWinBoard({ title: 'JIRO CASINO', sub: 'BIG WIN ¥1億〜', w: 768, h: 360, place: (w) => this.placeB1(w) }),
+      2: new BigWinBoard({ title: 'JIRO GRAND CASINO', sub: 'BIG WIN ¥1億〜 ・ MEGA WIN ¥10億〜 ・ JACKPOT ¥100億〜', w: 1024, h: 296, place: (w) => bigWinPlace(w, true) }),
+    };
+    const gm = boardMesh(this.boards[2], mon.w, mon.h);
+    gm.position.set(mon.x, mon.y, mon.z - 0.125);
+    gm.rotation.y = Math.PI;
+    L2.add(gm);
+    const bc = UG_MAP.bar.center;
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      const m = boardMesh(this.boards[1], BAR_MON.w - 0.1, BAR_MON.h - 0.04);
+      m.position.set(bc.x + Math.sin(a) * (BAR_MON.w / 2 + 0.002), BAR_MON.y, bc.z + Math.cos(a) * (BAR_MON.w / 2 + 0.002));
+      m.rotation.y = a;
+      L1.add(m);
+    }
     this.scene.add(L1, L2);
     // 明かり: 暖色の環境光と、少しの点光源（バー・カジノ・麻雀・闇取引所）
     this.hemi = new THREE.HemisphereLight('#ffd6a8', '#3a2418', 1.35);
@@ -873,6 +927,20 @@ export class UgScene {
       this.npcs.push({ def, model });
     }
     this.applyLevel();
+  }
+
+  /** 最近の大当たり（入ったとき。大型モニターの一覧） */
+  setBigWins(list: readonly BigWin[]): void {
+    this.boards[1].setWins(list);
+    this.boards[2].setWins(list);
+  }
+
+  /** 新しい大当たり: モニターに大きく出し、高級カジノのシャンデリアを光らせる */
+  bigWin(w: BigWin): void {
+    this.boards[1].push(w, this.time);
+    this.boards[2].push(w, this.time);
+    const sec = w.k === 'big' ? 4 : w.k === 'mega' ? 7 : w.k === 'jackpot' ? 10 : 6;
+    this.bwGlow = Math.max(this.bwGlow, sec);
   }
 
   /** 今いる階（その階だけ描き、明かりをその階に置く） */
@@ -987,6 +1055,20 @@ export class UgScene {
     const baseI = this.level === 2 ? 1.5 : 1.35;
     this.hemi.color.set(glow > 0 ? (Math.sin(t * 8) > 0 ? '#ffd54a' : '#fff0c0') : base);
     this.hemi.intensity = glow > 0 ? baseI + 0.9 * Math.max(0, Math.sin(t * 8)) * Math.min(1, glow / 2) : baseI;
+    // 大当たり（統合カジノ G3）: 今いる階のモニターだけ描き直す。高級カジノではシャンデリアと金の帯が脈打ち、環境光も金色に
+    this.time = t;
+    this.boards[this.level].update(t);
+    if (this.bwGlow > 0) {
+      this.bwGlow = Math.max(0, this.bwGlow - dt);
+      const fade = Math.min(1, this.bwGlow / 1.5);
+      const pulse = this.bwGlow > 0 ? (0.5 + 0.5 * Math.sin(t * 6)) * fade : 0;
+      G.crystal().emissiveIntensity = 2.2 + 2.6 * pulse;
+      G.goldGlow().emissiveIntensity = 1.5 + 1.8 * pulse;
+      if (this.level === 2 && glow <= 0) {
+        this.hemi.color.set(pulse > 0.5 ? '#ffe08a' : base);
+        this.hemi.intensity = baseI + 0.5 * pulse;
+      }
+    }
     const target = this.elevatorOpen ? 0.53 : 0;
     const dd = target - this.slide;
     this.slide += Math.sign(dd) * Math.min(Math.abs(dd), dt * 0.7);
@@ -1016,6 +1098,8 @@ export class UgScene {
 
   dispose(): void {
     this.slots.dispose();
+    this.boards[1].dispose();
+    this.boards[2].dispose();
     for (const c of this.members.values()) c.model.dispose();
     for (const n of this.npcs) n.model.dispose();
     this.members.clear();

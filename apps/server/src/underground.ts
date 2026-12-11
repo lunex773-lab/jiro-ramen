@@ -13,7 +13,10 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
   BALANCE,
+  BIGWIN,
   GRAND,
+  UG_GAME_NAME,
+  bigWinToMarket,
   UG_CLOSE,
   UG_GESTURES,
   UG_MAP,
@@ -153,6 +156,11 @@ export class UndergroundRoom extends DurableObject<Env> {
       onJackpot: (name, coins, machine, at) => {
         this.broadcast({ t: 'jackpot', name, coins, machine, at });
         void this.marketJackpot(name, coins * SLOT.coinYen, at);
+      },
+      // 大当たり（統合カジノ G3）: 地下の全員に一度だけ。MEGA WIN 以上は地上の市場の画面にも残す
+      onBigWin: (w) => {
+        this.broadcast({ t: 'bigwin', w });
+        if (w.k !== 'jp' && bigWinToMarket(w)) void this.marketJackpot(w.name, w.yen, w.at, { k: w.k === 'jackpot' ? 'jackpot' : 'mega', game: UG_GAME_NAME[w.game], lv: w.lv });
       },
       onUnseat: (pid, cid) => {
         const m = this.members.get(pid);
@@ -341,6 +349,7 @@ export class UndergroundRoom extends DurableObject<Env> {
         // ☰ メニュー（統合カジノ G2）: 記録はこの DO のメモリから（読むのは最初の 1 回だけ）。頼んだ人にだけ返す
         const at = Date.now();
         if (msg.q === 'rank') this.send(ws, { t: 'menu', q: 'rank', rank: await this.casino.rank(msg.period, a.pid, at) });
+        else if (msg.q === 'wins') this.send(ws, { t: 'menu', q: 'wins', wins: await this.casino.recentWins() });
         else this.send(ws, { t: 'menu', q: 'me', me: await this.casino.me(a.pid, a.name, at) });
         return;
       }
@@ -418,7 +427,10 @@ export class UndergroundRoom extends DurableObject<Env> {
       this.casino.away(a.pid, false, Date.now());
       m.g = 'sit';
     }
-    this.send(ws, { t: 'welcome', you: a.pid, name: a.name, members: [...this.members.values()].map(view), spawn: { x: a.x, z: a.z, yaw: a.yaw } });
+    // 最近の大当たり（大型モニター用。統合カジノ G3。なければ送らない）
+    const wins = await this.casino.recentWins(BIGWIN.welcome);
+    const b2 = await this.casino.visitedB2(a.pid);
+    this.send(ws, { t: 'welcome', you: a.pid, name: a.name, members: [...this.members.values()].map(view), spawn: { x: a.x, z: a.z, yaw: a.yaw }, ...(wins.length > 0 ? { wins } : {}), ...(b2 ? { b2: true as const } : {}) });
     for (const id of this.casino.ids()) {
       const v = this.casino.viewFor(id, a.pid);
       if (v) this.send(ws, { t: 'table', view: v });
@@ -752,14 +764,14 @@ export class UndergroundRoom extends DurableObject<Env> {
   }
 
   /** 地上の市場の画面に、ジャックポットの知らせを残す（めったにない。1 回だけ書く） */
-  private async marketJackpot(name: string, yen: number, at: number): Promise<void> {
+  private async marketJackpot(name: string, yen: number, at: number, extra?: { k: 'mega' | 'jackpot'; game: string; lv: 1 | 2 }): Promise<void> {
     const st = this.market();
     if (!st) return;
     try {
       await st.fetch('https://market/internal/underground/jackpot', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', [MARKET_IDENTITY.playerId]: 'underground' },
-        body: JSON.stringify({ name, yen, at }),
+        body: JSON.stringify({ name, yen, at, ...(extra ?? {}) }),
       });
     } catch (e) {
       log('warn', 'ug_jackpot_news_failed', { error: String(e) });
@@ -821,6 +833,7 @@ export function parseUgMsg(v: unknown): UgClientMsg | null {
         : null;
     case 'menu':
       if (v.q === 'me') return { t: 'menu', q: 'me' };
+      if (v.q === 'wins') return { t: 'menu', q: 'wins' };
       return v.q === 'rank' && (v.period === 'week' || v.period === 'last' || v.period === 'life') ? { t: 'menu', q: 'rank', period: v.period } : null;
     case 'leave':
       return { t: 'leave' };

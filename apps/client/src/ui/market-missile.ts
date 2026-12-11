@@ -38,13 +38,19 @@ export function strikeBanner(v: StrikeView | undefined, now: number): HTMLElemen
   );
 }
 
-/** 地下のスロットのジャックポットの知らせ（オーナーの指示 2026-12-02: 地上の市場の画面にも。最近 3 件） */
-export function jackpotBanner(list: { name: string; yen: number; at: number }[] | undefined, now: number): HTMLElement | null {
+/** 地下のスロットのジャックポットの知らせ（オーナーの指示 2026-12-02: 地上の市場の画面にも。最近 3 件）。
+ *  統合カジノ G3（2026-12-11）: MEGA WIN（¥10億〜）・JACKPOT（¥100億〜）も残す。地下 2 階の台は「特別な台」とぼかす（隠しエレベーターは秘密） */
+export function jackpotBanner(list: { name: string; yen: number; at: number; k?: 'jp' | 'mega' | 'jackpot'; game?: string; lv?: 1 | 2 }[] | undefined, now: number): HTMLElement | null {
   const items = (list ?? []).filter((x) => now - x.at <= NEWS_MS).slice(0, 3);
   if (items.length === 0) return null;
+  const yen = (n: number) => `¥${n.toLocaleString('ja-JP')}`;
   return h(
     'section',
     { class: 'jp-banner', 'data-jackpot-banner': '' },
-    items.map((x) => h('p', null, `🎰 地下のスロットで ${x.name} が JACKPOT ¥${x.yen.toLocaleString('ja-JP')} を当てました！`)),
+    items.map((x) => {
+      if (x.k !== 'mega' && x.k !== 'jackpot') return h('p', null, `🎰 地下のスロットで ${x.name} が JACKPOT ${yen(x.yen)} を当てました！`);
+      const where = x.lv === 2 ? `地下の特別な台${x.game ? `（${x.game}）` : ''}` : `地下の${x.game ?? 'カジノ'}`;
+      return h('p', { class: `jp-${x.k}`, 'data-jackpot-kind': x.k }, `${x.k === 'jackpot' ? '👑' : '💰'} ${where}で ${x.name} が ${x.k === 'jackpot' ? 'JACKPOT' : 'MEGA WIN'} ${yen(x.yen)} を獲得しました！`);
+    }),
   );
 }

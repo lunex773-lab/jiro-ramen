@@ -3,17 +3,20 @@
 // ゲーム中（台の全画面）でも開ける。後ろを覆う幕は出さず、メニューの板の外はそのまま触れる（ゲームの操作を妨げない）。
 // 閉じれば元の画面に戻る。数字はサーバー（地下の DO）の記録を WebSocket で頼んで出す（開いたときだけ。10 秒は前の答えを使う）。
 // 地下 2 階（高級カジノ）と VIP の案内は、地下 2 階に行ったことのある人だけに出す（隠しエレベーターは秘密。オーナーの指示 2026-12-11）
+// G3: 「最近の大当たり」（最近の 20 件。オーナーの指示 2026-12-11）。地下 2 階の大当たりは、行ったことのない人には場所をぼかす
 
-import { CSTAT, GRAND, SLOT_MODELS, UG_GAME_NAME, UG_MAP, jstParts, scopeRange, ugLevelOf, ugTable, type CsMe, type CsPeriod, type CsRanking, type UgGame, type UgServerMsg, type UgTableDef } from '@jiro/core';
+import { BIGWIN, BIGWIN_LABEL, CSTAT, GRAND, SLOT_MODELS, UG_GAME_NAME, UG_MAP, jstParts, scopeRange, ugLevelOf, ugTable, type BigWin, type CsMe, type CsPeriod, type CsRanking, type UgGame, type UgServerMsg, type UgTableDef } from '@jiro/core';
+import { bigWinPlace } from './bigwin-fx';
 import { h, replace } from '../ui/dom';
 
-type View = 'list' | 'week' | 'life' | 'me' | 'hist' | 'vip' | 'guide';
+type View = 'list' | 'week' | 'life' | 'me' | 'hist' | 'wins' | 'vip' | 'guide';
 
 const ITEMS: { id: Exclude<View, 'list'>; icon: string; label: string; b2?: boolean }[] = [
   { id: 'week', icon: '🏆', label: '週間収支ランキング' },
   { id: 'life', icon: '👑', label: '生涯収支ランキング' },
   { id: 'me', icon: '💰', label: '自分のカジノ収支' },
   { id: 'hist', icon: '🧾', label: 'ゲーム履歴' },
+  { id: 'wins', icon: '🎉', label: '最近の大当たり' },
   { id: 'vip', icon: '💎', label: 'VIP・会員情報', b2: true },
   { id: 'guide', icon: '🗺️', label: '施設案内' },
 ];
@@ -49,13 +52,15 @@ function when(ms: number): string {
 
 export interface CasinoMenuOptions {
   /** 地下の DO に問い合わせる */
-  ask(q: 'rank' | 'me', period?: CsPeriod): void;
+  ask(q: 'rank' | 'me' | 'wins', period?: CsPeriod): void;
   /** 今いる階（地下 2 階にいれば、地下 2 階と VIP の案内を出す） */
   level(): 1 | 2;
   /** 開いた・閉じた（BGM の小さな画面を閉じる など） */
   onToggle?(open: boolean): void;
   /** ボタンの音 */
   tick?(): void;
+  /** 自分の ID（大当たりの一覧で「あなた」を付ける） */
+  myId?(): string;
 }
 
 export class CasinoMenu {
@@ -68,6 +73,7 @@ export class CasinoMenu {
   private lastPeriod: 'week' | 'last' = 'week';
   private rank = new Map<CsPeriod, { at: number; v: CsRanking }>();
   private me: { at: number; v: CsMe } | null = null;
+  private wins: { at: number; v: BigWin[] } | null = null;
   private waiting = new Map<string, number>();
   private keyHandler = (e: KeyboardEvent) => {
     if (e.key === 'Escape' && this.isOpen()) {
@@ -137,11 +143,21 @@ export class CasinoMenu {
     if (m.q === 'rank') {
       this.rank.set(m.rank.period, { at: now, v: m.rank });
       this.waiting.delete(`rank:${m.rank.period}`);
+    } else if (m.q === 'wins') {
+      this.wins = { at: now, v: m.wins };
+      this.waiting.delete('wins');
     } else {
       this.me = { at: now, v: m.me };
       this.waiting.delete('me');
     }
     if (this.isOpen()) this.render();
+  }
+
+  /** 新しい大当たりの知らせ（読んだ一覧があれば足す。開いていれば描き直す） */
+  addWin(w: BigWin): void {
+    if (!this.wins || this.wins.v.some((x) => x.id === w.id)) return;
+    this.wins = { at: this.wins.at, v: [w, ...this.wins.v].sort((a, b) => b.at - a.at).slice(0, BIGWIN.keep) };
+    if (this.isOpen() && this.view === 'wins') this.render();
   }
 
   private request(key: string, send: () => void): void {
@@ -162,6 +178,11 @@ export class CasinoMenu {
     this.request('me', () => this.o.ask('me'));
   }
 
+  private fetchWins(force = false): void {
+    if (!force && this.wins && Date.now() - this.wins.at < CACHE_MS) return;
+    this.request('wins', () => this.o.ask('wins'));
+  }
+
   private fetchRank(p: CsPeriod, force = false): void {
     const c = this.rank.get(p);
     if (!force && c && Date.now() - c.at < CACHE_MS) return;
@@ -172,6 +193,7 @@ export class CasinoMenu {
     this.view = view === 'vip' && !this.b2() ? 'list' : view;
     if (this.view === 'week') this.fetchRank(this.lastPeriod);
     else if (this.view === 'life') this.fetchRank('life');
+    else if (this.view === 'wins') this.fetchWins();
     else if (this.view !== 'guide' && this.view !== 'list') this.fetchMe();
     this.render();
     this.body.scrollTop = 0;
@@ -187,6 +209,7 @@ export class CasinoMenu {
     else if (v === 'life') replace(this.body, this.rankView('life'));
     else if (v === 'me') replace(this.body, this.meView());
     else if (v === 'hist') replace(this.body, this.histView());
+    else if (v === 'wins') replace(this.body, this.winsView());
     else if (v === 'vip') replace(this.body, this.vipView());
     else replace(this.body, this.guideView());
   }
@@ -327,6 +350,35 @@ export class CasinoMenu {
         }),
       ),
       h('p', { class: 'cm-note' }, '同じ台で続けて遊んだ分は 1 行にまとめます（最近の 30 件）。'),
+    );
+  }
+
+  private winsView(): HTMLElement {
+    const list = this.wins?.v;
+    if (!list) return this.pending('wins', () => this.fetchWins(true));
+    const me = this.o.myId?.() ?? '';
+    const b2 = this.b2();
+    const yen = (n: number) => `¥${Math.floor(n).toLocaleString('ja-JP')}`;
+    return h(
+      'div',
+      null,
+      list.length === 0
+        ? h('div', { class: 'cm-empty' }, 'まだ大当たりは出ていません')
+        : h(
+            'div',
+            { class: 'cm-wins', 'data-cm-wins': '' },
+            list.map((w) =>
+              h(
+                'div',
+                { class: `cm-win-row k-${w.k}${w.pid && w.pid === me ? ' me' : ''}`, 'data-cm-win-row': w.k },
+                h('span', { class: 'cm-win-rank' }, BIGWIN_LABEL[w.k]),
+                h('span', { class: 'cm-win-who' }, h('b', null, w.name, w.pid && w.pid === me ? h('em', null, 'あなた') : null), h('small', null, bigWinPlace(w, b2))),
+                h('span', { class: 'cm-win-amt' }, h('b', { class: 'cm-win-yen' }, yen(w.yen)), h('small', null, when(w.at))),
+              ),
+            ),
+          ),
+      // 地下 2 階を知らない人には、地下 2 階の基準を出さない（秘密）
+      h('p', { class: 'cm-note' }, b2 ? `1回の勝負で地下1階は ${yen(BIGWIN.floorMin[1])}・地下2階は ${yen(BIGWIN.floorMin[2])} 以上の勝ちと、スロットの JIRO JACKPOT（最近の ${BIGWIN.keep} 件）。` : `1回の勝負で ${yen(BIGWIN.floorMin[1])} 以上の勝ちと、スロットの JIRO JACKPOT（最近の ${BIGWIN.keep} 件）。`),
     );
   }
 

@@ -811,11 +811,13 @@ export class MarketRoom extends DurableObject<Env> {
       }
       return json(r);
     }
-    // スロットのジャックポットの知らせ（地下の DO から。地上の市場の画面に出す）
+    // スロットのジャックポット・大当たりの知らせ（地下の DO から。地上の市場の画面に出す）
     if (url.pathname === '/internal/underground/jackpot' && req.method === 'POST') {
       const body = safeJsonParse(await req.text());
       if (!isObj(body) || typeof body.name !== 'string' || typeof body.yen !== 'number' || typeof body.at !== 'number') return json({ error: 'bad_request', message: '形式が不正です' }, 400);
-      ugJackpotNews(m, body.name, body.yen, body.at);
+      // 大当たり（MEGA WIN 以上。統合カジノ G3）は種類・ゲーム・階つき
+      const extra = (body.k === 'mega' || body.k === 'jackpot') && typeof body.game === 'string' ? { k: body.k as 'mega' | 'jackpot', game: body.game, lv: body.lv === 2 ? (2 as const) : (1 as const) } : undefined;
+      ugJackpotNews(m, body.name, body.yen, body.at, extra);
       this.save();
       return json({ ok: true });
     }

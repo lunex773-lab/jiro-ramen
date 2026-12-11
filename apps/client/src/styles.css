@@ -2893,3 +2893,81 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .chx-call-in.t-bad b { color: #ff4a36; -webkit-text-stroke: 2px #2a0400; }
 .chx-call-in.t-none b { color: #d8d0c4; }
 .chx-call-in.small b { font-size: clamp(22px, 8cqh, 46px); }
+
+/* 統合カジノ G3（2026-12-11）: 大当たりの知らせ。台の全画面（.cas, 20）の上・☰ メニュー（30/31）の下。
+   ほかの人には場所ごとの形（バナー・VIP の金のカード・通路の館内放送）、当てた本人には全画面 */
+.bw-notice { position: absolute; z-index: 25; pointer-events: none; color: #fff; transition: opacity 0.3s, transform 0.3s; }
+.bw-notice.out { opacity: 0; }
+/* ランク別のバナー（上のまん中） */
+.bw-banner { top: calc(var(--sat) + 44px); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: min(300px, 80%); max-width: calc(100% - var(--sal) - var(--sar) - 120px); padding: 6px 22px 7px; border-radius: 14px; text-align: center; background: linear-gradient(#1a1206, #050302) padding-box, linear-gradient(135deg, #fff4c8, #a57826, #ffe8a4, #6a4810, #e4c06a) border-box; border: 3px solid transparent; box-shadow: 0 0 24px rgba(255, 200, 60, 0.6), 0 6px 18px rgba(0, 0, 0, 0.6); animation: bw-drop 0.45s cubic-bezier(0.2, 1.4, 0.4, 1); }
+.bw-banner.out { transform: translateX(-50%) translateY(-12px); }
+.bw-banner .bw-rank { font: 900 clamp(20px, 7cqh, 34px)/1.05 'Arial Black', 'Hiragino Sans', sans-serif; letter-spacing: 2px; background: linear-gradient(180deg, #fffbe8, #f8e09a 35%, #d9aa48 65%, #8a6418); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 2px 0 rgba(0, 0, 0, 0.8)); }
+.bw-banner .bw-line { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 2px 10px; font-weight: 800; font-size: clamp(12px, 3.8cqh, 16px); }
+.bw-banner .bw-who { max-width: 18em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bw-banner .bw-yen { color: #ffe08a; font-size: clamp(14px, 4.6cqh, 20px); }
+.bw-banner .bw-place, .bw-card .bw-place { font-size: 11px; color: #d9c9a0; opacity: 0.9; }
+.bw-banner.k-mega { background: linear-gradient(#1c0a2a, #07030c) padding-box, linear-gradient(135deg, #f3c8ff, #7a2ec4, #ffe8a4, #4a1a7a, #d39bff) border-box; box-shadow: 0 0 30px rgba(190, 110, 255, 0.7), 0 6px 18px rgba(0, 0, 0, 0.6); }
+.bw-banner.k-mega .bw-rank { background-image: linear-gradient(180deg, #ffffff, #f3c8ff 35%, #c084ff 65%, #6a2aa8); }
+.bw-banner.k-jackpot { padding: 8px 28px 9px; background: linear-gradient(#2a0804, #0a0200) padding-box, linear-gradient(90deg, #ff5a3c, #ffd36b, #fff6c8, #ffd36b, #ff5a3c) border-box; box-shadow: 0 0 40px rgba(255, 120, 60, 0.85), 0 6px 18px rgba(0, 0, 0, 0.6); animation: bw-drop 0.45s cubic-bezier(0.2, 1.4, 0.4, 1), slx-glow 0.45s ease-in-out infinite alternate; }
+.bw-banner.k-jackpot .bw-rank { font-size: clamp(24px, 9cqh, 44px); background-image: linear-gradient(180deg, #ffffff, #fff1b0 30%, #ffb347 60%, #ff5a3c); }
+@keyframes bw-drop { from { transform: translateX(-50%) translateY(-30px) scale(0.6); opacity: 0; } to { transform: translateX(-50%) translateY(0) scale(1); opacity: 1; } }
+/* VIP: 金のカード（右上から入る） */
+.bw-card { top: calc(var(--sat) + 46px); right: calc(var(--sar) + 8px); width: min(250px, 46%); display: flex; flex-direction: column; gap: 2px; padding: 10px 14px 11px; border-radius: 12px; color: #2b1a03; background: linear-gradient(135deg, #fff3c4 0%, #e3b955 30%, #fff0b8 50%, #c08d2c 75%, #f6dc86 100%); border: 1px solid #fff6d8; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.7); animation: bw-card-in 0.5s cubic-bezier(0.2, 1.2, 0.4, 1); }
+.bw-card.out { transform: translateX(30px); }
+.bw-card .bw-card-head { font: 800 10px 'Times New Roman', serif; letter-spacing: 2px; color: #5a3c0c; }
+.bw-card .bw-rank { font: 900 20px/1.1 'Times New Roman', serif; letter-spacing: 1px; color: #3a2000; }
+.bw-card .bw-who { font-weight: 800; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bw-card .bw-yen { font-size: 17px; color: #4a1a00; }
+.bw-card .bw-place { color: #5a3c0c; }
+@keyframes bw-card-in { from { transform: translateX(120%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+/* 通路・ロビー・闇取引所: 館内放送（流れる文字の帯） */
+.bw-pa { top: calc(var(--sat) + 44px); left: calc(var(--sal) + 12px); right: calc(var(--sar) + 12px); display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 8px; background: rgba(8, 10, 22, 0.88); border: 1px solid rgba(255, 213, 74, 0.6); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6); animation: bw-fade-in 0.3s ease-out; }
+.bw-pa-icon { flex: none; font-size: 15px; }
+.bw-pa-track { flex: 1; overflow: hidden; white-space: nowrap; }
+.bw-pa-text { display: inline-block; padding-left: 100%; font-weight: 800; font-size: 13px; color: #ffe9b8; animation: bw-pa-scroll 10s linear forwards; }
+.bw-pa.k-mega .bw-pa-text { color: #f0d0ff; }
+.bw-pa.k-jackpot .bw-pa-text { color: #ffd36b; }
+@keyframes bw-pa-scroll { to { transform: translateX(-100%); } }
+@keyframes bw-fade-in { from { opacity: 0; } to { opacity: 1; } }
+/* 当てた本人: 全画面（タップで閉じる） */
+.bw-full { position: absolute; inset: 0; z-index: 28; pointer-events: auto; overflow: hidden; display: grid; place-items: center; background: radial-gradient(ellipse at center, rgba(60, 36, 4, 0.88), rgba(0, 0, 0, 0.92) 70%); cursor: pointer; animation: bw-fade-in 0.35s ease-out; transition: opacity 0.3s; -webkit-tap-highlight-color: transparent; }
+.bw-full.out { opacity: 0; pointer-events: none; }
+.bw-rays { position: absolute; left: 50%; top: 50%; width: 220vmax; height: 220vmax; margin: -110vmax 0 0 -110vmax; background: repeating-conic-gradient(rgba(255, 210, 100, 0.16) 0deg 8deg, transparent 8deg 22deg); animation: bw-spin 14s linear infinite; pointer-events: none; }
+.bw-full.k-mega .bw-rays { background: repeating-conic-gradient(rgba(200, 130, 255, 0.18) 0deg 8deg, transparent 8deg 22deg); }
+.bw-full.k-jackpot .bw-rays { background: repeating-conic-gradient(rgba(255, 140, 70, 0.2) 0deg 7deg, rgba(255, 230, 140, 0.12) 7deg 12deg, transparent 12deg 22deg); animation-duration: 8s; }
+@keyframes bw-spin { to { transform: rotate(360deg); } }
+.bw-confetti { position: absolute; inset: 0; pointer-events: none; }
+.bw-confetti i { position: absolute; top: -12px; width: 7px; height: 13px; border-radius: 2px; opacity: 0.9; animation: bw-fall 3s linear infinite; }
+.bw-confetti i:nth-child(3n) { width: 9px; height: 9px; border-radius: 50%; }
+@keyframes bw-fall { 0% { transform: translateY(-20px) rotate(0deg); } 100% { transform: translateY(110cqh) rotate(720deg); } }
+.bw-full-box { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0 16px; text-align: center; animation: bw-pop 0.6s cubic-bezier(0.2, 1.5, 0.4, 1); }
+.bw-full-congrats { font: 900 clamp(11px, 3.4cqh, 16px) 'Times New Roman', serif; letter-spacing: 6px; color: #f3e2b0; }
+.bw-full-rank { font: 900 clamp(40px, 17cqh, 110px)/1 'Arial Black', 'Hiragino Sans', sans-serif; letter-spacing: 2px; background: linear-gradient(180deg, #ffffff, #fff1b0 30%, #e8b440 60%, #8a5a10); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 4px 0 rgba(0, 0, 0, 0.8)) drop-shadow(0 0 22px rgba(255, 200, 60, 0.7)); animation: slx-glow 0.5s ease-in-out infinite alternate; }
+.bw-full.k-mega .bw-full-rank { background-image: linear-gradient(180deg, #ffffff, #f3c8ff 30%, #b46cff 60%, #4a1a7a); filter: drop-shadow(0 4px 0 rgba(0, 0, 0, 0.8)) drop-shadow(0 0 24px rgba(190, 110, 255, 0.8)); }
+.bw-full.k-jackpot .bw-full-rank { background-image: linear-gradient(180deg, #ffffff, #fff1b0 25%, #ffb347 55%, #ff5a3c); filter: drop-shadow(0 4px 0 rgba(0, 0, 0, 0.8)) drop-shadow(0 0 30px rgba(255, 120, 60, 0.9)); }
+.bw-full-game { font-weight: 800; font-size: clamp(12px, 4cqh, 18px); color: #f4ecd8; }
+.bw-full-yen { margin-top: 2px; font-weight: 900; font-size: clamp(26px, 10cqh, 60px); color: #ffe08a; text-shadow: 0 3px 0 #3a2000, 0 0 18px rgba(255, 200, 60, 0.6); font-variant-numeric: tabular-nums; }
+.bw-full-tap { margin-top: 6px; font-size: 11px; color: #cdbb90; opacity: 0.85; }
+@keyframes bw-pop { from { transform: scale(0.3); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .bw-rays, .bw-confetti i, .bw-full-rank, .bw-banner.k-jackpot { animation: none; }
+  .bw-confetti { display: none; }
+}
+/* ☰ メニュー: 最近の大当たり */
+.cm-wins { display: flex; flex-direction: column; gap: 4px; }
+.cm-win-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(201, 162, 74, 0.25); }
+.cm-win-row.me { border-color: #f6dc86; background: rgba(246, 220, 134, 0.12); }
+.cm-win-rank { font: 900 11px 'Arial Black', sans-serif; letter-spacing: 0.5px; padding: 2px 6px; border-radius: 5px; color: #2b1a03; background: linear-gradient(180deg, #f6dc86, #c99a3a); white-space: nowrap; }
+.cm-win-row.k-mega .cm-win-rank { color: #fff; background: linear-gradient(180deg, #c98cff, #6a2aa8); }
+.cm-win-row.k-jackpot .cm-win-rank { color: #fff; background: linear-gradient(180deg, #ff8a5a, #b8280e); }
+.cm-win-row.k-jp .cm-win-rank { background: linear-gradient(180deg, #fff1b0, #ffb300); }
+.cm-win-who { display: flex; flex-direction: column; min-width: 0; }
+.cm-win-who b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-win-who b em { margin-left: 6px; font-style: normal; font-size: 10px; color: #f6dc86; }
+.cm-win-who small { font-size: 10.5px; color: #bfb29a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-win-amt { display: flex; flex-direction: column; align-items: flex-end; }
+.cm-win-amt small { font-size: 10.5px; color: #bfb29a; white-space: nowrap; }
+.cm-win-yen { font-size: 13px; color: #ffe08a; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* 地上の市場の画面: MEGA WIN・JACKPOT */
+.jp-banner p.jp-mega { color: #f3d8ff; }
+.jp-banner p.jp-jackpot { color: #ffd36b; }

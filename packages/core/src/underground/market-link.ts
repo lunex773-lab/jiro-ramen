@@ -4,7 +4,7 @@
 //     （地下で動かすお金は市場のサーバーの会社の状態に入るので、端末が営業中の状態と食い違わないように）
 //   ・札は地下の Durable Object が延ばし続け、出たら外す。地下の DO が落ちても期限で外れる
 
-import type { MarketCompany, MarketState } from '../market';
+import type { MarketCompany, MarketState, UgJackpotNews } from '../market';
 import { playerCompany, syncPending } from '../market';
 import { chargeCompany, payInCompany } from '../credit';
 import { commitServerOp, serverCash, serverTxn } from '../company-money';
@@ -39,10 +39,15 @@ export function ugSpendable(c: MarketCompany): number {
   return c.state.money + Math.min(0, c.underground?.offset ?? 0);
 }
 
-/** 地下のスロットのジャックポットを、地上の市場の画面の知らせに残す（最大 10 件） */
-export function ugJackpotNews(m: MarketState, name: string, yen: number, at: number): void {
+/**
+ * 地下のスロットのジャックポット・大当たり（MEGA WIN 以上。統合カジノ G3）を、地上の市場の画面の知らせに残す（最大 10 件）。
+ * extra がなければスロットのジャックポット
+ */
+export function ugJackpotNews(m: MarketState, name: string, yen: number, at: number, extra?: { k: 'mega' | 'jackpot'; game: string; lv: 1 | 2 }): void {
   if (!Number.isFinite(yen) || yen <= 0) return;
-  m.ugJackpots = [...(m.ugJackpots ?? []), { name: name.slice(0, 40), yen: Math.floor(yen), at }].slice(-10);
+  const row: UgJackpotNews = { name: name.slice(0, 40), yen: Math.floor(yen), at };
+  if (extra) Object.assign(row, { k: extra.k, game: extra.game.slice(0, 20), lv: extra.lv === 2 ? 2 : 1 });
+  m.ugJackpots = [...(m.ugJackpots ?? []), row].slice(-10);
 }
 
 /** 地下にいる会社の札を延ばす（地下の DO が定期的に呼ぶ） */

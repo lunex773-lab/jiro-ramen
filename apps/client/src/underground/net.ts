@@ -103,7 +103,7 @@ export class UgConnection {
   }
 
   /** ☰ メニュー: 収支のランキング（今週・先週・生涯）・自分の収支と履歴（統合カジノ G2） */
-  menu(q: 'rank' | 'me', period: CsPeriod = 'week'): void {
+  menu(q: 'rank' | 'me' | 'wins', period: CsPeriod = 'week'): void {
     this.send(q === 'rank' ? { t: 'menu', q, period } : { t: 'menu', q });
   }
 

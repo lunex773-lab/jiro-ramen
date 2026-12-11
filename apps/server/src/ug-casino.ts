@@ -17,9 +17,14 @@
 //     読むのは要るとき（記録する・☰ メニューを開く）に一度だけ（無料枠の読み取りを使わない）
 
 import {
+  BIGWIN,
   BJ,
   CH,
   CSTAT,
+  bigWinFor,
+  bigWinList,
+  bigWinPush,
+  ugLevelOf,
   bjRoundResults,
   chRoundResults,
   csFee,
@@ -122,6 +127,7 @@ import {
   type Rand,
   type UgTableOp,
   type UgTableView,
+  type BigWin,
 } from '@jiro/core';
 import { log } from './util';
 
@@ -207,6 +213,8 @@ export interface CasinoHooks {
   onUnseat(pid: string, companyId: string): void;
   /** スロットのジャックポット（地下の全員と地上の市場に知らせる） */
   onJackpot?(name: string, coins: number, machine: string, at: number): void;
+  /** 大当たり（統合カジノ G3。地下の全員に一度だけ。MEGA WIN 以上は地上の市場にも） */
+  onBigWin?(w: BigWin): void;
 }
 
 export type TableOpResult = { ok: boolean; reason?: string; money?: number; seat?: number };
@@ -269,6 +277,9 @@ export class UgCasino {
   /** 次の保存ですぐ書く（入場料・地下 2 階の初めての訪問） */
   private statForce = false;
   private statFlushing = false;
+  /** 最近の大当たり（統合カジノ G3。`bw` に残す。null はまだ読んでいない） */
+  private wins: BigWin[] | null = null;
+  private winsLoading: Promise<BigWin[]> | null = null;
 
   constructor(
     private storage: DurableObjectStorage,
@@ -778,7 +789,11 @@ export class UgCasino {
 
   /** スロットの 1 ゲームの終わり: ジャックポットなら地下の全員と地上の市場に知らせる */
   private slotEnded(rec: SlotRec, end: SlotGameEnd, now: number): void {
-    if (end.jp > 0) this.hooks.onJackpot?.(this.jp.last?.name ?? '', end.jp, rec.t.id, now);
+    if (end.jp <= 0) return;
+    const name = this.jp.last?.name ?? '';
+    this.hooks.onJackpot?.(name, end.jp, rec.t.id, now);
+    // 最近の大当たりにも残す（知らせるのは上の jackpot。統合カジノ G3）
+    void this.bigWin({ id: `jp:${rec.t.id}:${now}`, k: 'jp', pid: rec.t.seat?.pid ?? '', name, game: 'slot', tb: rec.t.id, yen: end.jp * SLOT.coinYen, lv: ugLevelOf(ugTable(rec.t.id)?.pos ?? { x: 0, z: 0 }), at: now }, false);
   }
 
   /** スロットの見回り（0.25 秒ごと）: 設定の入れ替え・放置の自動停止（30 秒）・切断 5 分・放置 10 分で精算 */
@@ -913,7 +928,7 @@ export class UgCasino {
       this.record(
         'mahjong',
         t.id,
-        st.rows.map((r) => ({ pid: r.pid, name: r.name, net: r.yen >= 0 ? (r.share ?? 0) : -(r.collected ?? 0) })),
+        st.rows.map((r) => ({ pid: r.pid, name: r.name, net: r.yen >= 0 ? (r.share ?? 0) : -(r.collected ?? 0), ev: r.depositKey })),
       );
       rec.deposits = {};
       rec.settle = null;
@@ -973,24 +988,68 @@ export class UgCasino {
       const m = `r${rec.t.round}`;
       if (rec.mark === m) return;
       rec.mark = m;
-      this.record('blackjack', rec.t.id, bjRoundResults(rec.t));
+      this.record('blackjack', rec.t.id, bjRoundResults(rec.t), Date.now(), m);
     } else if (rec.kind === 'ch' && rec.t.phase === 'settle') {
       const m = `r${rec.t.round}`;
       if (rec.mark === m) return;
       rec.mark = m;
-      this.record('chinchiro', rec.t.id, chRoundResults(rec.t));
+      this.record('chinchiro', rec.t.id, chRoundResults(rec.t), Date.now(), m);
     } else if (rec.kind === 'he' && rec.t.phase === 'showdown') {
       const m = `h${rec.t.hand}`;
       if (rec.mark === m) return;
       rec.mark = m;
-      this.record('holdem', rec.t.id, heHandResults(rec.t));
+      this.record('holdem', rec.t.id, heHandResults(rec.t), Date.now(), m);
     }
   }
 
-  /** 確定した結果を記録に入れる列に積む（書くのは flushStats） */
-  private record(game: UgGame, table: string, results: { pid: string; name: string; net: number; n?: number }[], at = Date.now()): void {
+  /**
+   * 確定した結果を記録に入れる列に積む（書くのは flushStats）。大きな勝ちは大当たりとして知らせる（統合カジノ G3）。
+   * mark は勝負の印（台と一緒に保存してある。大当たりのイベント ID に使う）。ev は人ごとの印（麻雀）
+   */
+  private record(game: UgGame, table: string, results: { pid: string; name: string; net: number; n?: number; ev?: string }[], at = Date.now(), mark?: string): void {
     for (const r of results) this.statQueue.push({ pid: r.pid, name: r.name, game, table, net: r.net, n: r.n ?? 1, at });
     if (results.length > 0) this.dirty = true;
+    const def = ugTable(table);
+    const lv = def ? ugLevelOf(def.pos) : 1;
+    for (const r of results) {
+      const k = bigWinFor(lv, r.net, game);
+      if (!k) continue;
+      void this.bigWin({ id: `${table}:${r.ev ?? mark ?? at}:${r.pid}`, k, pid: r.pid, name: r.name, game, tb: table, yen: Math.floor(r.net), lv, at }, true);
+    }
+  }
+
+  // ───────────────────────── 大当たり（統合カジノ G3） ─────────────────────────
+
+  /** 最近の大当たり（一度だけ読む） */
+  private async loadWins(): Promise<BigWin[]> {
+    if (this.wins) return this.wins;
+    this.winsLoading ??= (async () => {
+      const list = bigWinList(await this.storage.get('bw'));
+      this.wins ??= list;
+      return this.wins;
+    })();
+    try {
+      return await this.winsLoading;
+    } finally {
+      this.winsLoading = null;
+    }
+  }
+
+  /** 大当たりを残して（すぐ書く。めったにない）、announce なら地下の全員に知らせる。同じイベントは一度だけ */
+  private async bigWin(w: BigWin, announce: boolean): Promise<void> {
+    try {
+      const list = await this.loadWins();
+      if (!bigWinPush(list, w)) return;
+      if (announce) this.hooks.onBigWin?.(w);
+      await this.storage.put('bw', list);
+    } catch (e) {
+      log('warn', 'ug_bigwin_failed', { error: String(e) });
+    }
+  }
+
+  /** ☰ メニュー・大型モニター: 最近の大当たり（新しい順） */
+  async recentWins(n: number = BIGWIN.keep): Promise<BigWin[]> {
+    return (await this.loadWins()).slice(0, n);
   }
 
   /** 記録を読む（一度だけ。同時に頼まれても 1 回） */
@@ -1069,6 +1128,17 @@ export class UgCasino {
     this.touch(pid, now);
     this.statForce = true;
     await this.flushStats(now, true);
+  }
+
+  /** 地下 2 階に行ったことがあるか（入ったときの知らせ用。記録を全部読んでいなければ、その人の 1 行だけ読む） */
+  async visitedB2(pid: string): Promise<boolean> {
+    try {
+      if (this.stats) return !!this.stats.get(pid)?.b2;
+      const row = await this.storage.get<CasinoStatRow>(`cs:${pid}`);
+      return !!row?.b2;
+    } catch {
+      return false;
+    }
   }
 
   /** VIP の入場料を払った（ゲームの収支とは別に持つ）。すぐ書く */

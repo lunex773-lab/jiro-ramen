@@ -299,13 +299,19 @@ export interface MarketState {
   journals?: Record<string, ServerOp[]>;
 }
 
-/** 地下のスロットのジャックポットの知らせ */
+/** 地下のスロットのジャックポット・大当たり（MEGA WIN 以上。統合カジノ G3）の知らせ */
 export interface UgJackpotNews {
   /** 当てた会社 */
   name: string;
-  /** 当たった額（円） */
+  /** 当たった額（円）。大当たりは純粋な勝ち */
   yen: number;
   at: number;
+  /** 種類（ないものはスロットのジャックポット。古い記録） */
+  k?: 'jp' | 'mega' | 'jackpot';
+  /** ゲームの名前（大当たり） */
+  game?: string;
+  /** 階（大当たり） */
+  lv?: 1 | 2;
 }
 
 /** 市場の設定の変更の記録（いつ・誰が・何を） */

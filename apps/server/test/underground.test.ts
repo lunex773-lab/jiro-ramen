@@ -63,6 +63,9 @@ describe('地下', () => {
     wa.send({ t: 'hello', v: UG_PROTOCOL });
     const welA = await wa.next('welcome');
     expect(welA.name).toBe('一号店');
+    // 最近の大当たりがなければ送らない（統合カジノ G3）
+    expect(welA.wins).toBeUndefined();
+    expect(welA.b2).toBeUndefined();
     expect(Math.hypot(welA.spawn.x - UG_MAP.elevator.spawn.x, welA.spawn.z - UG_MAP.elevator.spawn.z)).toBeLessThan(1.5);
 
     const eb = await enter(b, m.marketId);
@@ -398,8 +401,14 @@ describe('地下', () => {
     w.send({ t: 'menu', q: 'me' });
     const me = await w.next('menu', (x) => x.q === 'me');
     expect(me.q === 'me' && [me.me.wNet, me.me.net, me.me.games, me.me.hist.length, me.me.hist[0]?.tb, me.me.b2]).toEqual([1000, 1000, 1, 1, 'bj1', false]);
+    // 最近の大当たり（統合カジノ G3）: 1,000 円の勝ちは大当たりではない（地下 1 階は 1億円から）
+    w.send({ t: 'menu', q: 'wins' });
+    const wins = await w.next('menu', (x) => x.q === 'wins');
+    expect(wins.q === 'wins' && wins.wins).toEqual([]);
+    expect(w.queue.filter((x) => x.t === 'bigwin')).toHaveLength(0);
     // 形の不正な問い合わせは無視する
     w.send({ t: 'menu', q: 'rank', period: 'month' });
+    w.send({ t: 'menu', q: 'winz' });
     // 席を立つと、記録がすぐ保存される（プレイヤーごとのキー）
     w.send({ t: 'table', rid: 'l1', table: 'bj1', op: { k: 'leave' } });
     expect((await w.next('res', (x) => x.rid === 'l1')).ok).toBe(true);
@@ -410,6 +419,72 @@ describe('地下', () => {
     }
     expect(saved).toMatchObject({ net: 1000, games: 1 });
     expect(w.queue.filter((x) => x.t === 'menu')).toHaveLength(0);
+  });
+
+  it('大当たり（統合カジノ G3）: 地下1階のブラックジャックで 10億円勝つと、地下の全員に MEGA WIN を一度だけ知らせ、地上の市場の画面にも残す。あとから入った人にも最近の大当たりが届く', async () => {
+    const a = await newPlayer('だ');
+    const b = await newPlayer('ち');
+    const m = await market(a);
+    expect((await callJson(`/api/v1/market/join`, { token: b.token, body: { code: m.code, companyName: '二号店' } })).status).toBe(200);
+    const ea = await enter(a, m.marketId);
+    const mstub = env.MARKETS.get(env.MARKETS.idFromName(m.marketId));
+    await runInDurableObject(mstub, (x: MarketRoom) => {
+      const mm = (x as unknown as { market: Parameters<typeof playerCompany>[0] }).market;
+      playerCompany(mm, a.playerId)!.state.money = 3_000_000_000;
+    });
+    const w = await UgClient.open(m.marketId, ea.body.token);
+    w.send({ t: 'hello', v: UG_PROTOCOL });
+    const wel = await w.next('welcome');
+    const eb = await enter(b, m.marketId);
+    const wb = await UgClient.open(m.marketId, eb.body.token);
+    wb.send({ t: 'hello', v: UG_PROTOCOL });
+    await wb.next('welcome');
+    const ug = env.UNDERGROUND.get(env.UNDERGROUND.idFromName(m.marketId));
+    await runInDurableObject(ug, (x: unknown) => {
+      const r = x as { members: Map<string, { x: number; z: number }>; casino: { recs: Map<string, { t: { shoe: number[]; shoeSize: number } }> } };
+      const me = r.members.get(wel.you)!;
+      me.x = 20.2;
+      me.z = 14.8;
+      const t = r.casino.recs.get('bj2')!.t;
+      t.shoe = [...new Array(100).fill(6), 6, 8, 9, 9];
+      t.shoeSize = 312;
+    });
+    w.send({ t: 'table', rid: 's1', table: 'bj2', op: { k: 'sit' } });
+    expect((await w.next('res', (x) => x.rid === 's1')).ok).toBe(true);
+    w.send({ t: 'table', rid: 'b1', table: 'bj2', op: { k: 'bet', amount: 1_000_000_000 } });
+    expect((await w.next('res', (x) => x.rid === 'b1')).ok).toBe(true);
+    await w.next('table', (x) => x.view.id === 'bj2' && x.view.phase === 'playing', 8000);
+    w.send({ t: 'table', rid: 'a1', table: 'bj2', op: { k: 'act', action: 'stand' } });
+    expect((await w.next('res', (x) => x.rid === 'a1')).ok).toBe(true);
+    // 本人にもほかの人にも、同じ大当たりが届く
+    const got = await w.next('bigwin', () => true, 8000);
+    const gotB = await wb.next('bigwin', () => true, 8000);
+    expect(got.w).toMatchObject({ k: 'mega', name: ea.body.companyName, game: 'blackjack', tb: 'bj2', yen: 1_000_000_000, lv: 1 });
+    expect(gotB.w.id).toBe(got.w.id);
+    await w.next('money', (x) => x.money === 4_000_000_000, 8000);
+    // 地上の市場の画面にも残る（MEGA WIN 以上）
+    let news: unknown[] = [];
+    for (let i = 0; i < 40 && news.length === 0; i++) {
+      await sleep(100);
+      news = await runInDurableObject(mstub, (x: MarketRoom) => (x as unknown as { market: { ugJackpots?: unknown[] } }).market.ugJackpots ?? []);
+    }
+    expect(news).toEqual([{ name: ea.body.companyName, yen: 1_000_000_000, at: got.w.at, k: 'mega', game: 'ブラックジャック', lv: 1 }]);
+    // 一度だけ（次の見回りでも、もう一度は来ない）
+    await sleep(600);
+    expect(w.queue.filter((x) => x.t === 'bigwin')).toHaveLength(0);
+    expect(wb.queue.filter((x) => x.t === 'bigwin')).toHaveLength(0);
+    // ☰ メニューの最近の大当たり
+    wb.send({ t: 'menu', q: 'wins' });
+    const list = await wb.next('menu', (x) => x.q === 'wins');
+    expect(list.q === 'wins' && list.wins.map((x) => x.id)).toEqual([got.w.id]);
+    // 入り直した人には welcome で届く（大型モニター用）
+    wb.ws.close();
+    await sleep(200);
+    const eb2 = await enter(b, m.marketId);
+    const wb2 = await UgClient.open(m.marketId, eb2.body.token);
+    wb2.send({ t: 'hello', v: UG_PROTOCOL });
+    const wel2 = await wb2.next('welcome');
+    expect(wel2.wins?.map((x) => x.id)).toEqual([got.w.id]);
   });
 
   it('ホールデム: 持ち込み（20BB 以上）で座り、2人そろうと手が始まる。ホールカードは本人だけ。降りると相手がポットを取り、席を立つとチップが会社に戻る', async () => {

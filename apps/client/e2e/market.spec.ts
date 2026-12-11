@@ -83,6 +83,9 @@ import {
   ugRenew,
   type UgGateId,
   UG_MAP,
+  UG_B2_Z,
+  ugJackpotNews,
+  type BigWin,
   ugEnter,
   validCheckpoint,
   ensureStocks,
@@ -2021,7 +2024,7 @@ test('カジノの ☰ メニュー（統合カジノ G2 2026-12-11）: 右上�
   await expect(panel).toBeVisible();
   // 地下2階に行ったことがないので、VIP の項目は出さない
   const items = panel.locator('[data-cm-item]');
-  await expect(items).toHaveCount(5);
+  await expect(items).toHaveCount(6);
   await expect(panel.locator('[data-cm-item="vip"]')).toHaveCount(0);
   await expect.poll(() => asked.includes('me')).toBe(true);
   const pb = (await panel.boundingBox())!;
@@ -2177,7 +2180,7 @@ test('カジノの ☰ メニュー（統合カジノ G2）: 地下2階に行っ
   await expect(ug.locator('.ug-fade')).toBeHidden();
   const panel = ug.locator('[data-cm-panel]');
   await ug.locator('[data-cm-btn]').click();
-  await expect(panel.locator('[data-cm-item]')).toHaveCount(6);
+  await expect(panel.locator('[data-cm-item]')).toHaveCount(7);
   await panel.locator('[data-cm-item="vip"]').click();
   await expect(panel.locator('[data-cm-vip]')).toHaveAttribute('data-cm-vip', 'paid');
   await expect(panel).toContainText('お支払い済み');
@@ -2192,4 +2195,222 @@ test('カジノの ☰ メニュー（統合カジノ G2）: 地下2階に行っ
   await expect(panel.locator('[data-cm-guide-b2]')).toContainText('VIP HIGH ROLLER');
   await expect(panel.locator('[data-cm-guide-b2]')).toContainText('準備中');
   await shot(page, 'menu-9-guide-b2');
+});
+
+test('大当たりの知らせ（統合カジノ G3 2026-12-11）: 地下1階は1億・地下2階は10億から。いる場所で形を変え（通路は館内放送・ホールはバナー・VIP は金のカード・高級カジノはモニターとシャンデリア）、当てた本人は全画面。同じ大当たりは1回だけ。地下2階を知らない人には場所をぼかす。☰ の「最近の大当たり」に20件まで', async ({ page }) => {
+  test.setTimeout(180_000);
+  const mock = mockMarket(page);
+  await mock.install();
+  const now = Date.now();
+  const win = (id: string, k: BigWin['k'], pid: string, name: string, yen: number, lv: 1 | 2, game: BigWin['game'] = 'blackjack', tb = 'bj2', at = Date.now()): BigWin => ({ id, k, pid, name, game, tb, yen, lv, at });
+  // 入ったときの最近の大当たり（モニターの一覧）
+  const early = [win('bj2:r3:u2', 'big', 'u2', 'ライバル亭', 120_000_000, 1, 'blackjack', 'bj2', now - 600_000), win(`jp:sl1:${now - 300_000}`, 'jp', 'u3', 'ラーメン大王', 2_345_600, 1, 'slot', 'sl1', now - 300_000)];
+  const all: BigWin[] = [...early];
+  let push: ((m: unknown) => void) | null = null;
+  await page.routeWebSocket(/\/underground\/ws/, (ws) => {
+    push = (m) => ws.send(JSON.stringify(m));
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw)) as { t: string; q?: string; period?: 'week' | 'last' | 'life' };
+      if (m.t === 'hello') {
+        ws.send(JSON.stringify({ t: 'welcome', you: 'u1', name: '大富豪亭', spawn: { x: 0, z: -3.8, yaw: 0 }, members: [{ pid: 'u1', name: '大富豪亭', x: 0, z: -3.8, yaw: 0, mv: false, g: null, gs: 0 }], wins: early }));
+      }
+      if (m.t === 'menu') {
+        if (m.q === 'wins') ws.send(JSON.stringify({ t: 'menu', q: 'wins', wins: [...all].sort((a, b) => b.at - a.at).slice(0, 20) }));
+        else if (m.q === 'rank') ws.send(JSON.stringify({ t: 'menu', q: 'rank', rank: csRanking([], m.period!, Date.now(), 'u1') }));
+        else ws.send(JSON.stringify({ t: 'menu', q: 'me', me: csMe(undefined, Date.now()) }));
+      }
+      if (m.t === 'leave') {
+        ws.close();
+        setTimeout(() => ugLeaveCore(mock.market!, playerCompany(mock.market!, 'u1')!.id), 400);
+      }
+    });
+  });
+  /** サーバーからの大当たりの知らせ（地下の全員に同じもの） */
+  const send = (w: BigWin) => {
+    if (!all.some((x) => x.id === w.id)) all.push(w);
+    push!({ t: 'bigwin', w });
+  };
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('大富豪亭');
+  await lobby.locator('[data-create-market]').click();
+  await page.locator('.screen.market [data-market-play]').click();
+  await expect(page.locator('.hud-top')).toBeVisible();
+  type Ug = { pos: { x: number; z: number }; area: string | null; scene: { boards: Record<1 | 2, { wins: BigWin[]; flash: unknown }>; bwGlow: number }; bw: { queue: BigWin[] } };
+  type App = { host: { state: GameState; speed: number; tick(dt: number): void; act(a: Action): Promise<{ ok: boolean }> }; debugFace(id: string): boolean; ug: Ug | null; controls: { yaw: number; pitch: number } };
+  await page.evaluate(async () => {
+    const h = (window as unknown as { __jiro: App }).__jiro.host;
+    await h.act({ type: 'openShop' });
+    h.speed = 3;
+    for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
+  });
+  await expect.poll(() => mock.commits.length).toBe(1);
+  await expect.poll(() => playerCompany(mock.market!, 'u1')!.openDay?.gameDate ?? null).toBe(2);
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('elevator'))).toBe(true);
+  await page.locator('.act[aria-label^="エレベーターに乗る"]').click();
+  const ug = page.locator('[data-underground]');
+  await expect(ug).toBeVisible();
+  await expect(ug.locator('.ug-fade')).toBeHidden();
+  const vp = page.viewportSize()!;
+  const overlap = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  const goTo = async (x: number, z: number, yaw: number, pitch: number, area: string) => {
+    await page.evaluate(
+      ([x, z, yaw, pitch]) => {
+        const a = (window as unknown as { __jiro: App }).__jiro;
+        a.ug!.pos = { x, z };
+        a.controls.yaw = yaw;
+        a.controls.pitch = pitch;
+      },
+      [x, z, yaw, pitch] as const,
+    );
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.area)).toBe(area);
+  };
+  const boardIds = (lv: 1 | 2) => page.evaluate((lv) => (window as unknown as { __jiro: App }).__jiro.ug!.scene.boards[lv].wins.map((w) => w.id), lv);
+  // 入ったときの最近の大当たりがモニター（地下1階のバーの上・高級カジノ）に出ている
+  expect(await boardIds(1)).toEqual([early[1]!.id, early[0]!.id]);
+  expect(await boardIds(2)).toEqual([early[1]!.id, early[0]!.id]);
+
+  // ① ロビー（エレベーターを降りた所）: 館内放送（流れる文字の帯）
+  send(win('bj2:r9:u2', 'mega', 'u2', 'ライバル亭', 1_000_000_000, 1));
+  const pa = ug.locator('.bw-notice[data-bw-style="pa"]');
+  await expect(pa).toBeVisible();
+  await expect(pa).toHaveAttribute('data-bw-notice', 'mega');
+  await expect(pa).toContainText('館内放送');
+  await expect(pa).toContainText('地下1階 ブラックジャック ¥10,000〜');
+  await expect(pa).toContainText('ライバル亭 様が MEGA WIN ¥1,000,000,000');
+  expect((await boardIds(1))[0]).toBe('bj2:r9:u2');
+  await page.waitForTimeout(1500);
+  await shot(page, 'bigwin-1-pa');
+  // ② ホール（バーの上のモニターを見上げる）: 地下2階の大当たりは、地下2階に行ったことがないので場所をぼかす。前の知らせが終わってから順番に出る
+  await goTo(0, 4.4, 0, 0.42, 'hall');
+  send(win('gbj1:r1:u3', 'mega', 'u3', 'ラーメン大王', 1_200_000_000, 2, 'blackjack', 'gbj1'));
+  const banner = ug.locator('.bw-notice[data-bw-id="gbj1:r1:u3"]');
+  await expect(banner).toBeVisible();
+  await expect(banner).toHaveAttribute('data-bw-style', 'banner');
+  await expect(banner).toContainText('MEGA WIN');
+  await expect(banner).toContainText('¥1,200,000,000');
+  await expect(banner).toContainText('どこかの特別な台・ブラックジャック');
+  await expect(banner).not.toContainText('地下2階');
+  await expect(pa).toHaveCount(0);
+  // 同じ大当たりがもう一度届いても、知らせは 1 回だけ
+  send(win('gbj1:r1:u3', 'mega', 'u3', 'ラーメン大王', 1_200_000_000, 2, 'blackjack', 'gbj1'));
+  await page.waitForTimeout(600);
+  await expect(ug.locator('.bw-notice[data-bw-id="gbj1:r1:u3"]')).toHaveCount(1);
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.bw.queue.length)).toBe(0);
+  // ☰ ボタン・お金と重ならない
+  const bb = (await banner.boundingBox())!;
+  expect(overlap(bb, (await ug.locator('[data-cm-btn]').boundingBox())!)).toBe(false);
+  expect(bb.x).toBeGreaterThanOrEqual(0);
+  expect(bb.x + bb.width).toBeLessThanOrEqual(vp.width);
+  await page.waitForTimeout(800);
+  await shot(page, 'bigwin-2-banner-bar-monitor');
+  // ③ 当てた本人: 全画面（台の結果を少し見せてから）。金額が数え上がる。バナーは出さない。タップで閉じる
+  send(win('bj2:r10:u1', 'jackpot', 'u1', '大富豪亭', 12_000_000_000, 1));
+  const full = ug.locator('[data-bw-full]');
+  await expect(full).toBeVisible();
+  await expect(full).toHaveAttribute('data-bw-full', 'jackpot');
+  await expect(full).toContainText('JACKPOT');
+  await expect(full).toContainText('ブラックジャック ¥10,000〜');
+  await expect(full.locator('[data-bw-yen]')).toHaveText('¥12,000,000,000');
+  await expect(ug.locator('.bw-notice[data-bw-id="bj2:r10:u1"]')).toHaveCount(0);
+  const fb = (await full.boundingBox())!;
+  expect(fb.width).toBeGreaterThanOrEqual(vp.width - 1);
+  expect(fb.height).toBeGreaterThanOrEqual(vp.height - 1);
+  await shot(page, 'bigwin-3-winner-full');
+  await full.click();
+  await expect(full).toHaveCount(0);
+  // ④ ☰「最近の大当たり」: 新しい順・本人に印・地下2階はぼかす（地下2階の言葉も出さない）
+  const panel = ug.locator('[data-cm-panel]');
+  await ug.locator('[data-cm-btn]').click();
+  await expect(panel.locator('[data-cm-item]')).toHaveCount(6);
+  await panel.locator('[data-cm-item="wins"]').click();
+  const rows = panel.locator('[data-cm-win-row]');
+  await expect(rows).toHaveCount(5);
+  await expect(rows.first()).toHaveAttribute('data-cm-win-row', 'jackpot');
+  await expect(rows.first()).toContainText('あなた');
+  await expect(rows.first()).toContainText('¥12,000,000,000');
+  await expect(rows.nth(1)).toContainText('どこかの特別な台・ブラックジャック');
+  await expect(panel.locator('[data-cm-win-row="jp"]')).toContainText('スロット STANDARD 1番台');
+  await expect(panel).not.toContainText('地下2階');
+  await expect(panel).toContainText('¥100,000,000 以上の勝ち');
+  await shot(page, 'bigwin-4-menu');
+  await panel.locator('[data-cm-close]').click();
+  await expect(panel).toBeHidden();
+  // ⑤ VIP HIGH ROLLER: 金のカード（地下2階に来たので、もう場所はぼかさない）
+  await expect(ug.locator('.bw-notice')).toHaveCount(0, { timeout: 15_000 });
+  await goTo(2, UG_B2_Z + 34, Math.PI, 0, 'vip');
+  send(win('gbj2:r4:u2', 'mega', 'u2', 'ライバル亭', 3_000_000_000, 2, 'blackjack', 'gbj2'));
+  const card = ug.locator('.bw-notice[data-bw-style="card"]');
+  await expect(card).toBeVisible();
+  await expect(card).toContainText('VIP HIGH ROLLER');
+  await expect(card).toContainText('ライバル亭 様');
+  await expect(card).toContainText('¥3,000,000,000');
+  await expect(card).toContainText('地下2階 ブラックジャック');
+  const cb = (await card.boundingBox())!;
+  expect(cb.x + cb.width).toBeLessThanOrEqual(vp.width);
+  await page.waitForTimeout(700);
+  await shot(page, 'bigwin-5-vip-card');
+  // ⑥ 高級カジノ: 北の壁の大型モニターに大きく出し、シャンデリアが光る（バナーとファンファーレ）
+  await expect(card).toHaveCount(0, { timeout: 15_000 });
+  await goTo(-5, UG_B2_Z + 18, -0.31, 0.21, 'grand');
+  send(win('pk3:h12:u3', 'big', 'u3', 'ラーメン大王', 450_000_000, 1, 'holdem', 'pk3'));
+  await expect(ug.locator('.bw-notice[data-bw-id="pk3:h12:u3"]')).toHaveAttribute('data-bw-style', 'banner');
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.scene.bwGlow)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => !!(window as unknown as { __jiro: App }).__jiro.ug!.scene.boards[2].flash)).toBe(true);
+  expect((await boardIds(2))[0]).toBe('pk3:h12:u3');
+  await page.waitForTimeout(900);
+  await shot(page, 'bigwin-6-grand-monitor');
+  // ⑦ スロットの JIRO JACKPOT（金額によらず別枠）: 通路では館内放送。モニターと一覧にも
+  await expect(ug.locator('.bw-notice')).toHaveCount(0, { timeout: 15_000 });
+  await goTo(12, 10, Math.PI / 2, 0, 'corridor');
+  const jpAt = Date.now();
+  push!({ t: 'jackpot', name: 'ライバル亭', coins: 50_000, machine: 'sl2', at: jpAt });
+  const jpPa = ug.locator('.bw-notice[data-bw-style="pa"]');
+  await expect(jpPa).toBeVisible();
+  await expect(jpPa).toHaveAttribute('data-bw-notice', 'jp');
+  await expect(jpPa).toContainText('JIRO JACKPOT ¥');
+  await expect(jpPa).toContainText('スロット STANDARD 2番台');
+  await expect(ug.locator('.ug-jp-banner')).toHaveCount(0);
+  expect((await boardIds(1))[0]).toBe(`jp:sl2:${jpAt}`);
+});
+
+test('大当たりの知らせ（統合カジノ G3）: MEGA WIN 以上は地上の市場の画面にも残る。地下2階の台は「特別な台」とぼかす。スロットの JACKPOT は今までどおり', async ({ page }) => {
+  const mock = mockMarket(page);
+  await mock.install();
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('大富豪亭');
+  await lobby.locator('[data-create-market]').click();
+  const screen = page.locator('.screen.market');
+  await expect(screen.locator('.market-standings .trow.mine')).toBeVisible();
+  await expect(screen.locator('[data-jackpot-banner]')).toHaveCount(0);
+  const t = mock.now();
+  ugJackpotNews(mock.market!, 'ラーメン大王', 2_345_600, t - 3000);
+  ugJackpotNews(mock.market!, 'ライバル亭', 1_500_000_000, t - 2000, { k: 'mega', game: 'ブラックジャック', lv: 1 });
+  ugJackpotNews(mock.market!, '株式会社とんこつ', 25_000_000_000, t - 1000, { k: 'jackpot', game: 'ブラックジャック', lv: 2 });
+  // 市場の画面は、見えるようになったとき（8秒以上たっていれば）読み直す
+  await page.waitForTimeout(8300);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const banner = screen.locator('[data-jackpot-banner]');
+  await expect(banner).toBeVisible();
+  const p = banner.locator('p');
+  await expect(p).toHaveCount(3);
+  await expect(p.first()).toHaveAttribute('data-jackpot-kind', 'jackpot');
+  await expect(p.first()).toContainText('地下の特別な台（ブラックジャック）で 株式会社とんこつ が JACKPOT ¥25,000,000,000');
+  await expect(p.nth(1)).toContainText('地下のブラックジャックで ライバル亭 が MEGA WIN ¥1,500,000,000');
+  await expect(p.nth(2)).toContainText('地下のスロットで ラーメン大王 が JACKPOT ¥2,345,600');
+  await expect(banner).not.toContainText('地下2階');
+  await shot(page, 'bigwin-7-market');
 });
