@@ -689,6 +689,127 @@ describe('地下', () => {
     expect(doneB.view.money).toBe(800_000);
   });
 
+  it('高級カジノの高額テーブル（統合カジノ G4）: BJ は ¥100,000 から。スロットは 1 コイン ¥10,000 で買い・精算し、JP は地下 2 階だけの基金（初期 ¥1億）から円で知らせ、地上では「特別な台」', async () => {
+    const a = await newPlayer('高額');
+    const b = await newPlayer('見物');
+    const m = await market(a);
+    expect((await callJson(`/api/v1/market/join`, { token: b.token, body: { code: m.code, companyName: '見る店' } })).status).toBe(200);
+    const mstub = env.MARKETS.get(env.MARKETS.idFromName(m.marketId));
+    const money = async (p: TestPlayer) => {
+      let v = 0;
+      await runInDurableObject(mstub, (x: MarketRoom) => {
+        v = playerCompany((x as unknown as { market: Parameters<typeof playerCompany>[0] }).market, p.playerId)!.state.money;
+      });
+      return v;
+    };
+    await runInDurableObject(mstub, (x: MarketRoom) => {
+      const mm = (x as unknown as { market: Parameters<typeof playerCompany>[0] }).market;
+      playerCompany(mm, a.playerId)!.state.money = 1_000_000_000;
+    });
+    const ea = await enter(a, m.marketId);
+    const wa = await UgClient.open(m.marketId, ea.body.token);
+    wa.send({ t: 'hello', v: UG_PROTOCOL });
+    const me = (await wa.next('welcome')).you;
+    const eb = await enter(b, m.marketId);
+    const wb = await UgClient.open(m.marketId, eb.body.token);
+    wb.send({ t: 'hello', v: UG_PROTOCOL });
+    await wb.next('welcome');
+    const ug = env.UNDERGROUND.get(env.UNDERGROUND.idFromName(m.marketId));
+    const place = async (id: string) =>
+      runInDurableObject(ug, (x: unknown) => {
+        const def = UG_MAP.tables.find((t) => t.id === id)!;
+        const mm = (x as { members: Map<string, { x: number; z: number }> }).members.get(me)!;
+        mm.x = def.seats[0]!.x;
+        mm.z = def.seats[0]!.z;
+      });
+    let rid = 0;
+    const op = async (table: string, o: Record<string, unknown>) => {
+      const id = `g${++rid}`;
+      wa.send({ t: 'table', rid: id, table, op: o });
+      return wa.next('res', (x) => x.rid === id);
+    };
+    // BJ ¥100,000〜: それより少ない賭けは断る
+    await place('gbj1');
+    expect((await op('gbj1', { k: 'sit' })).ok).toBe(true);
+    expect((await op('gbj1', { k: 'bet', amount: 50_000 })).ok).toBe(false);
+    expect((await op('gbj1', { k: 'leave' })).ok).toBe(true);
+    // スロット GRAND STANDARD: BET 10 枚 × 10 回分 = 100 枚 = ¥1,000,000 から、¥10,000 単位
+    await place('gsl1');
+    expect((await op('gsl1', { k: 'sit', amount: 500_000 })).ok).toBe(false);
+    const odd = await op('gsl1', { k: 'sit', amount: 1_005_000 });
+    expect(odd.ok).toBe(false);
+    expect(odd.reason).toContain('¥10,000 単位');
+    const before = await money(a);
+    const sit = await op('gsl1', { k: 'sit', amount: 2_000_000 });
+    expect(sit.ok, JSON.stringify(sit)).toBe(true);
+    expect(sit.money).toBe(before - 2_000_000);
+    const seen = await wa.next('table', (x) => x.view.id === 'gsl1' && (x.view as SlotView).seat?.pid === me);
+    const v0 = seen.view as SlotView;
+    expect(v0.coin).toBe(10_000);
+    expect(v0.seat!.credits).toBe(200);
+    expect(v0.jp.yen).toBe(100_000_000);
+    // JP: 地下 2 階の基金だけを小さくして当てる（地下 1 階の基金は動かない）
+    let b1Pool = 0;
+    await runInDurableObject(ug, (x: unknown) => {
+      b1Pool = (x as { casino: { jp: { poolYen: number } } }).casino.jp.poolYen;
+    });
+    let jpWon = false;
+    for (let g = 0; g < 60 && !jpWon; g++) {
+      await sleep(340);
+      await runInDurableObject(ug, (x: unknown) => {
+        const c = (x as { casino: { recs: Map<string, { t: SlotMachine }>; jp2: { poolYen: number } } }).casino;
+        c.recs.get('gsl1')!.t.lastLever = 0;
+        c.jp2.poolYen = 9_000;
+      });
+      await op('gsl1', { k: 'slot', action: { k: 'spin' } });
+      for (const reel of [0, 1, 2]) await op('gsl1', { k: 'slot', action: { k: 'stop', reel, press: 3 } });
+      if (wb.queue.some((x) => x.t === 'jackpot')) jpWon = true;
+    }
+    expect(jpWon).toBe(true);
+    const jpMsg = await wb.next('jackpot');
+    expect(jpMsg.machine).toBe('gsl1');
+    expect(jpMsg.yen).toBe(jpMsg.coins * 10_000);
+    await runInDurableObject(ug, (x: unknown) => {
+      const c = (x as { casino: { jp: { poolYen: number; wins: number }; jp2: { poolYen: number; wins: number } } }).casino;
+      expect(c.jp.poolYen).toBe(b1Pool);
+      expect(c.jp.wins).toBe(0);
+      expect(c.jp2.wins).toBe(1);
+      // 当たったあとは初期基金（1 万コイン = ¥1億）に戻る
+      expect(c.jp2.poolYen).toBeGreaterThanOrEqual(100_000_000);
+      expect(c.jp2.poolYen).toBeLessThan(100_010_000);
+    });
+    // 地上の市場の画面: 地下 2 階の台はぼかす（階つき）
+    for (let i = 0; i < 50; i++) {
+      let news: { k?: string; lv?: number; yen: number }[] = [];
+      await runInDurableObject(mstub, (x: MarketRoom) => {
+        const mm = (x as unknown as { market: Parameters<typeof marketView>[0] }).market;
+        news = marketView(mm, a.playerId, Date.now()).ugJackpots ?? [];
+      });
+      if (news.length > 0) {
+        expect(news[news.length - 1]).toMatchObject({ k: 'jp', lv: 2, yen: jpMsg.yen });
+        break;
+      }
+      if (i === 49) throw new Error('地上の市場に JP の知らせがない');
+      await sleep(50);
+    }
+    // 立つ: 残りのコインを 1 枚 ¥10,000 で円に戻す
+    let credits = 0;
+    await runInDurableObject(ug, (x: unknown) => {
+      credits = (x as { casino: { recs: Map<string, { t: SlotMachine }> } }).casino.recs.get('gsl1')!.t.seat!.credits;
+    });
+    const mid = await money(a);
+    expect((await op('gsl1', { k: 'leave' })).ok).toBe(true);
+    for (let i = 0; i < 50 && (await money(a)) !== mid + credits * 10_000; i++) await sleep(50);
+    expect(await money(a)).toBe(mid + credits * 10_000);
+    // 保存: 地下 2 階の基金も残る
+    await runInDurableObject(ug, async (x: unknown) => {
+      const saved = await (x as { ctx: { storage: DurableObjectStorage } }).ctx.storage.get<{ jp2?: { wins: number } }>('casino');
+      expect(saved?.jp2?.wins).toBe(1);
+    });
+    wa.ws.close();
+    wb.ws.close();
+  });
+
   it('スロット: 座るときにコインを買い、回して止め、立つと残りを円に戻す。ゲームごとに市場は呼ばず保存も少ない。JP は全員と地上に知らせ、切れて 5 分で精算', async () => {
     const a = await newPlayer('スロ');
     const b = await newPlayer('ット');

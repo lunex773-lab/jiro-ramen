@@ -1,9 +1,11 @@
-// 地下 2 階の 3D（統合カジノの計画 docs/GRAND_CASINO_PLAN.md。G1 のブロックアウト）: 高級カジノ「JIRO GRAND CASINO」と VIP HIGH ROLLER。
+// 地下 2 階の 3D（統合カジノの計画 docs/GRAND_CASINO_PLAN.md）: 高級カジノ「JIRO GRAND CASINO」と VIP HIGH ROLLER。
 // 床・壁・天井の形は scene.ts の buildShell（core の UG_MAP から）。ここでは素材と、飾り（シャンデリア・柱・バー・大型モニター・
-// VIP の扉と看板・ソファ）を作る。台はまだ置かない（G4 以降）。iPhone の重さを考え、光は光る素材で見せ、点光源は scene.ts の 6 個を使い回す
+// VIP の扉と看板・ソファ）を作る。iPhone の重さを考え、光は光る素材で見せ、点光源は scene.ts の 6 個を使い回す。
+// G4（2026-12-11）: 高額テーブル（BJ 2 台・ポーカー 1 卓。羅紗に金の印刷・金の縁・革の椅子・真ちゅうの吊り灯と看板・卓上の札）、
+// 台の下の敷物、壁の絵と壁付け灯、鉢植え。スロットの台は slot-scene.ts
 
 import * as THREE from 'three';
-import { UG_B2_Z, UG_MAP, type UgArea, type UgRect } from '@jiro/core';
+import { UG_B2_Z, UG_MAP, ugLevelOf, type UgArea, type UgRect, type UgTableDef, type Vec2 } from '@jiro/core';
 import { cached, GeoBuilder, meshesFromMerged } from '../render/models/common';
 import { canvasTexture } from '../render/models/textures';
 
@@ -168,6 +170,11 @@ export const G = {
   black: () => std('black', { color: '#080808', roughness: 0.5 }),
   ceiling: () => std('ceiling', { color: '#140d08', roughness: 0.9 }),
   mirror: () => std('mirror', { color: '#40362c', roughness: 0.05, metalness: 1 }),
+  lampGlow: () => std('lampGlow', { color: '#fff1d0', emissive: '#ffe2a8', emissiveIntensity: 1.7, roughness: 0.5 }),
+  lacquer: () => std('lacquer', { color: '#0b0908', roughness: 0.18, metalness: 0.25 }),
+  leatherBrown: () => std('leatherBrown', { color: '#2a160c', roughness: 0.45 }),
+  leaf: () => std('leaf', { color: '#1f4a22', roughness: 0.7 }),
+  leafLight: () => std('leafLight', { color: '#2f6a2a', roughness: 0.7 }),
   bottle: (i: number) =>
     std('bottle' + (i % 4), { color: ['#6a3a0a', '#1f4a2a', '#7a5a12', '#5a1a1a'][i % 4]!, emissive: ['#4a2406', '#0e2a14', '#5a3a06', '#4a0a0a'][i % 4]!, emissiveIntensity: 0.8, roughness: 0.1, transparent: true, opacity: 0.9 }),
 };
@@ -266,6 +273,328 @@ function vipLeaf(group: THREE.Group, hingeX: number, z: number, w: number, h: nu
   return { g, sign };
 }
 
+// ───────────────────────── 高額テーブル（G4） ─────────────────────────
+
+/** 羅紗の色（台ごと。¥100,000 は深い緑、¥1,000,000 はボルドー、ポーカーは濃紺） */
+const FELT: Record<string, string> = { gbj1: '#0d4a33', gbj2: '#5a0f1e', gpk1: '#102a4c' };
+const PRINT = '#d8b45a';
+
+/** 円弧に沿って文字を置く（a0 → a1 の向きに、上が円の中心を向く） */
+function arcText(c: CanvasRenderingContext2D, text: string, cx: number, cy: number, r: number, mid: number, font: string, spacing = 1): void {
+  c.font = font;
+  const widths = [...text].map((ch) => c.measureText(ch).width * spacing);
+  const total = widths.reduce((a, w) => a + w, 0);
+  // 下側の弧（mid = π/2）は左から右へ読む: 角度は大きい方から小さい方へ
+  let a = mid + total / r / 2;
+  for (const [i, ch] of [...text].entries()) {
+    const w = widths[i]!;
+    const at = a - w / r / 2;
+    c.save();
+    c.translate(cx + Math.cos(at) * r, cy + Math.sin(at) * r);
+    c.rotate(at - Math.PI / 2);
+    c.fillText(ch, 0, 0);
+    c.restore();
+    a -= w / r;
+  }
+}
+
+/**
+ * ブラックジャックの羅紗（半円の天板の上面に貼る）。CylinderGeometry の天板の UV では、半円は絵の上半分・丸い縁が上になる。
+ * プレイヤーは丸い縁の側から読むので、下半分に普通に描いてから 180° 回す
+ */
+function bjFeltMat(id: string, minBet: number): THREE.MeshStandardMaterial {
+  return cached('uggfelt:' + id, () => {
+    const tex = canvasTexture(
+      512,
+      512,
+      (c, S) => {
+        c.fillStyle = FELT[id] ?? '#0d4a33';
+        c.fillRect(0, 0, S, S);
+        // 布目
+        for (let i = 0; i < 1400; i++) {
+          c.fillStyle = `rgba(0,0,0,${0.03 + ((i * 7) % 5) * 0.01})`;
+          c.fillRect((i * 53) % S, (i * 97) % S, 2, 2);
+        }
+        c.translate(S, S);
+        c.rotate(Math.PI);
+        const cx = S / 2;
+        const cy = S / 2;
+        const R = S / 2;
+        c.strokeStyle = PRINT;
+        c.fillStyle = PRINT;
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        // 縁の金の線（2 本）
+        c.lineWidth = 3;
+        c.beginPath();
+        c.arc(cx, cy, R * 0.95, 0, Math.PI);
+        c.stroke();
+        c.lineWidth = 1.5;
+        c.beginPath();
+        c.arc(cx, cy, R * 0.92, 0, Math.PI);
+        c.stroke();
+        // 賭ける所（4 つの金の輪。席の前）
+        for (const da of [-0.98, -0.34, 0.34, 0.98]) {
+          const a = Math.PI / 2 + da;
+          const x = cx + Math.cos(a) * R * 0.79;
+          const y = cy + Math.sin(a) * R * 0.79;
+          c.lineWidth = 3;
+          c.beginPath();
+          c.arc(x, y, R * 0.085, 0, Math.PI * 2);
+          c.stroke();
+          c.lineWidth = 1;
+          c.beginPath();
+          c.arc(x, y, R * 0.065, 0, Math.PI * 2);
+          c.stroke();
+        }
+        // 保険の帯
+        c.lineWidth = 1.5;
+        for (const rr of [0.56, 0.66]) {
+          c.beginPath();
+          c.arc(cx, cy, R * rr, Math.PI * 0.18, Math.PI * 0.82);
+          c.stroke();
+        }
+        arcText(c, 'INSURANCE PAYS 2 TO 1', cx, cy, R * 0.61, Math.PI / 2, "700 17px Georgia, 'Times New Roman', serif", 1.05);
+        arcText(c, 'BLACKJACK PAYS 3 TO 2', cx, cy, R * 0.46, Math.PI / 2, "700 26px Georgia, 'Times New Roman', serif", 1.04);
+        arcText(c, 'DEALER MUST STAND ON ALL 17s', cx, cy, R * 0.34, Math.PI / 2, "600 14px Georgia, 'Times New Roman', serif", 1.05);
+        // ディーラーの側: 紋章と最低賭け金
+        c.font = "700 20px Georgia, 'Times New Roman', serif";
+        c.fillText('♛  JIRO GRAND CASINO  ♛', cx, cy + R * 0.12);
+        c.font = "600 15px Georgia, 'Times New Roman', serif";
+        c.fillText(`MINIMUM ¥${minBet.toLocaleString('en-US')}`, cx, cy + R * 0.21);
+      },
+      { mipmaps: true },
+    );
+    return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 });
+  });
+}
+
+/**
+ * ポーカーの羅紗（楕円の天板。円の絵を楕円に伸ばして貼る）。長い軸は絵の縦。プレイヤーは南（絵の左）から読むので、
+ * 文字は 90° 回し、伸びる分だけ横を縮める
+ */
+function pokerFeltMat(id: string): THREE.MeshStandardMaterial {
+  return cached('uggfelt:' + id, () => {
+    const tex = canvasTexture(
+      512,
+      512,
+      (c, S) => {
+        c.fillStyle = FELT[id] ?? '#102a4c';
+        c.fillRect(0, 0, S, S);
+        for (let i = 0; i < 1400; i++) {
+          c.fillStyle = `rgba(0,0,0,${0.03 + ((i * 7) % 5) * 0.01})`;
+          c.fillRect((i * 53) % S, (i * 97) % S, 2, 2);
+        }
+        const cx = S / 2;
+        const cy = S / 2;
+        c.strokeStyle = PRINT;
+        c.lineWidth = 3;
+        c.beginPath();
+        c.arc(cx, cy, S * 0.44, 0, Math.PI * 2);
+        c.stroke();
+        c.lineWidth = 1.2;
+        c.beginPath();
+        c.arc(cx, cy, S * 0.41, 0, Math.PI * 2);
+        c.stroke();
+        c.save();
+        c.translate(cx, cy);
+        c.rotate(Math.PI / 2);
+        c.scale(0.5, 1);
+        c.fillStyle = PRINT;
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.font = "700 64px Georgia, 'Times New Roman', serif";
+        c.fillText('JIRO GRAND CASINO', 0, -6);
+        c.font = "600 30px Georgia, 'Times New Roman', serif";
+        c.fillText('♠  ♥  POT LIMIT HOLD’EM  ♦  ♣', 0, 44);
+        c.restore();
+      },
+      { mipmaps: true },
+    );
+    return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 });
+  });
+}
+
+/** 革張りの椅子（金の脚・ボルドーの座面と背もたれ・金の縁）。卓に向く */
+function grandChair(b: GeoBuilder, p: Vec2, faceTo: Vec2): void {
+  const yaw = Math.atan2(faceTo.x - p.x, faceTo.z - p.z);
+  const bx = -Math.sin(yaw);
+  const bz = -Math.cos(yaw);
+  b.cyl(G.gold(), 0.2, 0.24, 0.04, 16, { x: p.x, y: 0, z: p.z });
+  b.cyl(G.gold(), 0.045, 0.045, 0.46, 10, { x: p.x, y: 0.04, z: p.z });
+  b.box(G.leatherRed(), 0.5, 0.11, 0.48, { x: p.x, y: 0.555, z: p.z, ry: yaw });
+  b.box(G.gold(), 0.52, 0.025, 0.5, { x: p.x, y: 0.495, z: p.z, ry: yaw });
+  b.box(G.leatherRed(), 0.48, 0.5, 0.08, { x: p.x + bx * 0.22, y: 0.86, z: p.z + bz * 0.22, ry: yaw });
+  b.box(G.gold(), 0.5, 0.03, 0.1, { x: p.x + bx * 0.22, y: 1.12, z: p.z + bz * 0.22, ry: yaw });
+}
+
+/** 台の上の吊り灯（真ちゅうの竿・黒い漆の傘・光る下面）と、傘の両側の看板 */
+function tableLamp(b: GeoBuilder, t: UgTableDef, ceil: number, title: string, sub: string): void {
+  const side = Math.abs(Math.sin(t.yaw)) > 0.5;
+  const len = t.game === 'holdem' ? 2.3 : 1.9;
+  const y = 3.05;
+  const w = side ? 0.56 : len;
+  const d = side ? len : 0.56;
+  b.box(G.lacquer(), w, 0.3, d, { x: t.pos.x, y, z: t.pos.z });
+  b.box(G.gold(), w + 0.04, 0.035, d + 0.04, { x: t.pos.x, y: y - 0.15, z: t.pos.z });
+  b.box(G.gold(), w + 0.04, 0.035, d + 0.04, { x: t.pos.x, y: y + 0.15, z: t.pos.z });
+  b.box(G.lampGlow(), w - 0.08, 0.01, d - 0.08, { x: t.pos.x, y: y - 0.17, z: t.pos.z });
+  for (const k of [-1, 1]) {
+    const ox = side ? 0 : k * (len / 2 - 0.2);
+    const oz = side ? k * (len / 2 - 0.2) : 0;
+    b.cyl(G.gold(), 0.012, 0.012, ceil - y - 0.15, 6, { x: t.pos.x + ox, y: y + 0.15, z: t.pos.z + oz });
+  }
+  b.cyl(G.gold(), 0.08, 0.08, 0.04, 12, { x: t.pos.x, y: ceil - 0.04, z: t.pos.z });
+  // 看板（傘の両側。薄い箱なので外から見ればどちらの面も読める）
+  const sign = signMat('lamp:' + t.id, [{ text: title, size: 92 }, { text: sub, size: 58, color: '#fff0c8' }], 1024, 256);
+  for (const k of [-1, 1]) {
+    if (side) b.box(sign, len - 0.1, 0.27, 0.012, { x: t.pos.x + k * (w / 2 + 0.008), y, z: t.pos.z, ry: Math.PI / 2 });
+    else b.box(sign, len - 0.1, 0.27, 0.012, { x: t.pos.x, y, z: t.pos.z + k * (d / 2 + 0.008) });
+  }
+}
+
+/** 卓上の札（ディーラーの右に立てる。最低額） */
+function limitSign(b: GeoBuilder, t: UgTableDef, lines: { text: string; size: number; color?: string }[], a: number, back: number, topY: number): void {
+  const fx = Math.sin(t.yaw);
+  const fz = Math.cos(t.yaw);
+  // 台の向きでの位置（a: 左右、back: ディーラーの方へ）
+  const x = t.pos.x + fx * back - fz * a;
+  const z = t.pos.z + fz * back + fx * a;
+  const ry = t.yaw + Math.PI;
+  b.box(G.gold(), 0.34, 0.025, 0.1, { x, y: topY + 0.012, z, ry });
+  b.box(signMat('limit:' + t.id, lines, 512, 300), 0.3, 0.18, 0.012, { x, y: topY + 0.115, z, ry, rx: -0.2 });
+}
+
+/** 地下 2 階の BJ・ポーカーの台（地下 1 階の台と同じ形・大きさ。素材を高級に） */
+function buildGrandTables(b: GeoBuilder): void {
+  const ceil = UG_MAP.floors.find((f) => f.id === 'grand')!.h;
+  for (const t of UG_MAP.tables) {
+    if (ugLevelOf(t.pos) !== 2 || (t.game !== 'blackjack' && t.game !== 'holdem')) continue;
+    const side = Math.abs(Math.sin(t.yaw)) > 0.5;
+    if (t.game === 'blackjack') {
+      // 半円の台（平らな側がディーラー）: 黒い漆の土台・金の帯・茶の革の縁・印刷した羅紗
+      const ry = t.yaw + Math.PI / 2;
+      const dx = Math.sin(t.yaw) * (t.d / 2 - 0.05);
+      const dz = Math.cos(t.yaw) * (t.d / 2 - 0.05);
+      const cx = t.pos.x + dx;
+      const cz = t.pos.z + dz;
+      b.add(G.leatherBrown(), new THREE.CylinderGeometry(t.w / 2 + 0.02, t.w / 2 + 0.02, 0.09, 36, 1, false, 0, Math.PI), { x: cx, y: 0.775, z: cz, ry });
+      b.add(G.gold(), new THREE.CylinderGeometry(t.w / 2 - 0.06, t.w / 2 - 0.06, 0.012, 36, 1, true, 0, Math.PI), { x: cx, y: 0.82, z: cz, ry });
+      b.add(bjFeltMat(t.id, t.minBet ?? 0), new THREE.CylinderGeometry(t.w / 2 - 0.07, t.w / 2 - 0.07, 0.06, 36, 1, false, 0, Math.PI), { x: cx, y: 0.8, z: cz, ry });
+      b.add(G.lacquer(), new THREE.CylinderGeometry(t.w / 2 - 0.12, t.w / 2 - 0.2, 0.7, 36, 1, false, 0, Math.PI), { x: cx, y: 0.38, z: cz, ry });
+      b.add(G.gold(), new THREE.CylinderGeometry(t.w / 2 - 0.115, t.w / 2 - 0.115, 0.05, 36, 1, true, 0, Math.PI), { x: cx, y: 0.6, z: cz, ry });
+      // 平らな側の板（ディーラーの前）
+      b.box(G.lacquer(), side ? 0.04 : t.w - 0.24, 0.7, side ? t.w - 0.24 : 0.04, { x: cx, y: 0.38, z: cz });
+      // カードの靴（シュー）と金のチップの台
+      b.box(G.black(), 0.18, 0.1, 0.12, { x: t.pos.x + dx * 0.9 + (side ? 0 : 0.5), y: 0.88, z: t.pos.z + dz * 0.9 + (side ? 0.5 : 0) });
+      b.box(G.gold(), side ? 0.15 : 0.55, 0.045, side ? 0.55 : 0.15, { x: t.pos.x + dx * 0.85, y: 0.855, z: t.pos.z + dz * 0.85 });
+      limitSign(b, t, [{ text: 'BLACKJACK', size: 74 }, { text: `MIN ¥${(t.minBet ?? 0).toLocaleString('en-US')}`, size: 60, color: '#fff0c8' }, { text: '上限なし', size: 46 }], 0.85, 0.42, 0.83);
+      tableLamp(b, t, ceil, 'BLACKJACK', `¥${(t.minBet ?? 0).toLocaleString('ja-JP')}〜`);
+    } else {
+      // 楕円の台（ポーカー）: 茶の革の縁・金の線・印刷した羅紗・黒い漆の脚
+      const rx = side ? t.d : t.w;
+      const rz = side ? t.w : t.d;
+      const sc = (r: number) => new THREE.Matrix4().makeScale(rx * r, 1, rz * r);
+      b.add(G.leatherBrown(), new THREE.CylinderGeometry(0.5, 0.5, 0.11, 40).applyMatrix4(new THREE.Matrix4().makeScale(rx, 1, rz)), { x: t.pos.x, y: 0.78, z: t.pos.z });
+      b.add(G.gold(), new THREE.CylinderGeometry(1, 1, 0.012, 40, 1, true).applyMatrix4(sc(0.455)), { x: t.pos.x, y: 0.84, z: t.pos.z });
+      b.add(pokerFeltMat(t.id), new THREE.CylinderGeometry(0.45, 0.45, 0.02, 40).applyMatrix4(new THREE.Matrix4().makeScale(rx, 1, rz)), { x: t.pos.x, y: 0.835, z: t.pos.z });
+      b.add(G.lacquer(), new THREE.CylinderGeometry(0.3, 0.38, 0.72, 32).applyMatrix4(new THREE.Matrix4().makeScale(rx, 1, rz)), { x: t.pos.x, y: 0.37, z: t.pos.z });
+      b.add(G.gold(), new THREE.CylinderGeometry(1, 1, 0.04, 32, 1, true).applyMatrix4(sc(0.31)), { x: t.pos.x, y: 0.62, z: t.pos.z });
+      const [sb, bb] = t.blinds ?? [0, 0];
+      limitSign(b, t, [{ text: 'POKER', size: 74 }, { text: `¥${sb.toLocaleString('en-US')} / ${bb.toLocaleString('en-US')}`, size: 52, color: '#fff0c8' }, { text: 'POT LIMIT', size: 44 }], 0.75, 0.55, 0.85);
+      tableLamp(b, t, ceil, 'POKER', `¥${sb.toLocaleString('ja-JP')} / ¥${bb.toLocaleString('ja-JP')}`);
+    }
+    for (const s of t.seats) grandChair(b, s, t.pos);
+  }
+}
+
+/** 抽象画（オリジナル。金と深い色の筆の跡） */
+function paintingMat(k: number): THREE.MeshStandardMaterial {
+  return cached('uggpaint:' + k, () => {
+    const tex = canvasTexture(
+      320,
+      220,
+      (c, w, h) => {
+        const pal = [
+          ['#1b0e0a', '#7a1420', '#c9a24a', '#e8d7b0'],
+          ['#0c1424', '#1f4a6a', '#c9a24a', '#d9c8a0'],
+          ['#120a12', '#4a1a3a', '#d8b45a', '#f0e2c0'],
+        ][k % 3]!;
+        const g = c.createLinearGradient(0, 0, w, h);
+        g.addColorStop(0, pal[0]!);
+        g.addColorStop(1, pal[1]!);
+        c.fillStyle = g;
+        c.fillRect(0, 0, w, h);
+        c.lineCap = 'round';
+        for (let i = 0; i < 9; i++) {
+          c.strokeStyle = i % 3 === 0 ? pal[2]! : i % 3 === 1 ? pal[3]! : 'rgba(0,0,0,0.35)';
+          c.globalAlpha = 0.35 + (i % 4) * 0.15;
+          c.lineWidth = 3 + ((i * 7 + k * 3) % 14);
+          c.beginPath();
+          const y0 = ((i * 37 + k * 53) % h) * 0.9 + 10;
+          c.moveTo(-10, y0);
+          c.bezierCurveTo(w * 0.3, y0 - 60 + ((i * 29) % 120), w * 0.6, y0 + 50 - ((i * 41) % 100), w + 10, y0 + ((i * 13) % 40) - 20);
+          c.stroke();
+        }
+        c.globalAlpha = 0.85;
+        c.fillStyle = pal[2]!;
+        c.beginPath();
+        c.arc(w * (0.25 + (k % 3) * 0.22), h * 0.38, 18 + k * 4, 0, Math.PI * 2);
+        c.fill();
+        c.globalAlpha = 1;
+      },
+      { mipmaps: true },
+    );
+    return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.75 });
+  });
+}
+
+/** 金の額縁の絵と、両わきの壁付け灯。ry は絵の向き（0: +z を向く） */
+function painting(b: GeoBuilder, x: number, z: number, y: number, w: number, h: number, ry: number, k: number): void {
+  const nx = Math.sin(ry);
+  const nz = Math.cos(ry);
+  b.box(G.gold(), w + 0.16, h + 0.16, 0.06, { x: x + nx * 0.03, y, z: z + nz * 0.03, ry });
+  b.box(paintingMat(k), w, h, 0.02, { x: x + nx * 0.07, y, z: z + nz * 0.07, ry });
+  const tx = Math.cos(ry);
+  const tz = -Math.sin(ry);
+  for (const sgn of [-1, 1]) {
+    const sx = x + tx * sgn * (w / 2 + 0.45);
+    const sz = z + tz * sgn * (w / 2 + 0.45);
+    b.box(G.gold(), 0.14, 0.3, 0.05, { x: sx + nx * 0.025, y: y + 0.1, z: sz + nz * 0.025, ry });
+    b.box(G.gold(), 0.05, 0.05, 0.16, { x: sx + nx * 0.1, y: y + 0.12, z: sz + nz * 0.1, ry });
+    b.cyl(G.lampGlow(), 0.07, 0.05, 0.16, 10, { x: sx + nx * 0.18, y: y + 0.13, z: sz + nz * 0.18 });
+  }
+}
+
+/** 鉢植え（金の鉢・濃い緑の葉） */
+function plant(b: GeoBuilder, p: Vec2): void {
+  b.cyl(G.gold(), 0.3, 0.22, 0.55, 16, { x: p.x, y: 0, z: p.z });
+  b.cyl(G.black(), 0.27, 0.27, 0.02, 16, { x: p.x, y: 0.54, z: p.z });
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2;
+    const r = 0.12 + (i % 3) * 0.05;
+    b.add(i % 2 ? G.leaf() : G.leafLight(), new THREE.ConeGeometry(0.1, 0.9 + (i % 3) * 0.25, 5), {
+      x: p.x + Math.cos(a) * r,
+      y: 1.0 + (i % 3) * 0.12,
+      z: p.z + Math.sin(a) * r,
+      rx: Math.sin(a) * 0.45,
+      rz: -Math.cos(a) * 0.45,
+    });
+  }
+  b.add(G.leaf(), new THREE.SphereGeometry(0.28, 10, 8), { x: p.x, y: 0.82, z: p.z, sy: 0.7 });
+}
+
+/** 壁の絵・壁付け灯・鉢植え（G4 の仕上げ） */
+function buildGrandDecor(b: GeoBuilder, grandFloor: { x0: number; z0: number; x1: number; z1: number }): void {
+  // 西の壁: BJ・ポーカーの台の間に 2 枚（ディーラーの背中の側）
+  painting(b, grandFloor.x0 + 0.01, B2 + 13, 2.7, 1.5, 1.05, Math.PI / 2, 0);
+  painting(b, grandFloor.x0 + 0.01, B2 + 19.8, 2.7, 1.5, 1.05, Math.PI / 2, 1);
+  // 南の壁（入口の両側）: 大きな絵
+  painting(b, -9.5, grandFloor.z0 + 0.01, 3.0, 2.2, 1.4, 0, 2);
+  painting(b, 7.8, grandFloor.z0 + 0.01, 3.0, 2.2, 1.4, 0, 0);
+  for (const p of UG_MAP.grand.plants) plant(b, p);
+}
+
 /** 地下 2 階の飾りを作る（動かない物は b に、扉は group に） */
 export function buildGrand(b: GeoBuilder): GrandParts {
   const group = new THREE.Group();
@@ -290,16 +619,13 @@ export function buildGrand(b: GeoBuilder): GrandParts {
   for (const p of UG_MAP.grand.pillars) pillar(b, p.x, p.z, H);
   // 中央の赤いじゅうたん（エレベーターから VIP の扉まで）
   rug(b, G.runner(), { x0: -1.5, z0: hallFloor.z0 + 0.6, x1: 1.5, z1: grandFloor.z1 - 0.05 });
-  // これから台を置く所の敷物（G4 以降。今は敷物だけ）
-  for (const r of [
-    { x0: -13.6, z0: B2 + 7.5, x1: -9.4, z1: B2 + 15.5 },
-    { x0: -13.6, z0: B2 + 17.5, x1: -9.4, z1: B2 + 25.5 },
-    { x0: 9.4, z0: B2 + 7.5, x1: 13.6, z1: B2 + 15.5 },
-    { x0: 9.4, z0: B2 + 17.2, x1: 13.6, z1: B2 + 23.4 },
-    { x0: -5.6, z0: B2 + 9, x1: -2.4, z1: B2 + 24 },
-    { x0: 2.4, z0: B2 + 9, x1: 5.6, z1: B2 + 24 },
-  ])
-    rug(b, G.feltIsland(), r, 0.06);
+  // 台の下の敷物（G4）: 西の列（BJ 2 台・ポーカー）は 1 枚の長い敷物、東の壁ぞいのスロットは赤い敷物。
+  // これから台を置く所（G5〜G8: 中央の 2 列と東の中段）にも敷物だけ先に敷いておく
+  rug(b, G.feltIsland(), { x0: -14.2, z0: B2 + 7.2, x1: -8.6, z1: B2 + 25.6 }, 0.08);
+  rug(b, G.runner(), { x0: 12.4, z0: B2 + 6.9, x1: 14.95, z1: B2 + 13.1 }, 0.07);
+  for (const p of UG_MAP.grand.spots) rug(b, G.feltIsland(), { x0: p.x - 2.1, z0: p.z - 2.4, x1: p.x + 2.1, z1: p.z + 2.4 }, 0.06);
+  buildGrandTables(b);
+  buildGrandDecor(b, grandFloor);
   // バー（北東の角）: カウンター・奥の酒棚と鏡・スツール
   const bar = rectC(UG_MAP.grand.bar);
   b.box(G.darkWood(), bar.w, 1.02, bar.d, { x: bar.x, y: 0.51, z: bar.z });

@@ -24,11 +24,11 @@ import {
   UG_POS_INTERVAL,
   UG_PROTOCOL,
   UG_RENEW_MS,
-  SLOT,
   giveShapeProblem,
   ugGate,
   ugGateDist,
   ugTable,
+  ugLevelOf,
   ugWalkable,
   UG_IDLE_MS,
   type UgGateCode,
@@ -153,9 +153,11 @@ export class UndergroundRoom extends DurableObject<Env> {
         for (const ws of this.ctx.getWebSockets(pid)) this.send(ws, { t: 'money', money });
       },
       // スロットのジャックポット: 地下の全員に知らせ、地上の市場の画面にも残す（オーナーの指示 2026-12-02: 派手に）
-      onJackpot: (name, coins, machine, at) => {
-        this.broadcast({ t: 'jackpot', name, coins, machine, at });
-        void this.marketJackpot(name, coins * SLOT.coinYen, at);
+      onJackpot: (name, coins, machine, at, yen) => {
+        this.broadcast({ t: 'jackpot', name, coins, machine, at, yen });
+        // 地下 2 階の高額スロット（統合カジノ G4）は、地上では「地下の特別な台」とぼかす（階を付けて送る）
+        const t = ugTable(machine);
+        void this.marketJackpot(name, yen, at, t && ugLevelOf(t.pos) === 2 ? { k: 'jp', game: 'スロット', lv: 2 } : undefined);
       },
       // 大当たり（統合カジノ G3）: 地下の全員に一度だけ。MEGA WIN 以上は地上の市場の画面にも残す
       onBigWin: (w) => {
@@ -763,7 +765,7 @@ export class UndergroundRoom extends DurableObject<Env> {
   }
 
   /** 地上の市場の画面に、ジャックポットの知らせを残す（めったにない。1 回だけ書く） */
-  private async marketJackpot(name: string, yen: number, at: number, extra?: { k: 'mega' | 'jackpot'; game: string; lv: 1 | 2 }): Promise<void> {
+  private async marketJackpot(name: string, yen: number, at: number, extra?: { k: 'jp' | 'mega' | 'jackpot'; game: string; lv: 1 | 2 }): Promise<void> {
     const st = this.market();
     if (!st) return;
     try {

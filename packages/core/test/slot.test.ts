@@ -6,6 +6,7 @@ import {
   SLOT_REELS,
   slotBlock,
   slotLine,
+  slotCoin,
   slotNewJackpot,
   slotNewMachine,
   slotPickSetting,
@@ -317,6 +318,46 @@ describe('ジャックポット', () => {
     slotSpin(m, jp, 20_000, (n) => n - 1);
     expect(jp.poolYen).toBe(pool + 50);
     expect(jp.wins).toBe(1);
+  });
+
+  it('地下 2 階の高額台（統合カジノ G4・1 コイン ¥10,000）: 確率・枚数は同じで、円だけ 100 倍。基金は別（初期 1 万コイン = ¥1億）', () => {
+    const coin = 10_000;
+    const m = slotNewMachine('gsl3', 'high_roller', 0, rng(1), coin);
+    expect(slotCoin(m)).toBe(coin);
+    // 地下 1 階の台は値段を持たない（前の保存と同じ形）
+    expect(slotNewMachine('sl1', 'standard', 0, rng(1)).coin).toBeUndefined();
+    expect(slotCoin(slotNewMachine('sl1', 'standard', 0, rng(1)))).toBe(SLOT.coinYen);
+    slotSit(m, 'p', 'P', 10_000, 0);
+    const jp = slotNewJackpot(coin);
+    expect(jp.poolYen).toBe(100_000_000);
+    // BET 50 枚 = ¥500,000 の 1% = ¥5,000 を積む。rand(基金) が 5,000 未満なら当たり（確率は地下 1 階の台と同じ: 積み立て ÷ 基金）
+    let first = true;
+    const seen: number[] = [];
+    slotSpin(m, jp, 10_000, (n) => {
+      if (first) {
+        first = false;
+        seen.push(n);
+        return 4_999;
+      }
+      return n - 1;
+    });
+    expect(seen[0]).toBe(100_000_000 + 5_000);
+    expect(jp.wins).toBe(1);
+    expect(jp.last).toMatchObject({ name: 'P', coins: 10_000, yen: 100_000_000, machine: 'gsl3' });
+    // 払うのは 1 万コイン（¥1億）。端数の ¥5,000 は次の基金へ
+    expect(jp.poolYen).toBe(100_000_000 + 5_000);
+    let end = null;
+    for (const reel of [0, 1, 2]) end = slotStop(m, reel, 5, 11_000);
+    expect(end!.ok && end!.end!.jp).toBe(10_000);
+    // 画面に出す形: 1 コインの円と、基金の円（払える分）
+    const v = slotView(m, jp);
+    expect(v.coin).toBe(coin);
+    expect(v.jp.coins).toBe(10_000);
+    expect(v.jp.yen).toBe(100_000_000);
+    // 外れ: 基金が ¥5,000 増える
+    const pool = jp.poolYen;
+    slotSpin(m, jp, 20_000, (n) => n - 1);
+    expect(jp.poolYen).toBe(pool + 5_000);
   });
 });
 

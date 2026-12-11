@@ -11,6 +11,8 @@
 //   - 小役（ベル・チェリー・スイカ・リプレイ）は、どこで押しても必ずそろう（腕で当たりは変わらない）
 //   - ジャックポット: 市場ごとの基金。BET を払うゲームごとに BET の 1% を積み、確率 = 積み立て ÷ 基金で抽選（平均で積み立てた分が戻る）。
 //     当たると基金をまるごと払い、カジノが出す初期基金（1 万コイン）に戻す
+//   - 統合カジノ G4（2026-12-11）: 地下 2 階の高額台は 1 コイン ¥10,000（台ごとの coin）。確率・設定・配当の枚数は同じ。
+//     ジャックポットの基金は地下 2 階だけの別の基金（初期 1 万コイン = ¥1億）。どちらの基金も BET の 1% を積む決まりは同じ
 //
 // ■ 確率はすべて 65536 分の重み（実機と同じ形）。機械割は slotRtp で理論値を計算し、テストで大量の試行と比べる
 import type { Rand } from './blackjack';
@@ -310,6 +312,8 @@ export interface SlotSpin {
 export interface SlotMachine {
   id: string;
   model: SlotModelId;
+  /** 1 コインの円（統合カジノ G4: 地下 2 階の高額台は ¥10,000。ないときは ¥100） */
+  coin?: number;
   /** 設定（非公開） */
   setting: number;
   block: number;
@@ -340,20 +344,28 @@ export interface SlotJackpot {
   /** 基金（円。BET の 1% = BET の枚数と同じ円） */
   poolYen: number;
   wins: number;
-  last: { name: string; coins: number; at: number; machine: string } | null;
+  /** coins はその台のコイン、yen は円（G4 から。前の保存にはない） */
+  last: { name: string; coins: number; at: number; machine: string; yen?: number } | null;
 }
 
-export function slotNewJackpot(): SlotJackpot {
-  return { poolYen: SLOT.jpSeedCoins * SLOT.coinYen, wins: 0, last: null };
+/** 基金を作る（coin: その基金の台の 1 コインの円。初期基金は 1 万コイン分） */
+export function slotNewJackpot(coin: number = SLOT.coinYen): SlotJackpot {
+  return { poolYen: SLOT.jpSeedCoins * coin, wins: 0, last: null };
+}
+
+/** その台の 1 コインの円（前の保存・地下 1 階の台は ¥100） */
+export function slotCoin(m: Pick<SlotMachine, 'coin'>): number {
+  return m.coin ?? SLOT.coinYen;
 }
 
 const newData = (block: number): SlotData => ({ block, games: 0, big: 0, reg: 0, since: 0, hist: [] });
 
-export function slotNewMachine(id: string, modelId: SlotModelId, now: number, rand: Rand): SlotMachine {
+export function slotNewMachine(id: string, modelId: SlotModelId, now: number, rand: Rand, coin?: number): SlotMachine {
   const block = slotBlock(now);
   return {
     id,
     model: modelId,
+    ...(coin !== undefined && coin !== SLOT.coinYen ? { coin } : {}),
     setting: slotPickSetting(rand),
     block,
     seat: null,
@@ -457,13 +469,14 @@ export function slotSpin(m: SlotMachine, jp: SlotJackpot, now: number, rand: Ran
   // ジャックポット: BET を払うゲームごとに BET の 1% を積み、積み立て ÷ 基金 の確率で当たる
   let jpCoins = 0;
   if (paid > 0) {
-    const c = (paid * SLOT.coinYen) / 100;
+    const coin = slotCoin(m);
+    const c = (paid * coin) / 100;
     jp.poolYen += c;
     if (rand(jp.poolYen) < c) {
-      jpCoins = Math.floor(jp.poolYen / SLOT.coinYen);
-      jp.poolYen = SLOT.jpSeedCoins * SLOT.coinYen + (jp.poolYen % SLOT.coinYen);
+      jpCoins = Math.floor(jp.poolYen / coin);
+      jp.poolYen = SLOT.jpSeedCoins * coin + (jp.poolYen % coin);
       jp.wins += 1;
-      jp.last = { name: seat.name, coins: jpCoins, at: now, machine: m.id };
+      jp.last = { name: seat.name, coins: jpCoins, at: now, machine: m.id, yen: jpCoins * coin };
     }
   }
   let role: SlotRole;
@@ -610,6 +623,8 @@ export interface SlotView {
   phase: 'idle' | 'spin' | 'bonus';
   name: string;
   bet: number;
+  /** 1 コインの円 */
+  coin: number;
   bigCap: number;
   regCap: number;
   note: string;
@@ -625,11 +640,13 @@ export interface SlotView {
   lastLever: number;
   cur: SlotData;
   prev: SlotData | null;
-  jp: { coins: number; last: SlotJackpot['last'] };
+  /** 基金（この台のコインの枚数と円） */
+  jp: { coins: number; yen: number; last: SlotJackpot['last'] };
 }
 
 export function slotView(m: SlotMachine, jp: SlotJackpot, viewer: string | null = null): SlotView {
   const model = SLOT_MODELS[m.model];
+  const coin = slotCoin(m);
   return {
     id: m.id,
     game: 'slot',
@@ -637,6 +654,7 @@ export function slotView(m: SlotMachine, jp: SlotJackpot, viewer: string | null 
     phase: m.spin ? 'spin' : m.bonus ? 'bonus' : 'idle',
     name: model.name,
     bet: model.bet,
+    coin,
     bigCap: model.bigCap,
     regCap: model.regCap,
     note: model.note,
@@ -650,7 +668,7 @@ export function slotView(m: SlotMachine, jp: SlotJackpot, viewer: string | null 
     lastLever: m.lastLever,
     cur: { ...m.cur, hist: m.cur.hist.map((x) => ({ ...x })) },
     prev: m.prev ? { ...m.prev, hist: m.prev.hist.map((x) => ({ ...x })) } : null,
-    jp: { coins: Math.floor(jp.poolYen / SLOT.coinYen), last: jp.last },
+    jp: { coins: Math.floor(jp.poolYen / coin), yen: Math.floor(jp.poolYen / coin) * coin, last: jp.last },
   };
 }
 

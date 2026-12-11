@@ -419,10 +419,12 @@ export class UndergroundMode {
 
   /** スロットのジャックポット: 台から光の柱と紙吹雪・地下じゅうの照明が金色に脈打つ。当てた本人は全画面、ほかの人は大きな告知 */
   private onJackpot(m: Extract<UgServerMsg, { t: 'jackpot' }>): void {
-    this.scene.slots.jackpot(m.machine, m.coins);
-    // 最近の大当たり（大型モニター・☰ メニュー）にも出す（統合カジノ G3。サーバーの記録と同じ ID）
+    // 円（地下 2 階の高額台は 1 コイン ¥10,000。統合カジノ G4）
     const t = ugTable(m.machine);
-    const w: BigWin = { id: `jp:${m.machine}:${m.at}`, k: 'jp', pid: this.seated === m.machine ? this.myId : '', name: m.name, game: 'slot', tb: m.machine, yen: m.coins * SLOT.coinYen, lv: t ? ugLevelOf(t.pos) : 1, at: m.at };
+    const yen = m.yen ?? m.coins * (t?.coinYen ?? SLOT.coinYen);
+    this.scene.slots.jackpot(m.machine, yen);
+    // 最近の大当たり（大型モニター・☰ メニュー）にも出す（統合カジノ G3。サーバーの記録と同じ ID）
+    const w: BigWin = { id: `jp:${m.machine}:${m.at}`, k: 'jp', pid: this.seated === m.machine ? this.myId : '', name: m.name, game: 'slot', tb: m.machine, yen, lv: t ? ugLevelOf(t.pos) : 1, at: m.at };
     this.scene.bigWin(w);
     this.menu.addWin(w);
     const mine = this.seated === m.machine && this.tableUi?.jackpot;
@@ -444,7 +446,7 @@ export class UndergroundMode {
       'div',
       { class: 'ug-jp-banner', 'data-ug-jackpot': '', role: 'alert' },
       h('small', null, '🎰 JIRO JACKPOT'),
-      h('b', null, `${m.name} が ${yenStr(m.coins * SLOT.coinYen)}！`),
+      h('b', null, `${m.name} が ${yenStr(yen)}！`),
     );
     this.el.append(b);
     this.jpBanner = b;
@@ -464,8 +466,9 @@ export class UndergroundMode {
   private async joinTable(t: UgTableDef): Promise<void> {
     if (t.game === 'slot') {
       const model = SLOT_MODELS[t.slotModel ?? 'standard'];
-      const min = model.bet * SLOT.minBuyBets * SLOT.coinYen;
-      const pick = await coinDialog(this.o.root, `スロット ${t.name}`, min, this.money, `1枚 = ¥${SLOT.coinYen}・1ゲーム ${model.bet}枚。座るときにコインを買い、立つときに残りを円に戻します（精算）。`);
+      const coin = t.coinYen ?? SLOT.coinYen;
+      const min = model.bet * SLOT.minBuyBets * coin;
+      const pick = await coinDialog(this.o.root, `スロット ${t.name}`, min, coin, this.money, `1枚 = ${yenStr(coin)}・1ゲーム ${model.bet}枚（${yenStr(model.bet * coin)}）。座るときにコインを買い、立つときに残りを円に戻します（精算）。`);
       if (pick === null) return;
       const r = await this.requestTable(t.id, { k: 'sit', amount: pick });
       if (r.ok && typeof r.money === 'number') this.setMoney(r.money);
@@ -620,7 +623,8 @@ export class UndergroundMode {
   private async slotBuy(id: string): Promise<void> {
     const def = UG_MAP.tables.find((x) => x.id === id);
     const model = SLOT_MODELS[def?.slotModel ?? 'standard'];
-    const pick = await coinDialog(this.o.root, 'コインを買う', model.bet * SLOT.coinYen, this.money, `1枚 = ¥${SLOT.coinYen}。会社のお金から買い、台のクレジットに足します。`);
+    const coin = def?.coinYen ?? SLOT.coinYen;
+    const pick = await coinDialog(this.o.root, 'コインを買う', model.bet * coin, coin, this.money, `1枚 = ${yenStr(coin)}。会社のお金から買い、台のクレジットに足します。`);
     if (pick === null) return;
     await this.tableOp(id, { k: 'add', amount: pick });
   }
@@ -1347,14 +1351,14 @@ export class UndergroundMode {
   }
 }
 
-/** スロットのコインを買う額を選ぶ（円。¥100 で 1 枚。最低 min。選ばなければ null） */
-function coinDialog(root: HTMLElement, title: string, min: number, money: number, note: string): Promise<number | null> {
+/** スロットのコインを買う額を選ぶ（円。coin 円で 1 枚: 地下 1 階は ¥100、地下 2 階の高額台は ¥10,000。最低 min。選ばなければ null） */
+function coinDialog(root: HTMLElement, title: string, min: number, coin: number, money: number, note: string): Promise<number | null> {
   return new Promise((resolve) => {
     const presets = [min, min * 5, min * 10, min * 50].filter((x, i, a) => a.indexOf(x) === i);
-    let amount = Math.min(Math.max(min, presets[1] ?? min), Math.max(min, Math.floor(money / SLOT.coinYen) * SLOT.coinYen));
+    let amount = Math.min(Math.max(min, presets[1] ?? min), Math.max(min, Math.floor(money / coin) * coin));
     const coins = h('span', { class: 'slx-buy-coins' });
-    const input = h('input', { class: 'bj-amount', type: 'number', min: String(min), step: String(SLOT.coinYen), value: String(amount), 'data-slot-amount': '' }) as HTMLInputElement;
-    const show = () => (coins.textContent = `= ${(Math.floor(amount / SLOT.coinYen)).toLocaleString('ja-JP')}枚`);
+    const input = h('input', { class: 'bj-amount', type: 'number', min: String(min), step: String(coin), value: String(amount), 'data-slot-amount': '' }) as HTMLInputElement;
+    const show = () => (coins.textContent = `= ${(Math.floor(amount / coin)).toLocaleString('ja-JP')}枚`);
     input.oninput = () => {
       amount = Math.floor(Number(input.value) || 0);
       show();
@@ -1367,7 +1371,7 @@ function coinDialog(root: HTMLElement, title: string, min: number, money: number
     show();
     const done = (v: number | null) => {
       overlay.remove();
-      resolve(v === null ? null : Math.floor(v / SLOT.coinYen) * SLOT.coinYen);
+      resolve(v === null ? null : Math.floor(v / coin) * coin);
     };
     const overlay = h(
       'div',

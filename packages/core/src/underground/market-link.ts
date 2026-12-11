@@ -43,7 +43,7 @@ export function ugSpendable(c: MarketCompany): number {
  * 地下のスロットのジャックポット・大当たり（MEGA WIN 以上。統合カジノ G3）を、地上の市場の画面の知らせに残す（最大 10 件）。
  * extra がなければスロットのジャックポット
  */
-export function ugJackpotNews(m: MarketState, name: string, yen: number, at: number, extra?: { k: 'mega' | 'jackpot'; game: string; lv: 1 | 2 }): void {
+export function ugJackpotNews(m: MarketState, name: string, yen: number, at: number, extra?: { k: 'jp' | 'mega' | 'jackpot'; game: string; lv: 1 | 2 }): void {
   if (!Number.isFinite(yen) || yen <= 0) return;
   const row: UgJackpotNews = { name: name.slice(0, 40), yen: Math.floor(yen), at };
   if (extra) Object.assign(row, { k: extra.k, game: extra.game.slice(0, 20), lv: extra.lv === 2 ? 2 : 1 });

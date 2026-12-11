@@ -60,7 +60,7 @@ export interface CharacterOpts {
   seed: number;
   color?: string;
   /** 見た目の指定（珍しい客）。なければ seed から決まる */
-  look?: 'blonde_woman' | 'boyfriend' | 'police' | 'alien' | 'bear' | 'bartender' | 'merchant' | null;
+  look?: 'blonde_woman' | 'boyfriend' | 'police' | 'alien' | 'bear' | 'bartender' | 'croupier' | 'merchant' | null;
 }
 // 従業員（kind 'employee'）の制服・小物は seed から staffLook で決まる（経営メニューの説明と同じ）
 
@@ -331,6 +331,19 @@ function chooseLook(o: CharacterOpts): Look {
       look.shoes = '#0c0c0c';
       look.hair = female ? 'bob' : 'side';
       look.hairColor = '#1a1410';
+      look.glasses = false;
+      look.backpack = null;
+      look.longSleeve = true;
+    } else if (o.look === 'croupier') {
+      // 高級カジノのディーラー（統合カジノ G4）: 黒のタキシード、白いシャツ、金の蝶ネクタイ、なでつけた髪
+      look.outfit = 'suit';
+      look.top = '#0b0b0f';
+      look.top2 = '#f7f4ec';
+      look.tie = '#c9a24a';
+      look.pants = '#0a0a0d';
+      look.shoes = '#060606';
+      look.hair = female ? 'bob' : 'side';
+      look.hairColor = '#16100c';
       look.glasses = false;
       look.backpack = null;
       look.longSleeve = true;

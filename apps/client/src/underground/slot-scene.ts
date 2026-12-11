@@ -2,8 +2,9 @@
 // 台の画面（リール・JIRO! ランプ）と上の看板（データカウンター）は Canvas のテクスチャ。様子が変わったときだけ描き直す
 // （回っている台は、ぼかしたリールを出す。毎フレームは描かない）。
 // ジャックポット: 当たった台から光の柱が立ち、金色の紙吹雪が舞い、奥の壁の表示が点滅する（ほかの人からも見える）
+// 統合カジノ G4（2026-12-11）: 地下 2 階の高級カジノの東の壁ぞいに高額台 3 台（台の前は西向き）と、地下 2 階だけの基金の表示
 import * as THREE from 'three';
-import { SLOT_MODELS, UG_MAP, type SlotModelId, type SlotView, type UgTableDef } from '@jiro/core';
+import { SLOT_MODELS, UG_MAP, ugLevelOf, type SlotModelId, type SlotView, type UgLevel, type UgTableDef } from '@jiro/core';
 import { cached, GeoBuilder, meshesFromMerged } from '../render/models/common';
 import { drawReel } from './slot-art';
 
@@ -19,8 +20,18 @@ function mat(key: string, p: THREE.MeshStandardMaterialParameters): THREE.MeshSt
 
 const yen = (n: number) => `¥${Math.round(n).toLocaleString('ja-JP')}`;
 
+interface Board {
+  level: UgLevel;
+  cv: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  tex: THREE.CanvasTexture;
+  /** 出している基金（円） */
+  yen: number;
+}
+
 interface Machine {
   def: UgTableDef;
+  level: UgLevel;
   model: SlotModelId;
   screen: { cv: HTMLCanvasElement; ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture };
   sign: { cv: HTMLCanvasElement; ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture };
@@ -40,12 +51,14 @@ function canvas(w: number, h: number): { cv: HTMLCanvasElement; ctx: CanvasRende
 }
 
 export class SlotCorner {
-  readonly group = new THREE.Group();
+  /** 階ごとの物（UgScene が階の入れ物に入れる。今いる階だけ描く） */
+  readonly groups: Record<UgLevel, THREE.Group> = { 1: new THREE.Group(), 2: new THREE.Group() };
   private machines = new Map<string, Machine>();
-  private board: { cv: HTMLCanvasElement; ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture; coins: number };
+  /** ジャックポットの基金の表示（1 = スロットコーナーの奥の壁、2 = 高級カジノの東の壁。基金は階ごとに別） */
+  private boards: Record<UgLevel, Board>;
   private lampOn: THREE.Material;
   private lampOff: THREE.Material;
-  private fx: { at: number; pillar: THREE.Mesh; confetti: THREE.Points; vel: Float32Array; origin: THREE.Vector3 } | null = null;
+  private fx: { at: number; pillar: THREE.Mesh; confetti: THREE.Points; vel: Float32Array; origin: THREE.Vector3; board: Board } | null = null;
   /** ジャックポットの演出の残り（秒）。部屋の照明を金色にする（UgScene が読む） */
   jpGlow = 0;
   private t = 0;
@@ -55,14 +68,34 @@ export class SlotCorner {
     const tables = UG_MAP.tables.filter((t) => t.game === 'slot');
     this.lampOn = new THREE.MeshBasicMaterial({ map: lampTexture(true) });
     this.lampOff = new THREE.MeshBasicMaterial({ map: lampTexture(false) });
+    // 台は「前が +z」の形で作る。向きの違う台（地下 2 階は前が −x）は、向きごとの入れ物を回し、入れ物の中の座標で作る
+    const frames = new Map<number, { b: GeoBuilder; g: THREE.Group; ry: number }>();
+    const frameOf = (def: UgTableDef) => {
+      const ry = Math.round((def.yaw - Math.PI) * 1000) / 1000;
+      const lv = ugLevelOf(def.pos);
+      const key = lv * 100 + ry;
+      let f = frames.get(key);
+      if (!f) {
+        const g = new THREE.Group();
+        g.rotation.y = ry;
+        this.groups[lv].add(g);
+        f = { b: ry === 0 && lv === 1 ? b : new GeoBuilder(), g, ry };
+        frames.set(key, f);
+      }
+      return f;
+    };
+    // 世界の座標 → 回した入れ物の中の座標
+    const toLocal = (ry: number, p: { x: number; z: number }) => ({ x: p.x * Math.cos(ry) - p.z * Math.sin(ry), z: p.x * Math.sin(ry) + p.z * Math.cos(ry) });
     for (const def of tables) {
+      const fr = frameOf(def);
+      const b = fr.b;
       const model = def.slotModel ?? 'standard';
       const st = STYLE[model];
       const body = mat('body' + model, { color: st.body, roughness: 0.35, metalness: 0.4 });
       const accent = mat('accent' + model, { color: st.accent, emissive: st.accent, emissiveIntensity: 0.35, roughness: 0.3, metalness: 0.6 });
       const chrome = mat('chrome', { color: '#b8bcc4', roughness: 0.2, metalness: 0.9 });
       const black = mat('black', { color: '#0a0a0a', roughness: 0.5 });
-      const { x, z } = def.pos;
+      const { x, z } = toLocal(fr.ry, def.pos);
       const fz = z + def.d / 2; // 台座の前の面（+z）
       const fb = z - 0.02 + 0.25; // 本体の前の面
       // 台座・本体・上の看板の箱・側面の光る帯
@@ -78,7 +111,7 @@ export class SlotCorner {
       b.add(mat('leverball', { color: '#e02020', roughness: 0.3 }), new THREE.SphereGeometry(0.035, 12, 10), { x: x + 0.3, y: 1.22, z: fz + 0.17 });
       b.box(chrome, 0.5, 0.06, 0.14, { x, y: 0.82, z: fz + 0.06 });
       // 椅子（丸い座面と脚）
-      const s = def.seats[0]!;
+      const s = toLocal(fr.ry, def.seats[0]!);
       b.cyl(chrome, 0.03, 0.05, 0.42, 10, { x: s.x, y: 0, z: s.z });
       b.cyl(mat('stool', { color: '#5a0d12', roughness: 0.5 }), 0.2, 0.2, 0.08, 18, { x: s.x, y: 0.42, z: s.z });
       // 画面（リール）と看板（データカウンター）とランプ
@@ -90,8 +123,8 @@ export class SlotCorner {
       sg.position.set(x, 2.17, z + 0.1 + 0.002);
       const lamp = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.1), this.lampOff);
       lamp.position.set(x - 0.2, 1.18, fb + 0.004);
-      this.group.add(scr, sg, lamp);
-      const m: Machine = { def, model, screen, sign, lamp, view: null };
+      fr.g.add(scr, sg, lamp);
+      const m: Machine = { def, level: ugLevelOf(def.pos), model, screen, sign, lamp, view: null };
       this.machines.set(def.id, m);
       this.drawScreen(m);
       this.drawSign(m);
@@ -116,17 +149,32 @@ export class SlotCorner {
       const e = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 0.45), new THREE.MeshBasicMaterial({ map: entry.tex }));
       e.position.set(23, 2.75, zz);
       e.rotation.y = ry;
-      this.group.add(e);
+      this.groups[1].add(e);
     }
     // 奥の壁のジャックポットの表示
     const bd = UG_MAP.slots.board;
-    b.box(mat('boardframe', { color: '#b08d57', roughness: 0.3, metalness: 0.85 }), bd.w + 0.16, bd.h + 0.16, 0.06, { x: bd.x, y: bd.y, z: bd.z - 0.03 });
-    this.board = { ...canvas(1024, 192), coins: -1 };
-    const bm = new THREE.Mesh(new THREE.PlaneGeometry(bd.w, bd.h), new THREE.MeshBasicMaterial({ map: this.board.tex }));
+    const frame = mat('boardframe', { color: '#b08d57', roughness: 0.3, metalness: 0.85 });
+    b.box(frame, bd.w + 0.16, bd.h + 0.16, 0.06, { x: bd.x, y: bd.y, z: bd.z - 0.03 });
+    const board1: Board = { level: 1, ...canvas(1024, 192), yen: -1 };
+    const bm = new THREE.Mesh(new THREE.PlaneGeometry(bd.w, bd.h), new THREE.MeshBasicMaterial({ map: board1.tex }));
     bm.position.set(bd.x, bd.y, bd.z + 0.01);
-    this.group.add(bm);
-    this.drawBoard(10_000, false);
-    this.group.add(meshesFromMerged(b.merged()));
+    this.groups[1].add(bm);
+    // 高級カジノの東の壁の表示（地下 2 階の高額台の基金。台の上。真ちゅうの太い枠）
+    const gb = UG_MAP.grand.slotBoard;
+    const b2 = new GeoBuilder();
+    b2.box(frame, 0.08, gb.h + 0.22, gb.w + 0.22, { x: gb.x - 0.04, y: gb.y, z: gb.z });
+    b2.box(mat('boardframeDark', { color: '#0b0906', roughness: 0.4, metalness: 0.5 }), 0.1, gb.h + 0.08, gb.w + 0.08, { x: gb.x - 0.06, y: gb.y, z: gb.z });
+    const board2: Board = { level: 2, ...canvas(1024, 192), yen: -1 };
+    const gm = new THREE.Mesh(new THREE.PlaneGeometry(gb.w, gb.h), new THREE.MeshBasicMaterial({ map: board2.tex }));
+    gm.position.set(gb.x - 0.115, gb.y, gb.z);
+    gm.rotation.y = -Math.PI / 2;
+    this.groups[2].add(gm);
+    this.boards = { 1: board1, 2: board2 };
+    this.drawBoard(board1, 1_000_000, false);
+    this.drawBoard(board2, 100_000_000, false);
+    this.groups[1].add(meshesFromMerged(b.merged()));
+    this.groups[2].add(meshesFromMerged(b2.merged()));
+    for (const f of frames.values()) if (f.b !== b) f.g.add(meshesFromMerged(f.b.merged()));
   }
 
   /** 台の様子（届くたびに） */
@@ -137,11 +185,13 @@ export class SlotCorner {
     this.drawScreen(m);
     this.drawSign(m);
     m.lamp.material = v.lamp ? this.lampOn : this.lampOff;
-    if (v.jp.coins !== this.board.coins && this.fx === null) this.drawBoard(v.jp.coins, false);
+    const bd = this.boards[m.level];
+    const jpYen = v.jp.yen ?? v.jp.coins * (v.coin ?? 100);
+    if (jpYen !== bd.yen && this.fx?.board !== bd) this.drawBoard(bd, jpYen, false);
   }
 
-  /** ジャックポット: 当たった台から光の柱と紙吹雪。奥の壁の表示が点滅する（10 秒） */
-  jackpot(machine: string, coins: number): void {
+  /** ジャックポット（yen は当たった額）: 当たった台から光の柱と紙吹雪。その階の基金の表示が点滅する（10 秒） */
+  jackpot(machine: string, yen: number): void {
     const m = this.machines.get(machine);
     if (!m) return;
     this.clearFx();
@@ -170,15 +220,17 @@ export class SlotCorner {
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     const confetti = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.07, vertexColors: true, transparent: true, opacity: 1, depthWrite: false }));
-    this.group.add(pillar, confetti);
-    this.fx = { at: this.t, pillar, confetti, vel, origin };
+    this.groups[m.level].add(pillar, confetti);
+    const board = this.boards[m.level];
+    this.fx = { at: this.t, pillar, confetti, vel, origin, board };
     this.jpGlow = 10;
-    this.drawBoard(coins, true);
+    this.drawBoard(board, yen, true);
   }
 
   private clearFx(): void {
     if (!this.fx) return;
-    this.group.remove(this.fx.pillar, this.fx.confetti);
+    this.fx.pillar.parent?.remove(this.fx.pillar);
+    this.fx.confetti.parent?.remove(this.fx.confetti);
     this.fx.pillar.geometry.dispose();
     (this.fx.pillar.material as THREE.Material).dispose();
     this.fx.confetti.geometry.dispose();
@@ -209,12 +261,13 @@ export class SlotCorner {
     }
     p.needsUpdate = true;
     (fx.confetti.material as THREE.PointsMaterial).opacity = age < 8 ? 1 : Math.max(0, 1 - (age - 8) / 2);
-    // 奥の壁の表示の点滅
-    if (Math.floor(age * 6) % 2 === 0) this.drawBoard(this.board.coins, true);
-    else this.drawBoard(this.board.coins, false, true);
+    // 基金の表示の点滅
+    const bd = fx.board;
+    if (Math.floor(age * 6) % 2 === 0) this.drawBoard(bd, bd.yen, true);
+    else this.drawBoard(bd, bd.yen, false, true);
     if (age > 10) {
       this.clearFx();
-      this.drawBoard(this.board.coins, false);
+      this.drawBoard(bd, bd.yen, false);
     }
   }
 
@@ -278,22 +331,37 @@ export class SlotCorner {
     tex.needsUpdate = true;
   }
 
-  private drawBoard(coins: number, flash: boolean, dim = false): void {
-    const { ctx: c, cv, tex } = this.board;
-    this.board.coins = coins;
+  private drawBoard(bd: Board, amount: number, flash: boolean, dim = false): void {
+    const { ctx: c, cv, tex } = bd;
+    bd.yen = amount;
     c.fillStyle = flash ? '#3a2600' : '#0a0604';
     c.fillRect(0, 0, cv.width, cv.height);
     c.textBaseline = 'middle';
-    c.textAlign = 'left';
-    c.font = "900 64px Impact, 'Arial Black', sans-serif";
-    c.fillStyle = flash ? '#ffffff' : dim ? '#8a6a20' : '#ffd54a';
     c.shadowColor = '#ffb000';
-    c.shadowBlur = flash ? 30 : 12;
-    c.fillText('JIRO JACKPOT', 40, 96);
-    c.textAlign = 'right';
-    c.font = "900 92px 'Courier New', monospace";
-    c.fillStyle = flash ? '#fff6b0' : dim ? '#8a7a40' : '#ffe8a0';
-    c.fillText(yen(coins * 100), cv.width - 40, 100);
+    if (bd.level === 2) {
+      // 高級カジノ: 金の細い枠・2 段（上に名前、下に金額。¥1億を超える桁でも入るように）
+      c.strokeStyle = flash ? '#fff2c0' : 'rgba(214,178,94,0.85)';
+      c.lineWidth = 4;
+      c.strokeRect(10, 10, cv.width - 20, cv.height - 20);
+      c.textAlign = 'center';
+      c.font = "700 40px Georgia, 'Times New Roman', serif";
+      c.fillStyle = flash ? '#ffffff' : dim ? '#8a6a20' : '#e8c878';
+      c.shadowBlur = flash ? 24 : 8;
+      c.fillText('JIRO GRAND JACKPOT', cv.width / 2, 52);
+      c.font = "900 84px 'Courier New', monospace";
+      c.fillStyle = flash ? '#fff6b0' : dim ? '#8a7a40' : '#ffe8a0';
+      c.fillText(yen(amount), cv.width / 2, 128);
+    } else {
+      c.textAlign = 'left';
+      c.font = "900 64px Impact, 'Arial Black', sans-serif";
+      c.fillStyle = flash ? '#ffffff' : dim ? '#8a6a20' : '#ffd54a';
+      c.shadowBlur = flash ? 30 : 12;
+      c.fillText('JIRO JACKPOT', 40, 96);
+      c.textAlign = 'right';
+      c.font = "900 92px 'Courier New', monospace";
+      c.fillStyle = flash ? '#fff6b0' : dim ? '#8a7a40' : '#ffe8a0';
+      c.fillText(yen(amount), cv.width - 40, 100);
+    }
     c.shadowBlur = 0;
     tex.needsUpdate = true;
   }
@@ -304,7 +372,8 @@ export class SlotCorner {
       m.screen.tex.dispose();
       m.sign.tex.dispose();
     }
-    this.board.tex.dispose();
+    this.boards[1].tex.dispose();
+    this.boards[2].tex.dispose();
   }
 }
 

@@ -409,13 +409,20 @@ export class SlotUi {
     this.canvasDirty = false;
   }
 
+  /** この台の 1 コインの円（地下 2 階の高額台は ¥10,000。統合カジノ G4） */
+  private coin(): number {
+    return this.view?.coin ?? SLOT.coinYen;
+  }
+
   private render(): void {
     const v = this.view;
     if (!v) return;
-    this.titleEl.replaceChildren(h('b', null, v.name), h('span', null, `1ゲーム ${v.bet}枚（${yenStr(v.bet * SLOT.coinYen)}）`));
+    // 地下 2 階の高額台（1 コイン ¥10,000）は GRAND と付け、ジャックポットもこの階だけの基金と分かるように（統合カジノ G4）
+    const grand = this.coin() > SLOT.coinYen;
+    this.titleEl.replaceChildren(h('b', null, grand ? `GRAND ${v.name}` : v.name), h('span', null, `1ゲーム ${v.bet}枚（${yenStr(v.bet * this.coin())}）`));
     if (performance.now() >= this.creditBusy) this.creditEl.textContent = num(v.seat?.pid === this.myId ? (v.seat.credits ?? 0) : 0);
     this.lampEl.classList.toggle('on', v.lamp);
-    this.jpEl.replaceChildren(h('small', null, 'JIRO JACKPOT'), h('b', null, yenStr(v.jp.coins * SLOT.coinYen)));
+    this.jpEl.replaceChildren(h('small', null, grand ? 'JIRO GRAND JACKPOT' : 'JIRO JACKPOT'), h('b', null, yenStr(v.jp.yen ?? v.jp.coins * this.coin())));
     // 液晶: ボーナス中は獲得枚数
     if (v.bonus) {
       const pct = Math.min(100, Math.round((v.bonus.paid / v.bonus.cap) * 100));
@@ -557,7 +564,7 @@ export class SlotUi {
     replace(this.overlay, rays, spark, rain, h('div', { class: 'slx-jp-box' }, h('div', { class: 'slx-jp-title' }, 'JACKPOT'), amount, h('small', null, `${num(coins)}枚 が台に入りました`), payout));
     this.overlay.hidden = false;
     this.el.classList.add('jp-rainbow');
-    const total = coins * SLOT.coinYen;
+    const total = coins * this.coin();
     const countMs = 4000 * k;
     countUp(amount, 0, total, countMs, yenStr);
     // 5. 払い出し: クレジットに入った枚数と、CREDIT の数え上げ

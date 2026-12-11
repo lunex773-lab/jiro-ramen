@@ -20,7 +20,9 @@ import type { TradeGive } from './trade';
 // 4: チンチロ（畳の小部屋・3 卓・振る操作・台の画面。2026-12-08）
 // 5: チンチロの決まりの変更（子が先・親が最後・掛け算の倍率・前金なしでツケ）・BJ の親が 1 枚ずつめくる（2026-12-09）
 // 6: 地下 2 階（隠しエレベーター・高級カジノ・VIP の扉。扉の操作 gate。2026-12-11）
-export const UG_PROTOCOL = 6;
+// 7: 高級カジノの高額テーブル（BJ 2 台・ポーカー 1 卓・1 コイン ¥10,000 のスロット 3 台。台が増えたので古い端末は入れない）・
+//    ジャックポットの知らせに円（yen）を足す（統合カジノ G4 2026-12-11）
+export const UG_PROTOCOL = 7;
 /** 地下に同時にいられる人数（オーナーの設計書 4-1） */
 export const UG_MAX_MEMBERS = 16;
 /** 位置を送る・配る間隔（秒） */
@@ -109,7 +111,7 @@ export type UgServerMsg =
   /** 地下から出される（理由つき） */
   | { t: 'bye'; code: UgByeCode; message: string }
   /** スロットのジャックポット（地下にいる全員に。派手に知らせる） */
-  | { t: 'jackpot'; name: string; coins: number; machine: string; at: number }
+  | { t: 'jackpot'; name: string; coins: number; machine: string; at: number; yen: number }
   /** ☰ メニューの答え（頼んだ人にだけ） */
   | { t: 'menu'; q: 'rank'; rank: CsRanking }
   | { t: 'menu'; q: 'me'; me: CsMe }

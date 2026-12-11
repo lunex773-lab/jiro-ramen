@@ -93,6 +93,8 @@ export interface UgTableDef {
   mjRate?: number;
   /** スロット: 機種 */
   slotModel?: SlotModelId;
+  /** スロット: 1 コインの円（統合カジノ G4: 地下 2 階の高額台は ¥10,000。ないときは ¥100） */
+  coinYen?: number;
 }
 
 export interface UgNpcDef {
@@ -135,11 +137,14 @@ function pokerTable(id: string, name: string, pos: Vec2, yaw: number, blinds: [n
   return { id, game: 'holdem', name, pos, yaw, w: 3.0, d: 1.5, seats, dealer: local(pos, yaw, 0, 1.15), blinds };
 }
 
-function slotTable(id: string, name: string, pos: Vec2, model: SlotModelId): UgTableDef {
-  // スロット台（前は +z を向く。椅子は台の前）。yaw は椅子から台の向き
-  const yaw = Math.PI;
-  return { id, game: 'slot', name, pos, yaw, w: 0.8, d: 0.6, seats: [local(pos, yaw, 0, -0.85)], dealer: null, slotModel: model };
+function slotTable(id: string, name: string, pos: Vec2, model: SlotModelId, o: { yaw?: number; coinYen?: number } = {}): UgTableDef {
+  // スロット台（地下 1 階は前が +z を向く。椅子は台の前）。yaw は椅子から台の向き（π: 台の前は +z、π/2: 台の前は −x）
+  const yaw = o.yaw ?? Math.PI;
+  return { id, game: 'slot', name, pos, yaw, w: 0.8, d: 0.6, seats: [local(pos, yaw, 0, -0.85)], dealer: null, slotModel: model, ...(o.coinYen ? { coinYen: o.coinYen } : {}) };
 }
+
+/** 統合カジノ G4: 地下 2 階の高額スロットの 1 コイン（オーナーの決定 Q11） */
+export const UG_GRAND_SLOT_COIN = 10_000;
 
 function chinchiroTable(id: string, name: string, pos: Vec2, minBet: number): UgTableDef {
   // 畳の上の低い卓（座卓）。奥（+z）に親（ディーラー）、手前と左右に子の 4 席（座布団）。丼は卓の真ん中
@@ -232,6 +237,15 @@ export const UG_MAP = (() => {
         slotTable(`sl${row * 3 + i + 1}`, `${model === 'standard' ? 'STANDARD' : model === 'premium' ? 'PREMIUM' : 'HIGH ROLLER'} ${i + 1}番台`, { x, z: -4.3 - row * 2.5 }, model),
       ),
     ),
+    // ── 地下 2 階: 高級カジノの高額テーブル（統合カジノ G4 2026-12-11。オーナーの決定 Q11: 決まり・確率は地下 1 階と同じ） ──
+    // 西の列に BJ 2 台とポーカー 1 卓（入口に近い方から）。ディーラーは西の壁を背に、ポーカーは北の壁（大型モニター）を背に
+    bjTable('gbj1', 'ブラックジャック ¥100,000〜', { x: -11.5, z: B2 + 9.5 }, -Math.PI / 2, 100_000),
+    bjTable('gbj2', 'ブラックジャック ¥1,000,000〜', { x: -11.5, z: B2 + 16.5 }, -Math.PI / 2, 1_000_000),
+    pokerTable('gpk1', 'ポーカー ¥1,000,000/2,000,000', { x: -11.5, z: B2 + 23 }, 0, [1_000_000, 2_000_000]),
+    // 東の壁ぞいに高額スロット 3 機種 × 1 台（1 コイン ¥10,000。オーナーの決定 2026-12-11）。台の前は西（中央）を向く
+    ...(['standard', 'premium', 'high_roller'] as const).map((model, i) =>
+      slotTable(`gsl${i + 1}`, `GRAND ${model === 'standard' ? 'STANDARD' : model === 'premium' ? 'PREMIUM' : 'HIGH ROLLER'}`, { x: 14.45, z: B2 + 8.4 + i * 1.6 }, model, { yaw: Math.PI / 2, coinYen: UG_GRAND_SLOT_COIN }),
+    ),
   ];
   // 地下 2 階: 高級カジノのバー（北東の角）と VIP の扉
   const grand = {
@@ -239,6 +253,26 @@ export const UG_MAP = (() => {
     bar: { x0: 8.6, z0: B2 + 24.6, x1: 14.2, z1: B2 + 25.8 } as UgRect,
     /** 大型モニター（北の壁の西。大当たりの知らせを出す所） */
     monitor: { x: -8, z: B2 + 27.45, y: 3.7, w: 8, h: 2.3 },
+    /** 高額スロットのジャックポットの表示（東の壁。台の上。統合カジノ G4） */
+    slotBoard: { x: 14.95, z: B2 + 10, y: 3.05, w: 4.4, h: 0.82 },
+    /** これから台を置く所（G5〜G8。オーナーの決定 2026-12-11 の配置: 中央の 2 列 × 3 段と東の中段） */
+    spots: [
+      { x: -4.5, z: B2 + 9.5 },
+      { x: 4.5, z: B2 + 9.5 },
+      { x: -4.5, z: B2 + 16.5 },
+      { x: 4.5, z: B2 + 16.5 },
+      { x: -4.5, z: B2 + 23 },
+      { x: 4.5, z: B2 + 23 },
+      { x: 11.5, z: B2 + 16.5 },
+    ] as Vec2[],
+    /** 鉢植え（四隅の 2 つと VIP の扉の両わき。よけて歩く） */
+    plants: [
+      { x: -14.3, z: B2 + 6.3 },
+      { x: 14.3, z: B2 + 6.3 },
+      { x: -14.3, z: B2 + 26.8 },
+      { x: -5.4, z: B2 + 26.9 },
+      { x: 5.4, z: B2 + 26.9 },
+    ] as Vec2[],
     /** VIP の扉（北の壁のまん中）と、VIP の中の扉（VIP の南の壁） */
     vipDoor: { x0: -1.1, z0: B2 + 27.3, x1: 1.1, z1: B2 + 27.5 } as UgRect,
     vipDoorIn: { x0: -1.1, z0: B2 + 29, x1: 1.1, z1: B2 + 29.2 } as UgRect,
@@ -303,6 +337,7 @@ export const UG_MAP = (() => {
     // ── 地下 2 階 ──
     grand.bar,
     ...grand.pillars.map((p) => ({ x0: p.x - 0.45, z0: p.z - 0.45, x1: p.x + 0.45, z1: p.z + 0.45 })),
+    ...grand.plants.map((p) => ({ x0: p.x - 0.32, z0: p.z - 0.32, x1: p.x + 0.32, z1: p.z + 0.32 })),
     // VIP の扉の両わきのベルベットのロープの柱
     { x0: -1.95, z0: B2 + 26.75, x1: -1.65, z1: B2 + 27.05 },
     { x0: 1.65, z0: B2 + 26.75, x1: 1.95, z1: B2 + 27.05 },

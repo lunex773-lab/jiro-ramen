@@ -70,6 +70,7 @@ import {
   slotNewJackpot,
   slotNewMachine,
   slotSit,
+  slotAddCoins,
   slotSpin,
   slotStop,
   slotView,
@@ -84,6 +85,7 @@ import {
   type UgGateId,
   UG_MAP,
   UG_B2_Z,
+  UG_GRAND_SLOT_COIN,
   ugJackpotNews,
   type BigWin,
   ugEnter,
@@ -2447,4 +2449,176 @@ test('大当たりの知らせ（統合カジノ G3）: MEGA WIN 以上は地上
   await expect(p.nth(2)).toContainText('地下のスロットで ラーメン大王 が JACKPOT ¥2,345,600');
   await expect(banner).not.toContainText('地下2階');
   await shot(page, 'bigwin-7-market');
+});
+
+test('高級カジノの高額台（統合カジノ G4 2026-12-11）: 西に BJ（¥100,000〜・¥1,000,000〜）とポーカー（¥1,000,000/2,000,000）、東の壁にスロット 3 台（1枚 ¥10,000）。スロットは地下2階だけの基金（¥1億から）で、当たると円で出る', async ({ page }) => {
+  test.setTimeout(180_000);
+  const mock = mockMarket(page);
+  await mock.install();
+  const coin = UG_GRAND_SLOT_COIN;
+  const slRand = (n: number) => n - 1;
+  const sl = slotNewMachine('gsl1', 'standard', Date.now(), slRand, coin);
+  const jp2 = slotNewJackpot(coin);
+  let slNow = Date.now();
+  let push: ((m: unknown) => void) | null = null;
+  await page.routeWebSocket(/\/underground\/ws/, (ws) => {
+    push = (m) => ws.send(JSON.stringify(m));
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw)) as { t: string; table?: string };
+      if (m.t === 'hello') {
+        ws.send(JSON.stringify({ t: 'welcome', you: 'u1', name: '大富豪亭', spawn: { x: 0, z: -3.8, yaw: 0 }, members: [{ pid: 'u1', name: '大富豪亭', x: 0, z: -3.8, yaw: 0, mv: false, g: null, gs: 0 }] }));
+      }
+      if (m.t === 'table' && m.table === 'gsl1') {
+        const o = m as unknown as { rid: string; op: { k: string; amount?: number; action?: { k: string; reel?: number; press?: number } } };
+        const res = (r: Record<string, unknown>) => ws.send(JSON.stringify({ t: 'res', rid: o.rid, ...r }));
+        const send = () => ws.send(JSON.stringify({ t: 'table', view: slotView(sl, jp2, 'u1') }));
+        if (o.op.k === 'sit') {
+          // 本物のサーバーと同じく ¥10,000 単位で買う
+          if ((o.op.amount ?? 0) % coin !== 0) return res({ ok: false, reason: '¥10,000 単位' });
+          const r = casinoMoney(mock.market!, 'u1', -(o.op.amount ?? 0), `slot:buy:${o.rid}`, 'スロット: コインを買う', mock.now());
+          if (!r.ok) return res({ ok: false, reason: r.reason });
+          slotSit(sl, 'u1', '大富豪亭', (o.op.amount ?? 0) / coin, slNow);
+          res({ ok: true, seat: 0, money: r.money });
+          send();
+        } else if (o.op.k === 'slot' && o.op.action?.k === 'spin') {
+          slNow += SLOT.waitMs;
+          const r = slotSpin(sl, jp2, slNow, slRand);
+          res(r.ok ? { ok: true } : { ok: false, reason: r.reason });
+          send();
+        } else if (o.op.k === 'slot' && o.op.action?.k === 'stop') {
+          const r = slotStop(sl, o.op.action.reel!, o.op.action.press!, slNow + 500);
+          res(r.ok ? { ok: true } : { ok: false, reason: r.reason });
+          send();
+        } else if (o.op.k === 'leave') {
+          const coins = slotLeave(sl, slNow);
+          const r = casinoMoney(mock.market!, 'u1', coins * coin, `slot:cash:${o.rid}`, 'スロット: 精算', mock.now());
+          if (r.ok) ws.send(JSON.stringify({ t: 'money', money: r.money }));
+          res({ ok: true });
+          send();
+        }
+        return;
+      }
+      if (m.t === 'leave') {
+        ws.close();
+        setTimeout(() => ugLeaveCore(mock.market!, playerCompany(mock.market!, 'u1')!.id), 400);
+      }
+    });
+  });
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('大富豪亭');
+  await lobby.locator('[data-create-market]').click();
+  await page.locator('.screen.market [data-market-play]').click();
+  await expect(page.locator('.hud-top')).toBeVisible();
+  type App = { host: { state: GameState; speed: number; tick(dt: number): void; act(a: Action): Promise<{ ok: boolean }> }; debugFace(id: string): boolean; ug: { pos: { x: number; z: number }; area: string | null } | null; controls: { yaw: number; pitch: number } };
+  await page.evaluate(async () => {
+    const h = (window as unknown as { __jiro: App }).__jiro.host;
+    await h.act({ type: 'openShop' });
+    h.speed = 3;
+    for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
+  });
+  await expect.poll(() => mock.commits.length).toBe(1);
+  await expect.poll(() => playerCompany(mock.market!, 'u1')!.openDay?.gameDate ?? null).toBe(2);
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('elevator'))).toBe(true);
+  await page.locator('.act[aria-label^="エレベーターに乗る"]').click();
+  const ug = page.locator('[data-underground]');
+  await expect(ug).toBeVisible();
+  await expect(ug.locator('.ug-fade')).toBeHidden();
+  // 会社のお金を 3億円に（所持金はサーバーが知らせる）
+  const c = () => playerCompany(mock.market!, 'u1')!;
+  c().state.money = 300_000_000;
+  push!({ t: 'money', money: c().state.money });
+  await expect(ug.locator('[data-ug-money]')).toHaveText('¥300,000,000');
+  const goTo = async (x: number, z: number, yaw: number, pitch: number) => {
+    await page.evaluate(
+      ([x, z, yaw, pitch]) => {
+        const a = (window as unknown as { __jiro: App }).__jiro;
+        a.ug!.pos = { x, z };
+        a.controls.yaw = yaw;
+        a.controls.pitch = pitch;
+      },
+      [x, z, yaw, pitch] as const,
+    );
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.area)).toBe('grand');
+    await page.waitForTimeout(900);
+  };
+  const B2 = UG_B2_Z;
+  const card = ug.locator('.ug-card');
+  // 入口から西の列（BJ 2 台・ポーカー）を見渡す
+  await goTo(-2.5, B2 + 6.2, -0.72, -0.06);
+  await expect(ug).toHaveAttribute('data-ug-level', 'grand');
+  await shot(page, 'g4-1-west');
+  // BJ ¥100,000〜（緑のフェルト）: 席の側から
+  const gbj1 = UG_MAP.tables.find((t) => t.id === 'gbj1')!;
+  await goTo(gbj1.seats[1]!.x + 1.15, gbj1.pos.z - 0.2, -Math.PI / 2, -0.42);
+  await expect(card).toContainText('ブラックジャック ¥100,000〜');
+  await expect(card).toContainText('高級カジノのディーラー');
+  await shot(page, 'g4-2-bj1');
+  // BJ ¥1,000,000〜（赤のフェルト）
+  const gbj2 = UG_MAP.tables.find((t) => t.id === 'gbj2')!;
+  await goTo(gbj2.seats[1]!.x + 1.15, gbj2.pos.z + 0.2, -Math.PI / 2, -0.42);
+  await expect(card).toContainText('ブラックジャック ¥1,000,000〜');
+  await shot(page, 'g4-3-bj2');
+  // ポーカー ¥1,000,000/2,000,000（紺のフェルト）
+  const gpk1 = UG_MAP.tables.find((t) => t.id === 'gpk1')!;
+  await goTo(gpk1.pos.x + 0.2, gpk1.pos.z - 2.4, 0, -0.38);
+  await expect(card).toContainText('ポーカー ¥1,000,000/2,000,000');
+  await shot(page, 'g4-4-poker');
+  // 西の壁の絵・南の壁（入口の両側）の絵
+  await goTo(-6.5, B2 + 16.4, -Math.PI / 2, 0.12);
+  await shot(page, 'g4-5-west-wall');
+  await goTo(-4, B2 + 13, Math.PI + 0.35, 0.08);
+  await shot(page, 'g4-6-south-wall');
+  // 東の壁のスロット 3 台と、地下2階だけの基金の表示
+  await goTo(9.6, B2 + 10, Math.PI / 2, 0.16);
+  await shot(page, 'g4-7-slots');
+  // スロット GRAND 1番台に座る: 1枚 ¥10,000・最低 ¥1,000,000
+  const gsl1 = UG_MAP.tables.find((t) => t.id === 'gsl1')!;
+  await goTo(gsl1.seats[0]!.x - 0.4, gsl1.seats[0]!.z, Math.PI / 2, -0.15);
+  await expect(card).toContainText(gsl1.name);
+  await expect(card).toContainText('¥10,000');
+  await expect(card).toContainText('この階だけのジャックポットあり');
+  await shot(page, 'g4-8-slot-card');
+  const before = c().state.money;
+  await ug.locator('.ug-act[aria-label="参加"]').click();
+  const dlg = page.locator('.modal').last();
+  await expect(dlg).toContainText('1枚 = ¥10,000');
+  await expect(dlg).toContainText('最低 ¥1,000,000');
+  await expect(dlg.locator('[data-slot-amount]')).toHaveValue('5000000');
+  await dlg.locator('[data-slot-buy-ok]').click();
+  const slp = page.locator('[data-slot-panel]');
+  await expect(slp).toBeVisible();
+  expect(c().state.money).toBe(before - 5_000_000);
+  await expect(slp.locator('[data-slot-credit]')).toHaveText('500');
+  await expect(slp.locator('[data-slot-jp]')).toContainText('JIRO GRAND JACKPOT');
+  await expect(slp.locator('[data-slot-jp]')).toContainText('¥100,000,000');
+  await expect(slp.locator('.slx-title')).toContainText('GRAND STANDARD');
+  await expect(slp.locator('.slx-title')).toContainText('1ゲーム 10枚（¥100,000）');
+  await slp.locator('[data-slot-bet]').click();
+  await slp.locator('[data-slot-lever]').click();
+  await expect(slp.locator('[data-slot-credit]')).toHaveText('490');
+  for (const r of [0, 1, 2]) {
+    await expect(slp.locator(`[data-slot-stop="${r}"]`)).toBeEnabled();
+    await slp.locator(`[data-slot-stop="${r}"]`).click();
+  }
+  await expect.poll(() => sl.spin).toBeNull();
+  await shot(page, 'g4-9-slot-play');
+  // 地下2階の基金が当たった（1億円 = 10,000枚）: 円で数え上がる
+  slotAddCoins(sl, 10_000, slNow);
+  push!({ t: 'table', view: slotView(sl, jp2, 'u1') });
+  push!({ t: 'jackpot', name: '大富豪亭', coins: 10_000, machine: 'gsl1', at: Date.now(), yen: 100_000_000 });
+  await expect(slp.locator('.slx-jp-amount')).toHaveText('¥100,000,000', { timeout: 15_000 });
+  await expect(slp.locator('[data-slot-jp-payout]')).toContainText('+10,000枚');
+  await shot(page, 'g4-10-slot-jackpot');
+  await page.waitForTimeout(11_500);
+  const credits = sl.seat!.credits;
+  await slp.locator('[data-slot-leave]').click();
+  await expect(slp).toHaveCount(0);
+  expect(c().state.money).toBe(before - 5_000_000 + credits * coin);
 });

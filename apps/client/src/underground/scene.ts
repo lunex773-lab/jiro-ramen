@@ -631,8 +631,8 @@ function buildZataku(b: GeoBuilder, t: UgTableDef): void {
 /** カジノと麻雀の台 */
 function buildTables(b: GeoBuilder): void {
   for (const t of UG_MAP.tables) {
-    // スロットの台は slot-scene.ts（画面が動くので別に作る）
-    if (t.game === 'slot') continue;
+    // スロットの台は slot-scene.ts（画面が動くので別に作る）。地下 2 階の台は grand-scene.ts（高級カジノの素材で作る）
+    if (t.game === 'slot' || ugLevelOf(t.pos) === 2) continue;
     if (t.game === 'chinchiro') {
       buildZataku(b, t);
       continue;
@@ -802,7 +802,7 @@ const LIGHTS: Record<UgLevel, (readonly [number, number, number, string, number,
     [0, 4.6, 110.5, '#ffe2b0', 42, 20],
     [0, 4.6, 122.5, '#ffe2b0', 42, 20],
     [-10.5, 4.2, 116.5, '#ffd49a', 26, 15],
-    [10.5, 4.2, 116.5, '#ffd49a', 26, 15],
+    [10.5, 4.2, 113.5, '#ffd49a', 26, 15],
     [0, 3.6, 134, '#ffb27a', 30, 14],
     [0, 3.2, 103, '#ffdcae', 18, 10],
   ],
@@ -874,7 +874,7 @@ export class UgScene {
     L1.add(meshesFromMerged(b.merged()));
     L1.add(extra);
     L1.add(el.group);
-    L1.add(this.slots.group);
+    L1.add(this.slots.groups[1]);
     // 地下 2 階（高級カジノ・VIP）
     const L2 = this.levels[2];
     const grand = buildGrand(b2);
@@ -887,6 +887,7 @@ export class UgScene {
     L2.add(meshesFromMerged(b2.merged()));
     L2.add(grand.group);
     L2.add(el2.group);
+    L2.add(this.slots.groups[2]);
     // 大当たりの大型モニター（統合カジノ G3）
     const mon = UG_MAP.grand.monitor;
     this.boards = {
@@ -918,7 +919,9 @@ export class UgScene {
     }
     // NPC（バーテンダー・ディーラー・商人・VIP の受付）
     for (const def of UG_MAP.npcs) {
-      const model = createCharacter({ kind: 'customer', seed: hashId(def.id), look: def.role === 'merchant' ? 'merchant' : 'bartender' });
+      // 高級カジノのディーラーはタキシード（統合カジノ G4）
+      const look = def.role === 'merchant' ? 'merchant' : def.role === 'dealer' && ugLevelOf(def.pos) === 2 ? 'croupier' : 'bartender';
+      const model = createCharacter({ kind: 'customer', seed: hashId(def.id), look });
       model.setLabel(def.role === 'merchant' ? '商人' : def.role === 'bartender' ? 'バーテンダー' : def.role === 'concierge' ? 'VIP 受付' : null);
       // チンチロの親は座布団に座る（座る形のまま床まで下げる。脚は卓と床に隠れる）
       model.group.position.set(def.pos.x, chinDealer(def) ? -0.34 : 0, def.pos.z);
@@ -1109,19 +1112,21 @@ export class UgScene {
 
 /** 台の案内（近づいたときに出す。設計書 6-3） */
 export function tableInfo(t: UgTableDef): { title: string; lines: string[] } {
-  if (t.game === 'blackjack') return { title: t.name, lines: ['ディーラー: バーテンダー', `最低賭け金 ¥${(t.minBet ?? 0).toLocaleString('ja-JP')}（上限なし）`, '勝ちは賭け金の2倍、ブラックジャックは2.5倍を返す'] };
+  if (t.game === 'blackjack') return { title: t.name, lines: [ugLevelOf(t.pos) === 2 ? 'ディーラー: 高級カジノのディーラー' : 'ディーラー: バーテンダー', `最低賭け金 ¥${(t.minBet ?? 0).toLocaleString('ja-JP')}（上限なし）`, '勝ちは賭け金の2倍、ブラックジャックは2.5倍を返す'] };
   if (t.game === 'holdem') {
     const [sb, bb] = t.blinds ?? [0, 0];
     return { title: t.name, lines: ['テキサスホールデム（ポットリミット）・最大6人', `ブラインド ¥${sb.toLocaleString('ja-JP')} / ¥${bb.toLocaleString('ja-JP')}`, `持ち込み ¥${(bb * 20).toLocaleString('ja-JP')} 以上（上限なし）・2人そろえば始まる`] };
   }
   if (t.game === 'slot') {
     const m = SLOT_MODELS[t.slotModel ?? 'standard'];
+    const coin = t.coinYen ?? SLOT.coinYen;
+    const grand = ugLevelOf(t.pos) === 2;
     return {
       title: `スロット ${t.name}`,
       lines: [
-        `1ゲーム ${m.bet}枚（¥${(m.bet * SLOT.coinYen).toLocaleString('ja-JP')}）・1枚 = ¥${SLOT.coinYen}・${m.note}`,
+        `1ゲーム ${m.bet}枚（¥${(m.bet * coin).toLocaleString('ja-JP')}）・1枚 = ¥${coin.toLocaleString('ja-JP')}・${m.note}`,
         `BIG ${m.bigCap.toLocaleString('ja-JP')}枚・REG ${m.regCap.toLocaleString('ja-JP')}枚まで（ボーナス中もBETを使う）・JIRO! が光ったら 7・BAR を目押し`,
-        '座るときにコインを買い、立つときに残りを円に戻す・共通のジャックポットあり',
+        grand ? '座るときにコインを買い、立つときに残りを円に戻す・この階だけのジャックポットあり' : '座るときにコインを買い、立つときに残りを円に戻す・共通のジャックポットあり',
       ],
     };
   }

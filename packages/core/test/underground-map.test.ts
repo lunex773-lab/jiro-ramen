@@ -1,14 +1,13 @@
 // 地下の地図（地下の計画 2026-12-01）: エレベーターを降りた所から、すべての台・商人・バー・エレベーターへ歩いて行ける
 import { describe, expect, it } from 'vitest';
-import { BALANCE, UG_MAP, ugEscape, ugMove, ugWalkable, ugWalls, type Vec2 } from '../src';
+import { BALANCE, UG_GRAND_SLOT_COIN, UG_MAP, ugEscape, ugGate, ugLevelOf, ugMove, ugWalkable, ugWalls, type Vec2 } from '../src';
 
 const R = BALANCE.player.radius;
 
-/** 0.2m の格子で、降りた所から歩いて行ける所 */
-function reachable(): Set<string> {
+/** 0.2m の格子で、降りた所から歩いて行ける所（地下 2 階・VIP は扉で移った先から。歩いてはつながっていない） */
+function reachable(start: Vec2 = UG_MAP.elevator.spawn): Set<string> {
   const key = (x: number, z: number) => `${x},${z}`;
   const G = 0.2;
-  const start = UG_MAP.elevator.spawn;
   const sx = Math.round(start.x / G);
   const sz = Math.round(start.z / G);
   const seen = new Set<string>([key(sx, sz)]);
@@ -42,7 +41,7 @@ function near(set: Set<string>, p: Vec2, within: number): boolean {
 }
 
 describe('地下の地図', () => {
-  const set = reachable();
+  const set = new Set([...reachable(), ...reachable(ugGate('liftB1')!.to), ...reachable(ugGate('vipIn')!.to)]);
   it('降りた所に立て、広い（大規模）', () => {
     expect(ugWalkable(UG_MAP.elevator.spawn, R)).toBe(true);
     // 歩ける所が 600㎡ 以上
@@ -93,10 +92,39 @@ describe('地下の地図', () => {
   });
 
   it('掛け金の下限は台ごとに 1 桁ずつ上がる（オーナーの指示 2026-12-02）: ブラックジャック ¥1,000・¥10,000、ポーカー BB ¥2,000・¥20,000・¥200,000', () => {
-    const bj = UG_MAP.tables.filter((t) => t.game === 'blackjack').map((t) => t.minBet);
+    const b1 = UG_MAP.tables.filter((t) => ugLevelOf(t.pos) === 1);
+    const bj = b1.filter((t) => t.game === 'blackjack').map((t) => t.minBet);
     expect(bj).toEqual([1000, 10_000]);
-    const pk = UG_MAP.tables.filter((t) => t.game === 'holdem').map((t) => t.blinds![1]);
+    const pk = b1.filter((t) => t.game === 'holdem').map((t) => t.blinds![1]);
     expect(pk).toEqual([2000, 20_000, 200_000]);
     expect(UG_MAP.tables.find((t) => t.id === 'bj2')!.name).toContain('¥10,000');
+    // 地下 1 階のスロットは 1 コイン ¥100（台に値段を持たない）
+    expect(b1.filter((t) => t.game === 'slot').every((t) => t.coinYen === undefined)).toBe(true);
+  });
+
+  it('高級カジノの高額テーブル（統合カジノ G4・オーナーの決定 Q11）: BJ ¥100,000・¥1,000,000、ポーカー ¥1,000,000/2,000,000、1 コイン ¥10,000 のスロット 3 機種 × 1 台。どれも地下 2 階の高級カジノの中', () => {
+    const b2 = UG_MAP.tables.filter((t) => ugLevelOf(t.pos) === 2);
+    expect(b2.filter((t) => t.game === 'blackjack').map((t) => [t.id, t.minBet, t.seats.length])).toEqual([
+      ['gbj1', 100_000, 4],
+      ['gbj2', 1_000_000, 4],
+    ]);
+    expect(b2.filter((t) => t.game === 'holdem').map((t) => [t.id, t.blinds, t.seats.length])).toEqual([['gpk1', [1_000_000, 2_000_000], 6]]);
+    const sl = b2.filter((t) => t.game === 'slot');
+    expect(sl.map((t) => [t.slotModel, t.coinYen])).toEqual([
+      ['standard', UG_GRAND_SLOT_COIN],
+      ['premium', UG_GRAND_SLOT_COIN],
+      ['high_roller', UG_GRAND_SLOT_COIN],
+    ]);
+    expect(UG_GRAND_SLOT_COIN).toBe(10_000);
+    const grand = UG_MAP.floors.find((f) => f.id === 'grand')!;
+    for (const t of b2) {
+      expect(t.pos.x > grand.x0 && t.pos.x < grand.x1 && t.pos.z > grand.z0 && t.pos.z < grand.z1, t.id).toBe(true);
+      // 席とディーラーの立つ所も高級カジノの中（VIP やエレベーターホールにはみ出さない）
+      for (const p of [...t.seats, ...(t.dealer ? [t.dealer] : [])]) expect(p.x > grand.x0 && p.x < grand.x1 && p.z > grand.z0 && p.z < grand.z1, t.id).toBe(true);
+    }
+    // 高額スロットは東の壁ぞいで、椅子は台の西（中央の側）
+    for (const t of sl) expect(t.seats[0]!.x).toBeLessThan(t.pos.x);
+    // これから台を置く所（G5〜G8）は、台・柱とぶつからない
+    for (const p of UG_MAP.grand.spots) expect(ugWalkable(p, R), `${p.x},${p.z}`).toBe(true);
   });
 });

@@ -48,7 +48,7 @@ export function jackpotBanner(list: { name: string; yen: number; at: number; k?:
     'section',
     { class: 'jp-banner', 'data-jackpot-banner': '' },
     items.map((x) => {
-      if (x.k !== 'mega' && x.k !== 'jackpot') return h('p', null, `🎰 地下のスロットで ${x.name} が JACKPOT ${yen(x.yen)} を当てました！`);
+      if (x.k !== 'mega' && x.k !== 'jackpot') return h('p', null, `🎰 ${x.lv === 2 ? '地下の特別な台' : '地下のスロット'}で ${x.name} が JACKPOT ${yen(x.yen)} を当てました！`);
       const where = x.lv === 2 ? `地下の特別な台${x.game ? `（${x.game}）` : ''}` : `地下の${x.game ?? 'カジノ'}`;
       return h('p', { class: `jp-${x.k}`, 'data-jackpot-kind': x.k }, `${x.k === 'jackpot' ? '👑' : '💰'} ${where}で ${x.name} が ${x.k === 'jackpot' ? 'JACKPOT' : 'MEGA WIN'} ${yen(x.yen)} を獲得しました！`);
     }),
