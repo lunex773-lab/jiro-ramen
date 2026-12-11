@@ -185,7 +185,7 @@ export class UndergroundMode {
   /** 座っている台 */
   private seated: string | null = null;
   /** 座った台の画面（draw があれば、地下の部屋の代わりにその 3D を描く。チンチロの丼） */
-  private tableUi: { el: HTMLElement; update(v: UgTableView): void; tick(): void; dispose?(): void; jackpot?(coins: number): void; draw?(dt: number): void } | null = null;
+  private tableUi: { el: HTMLElement; update(v: UgTableView): void; tick(): void; dispose?(): void; jackpot?(coins: number): void; draw?(dt: number): void; bgmEnergy?(): number } | null = null;
   /** スロットの効果音（地下にいる間ずっと。ジャックポットの知らせにも使う）。大きさは地下カジノの効果音の大きさに従う */
   private slotSound = new SlotSound(
     () => this.o.sound?.enabled() ?? true,
@@ -606,7 +606,7 @@ export class UndergroundMode {
         (sid, o) => this.sfx.play(sid, o),
         () => this.fxLevel(),
       );
-      this.tableUi = { el: ui.el, update: (v) => v.game === 'roulette' && ui.update(v), tick: () => ui.tick(), dispose: () => ui.dispose(), draw: (dt) => ui.draw(dt) };
+      this.tableUi = { el: ui.el, update: (v) => v.game === 'roulette' && ui.update(v), tick: () => ui.tick(), dispose: () => ui.dispose(), draw: (dt) => ui.draw(dt), bgmEnergy: () => ui.bgmEnergy() };
     } else {
       const ui = new BlackjackUi(this.myId, {
         bet: (amount) => void this.tableOp(id, { k: 'bet', amount }),
@@ -1297,13 +1297,16 @@ export class UndergroundMode {
 
   // ───────────── BGM（統合演出設計書 2・12） ─────────────
 
-  /** いる部屋・座った台から曲を選ぶ。スロットのボーナス中は盛り上げた版（BIG はさらに） */
+  /** いる部屋・座った台から曲を選ぶ。スロットのボーナス中は盛り上げた版（BIG はさらに）、ルーレットは玉が回っている間 */
   private updateBgm(dt: number): void {
     const game = this.seated ? (UG_MAP.tables.find((x) => x.id === this.seated)?.game ?? null) : null;
     const space = this.welcomed && !this.leaving && !this.exited ? bgmSpaceFor(ugAreaAt(this.pos), game) : null;
     this.bgm.update(space, dt);
     const v = this.seated ? this.tables.get(this.seated) : undefined;
-    this.bgm.setEnergy(v?.game === 'slot' && v.bonus ? (v.bonus.kind === 'big' ? 2 : 1) : 0);
+    const slot = v?.game === 'slot' && v.bonus ? (v.bonus.kind === 'big' ? 2 : 1) : 0;
+    const energy = this.tableUi?.bgmEnergy?.() ?? slot;
+    this.bgm.setEnergy(energy);
+    if (this.el.dataset.bgmEnergy !== String(energy)) this.el.dataset.bgmEnergy = String(energy);
     // 流すはずの曲（data-bgm）と、実際に鳴らしている曲（data-bgm-playing。鳴らせる前・切ったときは空）
     const now = this.bgm.space ?? '';
     if (this.el.dataset.bgm !== now) {

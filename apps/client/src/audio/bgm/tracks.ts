@@ -8,9 +8,12 @@
 //   SLOT FLOOR     ダークエレクトロ（低いシンセベース・控えめな電子のリズム・機械的な音色）112 BPM・F マイナー。
 //                  ボーナス中は盛り上げた版（setEnergy 1 = REG、2 = BIG）。曲は止めずに、次の小節から重ねる音が増える
 //   GRAND CASINO   弦楽合奏とジャズのピアノトリオ・サックス（地下2階の高級カジノ。統合カジノ G4）72 BPM・E♭
+//   ROULETTE TANGO 弦のスタッカート・ピアノ・バンドネオン風の旋律・コントラバス（地下2階のルーレット。統合カジノ G5）126 BPM・D マイナー。
+//                  玉が回る間は盛り上げた版（setEnergy 1）。玉が止まったら「チャン・チャン」で決めて、ふだんに戻る
 
 import {
   Ch,
+  bandoneon,
   between,
   chance,
   chordNotes,
@@ -23,16 +26,17 @@ import {
   pick,
   pluck,
   sax,
+  stacc,
   strings,
   synthBass,
   type TrackEnv,
 } from './kit';
-import { chordAt, chordTones, fold, form, nearest, phrase, swingBeat, voicing, walkBar, type Chord, type Form, type MNote } from './theory';
+import { chord, chordAt, chordTones, fold, form, nearest, phrase, scaleNotes, swingBeat, tangoPhrase, voicing, walkBar, type Chord, type Form, type MNote } from './theory';
 
 export interface Composer {
   /** until（AudioContext の時刻）より前に始まる小節を予約する。now を渡すと、もう過ぎた小節は作らない */
   schedule(until: number, now?: number): void;
-  /** 盛り上げ（スロットのボーナス。ほかの曲は何もしない） */
+  /** 盛り上げ（スロットのボーナス・ルーレットの玉が回る間。ほかの曲は何もしない） */
   setEnergy(level: number): void;
   /** 鳴り続ける音（風など）を止める */
   dispose(): void;
@@ -87,7 +91,8 @@ abstract class Bars implements Composer {
 
   /** 小節の頭 t から beat 拍目の時刻（スイングと、人の手のゆらぎ） */
   at(t: number, beat: number, swing = 0.5, human = 0.006): number {
-    return t + swingBeat(beat, swing) * this.beat + (this.r() - 0.5) * 2 * human;
+    // 曲の頭（0 秒）でゆらぎが負にならないように（負の時刻は音の予約で例外になる）
+    return Math.max(0, t + swingBeat(beat, swing) * this.beat + (this.r() - 0.5) * 2 * human);
   }
 
   /** 旋律の句を予約する（句の始まりの小節の頭 t から） */
@@ -717,7 +722,273 @@ class Grand extends Bars {
   }
 }
 
-export type BgmSpace = 'lounge' | 'selection' | 'blackjack' | 'poker' | 'mahjong' | 'slot' | 'grand';
+// ───────────── ROULETTE TANGO（統合カジノ G5・オーナーの判断 2026-12-11「ルーレット専用の新曲・タンゴ風」） ─────────────
+//
+// 弦のスタッカート・ピアノ・バンドネオン風の旋律・コントラバス。少し速めの 126 BPM・D マイナー。32 小節（A A B A）:
+// A はバンドネオンが旋律、弦とピアノが 4 つ刻み（マルカート）か 3-3-2（シンコパ）。B は F へ寄ってバイオリンがうたい、ピアノが分散和音。
+// 最後の A はバンドネオンをオクターブで重ね、弦の対旋律が入る。はじめの 2 小節は弦とベースの刻みだけの前奏。
+// 玉が回る間（setEnergy 1）は次の小節から、8 分の刻み・バンドネオンの速い走句・チチャーラで盛り上げ、小節ごとに少しずつ高くなる。
+// 玉が止まったら（0 に戻ったら）次の小節で「チャン・チャン」（属和音 → 主和音）と決め、次の 8 小節の区切りからふだんの形に戻る
+
+const TANGO: Form = form([
+  // A1
+  'Dm', 'Dm', 'Bbmaj7', 'A7b9', 'Gm6', 'Dm', 'Em7b5 A7b9', 'Dm',
+  // A2
+  'Dm', 'D7b9', 'Gm6', 'Gm6', 'C7', 'Fmaj7', 'Em7b5', 'A7b9',
+  // B
+  'Bbmaj7', 'C7', 'Fmaj7', 'Dm', 'Gm6', 'Em7b5', 'A7b9', 'A7b9',
+  // A3
+  'Dm', 'Dm', 'Bbmaj7', 'A7b9', 'Gm6', 'Dm', 'Em7b5 A7b9', 'Dm A7b9',
+]);
+/** 玉が回る間の和音（主和音と属和音を行き来して緊張を高める） */
+const TANGO_SPIN: Form = form(['Dm', 'Dm', 'A7b9', 'A7b9', 'Gm6', 'Gm6', 'A7b9', 'A7b9']);
+const TANGO_V = chord('A7b9');
+const TANGO_I = chord('Dm');
+
+class Tango extends Bars {
+  private str: Ch;
+  private strHi: Ch;
+  private piano: Ch;
+  private bass: Ch;
+  private band: Ch;
+  private kit: Ch;
+  /** 曲の形の中の小節（玉が回る間は止まる） */
+  private pos = 0;
+  /** 盛り上げてから何小節目 */
+  private spinBar = 0;
+  private was = 0;
+  private sv: number[] | null = null;
+  private pv: number[] | null = null;
+  private mel = 69;
+  private hi = 81;
+  private run = 70;
+
+  constructor(env: TrackEnv, t0: number) {
+    super(env, t0, 60 / 126);
+    this.str = new Ch(env, { name: 'str', gain: 0.36, pan: 0.16, verb: 0.3, lp: 6400, peaks: [[450, 1.5, 1], [2800, 2, 1.4]] });
+    this.strHi = new Ch(env, { name: 'strHi', gain: 0.42, pan: -0.22, verb: 0.48, lp: 6400, peaks: [[2800, 2.5, 1.4]] });
+    this.piano = new Ch(env, { name: 'piano', gain: 0.7, pan: -0.14, verb: 0.26 });
+    this.bass = new Ch(env, { name: 'bass', gain: 0.85, pan: 0.03, verb: 0.06 });
+    this.band = new Ch(env, { name: 'band', gain: 0.9, pan: 0.06, verb: 0.26, lp: 6800, peaks: [[950, 4, 1.3], [2400, 3.5, 1.6]] });
+    this.kit = new Ch(env, { name: 'kit', gain: 0.7, pan: -0.04, verb: 0.12 });
+  }
+
+  protected compose(_bar: number, t: number): void {
+    if (this.energy > 0) {
+      this.spin(t, this.spinBar++);
+      this.was = this.energy;
+      return;
+    }
+    if (this.was > 0) {
+      this.was = 0;
+      this.spinBar = 0;
+      this.chanChan(t);
+      // 次の 8 小節の区切りから続ける（旋律の句の途中から始めない）
+      this.pos = (Math.floor(this.pos / 8) + 1) * 8;
+      return;
+    }
+    this.normal(t);
+    this.pos++;
+  }
+
+  /** 弦のスタッカート（短く弾く和音。強い拍は弓が弦をかむ音も足す） */
+  private stab(ms: number[], time: number, vel: number, len = 0.11): void {
+    stacc(this.env, this.str, ms, time, len, vel);
+    if (vel > 0.85) drum(this.env, this.str, 'brushTap', time, 0.06 * vel, 0.05);
+  }
+
+  /** コントラバス（drag: 1 拍目へ下から引きずって入るアラストレ） */
+  private bassNote(m: number, time: number, gain: number, dur: number, drag = false): void {
+    note(this.env, this.bass, 'bass', m, Math.max(0, time - (drag ? 0.06 : 0)), drag ? { gain, dur: dur + 0.06, rel: 0.08, bendFrom: -300, bendTime: 0.08 } : { gain, dur, rel: 0.08 });
+  }
+
+  /** ピアノの左手のオクターブ */
+  private lh(root: number, time: number, gain: number, dur: number): void {
+    const m = fold(root + 36, 36, 47);
+    note(this.env, this.piano, 'piano', m, time, { gain, dur, rel: 0.15 });
+    note(this.env, this.piano, 'piano', m + 12, time + 0.004, { gain: gain * 0.75, dur, rel: 0.15 });
+  }
+
+  private normal(t: number): void {
+    const e = this.env;
+    const r = this.r;
+    const i = this.pos % TANGO.length;
+    const chorus = Math.floor(this.pos / TANGO.length);
+    const sec = Math.floor(i / 8);
+    const cs = TANGO[i]!;
+    const next = chordAt(TANGO, i + 1, 0);
+    const intro = this.pos < 2;
+    const lyrical = sec === 2;
+    const beat = this.beat;
+    const per = 4 / cs.length;
+    const chordOf = (b: number) => cs[Math.min(cs.length - 1, Math.floor(b / per))]!;
+    const at = (b: number) => this.at(t, b, 0.5, 0.004);
+    // 刻みの形: マルカート（4 つ）か 3-3-2（シンコパ）。A2 の後半・各 A の 7 小節目、2 回目からはときどき
+    const sync = !lyrical && !intro && ((sec === 1 && i % 8 >= 4) || i % 8 === 6 || (chorus > 0 && chance(r, 0.25)));
+    const hits: [number, number][] = sync
+      ? [[0, 1], [1.5, 0.92], [3, 0.95]]
+      : [[0, 1], [1, 0.6], [2, 0.88], [3, 0.6]];
+    // 弦: A は刻み、B は伸ばした和音
+    if (!lyrical) {
+      for (const [b, v] of hits) {
+        this.sv = voicing(chordOf(b), sec === 3 ? 64 : 62, this.sv);
+        this.stab(this.sv, at(b), v * (intro ? 0.85 : 1));
+      }
+    } else {
+      cs.forEach((c, k) => {
+        this.sv = voicing(c, 64, this.sv);
+        strings(e, this.str, this.sv, t + k * per * beat, per * beat * 0.98, { gain: 0.15, attack: k === 0 ? 0.4 : 0.25, release: 1.1, cutoff: 3000, vib: 7 });
+      });
+    }
+    // コントラバス: 1 拍目はアラストレで入り、3 拍目は 5 度。3-3-2 のときはその形。B は 2 つ伸ばす
+    const root0 = fold(chordOf(0).root + 36, 33, 45);
+    const fifth = (c: Chord, near: number) => fold(nearest((c.root + 7) % 12, near), 33, 45);
+    if (sync) {
+      this.bassNote(root0, at(0), 0.95, beat * 0.9, true);
+      this.bassNote(root0, at(1.5), 0.8, beat * 0.9);
+      this.bassNote(fifth(chordOf(3), root0), at(3), 0.85, beat * 0.7);
+    } else {
+      const c2 = chordOf(2);
+      const m2 = c2 === chordOf(0) ? fifth(c2, root0) : fold(nearest(c2.root, root0), 33, 45);
+      this.bassNote(root0, at(0), 0.95, lyrical ? beat * 1.8 : beat * 0.6, !lyrical && !intro && chance(r, 0.7));
+      this.bassNote(m2, at(2), 0.82, lyrical ? beat * 1.8 : beat * 0.6);
+      // 次の根音へ半音で寄る（ときどき）
+      if (!lyrical && !intro && chance(r, 0.35)) this.bassNote(fold(nearest(next.root, m2) - 1, 33, 45), at(3.5), 0.6, beat * 0.4);
+    }
+    if (intro) return;
+    // ピアノ: A は左手のオクターブ（1・3 拍目か 3-3-2）と右手の短い和音（2・4 拍目）。B は 8 分の分散和音
+    if (lyrical) {
+      // 和音が変わったら、その和音の低い根音から上がって下がる
+      let cur: Chord | null = null;
+      let seq: number[] = [];
+      let j = 0;
+      for (let k = 0; k < 8; k++) {
+        const c = chordOf(k * 0.5);
+        if (c !== cur) {
+          cur = c;
+          const tones = voicing(c, 62, null);
+          seq = [fold(c.root + 48, 48, 59), ...tones, tones[tones.length - 1]! + 12, ...tones.slice(1).reverse()];
+          j = 0;
+        }
+        note(e, this.piano, 'piano', seq[j++ % seq.length]!, at(k * 0.5), { gain: between(r, 0.2, 0.27), dur: beat * 0.95, rel: 0.5 });
+      }
+      this.lh(cs[0]!.root, at(0), 0.3, this.barSec * 0.9);
+    } else {
+      for (const b of sync ? [0, 1.5, 3] : [0, 2]) this.lh(chordOf(b).root, at(b), 0.4, beat * 0.5);
+      if (!sync)
+        for (const b of [1, 3]) {
+          this.pv = voicing(chordOf(b), 65, this.pv);
+          this.pv.forEach((m, k) => note(e, this.piano, 'piano', m, at(b) + k * 0.003, { gain: 0.19, dur: 0.15, rel: 0.1 }));
+        }
+    }
+    // 胴を叩く音（句の頭）。最後の A の後半はチチャーラも
+    if (!lyrical && i % 4 === 0) drum(e, this.kit, 'rim', at(0), 0.12);
+    if (sec === 3 && i % 8 >= 4) for (const b of [1, 3]) drum(e, this.kit, 'scrape', at(b), 0.18);
+    // 旋律（4 小節ずつ）
+    if (i % 4 === 0) {
+      const ca = (b: number) => chordAt(TANGO, i + Math.floor(b / 4), b % 4);
+      if (lyrical) {
+        // B: バイオリンがうたう（オクターブ下を重ねる）
+        const notes = tangoPhrase(r, { bars: 4, chordAt: ca, lo: 69, hi: 88, start: this.hi });
+        const last = this.melody(notes, t, 0.5, (m, time, dur, vel) => strings(e, this.strHi, [m, m - 12], time, Math.max(dur, beat * 0.9), { gain: 0.22 * vel, attack: 0.12, release: 0.8, cutoff: 4400, vib: 10 }));
+        if (last !== null) this.hi = last;
+      } else {
+        const oct = sec === 3 && !e.lowLoad;
+        const notes = tangoPhrase(r, { bars: 4, chordAt: ca, lo: 62, hi: 84, start: this.mel });
+        const last = this.melody(notes, t, 0.5, (m, time, dur, vel) => bandoneon(e, this.band, m, time, dur * 0.92, vel, { oct }));
+        if (last !== null) this.mel = last;
+        // 最後の A: 弦の対旋律（長い音だけ）
+        if (sec === 3) {
+          const cn = tangoPhrase(r, { bars: 4, chordAt: ca, lo: 74, hi: 89, start: this.hi }).filter((n) => n.dur >= 1.5 || chance(r, 0.25));
+          const lc = this.melody(cn, t, 0.5, (m, time, dur, vel) => strings(e, this.strHi, [m], time, Math.max(dur, beat * 1.5), { gain: 0.14 * vel, attack: 0.3, release: 1, cutoff: 4600, vib: 8 }));
+          if (lc !== null) this.hi = lc;
+        }
+      }
+    }
+    // B の句の終わり: バンドネオンの合いの手（8 分で下りる）
+    if (lyrical && i % 4 === 3) {
+      const c = cs[cs.length - 1]!;
+      const sc = scaleNotes(c, 62, 84).filter((x) => x <= this.mel + 5);
+      const from = sc.length - 1;
+      for (let k = 0; k < 4 && from - k >= 0; k++) bandoneon(e, this.band, sc[from - k]!, at(2 + k * 0.5), beat * 0.45, 0.62 - k * 0.04);
+    }
+  }
+
+  /** 玉が回る間: 8 分の刻み（3-3-2 に強勢）・バンドネオンの速い走句・ベースとピアノの 3-3-2・チチャーラ。小節ごとに少しずつ高く */
+  private spin(t: number, k: number): void {
+    const e = this.env;
+    const r = this.r;
+    const c = TANGO_SPIN[k % TANGO_SPIN.length]![0]!;
+    const s8 = this.beat / 2;
+    const s16 = this.beat / 4;
+    const lift = Math.min(k, 5);
+    const j8 = (j: number) => Math.max(0, t + j * s8 + (r() - 0.5) * 0.006);
+    // 弦: 8 分で 8 つ（3-3-2 の頭を強く）
+    this.sv = voicing(c, 62 + lift, this.sv);
+    for (let j = 0; j < 8; j++) {
+      const acc = j === 0 || j === 3 || j === 6;
+      this.stab(this.sv, j8(j), acc ? 1.05 : 0.52, 0.09);
+    }
+    // 高い弦: 伸ばす音が小節ごとに上がる（緊張を高める）
+    const top = chordTones(c, 72 + lift * 2, 93);
+    const hm = top[0] ?? 81;
+    strings(e, this.strHi, [hm, hm - 12], t, this.barSec * 0.98, { gain: 0.11 + lift * 0.012, attack: 0.25, release: 0.4, cutoff: 4800, vib: 9 });
+    // ベース・ピアノの左手: 3-3-2
+    const root = fold(c.root + 36, 33, 45);
+    const fifth = fold(nearest((c.root + 7) % 12, root), 33, 45);
+    ([[0, root, 1], [3, root, 0.85], [6, fifth, 0.9]] as const).forEach(([j, m, g]) => {
+      this.bassNote(m, j8(j), g, s8 * 2.4, j === 0);
+      this.lh(m, j8(j), 0.42 * g, s8 * 1.6);
+    });
+    // バンドネオン: 偶数小節は 16 分の走句（分散和音か音階を上下に）、奇数小節は 3-3-2 で和音を押してから最後の拍で駆け上がる
+    const lo = 62 + lift;
+    const hi = 86 + lift;
+    if (k % 2 === 0) {
+      const pool = chance(r, 0.5) ? chordTones(c, lo, hi) : scaleNotes(c, lo, hi);
+      let idx = pool.reduce((best, x, n) => (Math.abs(x - this.run) < Math.abs(pool[best]! - this.run) ? n : best), 0);
+      let d = idx >= pool.length - 2 ? -1 : 1;
+      const step = e.lowLoad ? 2 : 1;
+      for (let j = 0; j < 16; j += step) {
+        const m = pool[idx]!;
+        bandoneon(e, this.band, m, Math.max(0, t + j * s16 + (r() - 0.5) * 0.004), s16 * step * 0.6, j % 4 === 0 ? 0.95 : 0.72, { bright: 0.9 });
+        this.run = m;
+        if (idx + d < 0 || idx + d >= pool.length) d = -d;
+        idx += d;
+      }
+    } else {
+      const ct = chordTones(c, lo + 2, hi);
+      const pair = ct.slice(-3, -1).length === 2 ? ct.slice(-3, -1) : ct.slice(-2);
+      for (const j of [0, 3]) for (const m of pair) bandoneon(e, this.band, m, j8(j), s8 * 2.2, 0.9, { oct: !e.lowLoad });
+      const up = scaleNotes(c, pair[0]! - 7, pair[0]!).slice(-4);
+      up.forEach((m, n) => bandoneon(e, this.band, m, t + this.beat * 3 + n * s16, s16 * 0.6, 0.7 + n * 0.06, { bright: 0.9 }));
+      if (up.length) this.run = up[up.length - 1]!;
+    }
+    // チチャーラ（2・4 拍目）と、1 拍目に胴を叩く音。回り始めは低い一撃
+    for (const b of [1, 3]) drum(e, this.kit, 'scrape', t + b * this.beat, 0.3 + lift * 0.02);
+    drum(e, this.kit, 'rim', t, 0.18);
+    if (k === 0) drum(e, this.kit, 'tomLow', t, 0.32);
+  }
+
+  /** 玉が止まったあとの「チャン・チャン」（属和音 → 主和音を短く強く。あとの 2 拍は休む） */
+  private chanChan(t: number): void {
+    const e = this.env;
+    ([[0, TANGO_V, 0.9], [1, TANGO_I, 1.1]] as const).forEach(([b, c, v]) => {
+      const time = t + b * this.beat;
+      this.sv = voicing(c, 64, this.sv);
+      this.stab([...this.sv, this.sv[this.sv.length - 1]! + 12], time, v, 0.16);
+      this.lh(c.root, time, 0.5 * v, 0.3);
+      this.pv = voicing(c, 66, this.pv);
+      this.pv.forEach((m) => note(e, this.piano, 'piano', m, time, { gain: 0.24 * v, dur: 0.25, rel: 0.12 }));
+      this.bassNote(fold(c.root + 36, 33, 45), time, 1.0 * v, 0.3, b === 0);
+      const topM = chordTones(c, 70, 82);
+      const tm = topM[topM.length - 1] ?? 74;
+      bandoneon(e, this.band, tm, time, 0.16, v, { oct: true, bright: 0.8 });
+      drum(e, this.kit, b === 0 ? 'rim' : 'tomLow', time, b === 0 ? 0.2 : 0.3);
+    });
+  }
+}
+
+export type BgmSpace = 'lounge' | 'selection' | 'blackjack' | 'poker' | 'mahjong' | 'slot' | 'grand' | 'roulette';
 
 export interface TrackDef {
   /** 設計書の曲名 */
@@ -735,4 +1006,5 @@ export const TRACKS: Record<BgmSpace, TrackDef> = {
   mahjong: { title: 'MAHJONG ROOM', make: (e, t) => new Mahjong(e, t), level: 1.28 },
   slot: { title: 'SLOT FLOOR', make: (e, t) => new Slot(e, t), level: 0.8 },
   grand: { title: 'GRAND CASINO', make: (e, t) => new Grand(e, t), level: 0.7 },
+  roulette: { title: 'ROULETTE TANGO', make: (e, t) => new Tango(e, t), level: 0.68 },
 };

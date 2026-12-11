@@ -237,7 +237,7 @@ function renderBell(m: number, sr: number): Float32Array {
   return edges(normalize(d, 0.45), sr, 3);
 }
 
-export type DrumId = 'kickSoft' | 'kickE' | 'brushTap' | 'brushSwish' | 'ride' | 'hatPedal' | 'hatC' | 'hatO' | 'rim' | 'clap' | 'tick' | 'tomLow';
+export type DrumId = 'kickSoft' | 'kickE' | 'brushTap' | 'brushSwish' | 'ride' | 'hatPedal' | 'hatC' | 'hatO' | 'rim' | 'clap' | 'tick' | 'tomLow' | 'scrape';
 
 /** 金属の響き（四角波を 6 つ。シンバル・ハイハット） */
 function metal(len: number, sr: number, base: number, seed: number): Float32Array {
@@ -363,6 +363,21 @@ export function renderDrum(id: DrumId, sr: number): Float32Array {
       for (let i = 0; i < n.length; i++) d[i]! += n[i]! * 0.2 * (1 - i / n.length);
       return edges(normalize(d, 0.55), sr, 0.5);
     }
+    case 'scrape': {
+      // チチャーラ（タンゴ。駒の向こうを弓でこする、ギーッという音）: 帯域の雑音を、弓が引っかかっては滑る細かい刻みで揺らす
+      const len = L(0.2);
+      const d = noiseArr(len, 101);
+      biquad(d, sr, 'bandpass', 2300, 1.6);
+      let ph = 0;
+      for (let i = 0; i < len; i++) {
+        const t = i / sr;
+        ph += (58 + 14 * Math.sin(t * 37)) / sr;
+        const stick = Math.pow(1 - (ph % 1), 3);
+        const a = Math.min(1, t / 0.012) * Math.exp(-Math.max(0, t - 0.05) / 0.05);
+        d[i]! *= (0.3 + stick) * a;
+      }
+      return edges(normalize(d, 0.4), sr, 0.3);
+    }
   }
 }
 
@@ -437,9 +452,65 @@ export function renderSynthBass(m: number, sr: number, open: number): Float32Arr
   return edges(normalize(d, 0.55), sr, 3);
 }
 
-export type Inst = 'piano' | 'rhodes' | 'bass' | 'guitar' | 'koto' | 'bell';
+/**
+ * 弦のスタッカート（タンゴの刻み。統合カジノ G5）: 少しずつずらしたのこぎり波 3 本（奏者が 2 ms ずつずれて入る）と弓が弦をかむ雑音。
+ * はじめは明るく、すぐ暗くなる。0.1 秒で弓を止めて素早く消える。毎回発振器を作ると重いので、高さごとに作っておく
+ */
+function renderStacc(m: number, sr: number): Float32Array {
+  const len = Math.floor(sr * 0.3);
+  const f = mtof(m);
+  const d = new Float32Array(len);
+  [-10, 0, 9].forEach((c, k) => {
+    const o = blepOsc(len, sr, f * Math.pow(2, c / 1200), false);
+    const off = Math.floor(sr * 0.002 * k);
+    for (let i = off; i < len; i++) d[i]! += o[i - off]!;
+  });
+  const n = noiseArr(Math.floor(sr * 0.03), 111 + m);
+  biquad(n, sr, 'bandpass', 3000, 0.8);
+  for (let i = 0; i < n.length; i++) d[i]! += n[i]! * 0.8 * Math.exp(-i / (0.006 * sr));
+  // svfLowpass は 1 サンプルに 2 回まわすので、渡す値の約 2 倍で切れる（約 2.3〜4.9 kHz）
+  svfLowpass(d, sr, 0.8, (i) => 1150 + 1300 * Math.exp(-i / (0.03 * sr)));
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    d[i]! *= t < 0.006 ? t / 0.006 : t < 0.1 ? 1 - (t - 0.006) * 1.6 : (1 - 0.094 * 1.6) * Math.exp(-(t - 0.1) / 0.028);
+  }
+  return edges(normalize(d, 0.45), sr, 1);
+}
 
-export const INST_SR: Record<Inst, number> = { piano: 32000, rhodes: 24000, bass: 24000, guitar: 32000, koto: 32000, bell: 32000 };
+/**
+ * バンドネオンの短い音（速い走句・合いの手。統合カジノ G5）: bandoneon() と同じ作り（のこぎり波＋細い四角波・蛇腹の押し出し・ボタンの音）を
+ * 伸ばしたまま作っておき、長さは鳴らすときに切る（0.2 秒まで）。短い音を毎回発振器で作ると重いので
+ */
+function renderReed(m: number, sr: number): Float32Array {
+  const len = Math.floor(sr * 0.26);
+  const f = mtof(m);
+  const a = blepOsc(len, sr, f * Math.pow(2, -3 / 1200), false);
+  const b = blepOsc(len, sr, f * Math.pow(2, 4 / 1200), true);
+  const d = new Float32Array(len);
+  // 四角波は向きを逆にして足す（WebAudio の発振器と同じく、のこぎり波と基音の向きをそろえる。逆だと低い音が打ち消し合って細くなる）
+  for (let i = 0; i < len; i++) d[i] = a[i]! - b[i]! * 0.42;
+  // bandoneon() のローパスと同じ所で切る（svfLowpass は渡す値の約 2 倍で切れるので半分を渡す）
+  const top = Math.min(8000, 1500 + f * 3.63) / 2;
+  svfLowpass(d, sr, 1.1, (i) => {
+    const t = i / sr;
+    return t < 0.025 ? top * (0.5 + (0.5 * t) / 0.025) : top * (0.75 + 0.25 * Math.exp(-(t - 0.025) / 0.2));
+  });
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    d[i]! *= t < 0.02 ? (1.22 * t) / 0.02 : 1 + 0.22 * Math.exp(-(t - 0.02) / 0.07);
+  }
+  // 音の大きさはリードの音だけで決める（ボタンの雑音は後から小さく足す）
+  normalize(d, 0.42);
+  const n = noiseArr(Math.floor(sr * 0.03), 121 + m);
+  biquad(n, sr, 'bandpass', 1900, 1.1);
+  normalize(n, 1);
+  for (let i = 0; i < n.length; i++) d[i]! += n[i]! * 0.05 * Math.exp(-i / (0.008 * sr));
+  return edges(d, sr, 1);
+}
+
+export type Inst = 'piano' | 'rhodes' | 'bass' | 'guitar' | 'koto' | 'bell' | 'stacc' | 'reed';
+
+export const INST_SR: Record<Inst, number> = { piano: 32000, rhodes: 24000, bass: 24000, guitar: 32000, koto: 32000, bell: 32000, stacc: 32000, reed: 32000 };
 
 /** 楽器の 1 音の波形（試験でも使う） */
 export function renderInst(inst: Inst, m: number, sr: number): Float32Array {
@@ -456,6 +527,10 @@ export function renderInst(inst: Inst, m: number, sr: number): Float32Array {
       return renderKs(m, sr, { t60: clamp(3.4 - (m - 60) * 0.04, 1.6, 3.4), bright: 0.55, pos: 0.11, tone: 0.7, len: 3.4 });
     case 'bell':
       return renderBell(m, sr);
+    case 'stacc':
+      return renderStacc(m, sr);
+    case 'reed':
+      return renderReed(m, sr);
   }
 }
 
@@ -827,8 +902,10 @@ export interface StringsOpt {
   release?: number;
   /** ローパス（Hz。pad と同じく決めた値のまま） */
   cutoff?: number;
-  /** ビブラートの深さ（セント） */
+  /** ビブラートの深さ（セント。0 ならビブラートを作らない＝スタッカート向け） */
   vib?: number;
+  /** 奏者ごとの弓の入りのずれ（秒。スタッカートはそろえる） */
+  spread?: number;
 }
 
 /**
@@ -846,30 +923,136 @@ export function strings(env: TrackEnv, ch: Ch, ms: number[], t: number, dur: num
   lp.frequency.value = o.cutoff ?? 2800;
   const g = envGain(c, t, o.gain / Math.sqrt(ms.length), att, dur, rel);
   lp.connect(g).connect(ch.input);
-  const lfo = c.createOscillator();
-  lfo.frequency.value = 5.2 + (env.rand() - 0.5) * 0.5;
-  const depth = c.createGain();
-  depth.gain.setValueAtTime(0, t);
-  depth.gain.linearRampToValueAtTime(0, t + Math.min(0.35, dur * 0.3));
-  depth.gain.linearRampToValueAtTime(o.vib ?? 7, t + Math.min(1.1, dur * 0.7));
-  lfo.connect(depth);
-  lfo.start(t);
-  lfo.stop(end);
+  const vib = o.vib ?? 7;
+  let depth: GainNode | null = null;
+  if (vib > 0) {
+    const lfo = c.createOscillator();
+    lfo.frequency.value = 5.2 + (env.rand() - 0.5) * 0.5;
+    depth = c.createGain();
+    depth.gain.setValueAtTime(0, t);
+    depth.gain.linearRampToValueAtTime(0, t + Math.min(0.35, dur * 0.3));
+    depth.gain.linearRampToValueAtTime(vib, t + Math.min(1.1, dur * 0.7));
+    lfo.connect(depth);
+    lfo.start(t);
+    lfo.stop(end);
+  }
   const dets = env.lowLoad ? [0] : [-10, 0, 9];
+  const spread = o.spread ?? 0.025;
   for (const m of ms) {
     for (const d of dets) {
       const osc = c.createOscillator();
       osc.type = 'sawtooth';
       osc.frequency.value = mtof(m);
       osc.detune.value = d + (env.rand() - 0.5) * 4;
-      depth.connect(osc.detune);
+      if (depth) depth.connect(osc.detune);
       osc.connect(lp);
       // 奏者ごとに弓の入りが少しずれる
-      osc.start(t + env.rand() * 0.025);
+      osc.start(t + env.rand() * spread);
       osc.stop(end);
     }
   }
 }
+
+/** これより短いバンドネオンの音は、作っておいた波形で鳴らす（秒） */
+const REED_SHORT = 0.2;
+/** 作っておいた短い音（ピーク 0.45）を、発振器で作る音と同じ大きさにする倍率（オフラインで描いて合わせた） */
+const REED_GAIN = 0.52;
+
+export interface BandoneonOpt {
+  /** オクターブ下のリードも鳴らす（両手で重ねた厚い音） */
+  oct?: boolean;
+  /** 明るさ（0〜1。速い走句は明るく） */
+  bright?: number;
+}
+
+/**
+ * バンドネオン風（ルーレットのタンゴ。統合カジノ G5）: リード（のこぎり波と細い四角波を少しずらす）。
+ * 蛇腹で押し出すように立ち上がって少し膨らんでから落ち着き、リードらしく素早く止まる。長い音は蛇腹の揺れ（小さな音量のゆれ）。
+ * 音程のビブラートはかけない（リード楽器は音程が揺れない）。鼻にかかった山は通り道（Ch の peaks）で足す
+ */
+export function bandoneon(env: TrackEnv, ch: Ch, m: number, t: number, dur: number, vel: number, o: BandoneonOpt = {}): void {
+  // 短い音は作っておいた波形で（同じ作り。発振器を毎回作らない）
+  if (dur <= REED_SHORT && !o.oct) {
+    play(env, ch, env.bank.note('reed', m), t, { gain: REED_GAIN * vel, dur: Math.max(0.03, dur), rel: 0.04 });
+    return;
+  }
+  const c = env.ctx;
+  const f = mtof(m);
+  const d = Math.max(0.05, dur);
+  const rel = d < 0.2 ? 0.045 : 0.08;
+  const end = t + d + rel * 2.5;
+  const br = o.bright ?? 0.55;
+  const top = Math.min(8000, 1500 + f * (2.2 + br * 2.6));
+  const lp = c.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.Q.value = 1.1;
+  lp.frequency.setValueAtTime(top * 0.5, t);
+  lp.frequency.linearRampToValueAtTime(top, t + 0.025);
+  lp.frequency.setTargetAtTime(top * 0.75, t + 0.04, 0.2);
+  // 蛇腹の押し出し（立ち上がってから少し落ち着く）と、離すと素早く止まる
+  const pk = 0.12 * vel;
+  const g = c.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(pk * 1.22, t + 0.02);
+  g.gain.setTargetAtTime(pk, t + 0.022, 0.07);
+  g.gain.setTargetAtTime(0, t + d, rel / 3);
+  let out: AudioNode = g;
+  if (d > 0.45 && !env.lowLoad) {
+    // 蛇腹の揺れ（遅れて始まる小さな音量のゆれ）
+    const trem = c.createGain();
+    trem.gain.value = 1;
+    const lfo = c.createOscillator();
+    lfo.frequency.value = 5.6 + (env.rand() - 0.5) * 0.6;
+    const depth = c.createGain();
+    depth.gain.setValueAtTime(0, t);
+    depth.gain.linearRampToValueAtTime(0, t + 0.25);
+    depth.gain.linearRampToValueAtTime(0.07, t + Math.min(0.9, d));
+    lfo.connect(depth).connect(trem.gain);
+    lfo.start(t);
+    lfo.stop(end);
+    g.connect(trem);
+    out = trem;
+  }
+  lp.connect(g);
+  out.connect(ch.input);
+  const reeds: [number, OscillatorType, number, number][] = env.lowLoad
+    ? [[f, 'sawtooth', 1, 0]]
+    : [
+        [f, 'sawtooth', 1, -3],
+        [f, 'square', 0.42, 4],
+        ...(o.oct ? ([[f / 2, 'sawtooth', 0.55, 2]] as [number, OscillatorType, number, number][]) : []),
+      ];
+  for (const [freq, type, a, det] of reeds) {
+    const osc = c.createOscillator();
+    osc.type = type;
+    osc.frequency.value = freq;
+    osc.detune.value = det;
+    const og = c.createGain();
+    og.gain.value = a;
+    osc.connect(og).connect(lp);
+    osc.start(t);
+    osc.stop(end);
+  }
+  // ボタンと空気の小さな音（押した瞬間だけ）
+  const n = c.createBufferSource();
+  n.buffer = env.noise;
+  const bp = c.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = 1900;
+  bp.Q.value = 1.1;
+  const ng = envGain(c, t, 0.035 * vel, 0.004, 0.012, 0.03);
+  n.connect(bp).connect(ng).connect(ch.input);
+  n.start(t, env.rand() * 1.4);
+  n.stop(t + 0.08);
+}
+
+/** 弦のスタッカートの和音（作っておいた波形。奏者ごとに 0〜4 ms ずれて入る） */
+export function stacc(env: TrackEnv, ch: Ch, ms: number[], t: number, dur: number, vel: number): void {
+  const g = (STACC_GAIN * vel) / Math.sqrt(ms.length);
+  for (const m of ms) play(env, ch, env.bank.note('stacc', m), t + env.rand() * 0.004, { gain: g, dur: Math.max(0.05, dur), rel: 0.05 });
+}
+/** 作っておいたスタッカート（ピーク 0.45）を、発振器で作っていたときと同じ大きさにする倍率 */
+const STACC_GAIN = 0.64;
 
 /** 低い持続音（正弦波＋5 度上の三角波。ゆっくり膨らむ） */
 export function drone(env: TrackEnv, ch: Ch, m: number, t: number, dur: number, gain: number): void {

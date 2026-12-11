@@ -2,7 +2,7 @@
 
 import { chance, pick, type Rand } from './kit';
 
-export type Quality = 'maj7' | 'm7' | '7' | '7b9' | '7alt' | 'm7b5' | '7sus' | 'madd9' | 'm6' | 'sus2';
+export type Quality = 'maj7' | 'm7' | '7' | '7b9' | '7alt' | 'm7b5' | '7sus' | 'madd9' | 'm6' | 'sus2' | 'm';
 
 export interface Chord {
   /** 根音（0 = C … 11 = B） */
@@ -31,11 +31,13 @@ export const QUALITY: Record<Quality, QualityDef> = {
   madd9: { tones: [0, 3, 7, 14], scale: [0, 2, 3, 5, 7, 8, 10], a: [3, 7, 12, 14], b: [7, 14, 15, 19] },
   m6: { tones: [0, 3, 7, 9], scale: [0, 2, 3, 5, 7, 9, 10], a: [3, 7, 9, 14], b: [9, 14, 15, 19] },
   sus2: { tones: [0, 2, 7], scale: [0, 2, 3, 5, 7, 8, 10], a: [2, 7, 12, 14], b: [7, 12, 14, 19] },
+  // 短三和音（タンゴの主和音）。旋律は和声的短音階（導音へ半音で寄る）
+  m: { tones: [0, 3, 7], scale: [0, 2, 3, 5, 7, 8, 11], a: [3, 7, 12, 15], b: [7, 12, 15, 19] },
 };
 
 const NAMES: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 
-/** 'Fmaj7' 'Bbm7' 'C7b9' 'Em7b5' 'D7alt' 'G7sus' 'Cmadd9' のような名前から */
+/** 'Fmaj7' 'Bbm7' 'C7b9' 'Em7b5' 'D7alt' 'G7sus' 'Cmadd9' 'Dm' のような名前から */
 export function chord(name: string): Chord {
   const mm = /^([A-G])([#b]?)(.*)$/.exec(name);
   if (!mm) throw new Error(`bad chord ${name}`);
@@ -232,6 +234,84 @@ export function phrase(r: Rand, o: PhraseOpt): MNote[] {
     if (m >= o.hi - 1) dir = -1;
     if (m <= o.lo + 1) dir = 1;
     out.push({ beat: on.beat, dur: on.dur, m, vel: (strong ? 0.85 : 0.7) + r() * 0.15 });
+    p = m;
+  });
+  return out;
+}
+
+/** タンゴの旋律の 1 小節の型（拍・長さ）: 3-3-2・付点・伸ばして次へ寄る・8 分で駆け込む など */
+const TANGO_CELLS: [number, number][][] = [
+  [[0, 1.5], [1.5, 1.5], [3, 1]],
+  [[0, 2], [2, 1], [3, 1]],
+  [[0, 1], [1, 0.5], [1.5, 0.5], [2, 2]],
+  [[0, 3], [3, 0.5], [3.5, 0.5]],
+  [[0, 0.75], [0.75, 0.25], [1, 1], [2, 0.75], [2.75, 0.25], [3, 1]],
+  [[0.5, 0.5], [1, 0.5], [1.5, 0.5], [2, 1.5], [3.5, 0.5]],
+];
+/** 句の最後の小節（伸ばして終わる） */
+const TANGO_ENDS: [number, number][][] = [
+  [[0, 3]],
+  [[0, 1.5], [1.5, 2]],
+  [[0, 1], [1, 2.5]],
+];
+
+export interface TangoPhraseOpt {
+  bars: number;
+  chordAt: (beat: number) => Chord;
+  lo: number;
+  hi: number;
+  start?: number;
+}
+
+/**
+ * タンゴの旋律の句（ルーレットの曲。統合カジノ G5）: 小節ごとに型を選び、最後の小節は伸ばして終わる。
+ * 強い拍は和音の音で、ときどき 6 度くらい大きく跳んで、そのあとは逆へ戻る。ほかは音階を順に動く
+ * （短調の主和音は和声的短音階なので、導音から主音へ半音で寄る）
+ */
+export function tangoPhrase(r: Rand, o: TangoPhraseOpt): MNote[] {
+  const on: { beat: number; dur: number }[] = [];
+  for (let b = 0; b < o.bars; b++) for (const [x, d] of pick(r, b === o.bars - 1 ? TANGO_ENDS : TANGO_CELLS)) on.push({ beat: b * 4 + x, dur: d });
+  const out: MNote[] = [];
+  let p = o.start ?? Math.round((o.lo + o.hi) / 2);
+  let dir = chance(r, 0.5) ? 1 : -1;
+  let back = 0;
+  on.forEach((n, i) => {
+    const c = o.chordAt(n.beat);
+    const isLast = i === on.length - 1;
+    const strong = isLast || (n.beat % 1 === 0 && (n.beat % 2 === 0 || n.dur >= 1.5));
+    let m: number;
+    if (strong) {
+      const ct = chordTones(c, o.lo, o.hi);
+      let cand: number[] = [];
+      if (back === 0 && !isLast && chance(r, 0.2)) {
+        // 大きく跳ぶ（端に近ければ逆向き）。そのあと 2 音は戻る向き
+        const d = p + dir * 8 > o.hi ? -1 : p + dir * 8 < o.lo ? 1 : dir;
+        cand = ct.filter((x) => (x - p) * d >= 7 && (x - p) * d <= 10);
+        if (cand.length) {
+          dir = -d;
+          back = 3;
+        }
+      }
+      // 跳んだあとは戻る向きの和音の音へ
+      if (!cand.length && back > 0) cand = ct.filter((x) => (x - p) * dir > 0 && Math.abs(x - p) <= 5);
+      if (!cand.length) cand = ct.filter((x) => x !== p && Math.abs(x - p) <= 5);
+      m = cand.length ? pick(r, cand) : ct.reduce((a, x) => (Math.abs(x - p) < Math.abs(a - p) ? x : a), ct[0] ?? p);
+    } else {
+      if (back === 0 && chance(r, 0.2)) dir = -dir;
+      const sc = scaleNotes(c, o.lo, o.hi);
+      const idx = sc.findIndex((x) => x >= p);
+      const step = chance(r, 0.8) ? 1 : 2;
+      let j = (idx < 0 ? sc.length - 1 : idx) + dir * step;
+      if (j < 0 || j >= sc.length) {
+        dir = -dir;
+        j = (idx < 0 ? sc.length - 1 : idx) + dir * step;
+      }
+      m = sc[Math.max(0, Math.min(sc.length - 1, j))] ?? p;
+    }
+    if (back > 0) back--;
+    if (m >= o.hi - 1) dir = -1;
+    if (m <= o.lo + 1) dir = 1;
+    out.push({ beat: n.beat, dur: n.dur, m, vel: (strong ? 0.86 : 0.72) + r() * 0.14 });
     p = m;
   });
   return out;

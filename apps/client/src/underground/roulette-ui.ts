@@ -534,6 +534,11 @@ export class RouletteUi {
     this.stage.render();
   }
 
+  /** BGM の盛り上げ（玉が回っている間 1。止まったら 0 に戻り、曲が「チャン・チャン」と決める） */
+  bgmEnergy(): number {
+    return this.stage.wheel.spinning() ? 1 : 0;
+  }
+
   dispose(): void {
     window.clearTimeout(this.hlTimer);
     this.stage.dispose();

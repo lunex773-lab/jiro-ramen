@@ -2787,6 +2787,9 @@ test('ルーレット（統合カジノ G5 2026-12-11）: 高級カジノの手�
   const board = rl.locator('[data-rl-board]');
   await expect(rl.locator('[data-rl-min]')).toHaveText('最低 ¥100万');
   await expect(rl.locator('[data-rl-seat]')).toHaveCount(2);
+  // 座るとルーレット専用の曲（タンゴ）に変わる。賭けている間はふつうの強さ
+  await expect(ug).toHaveAttribute('data-bgm', 'roulette');
+  await expect(ug).toHaveAttribute('data-bgm-energy', '0');
   // ほかの人のチップ（席の色）が盤に見える
   await expect(board.locator('.rlx-chip.other')).toHaveCount(3);
   // 外側に ¥10万は置けるが、送れない（外側は 1 か所 ¥100万から）
@@ -2823,11 +2826,15 @@ test('ルーレット（統合カジノ G5 2026-12-11）: 高級カジノの手�
   view();
   await expect(rl.locator('[data-rl-phase]')).toHaveText('ノーモアベット');
   await expect(rl.locator('[data-rl-panel]')).toHaveClass(/mini/);
+  // 玉が回っている間は曲が盛り上がる
+  await expect(ug).toHaveAttribute('data-bgm-energy', '1');
   await page.waitForTimeout(3000);
   await shot(page, 'g5-4-spinning');
   // 玉が止まると出た数字を大きく出す（BALL_T.settle = 8.4 秒）
   await expect(rl.locator('[data-rl-result]')).toHaveAttribute('data-rl-result', '17', { timeout: 12_000 });
   await expect(rl.locator('[data-rl-result]')).toContainText('黒');
+  // 玉が止まると曲はふつうに戻る
+  await expect(ug).toHaveAttribute('data-bgm-energy', '0');
   await page.waitForTimeout(1500);
   await shot(page, 'g5-5-result');
   // 精算（回し始めて 10 秒）
@@ -2862,5 +2869,7 @@ test('ルーレット（統合カジノ G5 2026-12-11）: 高級カジノの手�
   await rl.locator('[data-rl-leave]').click();
   await expect(rl).toHaveCount(0);
   expect(t.seats.some((x) => x?.pid === 'u1')).toBe(false);
+  // 立つとフロアの曲に戻る
+  await expect(ug).toHaveAttribute('data-bgm', 'grand');
   expect(RL.spinMs).toBe(10_000);
 });

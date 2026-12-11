@@ -42,6 +42,9 @@ export function bgmSpaceFor(area: UgArea | null, seated: UgGame | null): BgmSpac
     case 'chinchiro':
       // チンチロは和の曲がないので、麻雀の曲を使う（オーナーへの報告 2026-12-08）
       return 'mahjong';
+    case 'roulette':
+      // ルーレット専用のタンゴ（オーナーの判断 2026-12-11）
+      return 'roulette';
   }
   switch (area) {
     case 'casino':
@@ -199,11 +202,11 @@ export class UgBgm {
     this.sync();
   }
 
-  /** スロットのボーナス（0 = ふだん、1 = REG、2 = BIG）。次の小節から変わる */
+  /** 盛り上げ（スロットのボーナス 1 = REG・2 = BIG、ルーレットの玉が回る間 1。0 = ふだん）。次の小節から変わる（ほかの曲は何もしない） */
   setEnergy(level: number): void {
     if (level === this.energy) return;
     this.energy = level;
-    if (this.cur?.space === 'slot') this.cur.composer.setEnergy(level);
+    this.cur?.composer.setEnergy(level);
   }
 
   /** 一時的に下げる（level: 0〜1 の倍率、sec 秒後に戻る） */
@@ -270,7 +273,7 @@ export class UgBgm {
     }
     this.m!.attach(ctx.destination);
     this.cur = startTrack(ctx, this.m!, this.bank!, this.noise!, space, t, Math.random, this.o.lowLoad(), FADE_IN);
-    if (space === 'slot') this.cur.composer.setEnergy(this.energy);
+    this.cur.composer.setEnergy(this.energy);
     this.pump();
   }
 
@@ -303,13 +306,35 @@ export class UgBgm {
  * 試験・試聴用: 曲を音にして返す（OfflineAudioContext）。全部を先に予約してから描く
  * （本番は 0.35 秒先までずつ予約するが、出る音は同じ。描く速さは、先に作る音の数が多いぶん遅い）
  */
-export async function renderBgm(space: BgmSpace, seconds: number, seed = 1, energy = 0, lowLoad = false, solo?: string): Promise<AudioBuffer> {
+export async function renderBgm(space: BgmSpace, seconds: number, seed = 1, energy: number | [number, number][] = 0, lowLoad = false, solo?: string, live = false): Promise<AudioBuffer> {
   const sr = 44100;
   const ctx = new OfflineAudioContext(2, Math.floor(sr * seconds), sr);
   const m = new Master(ctx, ctx.destination, lowLoad);
   m.vol.gain.value = BUS_LEVEL;
   const p = startTrack(ctx, m, new SampleBank(ctx), noiseBuffer(ctx), space, 0, seeded(seed), lowLoad, 0, solo);
-  p.composer.setEnergy(energy);
+  // energy は決まった値か、[秒, 値] の並び（試聴: ルーレットの玉が回る間だけ盛り上げる、など。本番と同じく次の小節から変わる）
+  const events = typeof energy === 'number' ? [[0, energy] as [number, number]] : energy;
+  if (live) {
+    // 本番と同じく少し先までずつ予約しながら描く（描く速さが、本番で音を作る重さの目安になる）
+    const step = 0.25;
+    let ei = 0;
+    const tick = (now: number) => {
+      while (ei < events.length && events[ei]![0] <= now) p.composer.setEnergy(events[ei++]![1]);
+      p.composer.schedule(now + LOOKAHEAD, now);
+    };
+    tick(0);
+    for (let at = step; at < seconds; at += step) {
+      void ctx.suspend(at).then(() => {
+        tick(at);
+        void ctx.resume();
+      });
+    }
+    return ctx.startRendering();
+  }
+  for (const [at, level] of events) {
+    p.composer.schedule(at);
+    p.composer.setEnergy(level);
+  }
   p.composer.schedule(seconds);
   return ctx.startRendering();
 }
