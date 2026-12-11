@@ -1261,6 +1261,7 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
           const r = casinoMoney(mock.market!, 'u1', -(o.op.amount ?? 0), bjKey(bj, 'u1', 'bet'), 'ブラックジャック: 賭け金', mock.now());
           if (!r.ok) return res({ ok: false, reason: r.reason });
           bjPlaceBet(bj, 'u1', o.op.amount ?? 0);
+          bjTick(bj, Date.now(), () => 0);
           res({ ok: true, money: r.money });
           tableView();
         } else if (o.op.k === 'act') {
