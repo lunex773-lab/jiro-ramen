@@ -366,11 +366,13 @@ export const BALANCE = {
     /** 市場シェア = 直近この日数の純売上の割合 */
     shareDays: 30,
     /**
-     * 出店の範囲を広げる条件（じろ1 Q13。オーナーが承認した案）: 同じ都道府県 = 市場の街に prefectureCityStores 店以上＋シェアが平均以上
-     * （または市場の街の物件が満室）、同じ地方 = regionStores 店以上＋シェアが平均の regionShareOfAvg 倍以上＋直近7日が黒字、
-     * 全国 = nationalStores 店以上＋シェア1位＋直近30日が黒字
+     * 出店の範囲を広げる条件（じろ1 Q13。オーナーが承認した案）: 同じ都道府県 = 市場の街に prefectureCityStores 店以上＋直近7日の純売上が weekSales.prefecture 以上
+     * （または市場の街の物件が満室）、同じ地方 = regionStores 店以上＋直近7日の純売上が weekSales.region 以上＋直近7日が黒字、
+     * 全国 = nationalStores 店以上＋直近7日の純売上が weekSales.national 以上＋直近30日が黒字。
+     * 純売上は全店の合計（会社の日報の直近7日）。前は市場シェア（平均以上・平均の1.5倍以上・1位）だった（オーナーの指示 2026-12-11
+     * 「シェアの割合を取りやめ、１週間の売上が◯◯円以上という条件にする」。金額はオーナーの判断: 100万・300万・1,000万円）
      */
-    range: { prefectureCityStores: 2, regionStores: 4, regionShareOfAvg: 1.5, nationalStores: 7 },
+    range: { prefectureCityStores: 2, regionStores: 4, nationalStores: 7, weekSales: { prefecture: 1_000_000, region: 3_000_000, national: 10_000_000 } },
     /** 出店先の地域ごとの物件の数（全社で取り合う） */
     branchSlots: { station: 3, residential: 3, roadside: 2 } as Record<string, number>,
     /**

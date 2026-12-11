@@ -419,7 +419,9 @@ test('共通市場: 市場を作り、端末で1日を営業して送ると受�
   const range = screen.locator('[data-market-range="city"]');
   await expect(range).toContainText('出店の範囲: 市場の街');
   await expect(range.locator('[data-range-check="cityStores"]')).toContainText('市場の街に2店以上（今 1店）');
-  await expect(range.locator('[data-range-check="share"]')).toBeVisible();
+  // 2つ目は直近7日の純売上（シェアの条件はやめた。オーナーの指示 2026-12-11）
+  await expect(range.locator('[data-range-check="sales"]')).toContainText('直近7日の純売上（全店）が¥1,000,000以上');
+  await expect(range.locator('[data-range-check="share"]')).toHaveCount(0);
   // 市場の画面: 地図で出店先を見る（市場の街を開いた状態で始まる。駅前・住宅街・郊外の3か所。ほかの市区町村へも移れる。じろ1 Q11）
   await screen.locator('[data-market-open-map]').click();
   const siteMap = page.locator('[data-store-map]');

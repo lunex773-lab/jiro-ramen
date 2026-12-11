@@ -662,7 +662,7 @@ export function freeSlots(m: MarketState, propertyId: string, location?: string 
 // ───────────────────────── 出店の範囲（じろ1 Q13） ─────────────────────────
 
 export interface MarketRangeCheck {
-  key: 'cityStores' | 'share' | 'cityFull' | 'stores' | 'profit' | 'rank';
+  key: 'cityStores' | 'sales' | 'cityFull' | 'stores' | 'profit';
   label: string;
   ok: boolean;
 }
@@ -675,39 +675,37 @@ export function marketRangeChecks(m: MarketState, c: MarketCompany): { scope: Ma
   const scope = c.state.company.marketRange?.city === city ? c.state.company.marketRange.scope : 'city';
   const next = MARKET_SCOPES[MARKET_SCOPES.indexOf(scope) + 1] ?? null;
   if (!next) return { scope, next: null, checks: [], ready: false };
-  const live = activeCompanies(m);
-  const avg = live.length > 0 ? 1 / live.length : 1;
-  const share = marketShare(m, c.id);
-  const pct = (x: number) => `${Math.round(x * 100)}%`;
   const stores = c.state.company.stores;
   const hist = c.state.company.history;
   const opLast = (n: number) => hist.slice(-n).reduce((a, r) => a + r.operatingProfit, 0);
+  const yen = (v: number) => `${v < 0 ? '−' : ''}¥${Math.abs(Math.round(v)).toLocaleString('ja-JP')}`;
+  // 直近7日の純売上（全店の合計。前は市場シェアだった。オーナーの指示 2026-12-11）
+  const week = hist.slice(-7).reduce((a, r) => a + r.netSales, 0);
+  const salesCheck = (need: number): MarketRangeCheck => ({ key: 'sales', label: `直近7日の純売上（全店）が${yen(need)}以上（今 ${yen(week)}）`, ok: week >= need });
   if (next === 'prefecture') {
     const inCity = stores.filter((x) => storeLocationIn(m, x) === city).length;
     const full = PROPERTY_CANDIDATES.every((pid) => freeSlots(m, pid, city) <= 0);
     const checks: MarketRangeCheck[] = [
       { key: 'cityStores', label: `市場の街に${R.prefectureCityStores}店以上（今 ${inCity}店）`, ok: inCity >= R.prefectureCityStores },
-      { key: 'share', label: `市場シェアが平均以上（今 ${pct(share)}・平均 ${pct(avg)}）`, ok: share >= avg - 1e-9 && share > 0 },
+      salesCheck(R.weekSales.prefecture),
       { key: 'cityFull', label: 'または、市場の街の物件が満室', ok: full },
     ];
     return { scope, next, checks, ready: (checks[0]!.ok && checks[1]!.ok) || full, either: true };
   }
   if (next === 'region') {
-    const need = avg * R.regionShareOfAvg;
     const op = opLast(7);
     const checks: MarketRangeCheck[] = [
       { key: 'stores', label: `店が${R.regionStores}店以上（今 ${stores.length}店）`, ok: stores.length >= R.regionStores },
-      { key: 'share', label: `市場シェアが${pct(need)}以上（今 ${pct(share)}）`, ok: share >= need - 1e-9 },
-      { key: 'profit', label: `直近7日の営業利益（全店）が黒字（今 ${op >= 0 ? '' : '−'}¥${Math.abs(Math.round(op)).toLocaleString('ja-JP')}）`, ok: hist.length >= 7 && op > 0 },
+      salesCheck(R.weekSales.region),
+      { key: 'profit', label: `直近7日の営業利益（全店）が黒字（今 ${yen(op)}）`, ok: hist.length >= 7 && op > 0 },
     ];
     return { scope, next, checks, ready: checks.every((x) => x.ok) };
   }
-  const top = live.every((o) => o.id === c.id || marketShare(m, o.id) <= share);
   const op = opLast(30);
   const checks: MarketRangeCheck[] = [
     { key: 'stores', label: `店が${R.nationalStores}店以上（今 ${stores.length}店）`, ok: stores.length >= R.nationalStores },
-    { key: 'rank', label: `市場シェアが1位（今 ${pct(share)}）`, ok: top && share > 0 },
-    { key: 'profit', label: `直近30日の営業利益（全店）が黒字（今 ${op >= 0 ? '' : '−'}¥${Math.abs(Math.round(op)).toLocaleString('ja-JP')}）`, ok: hist.length >= 7 && op > 0 },
+    salesCheck(R.weekSales.national),
+    { key: 'profit', label: `直近30日の営業利益（全店）が黒字（今 ${yen(op)}）`, ok: hist.length >= 7 && op > 0 },
   ];
   return { scope, next, checks, ready: checks.every((x) => x.ok) };
 }

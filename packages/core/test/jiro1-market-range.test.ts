@@ -1,4 +1,5 @@
-// オンライン市場の出店の範囲（じろ1 Q13。オーナーの指示: 市場の街 → 同じ都道府県 → 同じ地方 → 全国。条件はオーナーが承認した案）
+// オンライン市場の出店の範囲（じろ1 Q13。オーナーの指示: 市場の街 → 同じ都道府県 → 同じ地方 → 全国。条件はオーナーが承認した案。
+// 2026-12-11 からシェアの条件の代わりに直近7日の純売上（全店）: 都道府県 ¥100万・地方 ¥300万・全国 ¥1,000万）
 import { describe, expect, it } from 'vitest';
 import { createMarket, jstMidnight, marketAction, marketRangeChecks, playerCompany, refreshMarketRange, type CompanyDayReport, type MarketCompany, type MarketState } from '../src';
 import { addBot } from './helpers';
@@ -19,7 +20,7 @@ function market(): { m: MarketState; me: MarketCompany } {
   return { m, me };
 }
 
-/** 会社の日報を days 日分つくる（市場シェア = 純売上の割合・営業利益） */
+/** 会社の日報を days 日分つくる（1日の純売上・営業利益） */
 function history(c: MarketCompany, days: number, netSales: number, op: number): void {
   const h: CompanyDayReport[] = [];
   for (let d = 1; d <= days; d++) h.push({ ...(c.state.company.history[0] ?? {}), day: d, netSales, operatingProfit: op } as CompanyDayReport);
@@ -43,25 +44,30 @@ describe('オンライン市場の出店の範囲', () => {
     expect(open(m, me, 'station', OSAKA).ok).toBe(true);
   });
 
-  it('市場の街に2店以上＋シェアが平均以上で、同じ都道府県へ広がる（シェアが低いままなら広がらない）', () => {
+  it('市場の街に2店以上＋直近7日の純売上が¥100万以上で、同じ都道府県へ広がる（売上が足りなければ広がらない。シェアは見ない）', () => {
     const { m, me } = market();
     expect(open(m, me, 'station').ok).toBe(true);
     m.commonMarketDate = 10;
-    for (const c of m.companies) history(c, 10, c === me ? 10_000 : 40_000, 1000);
+    // シェアが1位でも、7日で ¥99万8千（1日 ¥142,571）では広がらない
+    for (const c of m.companies) history(c, 10, c === me ? 142_571 : 10_000, 1000);
     refreshMarketRange(m, me);
     expect(me.state.company.marketRange!.scope).toBe('city');
     const checks = marketRangeChecks(m, me)!;
     expect(checks.next).toBe('prefecture');
     expect(checks.checks.find((x) => x.key === 'cityStores')!.ok).toBe(true);
-    expect(checks.checks.find((x) => x.key === 'share')!.ok).toBe(false);
-    for (const c of m.companies) history(c, 10, c === me ? 60_000 : 20_000, 1000);
+    const sales = checks.checks.find((x) => x.key === 'sales')!;
+    expect(sales.ok).toBe(false);
+    expect(sales.label).toContain('¥1,000,000以上');
+    expect(checks.checks.some((x) => (x.key as string) === 'share')).toBe(false);
+    // シェアが低くても（ほかの会社がずっと多く売っても）、7日で ¥100万あれば広がる
+    for (const c of m.companies) history(c, 10, c === me ? 142_858 : 900_000, 1000);
     refreshMarketRange(m, me);
     expect(me.state.company.marketRange!.scope).toBe('prefecture');
     expect(open(m, me, 'station', SAKAI).ok).toBe(true);
     expect(open(m, me, 'station', KYOTO).ok).toBe(false);
   });
 
-  it('市場の街の物件が満室なら、シェアが低くても同じ都道府県へ広がる', () => {
+  it('市場の街の物件が満室なら、売上が足りなくても同じ都道府県へ広がる', () => {
     const { m, me } = market();
     // ほかの会社で街の物件を全部埋める
     const others = m.companies.filter((c) => c !== me);
@@ -74,11 +80,12 @@ describe('オンライン市場の出店の範囲', () => {
     expect(me.state.company.marketRange!.scope).toBe('prefecture');
   });
 
-  it('同じ地方は4店以上＋シェアが平均の1.5倍以上＋直近7日が黒字。全国は7店以上＋シェア1位＋直近30日が黒字。一度広がると戻らない', () => {
+  it('同じ地方は4店以上＋直近7日の純売上¥300万以上＋直近7日が黒字。全国は7店以上＋¥1,000万以上＋直近30日が黒字。一度広がると戻らない', () => {
     const { m, me } = market();
     me.state.company.marketRange = { city: OSAKA, scope: 'prefecture' };
     m.commonMarketDate = 30;
-    for (const c of m.companies) history(c, 30, c === me ? 90_000 : 10_000, c === me ? 5_000 : -1_000);
+    // 1日 ¥50万 = 7日で ¥350万（地方には足りるが、全国の ¥1,000万には足りない）
+    for (const c of m.companies) history(c, 30, c === me ? 500_000 : 10_000, c === me ? 5_000 : -1_000);
     const add = (n: number) => {
       while (me.state.company.stores.length < n) me.state.company.stores.push({ ...me.state.company.stores[0]!, id: `s${me.state.company.stores.length}`, propertyId: 'station', location: SAKAI, snapshot: null });
     };
@@ -92,9 +99,14 @@ describe('オンライン市場の出店の範囲', () => {
     expect(open(m, me, 'roadside', SAPPORO).ok).toBe(false);
     add(7);
     refreshMarketRange(m, me);
+    expect(me.state.company.marketRange!.scope).toBe('region');
+    expect(marketRangeChecks(m, me)!.checks.find((x) => x.key === 'sales')!.ok).toBe(false);
+    // 1日 ¥150万 = 7日で ¥1,050万
+    for (const c of m.companies) history(c, 30, c === me ? 1_500_000 : 10_000, c === me ? 5_000 : -1_000);
+    refreshMarketRange(m, me);
     expect(me.state.company.marketRange!.scope).toBe('national');
     expect(open(m, me, 'roadside', SAPPORO).ok).toBe(true);
-    // シェアが下がっても戻らない
+    // 売上が下がっても戻らない
     for (const c of m.companies) history(c, 30, c === me ? 1_000 : 90_000, -5_000);
     refreshMarketRange(m, me);
     expect(me.state.company.marketRange!.scope).toBe('national');
@@ -104,7 +116,7 @@ describe('オンライン市場の出店の範囲', () => {
     const { m, me } = market();
     me.state.company.marketRange = { city: OSAKA, scope: 'prefecture' };
     m.commonMarketDate = 30;
-    for (const c of m.companies) history(c, 30, c === me ? 90_000 : 10_000, c === me ? -2_000 : 1_000);
+    for (const c of m.companies) history(c, 30, c === me ? 900_000 : 10_000, c === me ? -2_000 : 1_000);
     while (me.state.company.stores.length < 5) me.state.company.stores.push({ ...me.state.company.stores[0]!, id: `s${me.state.company.stores.length}`, propertyId: 'station', location: SAKAI, snapshot: null });
     refreshMarketRange(m, me);
     expect(me.state.company.marketRange!.scope).toBe('prefecture');
