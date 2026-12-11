@@ -87,7 +87,9 @@ describe('接客と仕込みが重なったとき、客の対応を先にする'
 describe('仕込みの目安を「人前」で見る', () => {
   it('1人前の量は最近の日報の使用量 ÷ 杯数。日報がなければ目安', () => {
     const { s, ctx } = newGame(304);
-    expect(prepPerBowl(s, 'yasai')).toBe(250);
+    // 目安は客のコールの平均（2026-12-11 に 250g から 285g へ）
+    expect(prepPerBowl(s, 'yasai')).toBe(285);
+    expect(prepPerBowl(s, 'garlic')).toBe(14);
     addSoloBot(s);
     expect(applyAction(s, 'p1', { type: 'openShop' }, ctx).ok).toBe(true);
     runDay(s, ctx);

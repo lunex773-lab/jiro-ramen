@@ -148,13 +148,15 @@ export function allowedSpeed(s: GameState, sp: number): number {
  */
 export const RUSH_NOTICE_ABOVE = 5;
 
-/** 10倍速の間に知らせるトラブルの種類（オーナーが選んだもの: 設備の故障・在庫切れ・お客さんのトラブル・従業員のトラブル） */
-export type RushTrouble = 'breakdown' | 'stockout' | 'customer' | 'staff';
+/**
+ * 10倍速の間に知らせるトラブルの種類（オーナーが選んだもの: 設備の故障・在庫切れ・従業員のトラブル）。
+ * お客さんのトラブル（クレーム・長居・散らかし・喫煙・騒ぎ）は知らせない（オーナーの指示 2026-12-11「客のトラブルは通知しなくて良い」）
+ */
+export type RushTrouble = 'breakdown' | 'stockout' | 'staff';
 
 export const RUSH_TROUBLE_LABEL: Record<RushTrouble, string> = {
   breakdown: '設備の故障',
   stockout: '在庫切れ',
-  customer: 'お客さんのトラブル',
   staff: '従業員のトラブル',
 };
 
@@ -162,11 +164,6 @@ export const RUSH_TROUBLE_LABEL: Record<RushTrouble, string> = {
 const NOTICE_TROUBLE: Readonly<Record<string, RushTrouble>> = {
   broken: 'breakdown',
   stock: 'stockout',
-  complaint: 'customer',
-  linger: 'customer',
-  messy: 'customer',
-  smoke: 'customer',
-  chaos: 'customer',
   argue: 'staff',
   abandon: 'staff',
   absent: 'staff',

@@ -187,21 +187,39 @@ export function prepTargetItems(): { itemId: string; minQty: number }[] {
   return [...out].map(([itemId, minQty]) => ({ itemId, minQty }));
 }
 
-/** 仕込みの目安を決める（qty: 作った品の量。null で自動に戻す）。0〜自動の最低の量の20倍まで */
-export function setPrepTarget(s: GameState, itemId: string, qty: number | null): { ok: boolean; reason?: string } {
+/** 仕込みの目安・計画で決められる量の上限に使う人数 */
+export const PREP_MAX_SERVINGS = 400;
+
+/**
+ * 仕込みの目安・開店前の計画で決められる量の上限: 自動の最低の量の20倍か、PREP_MAX_SERVINGS 人前の多いほう。
+ * 前は最低の量の20倍だけで、ヤサイは 24kg（約84人前）・ニンニクは 2kg（約146人前）で頭打ちになり、
+ * 客の多い店では豚は人数どおりなのにヤサイ・ニンニクが足りなかった（オーナーの指摘 2026-12-11）
+ */
+export function prepQtyMax(s: GameState, itemId: string): number | null {
   const item = prepTargetItems().find((x) => x.itemId === itemId);
-  if (!item) return { ok: false, reason: '仕込みで作る品ではありません' };
+  if (!item) return null;
+  return Math.max(item.minQty * 20, Math.ceil(prepPerBowl(s, itemId) * PREP_MAX_SERVINGS));
+}
+
+/** 仕込みの目安を決める（qty: 作った品の量。null で自動に戻す）。0〜上限（prepQtyMax）まで */
+export function setPrepTarget(s: GameState, itemId: string, qty: number | null): { ok: boolean; reason?: string } {
+  const max = prepQtyMax(s, itemId);
+  if (max === null) return { ok: false, reason: '仕込みで作る品ではありません' };
   if (qty === null) {
     if (s.prepTargets) delete s.prepTargets[itemId];
     return { ok: true };
   }
-  if (!Number.isFinite(qty) || qty < 0 || qty > item.minQty * 20) return { ok: false, reason: `目安は0〜${(item.minQty * 20).toLocaleString('ja-JP')}の範囲で決めてください` };
+  if (!Number.isFinite(qty) || qty < 0 || qty > max) return { ok: false, reason: `目安は0〜${max.toLocaleString('ja-JP')}の範囲で決めてください` };
   (s.prepTargets ??= {})[itemId] = Math.round(qty);
   return { ok: true };
 }
 
-/** 1杯にふつう使う量（日報がまだないときの目安。じろ2: 仕込みの目安を「○人前」で見る） */
-const DEFAULT_PER_BOWL: Record<string, number> = { buta: 3, yasai: 250, garlic: 10, abura: 25, homemade_noodle: 330 };
+/**
+ * 1杯にふつう使う量（日報がまだないときの目安。じろ2: 仕込みの目安を「○人前」で見る）。
+ * ヤサイ・ニンニクは客のコールの平均に合わせた（2万人分の抽選でヤサイ約286g・ニンニク約13.7g・アブラ約24.5g。
+ * 前の 250g・10g では少なく出ていた。2026-12-11）
+ */
+const DEFAULT_PER_BOWL: Record<string, number> = { buta: 3, yasai: 285, garlic: 14, abura: 25, homemade_noodle: 330 };
 
 /**
  * 仕込み品の1人前（1杯に使う量）。最近の営業日の使用量 ÷ 杯数。日報がなければ目安。

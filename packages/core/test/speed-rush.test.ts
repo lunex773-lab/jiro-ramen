@@ -48,7 +48,7 @@ describe('10倍速の間に知らせるトラブル（2026-12-09 から速さは
     expect(troubleSince(s, m)).toBe('stockout');
   });
 
-  it('お客さんのトラブル・従業員のトラブル（注意・危険の知らせ）。よい知らせ・ただの知らせでは戻さない', () => {
+  it('従業員のトラブル（注意・危険の知らせ）。お客さんのトラブル・よい知らせ・ただの知らせでは知らせない（2026-12-11）', () => {
     const { s, ctx } = newGame(4);
     let m = troubleMark(s);
     notify(s, ctx, 'chaos:x1', 'good', '🧸 クマが来店した！');
@@ -56,8 +56,9 @@ describe('10倍速の間に知らせるトラブル（2026-12-09 から速さは
     notify(s, ctx, 'broken:eq1', 'good', '修理が完了しました');
     expect(troubleSince(s, m)).toBeNull();
     notify(s, ctx, 'complaint:seat-1', 'danger', '1番席でクレーム');
-    expect(troubleSince(s, m)).toBe('customer');
-    m = troubleMark(s);
+    notify(s, ctx, 'linger:c3', 'warn', '長居しています');
+    expect(troubleSince(s, m)).toBeNull();
+    // お客さんのトラブルのあとに出た従業員のトラブルは知らせる（その前のお客さんのトラブルは飛ばす）
     notify(s, ctx, 'absent:e2', 'warn', '今日は休みます');
     expect(troubleSince(s, m)).toBe('staff');
     m = troubleMark(s);

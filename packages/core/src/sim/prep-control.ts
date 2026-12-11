@@ -9,7 +9,7 @@ import type { Equipment, GameState } from '../types';
 import { SEC_PER_MIN } from './hours';
 import { weekdayOf } from './staff';
 import { forecastDay, stockOf } from './inventory';
-import { prepHave, prepPerBowl, prepTargetItems } from './employees';
+import { prepHave, prepPerBowl, prepQtyMax, prepTargetItems } from './employees';
 import { isUnlocked } from './equipment';
 
 /** 選べる倍率（レシピにないときは 1 だけ） */
@@ -130,7 +130,7 @@ export function setPrepPlan(s: GameState, items: unknown, maxOf: (itemId: string
 export function prepPlanItems(s: GameState): { itemId: string; max: number }[] {
   return prepTargetItems()
     .filter((x) => isUnlocked(s, INGREDIENTS[x.itemId]?.unlock))
-    .map((x) => ({ itemId: x.itemId, max: x.minQty * 20 }));
+    .map((x) => ({ itemId: x.itemId, max: prepQtyMax(s, x.itemId) ?? x.minQty * 20 }));
 }
 
 /** 計画の量の上限（計画できない品は null） */

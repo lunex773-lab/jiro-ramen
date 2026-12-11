@@ -76,6 +76,7 @@ import {
   type StoreHours,
   shelfLifeCap,
   prepPerBowl,
+  prepQtyMax,
   shiftIssues,
   attendanceOn,
   shiftFor,
@@ -1439,13 +1440,14 @@ export class ManageMenu {
         items.map(({ itemId, minQty }) => {
           const d = INGREDIENTS[itemId]!;
           const per = prepPerBowl(s, itemId);
+          const maxQty = prepQtyMax(s, itemId) ?? minQty * 20;
           const servings = (q: number) => Math.round(q / Math.max(1e-9, per));
           const cur = s.prepTargets?.[itemId];
           const opts: [string, string][] = [['', '自動']];
           const seen = new Set<string>();
           for (const n of [5, 10, 20, 30, 50, 80, 120]) {
             const q = Math.round(n * per);
-            if (q <= 0 || q > minQty * 20 || seen.has(String(q))) continue;
+            if (q <= 0 || q > maxQty || seen.has(String(q))) continue;
             seen.add(String(q));
             opts.push([String(q), `${n}人前（${q.toLocaleString('ja-JP')}${d.unit}）`]);
           }
@@ -1497,7 +1499,7 @@ export class ManageMenu {
       const have = prepHave(s, itemId);
       const opts: [number, string][] = [[0, '計画しない']];
       const seen = new Set<number>([0]);
-      for (const n of [10, 20, 30, 40, 60, 80, 100, 150]) {
+      for (const n of [10, 20, 30, 40, 60, 80, 100, 150, 200, 250, 300, 400]) {
         const q = Math.round(n * per);
         if (q <= 0 || q > max || seen.has(q)) continue;
         seen.add(q);

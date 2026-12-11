@@ -5,6 +5,8 @@ import {
   applyAction,
   listVerbs,
   PREP_RECIPES,
+  prepPerBowl,
+  prepPlanItems,
   prepPlanProgress,
   prepScheduleMult,
   restockTarget,
@@ -100,6 +102,19 @@ describe('開店前の仕込みの計画', () => {
     // 店ごとに持つ（支店へ移ってもその店の計画）
     expect(STORE_KEYS).toContain('prepPlan');
     expect(STORE_KEYS).toContain('prepSchedule');
+  });
+});
+
+describe('客の多い店でも人数どおりに仕込める（オーナーの指摘 2026-12-11）', () => {
+  it('どの品も400人前まで計画・目安にできる（前はヤサイ24kg＝約84人前・ニンニク2kg で頭打ちになり、豚と人数が合わなかった）', () => {
+    const { s, ctx } = newGame(67);
+    for (const { itemId, max } of prepPlanItems(s)) expect(max).toBeGreaterThanOrEqual(Math.ceil(prepPerBowl(s, itemId) * 400));
+    const n = (id: string, people: number) => Math.round(prepPerBowl(s, id) * people);
+    expect(n('yasai', 300)).toBeGreaterThan(24_000);
+    expect(applyAction(s, 'p1', { type: 'setPrepPlan', items: { buta: n('buta', 300), yasai: n('yasai', 300), garlic: n('garlic', 300), abura: n('abura', 300) } }, ctx).ok).toBe(true);
+    expect(s.prepPlan?.items.yasai).toBe(n('yasai', 300));
+    expect(applyAction(s, 'p1', { type: 'setPrepTarget', itemId: 'yasai', qty: n('yasai', 120) }, ctx).ok).toBe(true);
+    expect(applyAction(s, 'p1', { type: 'setPrepTarget', itemId: 'yasai', qty: n('yasai', 401) + 1 }, ctx).ok).toBe(false);
   });
 });
 
