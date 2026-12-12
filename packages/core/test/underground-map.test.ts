@@ -1,6 +1,6 @@
 // 地下の地図（地下の計画 2026-12-01）: エレベーターを降りた所から、すべての台・商人・バー・エレベーターへ歩いて行ける
 import { describe, expect, it } from 'vitest';
-import { BALANCE, UG_B2_Z, UG_GRAND_SLOT_COIN, UG_MAP, tableRect, ugAreaAt, ugEscape, ugGate, ugLevelOf, ugMove, ugWalkable, ugWalls, type Vec2 } from '../src';
+import { BALANCE, UG_B2_Z, UG_BC_BOARD, UG_GRAND_SLOT_COIN, UG_MAP, tableRect, ugAreaAt, ugEscape, ugGate, ugLevelOf, ugMove, ugWalkable, ugWalls, type Vec2 } from '../src';
 
 const R = BALANCE.player.radius;
 
@@ -134,9 +134,9 @@ describe('地下の地図', () => {
     const t = rl[0]!;
     expect(ugLevelOf(t.pos)).toBe(2);
     expect(ugAreaAt(t.pos)).toBe('grand');
-    // 置いた所は予約から外した（残り 6 か所）
+    // 置いた所は予約から外した（G6 のバカラも置いて、残り 5 か所）
     expect(UG_MAP.grand.spots.some((p) => p.x === t.pos.x && p.z === t.pos.z)).toBe(false);
-    expect(UG_MAP.grand.spots).toHaveLength(6);
+    expect(UG_MAP.grand.spots).toHaveLength(5);
     // 台・席・ディーラーは赤い通路にかからない。台は敷物（±2.1 × ±2.4）の中
     const box = tableRect(t);
     expect(box.x1).toBeLessThan(-1.5 - R);
@@ -149,5 +149,28 @@ describe('地下の地図', () => {
     const ok = reachable(ugGate('liftB1')!.to);
     const G = 0.2;
     for (const p of t.seats) expect(ok.has(`${Math.round(p.x / G)},${Math.round(p.z / G)}`), `${p.x},${p.z}`).toBe(true);
+  });
+
+  it('高級カジノのバカラ（統合カジノ G6・オーナーの決定 2026-12-11）: 1 台・最低 ¥1,000,000・4 席。中央の手前の東（ルーレットの向かい）で、赤い通路をふさがない。席には歩いて行ける', () => {
+    const bc = UG_MAP.tables.filter((t) => t.game === 'baccarat');
+    expect(bc.map((t) => [t.id, t.minBet, t.seats.length, t.pos])).toEqual([['gbc1', 1_000_000, 4, { x: 4.5, z: UG_B2_Z + 9.5 }]]);
+    const t = bc[0]!;
+    const rl = UG_MAP.tables.find((x) => x.id === 'grl1')!;
+    expect(t.pos.z).toBe(rl.pos.z);
+    expect(t.pos.x).toBe(-rl.pos.x);
+    expect(ugAreaAt(t.pos)).toBe('grand');
+    expect(UG_MAP.grand.spots.some((p) => p.x === t.pos.x && p.z === t.pos.z)).toBe(false);
+    // 台・席・ディーラーは赤い通路にかからない。台は敷物（±2.1 × ±2.4）の中。罫線の掲示板は台の箱の中
+    const box = tableRect(t);
+    expect(box.x0).toBeGreaterThan(1.5 + R);
+    for (const p of [...t.seats, t.dealer!]) expect(p.x).toBeGreaterThan(1.5 + R);
+    expect(box.x0 >= t.pos.x - 2.1 && box.x1 <= t.pos.x + 2.1 && box.z0 >= t.pos.z - 2.4 && box.z1 <= t.pos.z + 2.4).toBe(true);
+    expect(Math.abs(UG_BC_BOARD.a)).toBeLessThan(t.w / 2);
+    expect(Math.abs(UG_BC_BOARD.b)).toBeLessThan(t.d / 2);
+    // 席は通路の側（西）、ディーラーはスロットの側（東）
+    for (const p of t.seats) expect(p.x).toBeLessThan(t.pos.x);
+    expect(t.dealer!.x).toBeGreaterThan(t.pos.x);
+    // 半円の台なので、両端の席は BJ と同じく台の角の近く。どの席にも 0.5m まで歩いて近づける
+    for (const p of t.seats) expect(near(set, p, 0.5), `${p.x},${p.z}`).toBe(true);
   });
 });

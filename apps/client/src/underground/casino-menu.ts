@@ -447,8 +447,8 @@ function gameLines(tables: UgTableDef[]): string[] {
     const b = Math.max(...xs);
     return a === b ? f(a) : `${f(a)}〜${f(b)}`;
   };
-  const order: UgGame[] = ['blackjack', 'holdem', 'roulette', 'chinchiro', 'mahjong', 'slot'];
-  const icon: Record<UgGame, string> = { blackjack: '🂡', holdem: '♠', roulette: '🎡', chinchiro: '🎲', mahjong: '🀄', slot: '🎰' };
+  const order: UgGame[] = ['blackjack', 'holdem', 'roulette', 'baccarat', 'chinchiro', 'mahjong', 'slot'];
+  const icon: Record<UgGame, string> = { blackjack: '🂡', holdem: '♠', roulette: '🎡', baccarat: '🎴', chinchiro: '🎲', mahjong: '🀄', slot: '🎰' };
   for (const g of order) {
     const ts = tables.filter((t) => t.game === g);
     if (ts.length === 0) continue;
@@ -456,11 +456,13 @@ function gameLines(tables: UgTableDef[]): string[] {
     if (g === 'blackjack' || g === 'chinchiro') detail = `最低賭け金 ${range(ts.map((t) => t.minBet ?? 0), yen)}`;
     // ルーレット（統合カジノ G5）: 数字は合計、赤黒などは 1 か所ごとの最低
     else if (g === 'roulette') detail = `最低賭け金 ${range(ts.map((t) => t.minBet ?? 0), yen)}`;
+    // バカラ（統合カジノ G6）: プレイヤー・バンカーの最低（タイはその 1/10）
+    else if (g === 'baccarat') detail = `最低賭け金 ${range(ts.map((t) => t.minBet ?? 0), yen)}`;
     else if (g === 'holdem') detail = `ブラインド ${range(ts.map((t) => t.blinds?.[1] ?? 0), (n) => `${yen(n / 2)}/${yen(n)}`)}`;
     else if (g === 'mahjong') detail = `1,000点 ${range(ts.map((t) => t.mjRate ?? 1000), yen)}`;
     // スロット: 機種と 1 枚の円（地下 2 階の高額台は ¥10,000。統合カジノ G4）
     else detail = `${[...new Set(ts.map((t) => SLOT_MODELS[t.slotModel ?? 'standard'].name))].join('・')}・1枚 ${range(ts.map((t) => t.coinYen ?? SLOT.coinYen), yen)}`;
-    out.push(`${icon[g]} ${UG_GAME_NAME[g]} ${ts.length}${g === 'slot' || g === 'blackjack' || g === 'roulette' ? '台' : '卓'}（${detail}）`);
+    out.push(`${icon[g]} ${UG_GAME_NAME[g]} ${ts.length}${g === 'slot' || g === 'blackjack' || g === 'roulette' || g === 'baccarat' ? '台' : '卓'}（${detail}）`);
   }
   return out;
 }

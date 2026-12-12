@@ -17,6 +17,7 @@ import {
   GRAND,
   UG_GAME_NAME,
   RL_SPOTS,
+  BC_SPOTS,
   bigWinToMarket,
   UG_CLOSE,
   UG_GESTURES,
@@ -884,6 +885,22 @@ function parseTableOp(o: Record<string, unknown>): UgTableOp | null {
         bets[k] = v;
       }
       return { k: 'roulette', action: { k: 'bet', bets } };
+    }
+    case 'baccarat': {
+      // バカラ（統合カジノ G6）: 置いたチップをまとめて賭ける・取り消す・開け終わった合図（段階 1・2）。決まりは core で
+      if (!isObj(o.action)) return null;
+      const a = o.action;
+      if (a.k === 'clear') return { k: 'baccarat', action: { k: 'clear' } };
+      if (a.k === 'open') return a.stage === 1 || a.stage === 2 ? { k: 'baccarat', action: { k: 'open', stage: a.stage } } : null;
+      if (a.k !== 'bet' || !isObj(a.bets)) return null;
+      const entries = Object.entries(a.bets);
+      if (entries.length === 0 || entries.length > BC_SPOTS.length) return null;
+      const bets: Record<string, number> = {};
+      for (const [k, v] of entries) {
+        if (!(BC_SPOTS as readonly string[]).includes(k) || !isAmount(v)) return null;
+        bets[k] = v;
+      }
+      return { k: 'baccarat', action: { k: 'bet', bets } };
     }
     case 'slot': {
       if (!isObj(o.action)) return null;

@@ -67,7 +67,7 @@ export interface UgGateDef {
   level: UgLevel;
 }
 
-export type UgGame = 'blackjack' | 'holdem' | 'mahjong' | 'slot' | 'chinchiro' | 'roulette';
+export type UgGame = 'blackjack' | 'holdem' | 'mahjong' | 'slot' | 'chinchiro' | 'roulette' | 'baccarat';
 
 export interface UgTableDef {
   id: string;
@@ -83,7 +83,7 @@ export interface UgTableDef {
   /** 席（4 つ。プレイヤーが座る所）と、ディーラーの立つ所（麻雀はなし） */
   seats: Vec2[];
   dealer: Vec2 | null;
-  /** ブラックジャック・チンチロ・ルーレット: 最低賭け金（ルーレットは内側の合計・外側の 1 か所の最低） */
+  /** ブラックジャック・チンチロ・ルーレット・バカラ: 最低賭け金（ルーレットは内側の合計・外側の 1 か所の最低。バカラはプレイヤー・バンカーの最低。タイはその 1/10） */
   minBet?: number;
   /** ポーカー（テキサスホールデム）: ブラインド */
   blinds?: [number, number];
@@ -161,6 +161,15 @@ function rouletteTable(id: string, name: string, pos: Vec2, yaw: number, minBet:
   const seats = [-0.65, 0.05, 0.75, 1.45].map((a) => local(pos, yaw, a, -1.0));
   return { id, game: 'roulette', name, pos, yaw, w: 3.6, d: 1.3, seats, dealer: local(pos, yaw, UG_RL_WHEEL_A + 0.8, 0.95), minBet };
 }
+
+function baccaratTable(id: string, name: string, pos: Vec2, yaw: number, minBet: number): UgTableDef {
+  // 半円の台（統合カジノ G6）: 平らな側の真ん中にディーラーとシュー、丸い側に 4 席。平らな側の角に罫線の電光掲示板
+  const seats = [-1.25, -0.45, 0.45, 1.25].map((a, i) => local(pos, yaw, a, -1.0 - (i === 0 || i === 3 ? -0.25 : 0)));
+  return { id, game: 'baccarat', name, pos, yaw, w: 2.8, d: 1.4, seats, dealer: local(pos, yaw, 0, 1.05), minBet };
+}
+
+/** バカラの罫線の電光掲示板の位置（統合カジノ G6。台の中心からの a・b。台の平らな側〔ディーラーの側〕の角に立てる。描画と同じ値） */
+export const UG_BC_BOARD = { a: 1.15, b: 0.48 } as const;
 
 function mahjongTable(id: string, name: string, pos: Vec2, length: 'tonpu' | 'hanchan', mjRate: number): UgTableDef {
   // 正方形の全自動卓。東南西北の 4 席（席の順は反時計回り）
@@ -254,6 +263,9 @@ export const UG_MAP = (() => {
     // 中央の手前の西にルーレット 1 台（統合カジノ G5 2026-12-11。オーナーの決定: 1 台・最低 ¥1,000,000・手前の西）。
     // ディーラーは西（BJ の側）、席は東（赤い通路の側）。ホイールは北の端（席から見て左）
     rouletteTable('grl1', 'ルーレット ¥1,000,000〜', { x: -4.5, z: B2 + 9.5 }, -Math.PI / 2, 1_000_000),
+    // 中央の手前の東にバカラ 1 台（統合カジノ G6 2026-12-11。オーナーの決定: 1 台・最低 ¥1,000,000・手前の東〔ルーレットの向かい〕）。
+    // ディーラーは東（スロットの側）、席は西（赤い通路の側）
+    baccaratTable('gbc1', 'バカラ ¥1,000,000〜', { x: 4.5, z: B2 + 9.5 }, Math.PI / 2, 1_000_000),
     // 東の壁ぞいに高額スロット 3 機種 × 1 台（1 コイン ¥10,000。オーナーの決定 2026-12-11）。台の前は西（中央）を向く
     ...(['standard', 'premium', 'high_roller'] as const).map((model, i) =>
       slotTable(`gsl${i + 1}`, `GRAND ${model === 'standard' ? 'STANDARD' : model === 'premium' ? 'PREMIUM' : 'HIGH ROLLER'}`, { x: 14.45, z: B2 + 8.4 + i * 1.6 }, model, { yaw: Math.PI / 2, coinYen: UG_GRAND_SLOT_COIN }),
@@ -267,9 +279,8 @@ export const UG_MAP = (() => {
     monitor: { x: -8, z: B2 + 27.45, y: 3.7, w: 8, h: 2.3 },
     /** 高額スロットのジャックポットの表示（東の壁。台の上。統合カジノ G4） */
     slotBoard: { x: 14.95, z: B2 + 10, y: 3.05, w: 4.4, h: 0.82 },
-    /** これから台を置く所（G6〜G8。オーナーの決定 2026-12-11 の配置: 中央の 2 列 × 3 段と東の中段。手前の西は G5 のルーレット） */
+    /** これから台を置く所（G7〜G8。オーナーの決定 2026-12-11 の配置: 中央の 2 列 × 3 段と東の中段。手前の西は G5 のルーレット、手前の東は G6 のバカラ） */
     spots: [
-      { x: 4.5, z: B2 + 9.5 },
       { x: -4.5, z: B2 + 16.5 },
       { x: 4.5, z: B2 + 16.5 },
       { x: -4.5, z: B2 + 23 },
