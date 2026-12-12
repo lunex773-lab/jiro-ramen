@@ -126,8 +126,8 @@ export function drawFace(ctx: CanvasRenderingContext2D, c: number, x: number, y:
   ctx.stroke();
   ctx.clip();
   ctx.translate(x, y);
-  // 角の数字とマーク（4 隅すべて。上の 2 つはそのまま、下の 2 つは逆さ。どの角を絞っても数字が見える）
-  const idx = (flip: boolean, ix: number) => {
+  // 角の数字とマーク（左上と、逆さに右下）
+  const idx = (flip: boolean) => {
     ctx.save();
     if (flip) {
       ctx.translate(w, h);
@@ -141,19 +141,17 @@ export function drawFace(ctx: CanvasRenderingContext2D, c: number, x: number, y:
     if (r === 9) {
       // 10 は字を詰める
       ctx.save();
-      ctx.translate(ix, h * 0.135);
+      ctx.translate(w * 0.115, h * 0.135);
       ctx.scale(0.82, 1);
       ctx.fillText('10', 0, 0);
       ctx.restore();
-    } else ctx.fillText(RANKS[r]!, ix, h * 0.135);
-    suitPath(ctx, s, ix, h * 0.195, w * 0.12);
+    } else ctx.fillText(RANKS[r]!, w * 0.115, h * 0.135);
+    suitPath(ctx, s, w * 0.115, h * 0.195, w * 0.12);
     ctx.fill();
     ctx.restore();
   };
-  for (const flip of [false, true]) {
-    idx(flip, w * 0.115);
-    idx(flip, w * 0.885);
-  }
+  idx(false);
+  idx(true);
   ctx.fillStyle = ink;
   if (r === 0) {
     // A: まん中に大きなマーク（スペードは飾りの輪）
