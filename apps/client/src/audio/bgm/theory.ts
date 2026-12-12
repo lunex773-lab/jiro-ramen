@@ -269,18 +269,60 @@ export interface TangoPhraseOpt {
  * （短調の主和音は和声的短音階なので、導音から主音へ半音で寄る）
  */
 export function tangoPhrase(r: Rand, o: TangoPhraseOpt): MNote[] {
-  const on: { beat: number; dur: number }[] = [];
-  for (let b = 0; b < o.bars; b++) for (const [x, d] of pick(r, b === o.bars - 1 ? TANGO_ENDS : TANGO_CELLS)) on.push({ beat: b * 4 + x, dur: d });
+  return cellPhrase(r, o, TANGO_CELLS, TANGO_ENDS, false);
+}
+
+/** ボサノバの旋律の 1 小節の型（バカラの曲。統合カジノ G6）: 付点・裏拍の連なり・4 拍目の裏で次の小節の和音へ食い込む・頭を休む */
+const BOSSA_CELLS: [number, number][][] = [
+  [[0, 1.5], [1.5, 2.5]],
+  [[0.5, 1], [1.5, 1], [2.5, 1.5]],
+  [[0, 1], [1, 0.5], [1.5, 1], [2.5, 0.5], [3, 1]],
+  [[0, 3], [3.5, 0.5]],
+  [[0, 0.5], [0.5, 1], [1.5, 0.5], [2, 1.5], [3.5, 0.5]],
+  [[1, 0.5], [1.5, 2]],
+  [[0, 1.5], [1.5, 1], [2.5, 1], [3.5, 0.5]],
+];
+/** 句の最後の小節（伸ばして終わる。-0.5 は前の小節の 4 拍目の裏から食い込んで伸ばす） */
+const BOSSA_ENDS: [number, number][][] = [
+  [[0, 3.5]],
+  [[0, 1.5], [1.5, 2]],
+  [[-0.5, 3.5]],
+];
+
+/**
+ * ボサノバの旋律の句: 小節ごとに型を選ぶ。付点や裏拍から伸ばす音も和音の音にし、4 拍目の裏の音は次の小節の和音で選ぶ（食い込み）。
+ * 弱い音はときどき前と同じ高さを続ける（和音が変わっても同じ音が色を変えて残る、ボサノバらしい旋律）
+ */
+export function bossaPhrase(r: Rand, o: TangoPhraseOpt): MNote[] {
+  return cellPhrase(r, o, BOSSA_CELLS, BOSSA_ENDS, true);
+}
+
+/** 小節ごとの型で作る旋律の句（タンゴとボサノバ。bossa のときだけ、食い込み・同じ音を続ける・長い裏拍を強い音にする） */
+function cellPhrase(r: Rand, o: TangoPhraseOpt, cells: [number, number][][], ends: [number, number][][], bossa: boolean): MNote[] {
+  let on: { beat: number; dur: number }[] = [];
+  for (let b = 0; b < o.bars; b++)
+    for (const [x, d] of pick(r, b === o.bars - 1 ? ends : cells)) {
+      const beat = b * 4 + x;
+      if (beat < 0) continue;
+      // 食い込みの音より後ろ（前の小節の型の最後）は消し、前の音はそこで止める
+      on = on.filter((n) => n.beat < beat);
+      const prev = on[on.length - 1];
+      if (prev) prev.dur = Math.min(prev.dur, beat - prev.beat);
+      on.push({ beat, dur: d });
+    }
   const out: MNote[] = [];
   let p = o.start ?? Math.round((o.lo + o.hi) / 2);
   let dir = chance(r, 0.5) ? 1 : -1;
   let back = 0;
   on.forEach((n, i) => {
-    const c = o.chordAt(n.beat);
+    // 4 拍目の裏は次の小節の和音（ボサノバの食い込み）
+    const c = o.chordAt(bossa && n.beat % 4 === 3.5 ? n.beat + 0.5 : n.beat);
     const isLast = i === on.length - 1;
-    const strong = isLast || (n.beat % 1 === 0 && (n.beat % 2 === 0 || n.dur >= 1.5));
+    const strong = isLast || (n.beat % 1 === 0 && (n.beat % 2 === 0 || n.dur >= 1.5)) || (bossa && n.dur >= 1.5);
     let m: number;
-    if (strong) {
+    if (bossa && !strong && chance(r, 0.25) && scaleNotes(c, o.lo, o.hi).includes(p)) {
+      m = p;
+    } else if (strong) {
       const ct = chordTones(c, o.lo, o.hi);
       let cand: number[] = [];
       if (back === 0 && !isLast && chance(r, 0.2)) {

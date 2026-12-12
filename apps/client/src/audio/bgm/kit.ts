@@ -508,9 +508,10 @@ function renderReed(m: number, sr: number): Float32Array {
   return edges(d, sr, 1);
 }
 
-export type Inst = 'piano' | 'rhodes' | 'bass' | 'guitar' | 'koto' | 'bell' | 'stacc' | 'reed';
+export type Inst = 'piano' | 'rhodes' | 'bass' | 'guitar' | 'nylon' | 'koto' | 'bell' | 'stacc' | 'reed';
 
-export const INST_SR: Record<Inst, number> = { piano: 32000, rhodes: 24000, bass: 24000, guitar: 32000, koto: 32000, bell: 32000, stacc: 32000, reed: 32000 };
+// ナイロン弦のギターは高い倍音が少ないので 24 kHz（波形が小さく、作るのも速い）
+export const INST_SR: Record<Inst, number> = { piano: 32000, rhodes: 24000, bass: 24000, guitar: 32000, nylon: 24000, koto: 32000, bell: 32000, stacc: 32000, reed: 32000 };
 
 /** 楽器の 1 音の波形（試験でも使う） */
 export function renderInst(inst: Inst, m: number, sr: number): Float32Array {
@@ -523,6 +524,9 @@ export function renderInst(inst: Inst, m: number, sr: number): Float32Array {
       return renderKs(m, sr, { t60: clamp(1.9 - (m - 28) * 0.03, 0.9, 1.9), bright: 0.09, pos: 0.18, bump: 0.55, tone: 0.32, len: 1.9 });
     case 'guitar':
       return renderKs(m, sr, { t60: clamp(2.6 - (m - 50) * 0.03, 1.2, 2.6), bright: 0.22, pos: 0.24, tone: 0.42, len: 2.6 });
+    case 'nylon':
+      // ナイロン弦（ボサノバ。統合カジノ G6）: 指の腹で穴の近くを弾く、丸くて柔らかい音。低い弦ほど長く鳴る
+      return renderKs(m, sr, { t60: clamp(3.2 - (m - 45) * 0.045, 1.3, 3.2), bright: 0.13, pos: 0.27, bump: 0.3, tone: 0.4, len: 2.4 });
     case 'koto':
       return renderKs(m, sr, { t60: clamp(3.4 - (m - 60) * 0.04, 1.6, 3.4), bright: 0.55, pos: 0.11, tone: 0.7, len: 3.4 });
     case 'bell':

@@ -45,6 +45,9 @@ export function bgmSpaceFor(area: UgArea | null, seated: UgGame | null): BgmSpac
     case 'roulette':
       // ルーレット専用のタンゴ（オーナーの判断 2026-12-11）
       return 'roulette';
+    case 'baccarat':
+      // バカラ専用のボサノバ（オーナーの判断 2026-12-12）
+      return 'baccarat';
   }
   switch (area) {
     case 'casino':

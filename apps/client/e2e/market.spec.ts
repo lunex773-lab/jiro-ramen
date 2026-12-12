@@ -3064,6 +3064,9 @@ test('バカラ（統合カジノ G6 2026-12-12）: 高級カジノの手前の�
   await expect(bc).toBeVisible();
   await expect(bc.locator('[data-bc-min]')).toHaveText('最低 ¥100万');
   await expect(bc.locator('[data-bc-seat]')).toHaveCount(2);
+  // 座っている間はバカラ専用のボサノバ（絞るまではふだんの版）
+  await expect(ug).toHaveAttribute('data-bgm', 'baccarat');
+  await expect(ug).toHaveAttribute('data-bgm-energy', '0');
   // 罫線: これまでの 41 勝負（B・P・T の数）と次の予測
   await expect(bc.locator('[data-bc-counts]')).toContainText('#41');
   await expect(bc.locator('[data-bc-pred]')).toHaveCount(2);
@@ -3182,6 +3185,8 @@ test('バカラ（統合カジノ G6 2026-12-12）: 高級カジノの手前の�
   await expect(bc.locator('.bcx-seat.mine [data-bc-net]')).toHaveText('+¥180万');
   await expect(bc.locator('[data-bc-log]')).toContainText('大富豪亭: +¥1,800,000');
   await expect(bc.locator('[data-bc-spot="banker"]')).toHaveClass(/win/);
+  // 開いたら曲はふだんの版に戻る（主和音で落ち着かせてから）
+  await expect(ug).toHaveAttribute('data-bgm-energy', '0');
   // 罫線が 1 つ伸びる
   await expect(bc.locator('[data-bc-counts]')).toContainText('#42');
   await page.waitForTimeout(900);

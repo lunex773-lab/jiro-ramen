@@ -1,4 +1,4 @@
-// 地下カジノの 6 曲（統合演出設計書 2-1。すべてオリジナル。和音の進行は決めておき、旋律・伴奏の形・リズムの飾りは毎回変わる）
+// 地下カジノの曲（統合演出設計書 2-1。すべてオリジナル。和音の進行は決めておき、旋律・伴奏の形・リズムの飾りは毎回変わる）
 //
 //   CASINO LOUNGE  スムースジャズ（ウッドベース・ブラシのドラム・控えめなエレピとピアノ）84 BPM・F
 //   THE SELECTION  ダークアンビエント（静かなピアノ・持続音・控えめな低音）60 BPM・C マイナー
@@ -10,6 +10,8 @@
 //   GRAND CASINO   弦楽合奏とジャズのピアノトリオ・サックス（地下2階の高級カジノ。統合カジノ G4）72 BPM・E♭
 //   ROULETTE TANGO 弦のスタッカート・ピアノ・バンドネオン風の旋律・コントラバス（地下2階のルーレット。統合カジノ G5）126 BPM・D マイナー。
 //                  玉が回る間は盛り上げた版（setEnergy 1）。玉が止まったら「チャン・チャン」で決めて、ふだんに戻る
+//   BACCARAT BOSSA ナイロン弦のギター・エレピ・ウッドベース・ブラシのドラム（地下2階のバカラ。統合カジノ G6）124 BPM・G。
+//                  カードを絞る間は張りつめた版（setEnergy 1）。開いたら主和音でそっと落ち着かせて、ふだんに戻る
 
 import {
   Ch,
@@ -31,7 +33,7 @@ import {
   synthBass,
   type TrackEnv,
 } from './kit';
-import { chord, chordAt, chordTones, fold, form, nearest, phrase, scaleNotes, swingBeat, tangoPhrase, voicing, walkBar, type Chord, type Form, type MNote } from './theory';
+import { bossaPhrase, chord, chordAt, chordTones, fold, form, nearest, phrase, scaleNotes, swingBeat, tangoPhrase, voicing, walkBar, type Chord, type Form, type MNote } from './theory';
 
 export interface Composer {
   /** until（AudioContext の時刻）より前に始まる小節を予約する。now を渡すと、もう過ぎた小節は作らない */
@@ -988,7 +990,248 @@ class Tango extends Bars {
   }
 }
 
-export type BgmSpace = 'lounge' | 'selection' | 'blackjack' | 'poker' | 'mahjong' | 'slot' | 'grand' | 'roulette';
+// ───────────── BACCARAT BOSSA（統合カジノ G6・オーナーの判断 2026-12-12「ボサノバ。ナイロンギター・エレピ・ベース・ブラシ」） ─────────────
+//
+// ナイロン弦のギターの刻み（2 小節で一回りするボサノバの形。4 拍目の裏で次の小節の和音へ食い込む）・ウッドベース（1 拍目と 3 拍目、
+// その前の裏拍から入る）・ブラシ（8 分の刷き・クロススティックのクラーベ）。ゆったりした 124 BPM・G。32 小節（A A B A）:
+// A はエレピが旋律（付点 8 分のやまびこ）、B はもう 1 本のギターがうたい、エレピは和音をそっと伸ばす。2 回目は旋律の受け持ちを入れ替える。
+// はじめの 2 小節はギターだけ（親指の低音つき）の前奏。
+// カードを絞る間（setEnergy 1）は次の小節から、D の低音を保ったまま sus4 と ♭9 を行き来し、エレピの分散和音が小節ごとに上がり、
+// 時計のような刻みとブラシが強くなる。開いたら（0 に戻ったら）次の小節で主和音をそっと鳴らして落ち着かせ、次の 8 小節の区切りから戻る
+
+const BOSSA: Form = form([
+  // A1
+  'Gmaj7', 'Gmaj7', 'Cmaj7', 'Cm6', 'Bm7', 'E7b9', 'Am7', 'D7sus D7b9',
+  // A2
+  'Gmaj7', 'Gmaj7', 'Cmaj7', 'Cm6', 'Bm7', 'Bbm7 Eb7', 'Am7 D7b9', 'Gmaj7',
+  // B
+  'Em7', 'A7', 'Am7', 'D7', 'Ebmaj7', 'Ab7', 'Am7', 'D7sus D7b9',
+  // A3
+  'Gmaj7', 'Gmaj7', 'Cmaj7', 'Cm6', 'Bm7', 'Bbm7 Eb7', 'Am7 D7b9', 'Gmaj7 D7b9',
+]);
+/** 絞る間の和音（D の低音の上で sus4 と ♭9 を行き来する） */
+const BOSSA_SQ: Chord[] = [chord('D7sus'), chord('D7b9')];
+const BOSSA_I = chord('Gmaj7');
+/** ギターの刻み（2 小節で一回り。8 分音符の位置 0〜15）: ボサノバの基本形・1 小節の形を 2 回・クラーベ */
+const BOSSA_GTR: number[][] = [
+  [0, 2, 3, 5, 7, 9, 10, 12, 14],
+  [0, 2, 3, 5, 7, 8, 10, 11, 13, 15],
+  [0, 3, 6, 10, 13],
+];
+/** クロススティック（クラーベ。8 分音符の位置） */
+const BOSSA_CLAVE = [0, 3, 6, 10, 13];
+
+class Bossa extends Bars {
+  private gtr: Ch;
+  private lead: Ch;
+  private keys: Ch;
+  private pad: Ch;
+  private bass: Ch;
+  private kit: Ch;
+  /** 曲の形の中の小節（絞る間は止まる） */
+  private pos = 0;
+  /** 絞り始めてから何小節目 */
+  private sqBar = 0;
+  private was = 0;
+  /** 2 小節ぶんのギターの刻み */
+  private pat: number[] = BOSSA_GTR[0]!;
+  private gv: number[] | null = null;
+  private kv: number[] | null = null;
+  private pb = 43;
+  private mel = 74;
+  private hi = 70;
+
+  constructor(env: TrackEnv, t0: number) {
+    super(env, t0, 60 / 124);
+    // エレピの旋律に付点 8 分のやまびこ（低負荷のときは掛けない）
+    const delay = env.lowLoad ? undefined : { node: makeDelay(env, this.beat * 0.75, 0.3, 2400, 0.5), send: 0.22 };
+    this.gtr = new Ch(env, { name: 'gtr', gain: 0.6, pan: -0.2, verb: 0.16, lp: 5200, peaks: [[190, 2.5, 1.1]] });
+    this.lead = new Ch(env, { name: 'lead', gain: 1.15, pan: 0.24, verb: 0.3, lp: 5600, peaks: [[190, 2, 1.1]] });
+    this.keys = new Ch(env, { name: 'keys', gain: 0.78, pan: 0.12, verb: 0.26, lp: 3800, delay });
+    this.pad = new Ch(env, { name: 'pad', gain: 0.4, pan: 0.16, verb: 0.34, lp: 2600 });
+    this.bass = new Ch(env, { name: 'bass', gain: 0.6, pan: 0.02, verb: 0.06 });
+    this.kit = new Ch(env, { name: 'kit', gain: 0.9, pan: 0.06, verb: 0.14 });
+  }
+
+  protected compose(_bar: number, t: number): void {
+    if (this.energy > 0) {
+      this.squeeze(t, this.sqBar++);
+      this.was = this.energy;
+      return;
+    }
+    if (this.was > 0) {
+      this.was = 0;
+      this.sqBar = 0;
+      this.settle(t);
+      // 次の 8 小節の区切りから続ける（旋律の句の途中から始めない）
+      this.pos = (Math.floor(this.pos / 8) + 1) * 8;
+      return;
+    }
+    this.normal(t);
+    this.pos++;
+  }
+
+  /** 拍 b の時刻（8 分はまっすぐ。人の手のゆらぎは小さく） */
+  private bt(t: number, b: number): number {
+    return this.at(t, b, 0.5, 0.005);
+  }
+
+  /** ギターの和音（指でいっしょに弾く。thumb は親指の低音も足す） */
+  private strum(c: Chord, time: number, dur: number, vel: number, center = 60, thumb: number | null = null): void {
+    this.gv = voicing(c, center, this.gv);
+    chordNotes(this.env, this.gtr, 'nylon', this.gv, time, { gain: 0.3 * vel, dur, rel: 0.12, spread: 0.005 });
+    if (thumb !== null) note(this.env, this.gtr, 'nylon', thumb, time, { gain: 0.5 * vel, dur: Math.max(dur, this.beat * 0.9), rel: 0.15 });
+  }
+
+  /** 低音の高さ（前の音に近い方。G1〜C3） */
+  private low(pc: number, near: number): number {
+    return fold(nearest(pc, near), 31, 48);
+  }
+
+  /** 5 度（なければ減 5 度）の音名 */
+  private fifthPc(c: Chord): number {
+    const tones = chordTones(c, 0, 11).map((m) => (m - c.root + 12) % 12);
+    return (c.root + (tones.includes(7) ? 7 : 6)) % 12;
+  }
+
+  private normal(t: number): void {
+    const e = this.env;
+    const r = this.r;
+    const i = this.pos % BOSSA.length;
+    const chorus = Math.floor(this.pos / BOSSA.length);
+    const sec = Math.floor(i / 8);
+    const cs = BOSSA[i]!;
+    const next = chordAt(BOSSA, i + 1, 0);
+    const intro = this.pos < 2;
+    const beat = this.beat;
+    // 拍 b で鳴らす和音（4 拍目の裏は次の小節へ、2 つある小節は 2 拍目の裏から次の和音へ食い込む）
+    const chordOf = (b: number) => (b >= 3.5 ? next : cs.length > 1 && b >= 1.5 ? cs[1]! : cs[0]!);
+    // ギター: 2 小節で一回りする刻み（前奏は基本形で、親指の低音も弾く）
+    if (this.pos % 2 === 0) this.pat = intro ? BOSSA_GTR[0]! : r() < 0.55 ? BOSSA_GTR[0]! : r() < 0.6 ? BOSSA_GTR[1]! : BOSSA_GTR[2]!;
+    const half = (this.pos % 2) * 8;
+    const hits = this.pat.filter((x) => x >= half && x < half + 8).map((x) => (x - half) / 2);
+    // 小節の最後の音は、次の小節の最初の音まで（2 小節目のあとは次の形がまだ決まっていないので小節の終わりまで）
+    const after = half === 0 ? (this.pat.find((x) => x >= 8) ?? 16) / 2 : 4;
+    hits.forEach((b, k) => {
+      const nb = k + 1 < hits.length ? hits[k + 1]! : after;
+      const dur = Math.min(nb - b, 1.2) * beat * 0.85;
+      this.strum(chordOf(b), this.bt(t, b), dur, b === 0 ? 1 : 0.82, 60);
+    });
+    if (intro) {
+      // 親指: 1 拍目に根音、3 拍目に 5 度（下の弦）
+      const c0 = cs[0]!;
+      const root = fold(c0.root + 36, 40, 52);
+      note(e, this.gtr, 'nylon', root, this.bt(t, 0), { gain: 0.5, dur: beat * 1.8, rel: 0.15 });
+      note(e, this.gtr, 'nylon', fold(nearest(this.fifthPc(c0), root - 5), 40, 52), this.bt(t, 2), { gain: 0.44, dur: beat * 1.8, rel: 0.15 });
+      if (this.pos === 1) for (let k = 0; k < 4; k++) drum(e, this.kit, 'brushSwish', this.bt(t, k - 0.12), 0.16 + k * 0.04);
+      return;
+    }
+    // ベース: 1 拍目に根音、2 拍目の裏から 3 拍目へ 5 度（和音が 2 つの小節は次の根音）、4 拍目の裏は次の小節の根音へ食い込む（ときどき）
+    const root0 = this.low(cs[0]!.root, this.pb);
+    const third = cs.length > 1 ? this.low(cs[1]!.root, root0) : this.low(this.fifthPc(cs[0]!), root0);
+    note(e, this.bass, 'bass', root0, this.bt(t, 0), { gain: 0.92, dur: beat * 1.35, rel: 0.1 });
+    if (chance(r, 0.6)) note(e, this.bass, 'bass', third, this.bt(t, 1.5), { gain: 0.5, dur: beat * 0.4, rel: 0.08 });
+    note(e, this.bass, 'bass', third, this.bt(t, 2), { gain: 0.82, dur: beat * 1.35, rel: 0.1 });
+    this.pb = third;
+    if (chance(r, 0.45)) {
+      const ant = this.low(next.root, third);
+      note(e, this.bass, 'bass', ant, this.bt(t, 3.5), { gain: 0.5, dur: beat * 0.4, rel: 0.08 });
+      this.pb = ant;
+    }
+    // ブラシ: 8 分の刷き（拍の頭を少し強く）・2 拍ごとの「すー」・クラーベのクロススティック・ベースに合わせたキック・2 と 4 のペダル
+    const sw = sec === 2 ? 0.36 : 0.3;
+    for (const k of [0, 2]) drum(e, this.kit, 'brushSwish', this.bt(t, k - 0.12), sw);
+    for (let j = 0; j < 8; j++) {
+      if (e.lowLoad && j % 2 === 1) continue;
+      drum(e, this.kit, 'brushTap', this.bt(t, j / 2), j % 2 === 0 ? (j % 4 === 0 ? 0.3 : 0.24) : 0.14);
+    }
+    for (const x of BOSSA_CLAVE.filter((x) => x >= half && x < half + 8)) drum(e, this.kit, 'rim', this.bt(t, (x - half) / 2), 0.17);
+    for (const [b, g] of [[0, 0.2], [1.5, 0.08], [2, 0.16], [3.5, 0.08]] as const) drum(e, this.kit, 'kickSoft', this.bt(t, b), g);
+    for (const b of [1, 3]) drum(e, this.kit, 'hatPedal', this.bt(t, b), 0.13);
+    if (i % 8 === 7 && chance(r, 0.6)) drum(e, this.kit, 'brushTap', this.bt(t, 3.75), 0.18);
+    // 旋律の受け持ち: 1 回目は A をエレピ・B をギター。2 回目は A1 と A3 をギター・A2 と B をエレピ
+    const odd = chorus % 2 === 1;
+    const gtrLead = odd ? sec === 0 || sec === 3 : sec === 2;
+    // エレピが旋律でないときは、和音をそっと伸ばす
+    if (gtrLead) {
+      cs.forEach((c, k) => {
+        this.kv = voicing(c, 66, this.kv);
+        const per = 4 / cs.length;
+        chordNotes(e, this.pad, 'rhodes', this.kv, this.bt(t, k * per), { gain: 0.26, dur: per * beat * 0.95, rel: 0.5, spread: 0.01 });
+      });
+    }
+    // 旋律（4 小節ずつ。1 回目の A1 は 5 小節目から）
+    if (i % 4 === 0 && !(chorus === 0 && i === 0)) {
+      const ca = (b: number) => chordAt(BOSSA, i + Math.floor(b / 4), b % 4);
+      if (gtrLead) {
+        const notes = bossaPhrase(r, { bars: 4, chordAt: ca, lo: 62, hi: 81, start: this.hi });
+        const last = this.melody(notes, t, 0.5, (m, time, dur, vel) => note(e, this.lead, 'nylon', m, time, { gain: 0.62 * vel, dur: dur + 0.08, rel: 0.25 }));
+        if (last !== null) this.hi = last;
+      } else if (chance(r, sec === 3 ? 1 : 0.88)) {
+        const oct = sec === 3 && !e.lowLoad;
+        const notes = bossaPhrase(r, { bars: 4, chordAt: ca, lo: 67, hi: 86, start: this.mel });
+        const last = this.melody(notes, t, 0.5, (m, time, dur, vel) => {
+          note(e, this.keys, 'rhodes', m, time, { gain: 0.5 * vel, dur, rel: 0.3 });
+          if (oct) note(e, this.keys, 'rhodes', m - 12, time + 0.004, { gain: 0.3 * vel, dur, rel: 0.3 });
+        });
+        if (last !== null) this.mel = last;
+      }
+    }
+    // B の終わり: エレピが次の和音（G）を上へ分散させて A3 へつなぐ
+    if (i === 23) {
+      const tones = chordTones(next, 62, 86).slice(0, 7);
+      tones.forEach((m, k) => note(e, this.pad, 'rhodes', m, t + beat * 2 + (k * beat * 2) / tones.length, { gain: 0.2 + k * 0.02, dur: beat * 2.5, rel: 0.6 }));
+    }
+  }
+
+  /** 絞る間: D の低音を保ったまま sus4 と ♭9 を行き来する。エレピの分散和音が小節ごとに上がり、時計の刻みとブラシが強くなる */
+  private squeeze(t: number, k: number): void {
+    const e = this.env;
+    const r = this.r;
+    const c = BOSSA_SQ[k % 2]!;
+    const lift = Math.min(k, 6);
+    const beat = this.beat;
+    // ベース: D の保続音（ボサノバの形のまま、裏拍も必ず弾く）
+    for (const [b, g, d] of [[0, 0.8, 1.35], [1.5, 0.5, 0.4], [2, 0.7, 1.35], [3.5, 0.52, 0.4]] as const) note(e, this.bass, 'bass', 38, this.bt(t, b), { gain: g, dur: beat * d, rel: 0.08 });
+    // ギター: 1 小節の形を毎小節（和音は少しずつ高く）
+    const hits = [0, 1, 1.5, 2.5, 3.5];
+    hits.forEach((b, j) => this.strum(c, this.bt(t, b), Math.min((hits[j + 1] ?? 4) - b, 1) * beat * 0.8, b === 0 ? 1 : 0.85, 60 + lift));
+    // エレピ: 和音の音を 8 分で上へ（小節ごとに始まりが上がる）。最後の音は伸ばす
+    const up = chordTones(c, 64 + lift * 2, 96).slice(0, 6);
+    up.forEach((m, j) => note(e, this.keys, 'rhodes', m, this.bt(t, j * 0.5), { gain: 0.22 + j * 0.025, dur: j === up.length - 1 ? beat * 1.8 : beat * 0.5, rel: 0.3 }));
+    // 高い和音をそっと伸ばす（張りつめた響き）
+    this.kv = voicing(c, 74 + lift, this.kv);
+    chordNotes(e, this.pad, 'rhodes', this.kv, this.bt(t, 0), { gain: 0.16 + lift * 0.01, dur: this.barSec * 0.95, rel: 0.4, spread: 0.02 });
+    // ドラム: 時計のような刻み（毎拍）・16 分を混ぜたブラシ・クラーベ・キック
+    for (let b = 0; b < 4; b++) drum(e, this.kit, 'tick', this.bt(t, b), 0.12 + lift * 0.012);
+    for (let j = 0; j < 8; j++) drum(e, this.kit, 'brushTap', this.bt(t, j / 2), j % 2 === 0 ? 0.34 : 0.18);
+    if (!e.lowLoad) for (const b of [1.75, 3.75]) drum(e, this.kit, 'brushTap', this.bt(t, b), 0.1);
+    for (const b of [0, 2]) drum(e, this.kit, 'brushSwish', this.bt(t, b - 0.12), 0.3 + lift * 0.02);
+    for (const x of BOSSA_CLAVE.filter((x) => (k % 2 === 0 ? x < 8 : x >= 8))) drum(e, this.kit, 'rim', this.bt(t, (x % 8) / 2), 0.2);
+    for (const b of [0, 2]) drum(e, this.kit, 'kickSoft', this.bt(t, b), 0.22);
+    if (chance(r, 0.3)) drum(e, this.kit, 'kickSoft', this.bt(t, 3.5), 0.1);
+  }
+
+  /** 開いたあと: 主和音（G）をそっと鳴らして落ち着かせる（ギターをゆっくり下から・高いエレピ・低い G）。後半はギターが 8 分で上がって刻みへ戻る */
+  private settle(t: number): void {
+    const e = this.env;
+    const beat = this.beat;
+    this.gv = voicing(BOSSA_I, 62, null);
+    const notes = [43, 50, ...this.gv, this.gv[this.gv.length - 1]! + 3];
+    notes.forEach((m, k) => note(e, this.gtr, 'nylon', m, t + k * 0.045, { gain: 0.3 + (k < 2 ? 0.1 : 0), dur: this.barSec * 0.95, rel: 0.6 }));
+    this.kv = voicing(BOSSA_I, 76, null);
+    chordNotes(e, this.pad, 'rhodes', this.kv, t + 0.02, { gain: 0.22, dur: this.barSec, rel: 0.8, spread: 0.03 });
+    note(e, this.bass, 'bass', 31, t, { gain: 0.9, dur: beat * 3, rel: 0.3 });
+    drum(e, this.kit, 'kickSoft', t, 0.3);
+    drum(e, this.kit, 'brushSwish', Math.max(0, t - 0.06), 0.34);
+    // 3 拍目から: G の 6・9 の音で 8 分で上がる（D E G A → B を伸ばす）。ブラシの「すー」で次の小節へ
+    [62, 64, 67, 69, 71].forEach((m, k) => note(e, this.lead, 'nylon', m, this.bt(t, 2 + k * 0.5), { gain: 0.42 + k * 0.03, dur: k === 4 ? beat * 1.5 : beat * 0.5, rel: 0.2 }));
+    for (const b of [2, 3]) drum(e, this.kit, 'brushSwish', this.bt(t, b - 0.12), 0.2 + b * 0.04);
+    drum(e, this.kit, 'hatPedal', this.bt(t, 3), 0.12);
+  }
+}
+
+export type BgmSpace = 'lounge' | 'selection' | 'blackjack' | 'poker' | 'mahjong' | 'slot' | 'grand' | 'roulette' | 'baccarat';
 
 export interface TrackDef {
   /** 設計書の曲名 */
@@ -1007,4 +1250,5 @@ export const TRACKS: Record<BgmSpace, TrackDef> = {
   slot: { title: 'SLOT FLOOR', make: (e, t) => new Slot(e, t), level: 0.8 },
   grand: { title: 'GRAND CASINO', make: (e, t) => new Grand(e, t), level: 0.7 },
   roulette: { title: 'ROULETTE TANGO', make: (e, t) => new Tango(e, t), level: 0.68 },
+  baccarat: { title: 'BACCARAT BOSSA', make: (e, t) => new Bossa(e, t), level: 0.8 },
 };

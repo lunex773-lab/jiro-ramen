@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { bgmSpaceFor, UgBgm } from '../src/audio/bgm/engine';
 import { INST_SR, renderDrum, renderInst, renderPluck, renderSynthBass, mtof, seeded, type DrumId, type Inst } from '../src/audio/bgm/kit';
-import { QUALITY, chord, chordAt, chordTones, form, phrase, scaleNotes, tangoPhrase, voicing, walkBar } from '../src/audio/bgm/theory';
+import { QUALITY, bossaPhrase, chord, chordAt, chordTones, form, phrase, scaleNotes, tangoPhrase, voicing, walkBar } from '../src/audio/bgm/theory';
 import { TRACKS } from '../src/audio/bgm/tracks';
 
 /** 自己相関で基本の周波数を測る（f の ±12% の範囲で探す） */
@@ -59,10 +59,13 @@ describe('曲の選び方（オーナーの判断 2026-12-02）', () => {
     expect(bgmSpaceFor('grand', 'roulette')).toBe('roulette');
     expect(bgmSpaceFor('grand', null)).toBe('grand');
   });
-  it('8 つの空間すべてに別の曲がある', () => {
+  it('バカラに座ったら専用のボサノバ（統合カジノ G6）', () => {
+    expect(bgmSpaceFor('grand', 'baccarat')).toBe('baccarat');
+  });
+  it('9 つの空間すべてに別の曲がある', () => {
     const titles = Object.values(TRACKS).map((t) => t.title);
-    expect(new Set(titles).size).toBe(8);
-    expect(titles).toEqual(['CASINO LOUNGE', 'THE SELECTION', 'BLACKJACK', 'POKER ROOM', 'MAHJONG ROOM', 'SLOT FLOOR', 'GRAND CASINO', 'ROULETTE TANGO']);
+    expect(new Set(titles).size).toBe(9);
+    expect(titles).toEqual(['CASINO LOUNGE', 'THE SELECTION', 'BLACKJACK', 'POKER ROOM', 'MAHJONG ROOM', 'SLOT FLOOR', 'GRAND CASINO', 'ROULETTE TANGO', 'BACCARAT BOSSA']);
   });
 });
 
@@ -217,6 +220,44 @@ describe('タンゴの旋律の句（ルーレットの曲。統合カジノ G5�
   });
 });
 
+describe('ボサノバの旋律の句（バカラの曲。統合カジノ G6）', () => {
+  const f = form(['Gmaj7', 'Gmaj7', 'Cmaj7', 'Cm6', 'Bm7', 'E7b9', 'Am7', 'D7sus D7b9']);
+  it('範囲の中・重ならずに時間の順・4 小節に収まり、最後は伸ばした和音の音。4 拍目の裏は次の小節の和音へ食い込み、同じ音を続けることもある', () => {
+    let antic = 0;
+    let repeats = 0;
+    for (let seed = 1; seed <= 80; seed++) {
+      const r = seeded(seed);
+      const base = (seed % 2) * 4;
+      const ca = (b: number) => chordAt(f, base + Math.floor(b / 4), b % 4);
+      const notes = bossaPhrase(r, { bars: 4, chordAt: ca, lo: 62, hi: 81, start: 72 });
+      expect(notes.length).toBeGreaterThan(3);
+      let end = 0;
+      notes.forEach((n, i) => {
+        expect(n.m).toBeGreaterThanOrEqual(62);
+        expect(n.m).toBeLessThanOrEqual(81);
+        expect(n.beat).toBeGreaterThanOrEqual(end - 1e-9);
+        expect(n.dur).toBeGreaterThan(0);
+        expect(n.vel).toBeGreaterThan(0);
+        expect(n.vel).toBeLessThanOrEqual(1);
+        end = n.beat + n.dur;
+        if (n.beat % 4 === 3.5 && n.dur >= 1.5) {
+          // 長く伸ばす食い込みの音は、次の小節の和音の音
+          antic++;
+          expect(chordTones(ca(n.beat + 0.5), 0, 127)).toContain(n.m);
+        }
+        if (i > 0 && notes[i - 1]!.m === n.m) repeats++;
+      });
+      expect(end).toBeLessThanOrEqual(16 + 1e-9);
+      const last = notes[notes.length - 1]!;
+      expect(last.beat).toBeGreaterThanOrEqual(11.5);
+      expect(last.dur).toBeGreaterThanOrEqual(2);
+      expect(chordTones(ca(last.beat % 4 === 3.5 ? last.beat + 0.5 : last.beat), 0, 127)).toContain(last.m);
+    }
+    expect(antic).toBeGreaterThan(10);
+    expect(repeats).toBeGreaterThan(10);
+  });
+});
+
 describe('楽器の音（合成）', () => {
   // 3 つ目: 消えていくかを比べる窓（秒）。null は伸ばしたままの波形（鳴らすときに長さを切る。最後だけ消えていればよい）
   const insts: [Inst, number[], number | null][] = [
@@ -224,6 +265,7 @@ describe('楽器の音（合成）', () => {
     ['rhodes', [48, 60, 72], 0.2],
     ['bass', [31, 36, 43, 50], 0.2],
     ['guitar', [52, 60, 69, 76], 0.2],
+    ['nylon', [43, 52, 60, 69, 79], 0.2],
     ['koto', [57, 62, 69, 81], 0.2],
     ['stacc', [55, 62, 69, 79], 0.08],
     ['reed', [60, 67, 74, 84], null],
