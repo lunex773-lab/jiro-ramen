@@ -43,6 +43,9 @@ export type SfxId =
   | 'rlDrop'
   | 'rlClack'
   | 'rlWin'
+  // バカラ（統合カジノ G6）: 絞っている紙の音・開けた札を羅紗に置く音
+  | 'bcPeel'
+  | 'bcSlap'
   // 共用の場所・画面
   | 'elevDing'
   | 'door'
@@ -69,13 +72,14 @@ export const SFX_IDS: readonly SfxId[] = [
   'tileDraw', 'tileDiscard', 'tilePlace', 'riichi', 'ron', 'tsumo', 'dora', 'score', 'mjShuffle', 'mjDraw', 'mjEnd',
   'diceBowl', 'diceTable', 'chinBig', 'chinBad',
   'rlLaunch', 'rlRoll', 'rlDrop', 'rlClack', 'rlWin',
+  'bcPeel', 'bcSlap',
   'elevDing', 'door', 'elevHum', 'uiTick', 'uiOpen', 'uiConfirm', 'cash', 'gesture',
   'bigWin', 'megaWin', 'chime',
   'glass', 'ice', 'pour', 'cup', 'page',
 ];
 
 /** よく続けて鳴る音は 3 通り作る */
-export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2, diceBowl: 3, diceTable: 2, rlClack: 3 };
+export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2, diceBowl: 3, diceTable: 2, rlClack: 3, bcPeel: 3, bcSlap: 2 };
 
 /** 作るときの標本化の周波数（鐘の倍音もこの半分より下に収まる） */
 export const SFX_SR = 24000;
@@ -456,6 +460,21 @@ export function renderSfx(id: SfxId, variant = 0, sr = SFX_SR): Float32Array {
       b.bell(0, 783.99, 0.45, 0.9, 0.6);
       b.bell(0.12, 1174.66, 0.4, 1.0, 0.5);
       return b.done(0.36);
+    case 'bcPeel':
+      // 札を曲げる紙の音（こすれる音がふくらんで消える。細かいぱりっという音を少し）
+      b = new Buf(sr, 0.26);
+      b.noise(0, 0.24, 1700 + r() * 300, 3600, 1.1, 1, swell, r);
+      b.noise(0.02, 0.2, 5200, 6800, 0.9, 0.35, swell, r, 'high');
+      for (let i = 0; i < 4; i++) b.noise(0.03 + r() * 0.17, 0.006, 4200, 4200, 1.6, 0.5, decay(6), r);
+      return b.done(0.32);
+    case 'bcSlap':
+      // 開けた札を羅紗に置く（紙の面が布を打つ低い音と、縁の軽い音）
+      b = new Buf(sr, 0.22);
+      b.noise(0, 0.07, 900, 380, 0.9, 1, hit, r, 'low');
+      b.modes(0, [[170 + r() * 20, 0.035, 0.8], [420, 0.015, 0.35]]);
+      b.noise(0, 0.012, 4500, 4500, 0.8, 0.45, decay(6), r, 'high');
+      b.noise(0.012, 0.09, 2600, 1800, 1.2, 0.25, decay(4), r);
+      return b.done(0.5);
     case 'tileDraw':
       b = new Buf(sr, 0.07);
       b.modes(0, [[2200 * (0.96 + r() * 0.08), 0.01, 1], [3500, 0.007, 0.5]]);
@@ -642,6 +661,7 @@ export const SFX_PRIORITY: Record<SfxId, 0 | 1 | 2 | 3 | 4> = {
   tileDraw: 2, tileDiscard: 2, tilePlace: 2, riichi: 1, ron: 0, tsumo: 0, dora: 2, score: 2, mjShuffle: 3, mjDraw: 1, mjEnd: 1,
   diceBowl: 2, diceTable: 2, chinBig: 0, chinBad: 1,
   rlLaunch: 2, rlRoll: 2, rlDrop: 2, rlClack: 2, rlWin: 1,
+  bcPeel: 2, bcSlap: 2,
   elevDing: 3, door: 3, elevHum: 3, uiTick: 3, uiOpen: 3, uiConfirm: 3, cash: 3, gesture: 3,
   bigWin: 0, megaWin: 0, chime: 1,
   glass: 4, ice: 4, pour: 4, cup: 4, page: 4,

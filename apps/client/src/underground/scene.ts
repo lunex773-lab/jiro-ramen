@@ -32,6 +32,7 @@ import { BigWinBoard } from './bigwin-board';
 import { bigWinPlace } from './bigwin-fx';
 import { buildGrand, G, grandFloorMat, grandWallMat } from './grand-scene';
 import { RouletteCorner } from './roulette-corner';
+import { BaccaratCorner } from './baccarat-corner';
 
 const HORIZONTAL_FOV = 100;
 
@@ -834,6 +835,7 @@ export class UgScene {
   readonly slots = new SlotCorner();
   /** ルーレットのホイール（地下 2 階。台の様子に合わせて玉を回す） */
   readonly roulette = new RouletteCorner();
+  readonly baccarat = new BaccaratCorner();
   private hemi: THREE.HemisphereLight;
   /** 階ごとの物（今いる階だけ描く。iPhone の重さ） */
   private levels: Record<UgLevel, THREE.Group> = { 1: new THREE.Group(), 2: new THREE.Group() };
@@ -892,6 +894,7 @@ export class UgScene {
     L2.add(el2.group);
     L2.add(this.slots.groups[2]);
     L2.add(this.roulette.group);
+    L2.add(this.baccarat.group);
     // 大当たりの大型モニター（統合カジノ G3）
     const mon = UG_MAP.grand.monitor;
     this.boards = {
@@ -1107,6 +1110,7 @@ export class UgScene {
   dispose(): void {
     this.slots.dispose();
     this.roulette.dispose();
+    this.baccarat.dispose();
     this.boards[1].dispose();
     this.boards[2].dispose();
     for (const c of this.members.values()) c.model.dispose();
@@ -1144,6 +1148,17 @@ export function tableInfo(t: UgTableDef): { title: string; lines: string[] } {
         'ヨーロピアン（0 が 1 つ）・4 席・ディーラー: 高級カジノのディーラー',
         `数字は 1 か所 ¥${Math.ceil(mb / 10).toLocaleString('ja-JP')}〜・合計 ¥${mb.toLocaleString('ja-JP')}〜／外側は 1 か所 ¥${mb.toLocaleString('ja-JP')}〜（上限なし）`,
         '1目36倍・2目18倍・3目12倍・4目9倍・6目6倍・ダース/列3倍・赤黒/偶奇/前後半2倍（賭け金を含む）',
+      ],
+    };
+  }
+  if (t.game === 'baccarat') {
+    const mb = t.minBet ?? 1_000_000;
+    return {
+      title: t.name,
+      lines: [
+        '8 デッキ・標準の 3 枚目の決まり・4 席・賭けた側のカードは自分の画面で絞る',
+        `プレイヤー・バンカーは ¥${mb.toLocaleString('ja-JP')}〜・タイは ¥${Math.ceil(mb / 10).toLocaleString('ja-JP')}〜（両方には賭けられない・上限なし）`,
+        'プレイヤー 2倍・バンカー 1.95倍（コミッション 5%）・タイ 9倍（賭け金を含む）。罫線 5 種の電光掲示板',
       ],
     };
   }

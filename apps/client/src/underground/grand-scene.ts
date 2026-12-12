@@ -5,10 +5,11 @@
 // 台の下の敷物、壁の絵と壁付け灯、鉢植え。スロットの台は slot-scene.ts
 
 import * as THREE from 'three';
-import { rlColor, UG_B2_Z, UG_MAP, UG_RL_WHEEL_A, ugLevelOf, type UgArea, type UgRect, type UgTableDef, type Vec2 } from '@jiro/core';
+import { rlColor, UG_B2_Z, UG_BC_BOARD, UG_MAP, UG_RL_WHEEL_A, ugLevelOf, type UgArea, type UgRect, type UgTableDef, type Vec2 } from '@jiro/core';
 import { cached, GeoBuilder, meshesFromMerged } from '../render/models/common';
 import { canvasTexture } from '../render/models/textures';
 import { RLW } from './roulette-wheel';
+import { BC_BOARD_SCREEN } from './baccarat-corner';
 
 const B2 = UG_B2_Z;
 
@@ -277,7 +278,7 @@ function vipLeaf(group: THREE.Group, hingeX: number, z: number, w: number, h: nu
 // ───────────────────────── 高額テーブル（G4） ─────────────────────────
 
 /** 羅紗の色（台ごと。¥100,000 は深い緑、¥1,000,000 はボルドー、ポーカーは濃紺） */
-const FELT: Record<string, string> = { gbj1: '#0d4a33', gbj2: '#5a0f1e', gpk1: '#102a4c' };
+const FELT: Record<string, string> = { gbj1: '#0d4a33', gbj2: '#5a0f1e', gpk1: '#102a4c', gbc1: '#0b4f47' };
 const PRINT = '#d8b45a';
 
 /** 円弧に沿って文字を置く（a0 → a1 の向きに、上が円の中心を向く） */
@@ -605,6 +606,161 @@ function rouletteTableGeo(b: GeoBuilder, t: UgTableDef, ceil: number): void {
   tableLamp(b, t, ceil, 'ROULETTE', `¥${(t.minBet ?? 0).toLocaleString('ja-JP')}〜`);
 }
 
+/**
+ * バカラの羅紗（統合カジノ G6。半円の天板の上面。BJ と同じく下半分に普通に描いてから 180° 回す）。
+ * 席の側から: いちばん外の帯に PLAYER、その内に BANKER、その内に TIE（席ごとの区切り）。ディーラーの前にカードを置く 2 つの枠
+ * （席から見て左がプレイヤー・右がバンカー。baccarat-corner.ts の BC_CARD_SPOT と同じ位置）と紋章・最低額
+ */
+function baccaratFeltMat(id: string, minBet: number, radius: number): THREE.MeshStandardMaterial {
+  return cached('uggfelt:' + id, () => {
+    const tex = canvasTexture(
+      1024,
+      1024,
+      (c, S) => {
+        c.fillStyle = FELT[id] ?? '#0b4f47';
+        c.fillRect(0, 0, S, S);
+        for (let i = 0; i < 3200; i++) {
+          c.fillStyle = `rgba(0,0,0,${0.03 + ((i * 7) % 5) * 0.01})`;
+          c.fillRect((i * 53) % S, (i * 97) % S, 2, 2);
+        }
+        c.translate(S, S);
+        c.rotate(Math.PI);
+        const cx = S / 2;
+        const cy = S / 2;
+        const R = S / 2;
+        /** 台の a・b（m）を絵の座標に（b は半円の中心から） */
+        const X = (a: number) => cx + (a / radius) * R;
+        const Y = (b: number) => cy + (b / radius) * R;
+        c.strokeStyle = PRINT;
+        c.fillStyle = PRINT;
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.lineWidth = 5;
+        c.beginPath();
+        c.arc(cx, cy, R * 0.95, 0, Math.PI);
+        c.stroke();
+        c.lineWidth = 2.5;
+        c.beginPath();
+        c.arc(cx, cy, R * 0.925, 0, Math.PI);
+        c.stroke();
+        // 帯（外から PLAYER・BANKER・TIE）と席の区切り
+        const span = 0.98;
+        const bands: [number, number, string, string][] = [
+          [0.66, 0.86, 'PLAYER', '#9fbcff'],
+          [0.5, 0.66, 'BANKER', '#ffaaa2'],
+          [0.4, 0.5, 'TIE', '#98f2bb'],
+        ];
+        c.lineWidth = 3;
+        for (const [r0, r1] of bands) {
+          c.beginPath();
+          c.arc(cx, cy, R * r1, Math.PI / 2 - span, Math.PI / 2 + span);
+          c.stroke();
+          c.beginPath();
+          c.arc(cx, cy, R * r0, Math.PI / 2 - span, Math.PI / 2 + span);
+          c.stroke();
+        }
+        const seatsAt = [-0.73, -0.27, 0.27, 0.73];
+        for (const d of [-span, -0.5, 0, 0.5, span]) {
+          const a = Math.PI / 2 + d;
+          c.beginPath();
+          c.moveTo(cx + Math.cos(a) * R * 0.4, cy + Math.sin(a) * R * 0.4);
+          c.lineTo(cx + Math.cos(a) * R * 0.86, cy + Math.sin(a) * R * 0.86);
+          c.stroke();
+        }
+        for (const [r0, r1, label, col] of bands) {
+          // 字の大きさ: 内側の帯ほど弧が短いので、席の区切り（0.5 rad）の 8 割に収まるまで小さくする
+          const r = R * ((r0 + r1) / 2 + (label === 'TIE' ? 0.012 : 0.02));
+          let size = label === 'TIE' ? 24 : 30;
+          c.font = `800 ${size}px Georgia, 'Times New Roman', serif`;
+          const tw = [...label].reduce((a, ch) => a + c.measureText(ch).width * 1.12, 0);
+          if (tw > r * 0.4) size = Math.floor((size * r * 0.4) / tw);
+          for (const [i, d] of seatsAt.entries()) {
+            c.fillStyle = col;
+            arcText(c, label, cx, cy, r, Math.PI / 2 - d, `800 ${size}px Georgia, 'Times New Roman', serif`, 1.12);
+            if (label === 'PLAYER') {
+              c.fillStyle = PRINT;
+              const a = Math.PI / 2 - d;
+              c.font = "700 22px Georgia, 'Times New Roman', serif";
+              c.fillText(String(i + 1), cx + Math.cos(a) * R * 0.9, cy + Math.sin(a) * R * 0.9);
+            }
+          }
+        }
+        // ディーラーの前: カードの枠（プレイヤー・バンカー）
+        const cw = 0.075;
+        const ch = 0.105;
+        for (const [base, side, label, col] of [
+          [-0.34, -1, 'PLAYER', '#9fbcff'],
+          [0.34, 1, 'BANKER', '#ffaaa2'],
+        ] as const) {
+          const outer = base + side * (cw + 0.018 + ch);
+          const inner = base - side * (cw + 0.012);
+          const a0 = Math.min(outer, inner) - 0.015;
+          const a1 = Math.max(outer, inner) + 0.015;
+          const b0 = 0.38 - ch / 2 - 0.02 - 0.65;
+          const b1 = 0.38 + ch / 2 + 0.02 - 0.65;
+          c.strokeStyle = col;
+          c.lineWidth = 3;
+          c.strokeRect(X(a0), Y(-b1), X(a1) - X(a0), Y(-b0) - Y(-b1));
+          c.fillStyle = col;
+          c.font = "800 24px Georgia, 'Times New Roman', serif";
+          c.fillText(label, X((a0 + a1) / 2), Y(-b1) - 18);
+        }
+        c.strokeStyle = PRINT;
+        c.fillStyle = PRINT;
+        c.font = "700 19px Georgia, 'Times New Roman', serif";
+        c.fillText('TIE PAYS 8 TO 1', cx, Y(0.27) + 6);
+        c.font = "600 15px Georgia, 'Times New Roman', serif";
+        c.fillText('BANKER PAYS 0.95 TO 1', cx, Y(0.27) + 30);
+        // 紋章と最低額（いちばんディーラーの側）
+        c.font = "700 26px Georgia, 'Times New Roman', serif";
+        c.fillText('♛  JIRO GRAND CASINO  ♛', cx, cy + R * 0.05);
+        c.font = "600 17px Georgia, 'Times New Roman', serif";
+        c.fillText(`BACCARAT  ·  MINIMUM ¥${minBet.toLocaleString('en-US')}`, cx, cy + R * 0.1);
+      },
+      { mipmaps: true },
+    );
+    return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 });
+  });
+}
+
+/** バカラの台（半円。平らな側の真ん中にディーラー・シュー・チップの台、角に罫線の電光掲示板の枠と柱。画面そのものは baccarat-corner.ts） */
+function baccaratTableGeo(b: GeoBuilder, t: UgTableDef, ceil: number): void {
+  const side = Math.abs(Math.sin(t.yaw)) > 0.5;
+  const fx = Math.sin(t.yaw);
+  const fz = Math.cos(t.yaw);
+  const at = (a: number, bb: number) => ({ x: t.pos.x + fx * bb - fz * a, z: t.pos.z + fz * bb + fx * a });
+  const ry = t.yaw + Math.PI / 2;
+  const R = t.w / 2;
+  const off = t.d / 2 - 0.05;
+  const c0 = at(0, off);
+  b.add(G.leatherBrown(), new THREE.CylinderGeometry(R + 0.02, R + 0.02, 0.09, 40, 1, false, 0, Math.PI), { x: c0.x, y: 0.775, z: c0.z, ry });
+  b.add(G.gold(), new THREE.CylinderGeometry(R - 0.06, R - 0.06, 0.012, 40, 1, true, 0, Math.PI), { x: c0.x, y: 0.82, z: c0.z, ry });
+  b.add(baccaratFeltMat(t.id, t.minBet ?? 0, R - 0.07), new THREE.CylinderGeometry(R - 0.07, R - 0.07, 0.06, 40, 1, false, 0, Math.PI), { x: c0.x, y: 0.8, z: c0.z, ry });
+  b.add(G.lacquer(), new THREE.CylinderGeometry(R - 0.12, R - 0.2, 0.7, 40, 1, false, 0, Math.PI), { x: c0.x, y: 0.38, z: c0.z, ry });
+  b.add(G.gold(), new THREE.CylinderGeometry(R - 0.115, R - 0.115, 0.05, 40, 1, true, 0, Math.PI), { x: c0.x, y: 0.6, z: c0.z, ry });
+  b.box(G.lacquer(), side ? 0.04 : t.w - 0.24, 0.7, side ? t.w - 0.24 : 0.04, { x: c0.x, y: 0.38, z: c0.z });
+  // ディーラーの前: シュー（右）・捨て札の箱（左）・金のチップの台
+  const boxAt = (m: THREE.Material, a: number, bb: number, la: number, lb: number, y: number, hgt: number) => {
+    const p = at(a, bb);
+    b.box(m, la, hgt, lb, { x: p.x, y, z: p.z, ry: t.yaw + Math.PI });
+  };
+  boxAt(G.black(), 0.66, 0.5, 0.15, 0.24, 0.88, 0.1);
+  boxAt(G.gold(), 0.66, 0.5, 0.16, 0.25, 0.83, 0.012);
+  boxAt(G.black(), -0.66, 0.5, 0.15, 0.2, 0.86, 0.06);
+  boxAt(G.gold(), 0, 0.56, 0.62, 0.13, 0.855, 0.045);
+  // 罫線の電光掲示板の枠と柱（画面は baccarat-corner.ts。席の側を向く）
+  const scr = BC_BOARD_SCREEN;
+  const bp = at(UG_BC_BOARD.a, UG_BC_BOARD.b);
+  b.cyl(G.gold(), 0.016, 0.016, scr.y - scr.h / 2 - 0.83, 8, { x: bp.x, y: 0.83, z: bp.z });
+  b.cyl(G.gold(), 0.06, 0.07, 0.02, 16, { x: bp.x, y: 0.83, z: bp.z });
+  b.box(G.lacquer(), scr.w + 0.05, scr.h + 0.05, 0.03, { x: bp.x, y: scr.y, z: bp.z, ry: t.yaw + Math.PI });
+  const fp = at(UG_BC_BOARD.a, UG_BC_BOARD.b - 0.017);
+  b.box(G.gold(), scr.w + 0.07, 0.014, 0.012, { x: fp.x, y: scr.y + scr.h / 2 + 0.026, z: fp.z, ry: t.yaw + Math.PI });
+  b.box(G.gold(), scr.w + 0.07, 0.014, 0.012, { x: fp.x, y: scr.y - scr.h / 2 - 0.026, z: fp.z, ry: t.yaw + Math.PI });
+  limitSign(b, t, [{ text: 'BACCARAT', size: 74 }, { text: `MIN ¥${(t.minBet ?? 0).toLocaleString('en-US')}`, size: 60, color: '#fff0c8' }, { text: 'TIE ¥' + Math.ceil((t.minBet ?? 0) / 10).toLocaleString('en-US') + '〜', size: 42 }], -1.0, 0.42, 0.83);
+  tableLamp(b, t, ceil, 'BACCARAT', `¥${(t.minBet ?? 0).toLocaleString('ja-JP')}〜`);
+}
+
 /** 革張りの椅子（金の脚・ボルドーの座面と背もたれ・金の縁）。卓に向く */
 function grandChair(b: GeoBuilder, p: Vec2, faceTo: Vec2): void {
   const yaw = Math.atan2(faceTo.x - p.x, faceTo.z - p.z);
@@ -621,7 +777,7 @@ function grandChair(b: GeoBuilder, p: Vec2, faceTo: Vec2): void {
 /** 台の上の吊り灯（真ちゅうの竿・黒い漆の傘・光る下面）と、傘の両側の看板 */
 function tableLamp(b: GeoBuilder, t: UgTableDef, ceil: number, title: string, sub: string): void {
   const side = Math.abs(Math.sin(t.yaw)) > 0.5;
-  const len = t.game === 'holdem' ? 2.3 : t.game === 'roulette' ? 3.0 : 1.9;
+  const len = t.game === 'holdem' ? 2.3 : t.game === 'roulette' ? 3.0 : t.game === 'baccarat' ? 2.3 : 1.9;
   const y = 3.05;
   const w = side ? 0.56 : len;
   const d = side ? len : 0.56;
@@ -659,7 +815,7 @@ function limitSign(b: GeoBuilder, t: UgTableDef, lines: { text: string; size: nu
 function buildGrandTables(b: GeoBuilder): void {
   const ceil = UG_MAP.floors.find((f) => f.id === 'grand')!.h;
   for (const t of UG_MAP.tables) {
-    if (ugLevelOf(t.pos) !== 2 || (t.game !== 'blackjack' && t.game !== 'holdem' && t.game !== 'roulette')) continue;
+    if (ugLevelOf(t.pos) !== 2 || (t.game !== 'blackjack' && t.game !== 'holdem' && t.game !== 'roulette' && t.game !== 'baccarat')) continue;
     const side = Math.abs(Math.sin(t.yaw)) > 0.5;
     if (t.game === 'roulette') {
       rouletteTableGeo(b, t, ceil);
@@ -667,6 +823,13 @@ function buildGrandTables(b: GeoBuilder): void {
       const fx = Math.sin(t.yaw);
       const fz = Math.cos(t.yaw);
       for (const s of t.seats) grandChair(b, s, { x: s.x + fx * 2, z: s.z + fz * 2 });
+      continue;
+    }
+    if (t.game === 'baccarat') {
+      baccaratTableGeo(b, t, ceil);
+      // 椅子は半円の中心に向ける
+      const c = { x: t.pos.x + Math.sin(t.yaw) * (t.d / 2 - 0.05), z: t.pos.z + Math.cos(t.yaw) * (t.d / 2 - 0.05) };
+      for (const s of t.seats) grandChair(b, s, c);
       continue;
     }
     if (t.game === 'blackjack') {
@@ -822,6 +985,8 @@ export function buildGrand(b: GeoBuilder): GrandParts {
   rug(b, G.feltIsland(), { x0: -14.2, z0: B2 + 7.2, x1: -8.6, z1: B2 + 25.6 }, 0.08);
   rug(b, G.runner(), { x0: 12.4, z0: B2 + 6.9, x1: 14.95, z1: B2 + 13.1 }, 0.07);
   for (const p of UG_MAP.grand.spots) rug(b, G.feltIsland(), { x0: p.x - 2.1, z0: p.z - 2.4, x1: p.x + 2.1, z1: p.z + 2.4 }, 0.06);
+  // 置いた台（ルーレット・バカラ）の下にも同じ敷物（G5 で置き場所から外したときに敷物も消えていたのを戻す）
+  for (const t of UG_MAP.tables) if (ugLevelOf(t.pos) === 2 && (t.game === 'roulette' || t.game === 'baccarat')) rug(b, G.feltIsland(), { x0: t.pos.x - 2.1, z0: t.pos.z - 2.4, x1: t.pos.x + 2.1, z1: t.pos.z + 2.4 }, 0.06);
   buildGrandTables(b);
   buildGrandDecor(b, grandFloor);
   // バー（北東の角）: カウンター・奥の酒棚と鏡・スツール

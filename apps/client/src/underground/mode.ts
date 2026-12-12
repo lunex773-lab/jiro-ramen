@@ -46,6 +46,7 @@ import { PokerUi } from './poker-ui';
 import { MahjongUi } from './mahjong-ui';
 import { ChinchiroUi } from './chinchiro-ui';
 import { RouletteUi } from './roulette-ui';
+import { BaccaratUi } from './baccarat-ui';
 import { TradeUi } from './trade-ui';
 import { CasinoMenu } from './casino-menu';
 import { BigWinFx, bigWinPlace, bigWinStyleFor } from './bigwin-fx';
@@ -363,6 +364,7 @@ export class UndergroundMode {
         this.tables.set(m.view.id, m.view);
         if (m.view.game === 'slot') this.scene.slots.setView(m.view);
         if (m.view.game === 'roulette') this.scene.roulette.setView(m.view);
+        if (m.view.game === 'baccarat') this.scene.baccarat.setView(m.view);
         this.onTable(m.view);
         break;
       case 'jackpot':
@@ -509,6 +511,16 @@ export class UndergroundMode {
       );
       if (!ok) return;
     }
+    if (t.game === 'baccarat') {
+      const mb = t.minBet ?? 1_000_000;
+      const ok = await confirmDialog(
+        this.o.root,
+        t.name,
+        `8 デッキのバカラです。プレイヤーかバンカーの勝ちそうな方（またはタイ）にチップを置き、「賭ける」で送ります（そのときに会社のお金から払います）。最初の賭けから20秒で締め切って配り、賭けた側のカードは自分の画面で絞ってめくります（10秒。3枚目は6秒）。プレイヤー・バンカーは ${yenStr(mb)} から、タイは ${yenStr(Math.ceil(mb / 10))} から（タイだけも可）。プレイヤーとバンカーの両方には賭けられません。上限なし。配当は賭け金を含めてプレイヤー2倍・バンカー1.95倍（5%のコミッション）・タイ9倍。タイのときはプレイヤー・バンカーの賭けは戻ります。`,
+        '座る',
+      );
+      if (!ok) return;
+    }
     let amount: number | undefined;
     if (t.game === 'holdem') {
       const bb = t.blinds![1];
@@ -607,6 +619,26 @@ export class UndergroundMode {
         () => this.fxLevel(),
       );
       this.tableUi = { el: ui.el, update: (v) => v.game === 'roulette' && ui.update(v), tick: () => ui.tick(), dispose: () => ui.dispose(), draw: (dt) => ui.draw(dt), bgmEnergy: () => ui.bgmEnergy() };
+    } else if (def?.game === 'baccarat') {
+      const ui = new BaccaratUi(
+        this.myId,
+        {
+          bet: async (bets) => {
+            const r = await this.requestTable(id, { k: 'baccarat', action: { k: 'bet', bets } });
+            if (r.ok && typeof r.money === 'number') this.setMoney(r.money);
+            if (!r.ok) toast(this.o.root, r.reason ?? '賭けられませんでした', 'warn', 3000);
+            return r.ok;
+          },
+          clear: () => void this.tableOp(id, { k: 'baccarat', action: { k: 'clear' } }),
+          open: (stage) => void this.tableOp(id, { k: 'baccarat', action: { k: 'open', stage } }),
+          leave: () => void this.tableOp(id, { k: 'leave' }),
+          money: () => this.money,
+          say: (text) => this.sfx.say(text, 0.95),
+        },
+        (sid, o) => this.sfx.play(sid, o),
+        () => this.fxLevel(),
+      );
+      this.tableUi = { el: ui.el, update: (v) => v.game === 'baccarat' && ui.update(v), tick: () => ui.tick(), dispose: () => ui.dispose(), bgmEnergy: () => ui.bgmEnergy() };
     } else {
       const ui = new BlackjackUi(this.myId, {
         bet: (amount) => void this.tableOp(id, { k: 'bet', amount }),
@@ -1126,7 +1158,7 @@ export class UndergroundMode {
         h('div', { class: 'ug-card-title' }, info.title),
         h('div', { class: 'ug-card-seats' }, `参加 ${seatsOf(this.tables.get(tbl.id)).filter((x) => x).length} / ${tbl.seats.length} 人`),
         ...info.lines.map((l) => h('div', { class: 'ug-card-line' }, l)),
-        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : tbl.game === 'chinchiro' ? '「参加」で座り、勝負ごとに賭けます（負けの残りが払えなければツケ）' : tbl.game === 'roulette' ? '「参加」で座り、盤にチップを置いて賭けます（賭けたときに払う）' : '「参加」で席に座ります'),
+        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : tbl.game === 'chinchiro' ? '「参加」で座り、勝負ごとに賭けます（負けの残りが払えなければツケ）' : tbl.game === 'roulette' ? '「参加」で座り、盤にチップを置いて賭けます（賭けたときに払う）' : tbl.game === 'baccarat' ? '「参加」で座り、プレイヤー・バンカー・タイに賭けます（賭けた側のカードは自分で絞る）' : '「参加」で席に座ります'),
       );
       this.card.hidden = false;
     }
@@ -1272,6 +1304,18 @@ export class UndergroundMode {
         this.sfx.playAt('rlDrop', def.pos, at, { delay: 5.6, gain: 0.6, ambient: true, maxDist: 12 });
         for (const [d, g] of [[7.0, 0.7], [7.45, 0.5], [7.8, 0.35]] as const) this.sfx.playAt('rlClack', def.pos, at, { delay: d, gain: g, ambient: true, maxDist: 12 });
       }
+      return;
+    }
+    // バカラ: 座っている台の音は台の画面が鳴らす（配る・めくる・絞る）。ほかの人には、配る音と結果のめくる音を台の所から小さく
+    if (v.game === 'baccarat' && prev.game === 'baccarat') {
+      if (this.seated === v.id) return;
+      const def = UG_MAP.tables.find((x) => x.id === v.id);
+      if (!def) return;
+      const at = { ...this.ear() };
+      if (v.phase === 'deal' && prev.phase !== 'deal') for (const d of [0.25, 0.85, 1.45, 2.05]) this.sfx.playAt('card', def.pos, at, { delay: d, gain: 0.7, ambient: true, maxDist: 12 });
+      if (v.phase === 'third' && prev.phase !== 'third') this.sfx.playAt('card', def.pos, at, { delay: 0.15, gain: 0.7, ambient: true, maxDist: 12 });
+      if (v.phase === 'settle' && prev.phase !== 'settle') for (const d of [0, 0.2]) this.sfx.playAt('flip', def.pos, at, { delay: d, gain: 0.7, ambient: true, maxDist: 12 });
+      if (v.phase === 'shuffle' && prev.phase !== 'shuffle') this.sfx.playAt('shuffle', def.pos, at, { gain: 0.6, ambient: true, maxDist: 12 });
       return;
     }
     let cues: Cue[] = [];
