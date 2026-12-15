@@ -46,6 +46,7 @@ import { PokerUi } from './poker-ui';
 import { MahjongUi } from './mahjong-ui';
 import { ChinchiroUi } from './chinchiro-ui';
 import { RouletteUi } from './roulette-ui';
+import { SicboUi } from './sicbo-ui';
 import { BaccaratUi } from './baccarat-ui';
 import { TradeUi } from './trade-ui';
 import { CasinoMenu } from './casino-menu';
@@ -237,6 +238,8 @@ export class UndergroundMode {
       duck: (level, sec) => this.bgm.duck(level, sec),
     });
     this.amb = new CasinoAmbience(this.sfx);
+    // シックボー: 座っていない台は、シェーカーが震える音とサイコロがガラスに当たる音・当たりの所が光る音を台の所から小さく（部屋の 3D に合わせる）
+    this.scene.sicbo.onShake = (id, kind) => this.sicboAmbient(id, kind);
     this.bgmBtn = h('button', { class: 'ug-bgm-btn', type: 'button', 'data-ug-bgm-btn': '', 'aria-label': 'BGM' }) as HTMLButtonElement;
     this.bgmBtn.addEventListener('click', () => this.toggleBgmPanel());
     this.renderBgmBtn();
@@ -365,6 +368,7 @@ export class UndergroundMode {
         if (m.view.game === 'slot') this.scene.slots.setView(m.view);
         if (m.view.game === 'roulette') this.scene.roulette.setView(m.view);
         if (m.view.game === 'baccarat') this.scene.baccarat.setView(m.view);
+        if (m.view.game === 'sicbo') this.scene.sicbo.setView(m.view);
         this.onTable(m.view);
         break;
       case 'jackpot':
@@ -521,6 +525,16 @@ export class UndergroundMode {
       );
       if (!ok) return;
     }
+    if (t.game === 'sicbo') {
+      const mb = t.minBet ?? 1_000_000;
+      const ok = await confirmDialog(
+        this.o.root,
+        t.name,
+        `3 つのサイコロの出目に賭けるシックボーです。盤にチップを置いて「賭ける」で送ります（そのときに会社のお金から払います）。最初の賭けから20秒で締め切り、ガラスのドームの電動シェーカーでサイコロを振ります（全員が賭ければすぐ）。どの賭けも 1 か所 ${yenStr(mb)} から・上限なし。配当は賭け金を含めて 大小・奇数偶数2倍（ゾロ目は負け）・合計 4/17 61倍・5/16 31倍・6/15 18倍・7/14 13倍・8/13 9倍・9〜12 7倍・ゾロ目の指定181倍・どれかのゾロ目31倍・ペア11倍・2つの目の組み合わせ6倍・1つの目は出た数で2・3・4倍。`,
+        '座る',
+      );
+      if (!ok) return;
+    }
     let amount: number | undefined;
     if (t.game === 'holdem') {
       const bb = t.blinds![1];
@@ -619,6 +633,26 @@ export class UndergroundMode {
         () => this.fxLevel(),
       );
       this.tableUi = { el: ui.el, update: (v) => v.game === 'roulette' && ui.update(v), tick: () => ui.tick(), dispose: () => ui.dispose(), draw: (dt) => ui.draw(dt), bgmEnergy: () => ui.bgmEnergy() };
+    } else if (def?.game === 'sicbo') {
+      const ui = new SicboUi(
+        this.myId,
+        {
+          bet: async (bets) => {
+            const r = await this.requestTable(id, { k: 'sicbo', action: { k: 'bet', bets } });
+            if (r.ok && typeof r.money === 'number') this.setMoney(r.money);
+            if (!r.ok) toast(this.o.root, r.reason ?? '賭けられませんでした', 'warn', 3000);
+            return r.ok;
+          },
+          clear: () => void this.tableOp(id, { k: 'sicbo', action: { k: 'clear' } }),
+          leave: () => void this.tableOp(id, { k: 'leave' }),
+          money: () => this.money,
+          say: (text) => this.sfx.say(text, 0.95),
+        },
+        this.o.renderer,
+        (sid, o) => this.sfx.play(sid, o),
+        () => this.fxLevel(),
+      );
+      this.tableUi = { el: ui.el, update: (v) => v.game === 'sicbo' && ui.update(v), tick: () => ui.tick(), dispose: () => ui.dispose(), draw: (dt) => ui.draw(dt), bgmEnergy: () => ui.bgmEnergy() };
     } else if (def?.game === 'baccarat') {
       const ui = new BaccaratUi(
         this.myId,
@@ -1158,7 +1192,7 @@ export class UndergroundMode {
         h('div', { class: 'ug-card-title' }, info.title),
         h('div', { class: 'ug-card-seats' }, `参加 ${seatsOf(this.tables.get(tbl.id)).filter((x) => x).length} / ${tbl.seats.length} 人`),
         ...info.lines.map((l) => h('div', { class: 'ug-card-line' }, l)),
-        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : tbl.game === 'chinchiro' ? '「参加」で座り、勝負ごとに賭けます（負けの残りが払えなければツケ）' : tbl.game === 'roulette' ? '「参加」で座り、盤にチップを置いて賭けます（賭けたときに払う）' : tbl.game === 'baccarat' ? '「参加」で座り、プレイヤー・バンカー・タイに賭けます（賭けた側のカードは自分で絞る）' : '「参加」で席に座ります'),
+        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : tbl.game === 'chinchiro' ? '「参加」で座り、勝負ごとに賭けます（負けの残りが払えなければツケ）' : tbl.game === 'roulette' ? '「参加」で座り、盤にチップを置いて賭けます（賭けたときに払う）' : tbl.game === 'baccarat' ? '「参加」で座り、プレイヤー・バンカー・タイに賭けます（賭けた側のカードは自分で絞る）' : tbl.game === 'sicbo' ? '「参加」で座り、盤にチップを置いて 3 つのサイコロの出目に賭けます（賭けたときに払う）' : '「参加」で席に座ります'),
       );
       this.card.hidden = false;
     }
@@ -1268,6 +1302,19 @@ export class UndergroundMode {
     return (this.o.sound?.volume() ?? 0.7) * (this.o.sound?.sfx?.() ?? 0.65);
   }
 
+  /** 部屋のシックボーの台の音（座っていない人。シェーカーが震え始めた・止まった） */
+  private sicboAmbient(id: string, kind: 'shake' | 'settled'): void {
+    if (!this.welcomed || this.leaving || this.seated === id) return;
+    const def = UG_MAP.tables.find((x) => x.id === id);
+    if (!def) return;
+    const at = { ...this.ear() };
+    const o = { ambient: true, maxDist: 12 };
+    if (kind === 'shake') {
+      this.sfx.playAt('sbMotor', def.pos, at, { ...o, gain: 0.7 });
+      for (let i = 0; i < 9; i++) this.sfx.playAt('sbGlass', def.pos, at, { ...o, delay: 0.1 + i * 0.22 + Math.random() * 0.12, gain: 0.25 + Math.random() * 0.3 });
+    } else this.sfx.playAt('sbLamp', def.pos, at, { ...o, gain: 0.6 });
+  }
+
   /** 台の画面の動き（設定の「カジノの演出」） */
   private fxLevel(): FxLevel {
     return this.o.fx?.() ?? 'normal';
@@ -1318,6 +1365,8 @@ export class UndergroundMode {
       if (v.phase === 'shuffle' && prev.phase !== 'shuffle') this.sfx.playAt('shuffle', def.pos, at, { gain: 0.6, ambient: true, maxDist: 12 });
       return;
     }
+    // シックボー: 座っている台の音は台の画面が鳴らす（サイコロが当たる時に合わせる）。ほかの人には部屋のシェーカーに合わせて（sicboAmbient）
+    if (v.game === 'sicbo') return;
     let cues: Cue[] = [];
     if (v.game === 'blackjack' && prev.game === 'blackjack') cues = bjCues(prev, v, this.myId);
     else if (v.game === 'holdem' && prev.game === 'holdem') cues = heCues(prev, v, this.myId);

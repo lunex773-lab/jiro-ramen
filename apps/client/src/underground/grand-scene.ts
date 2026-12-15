@@ -761,6 +761,38 @@ function baccaratTableGeo(b: GeoBuilder, t: UgTableDef, ceil: number): void {
   tableLamp(b, t, ceil, 'BACCARAT', `¥${(t.minBet ?? 0).toLocaleString('ja-JP')}〜`);
 }
 
+/**
+ * シックボーの台（統合カジノ G7。長方形: 手前に茶の革の縁、天板は木、奥にディーラーのチップの台と札）。
+ * 盤を印刷した羅紗（当たりの所が光る）と電動シェーカーは動くので sicbo-corner.ts
+ */
+function sicboTableGeo(b: GeoBuilder, t: UgTableDef, ceil: number): void {
+  const fx = Math.sin(t.yaw);
+  const fz = Math.cos(t.yaw);
+  const at = (a: number, bb: number) => ({ x: t.pos.x + fx * bb - fz * a, z: t.pos.z + fz * bb + fx * a });
+  const ry = t.yaw + Math.PI;
+  const box = (m: THREE.Material, a: number, bb: number, la: number, ld: number, y: number, hgt: number) => {
+    const p = at(a, bb);
+    b.box(m, la, hgt, ld, { x: p.x, y, z: p.z, ry });
+  };
+  // 黒い漆の土台と金の帯
+  box(G.lacquer(), 0, 0, t.w - 0.3, t.d - 0.32, 0.38, 0.72);
+  box(G.gold(), 0, 0, t.w - 0.27, t.d - 0.29, 0.6, 0.04);
+  // 手前の革の縁（肘を置く所）と、木の天板（羅紗の下）・境目の金の線
+  box(G.leatherBrown(), 0, -0.6, t.w, 0.2, 0.775, 0.1);
+  box(G.darkWood(), 0, 0.1, t.w, 1.2, 0.77, 0.1);
+  box(G.gold(), 0, -0.502, t.w - 0.02, 0.012, 0.826, 0.006);
+  // 奥の左: ディーラーのチップの台（色ごとの山）
+  const colors = ['#b8262a', '#1f4fd0', '#1d7a3c', '#6a2aa8', '#e8e2d4', '#c9a24a'];
+  colors.forEach((col, i) => {
+    const p = at(-1.32 + (i % 3) * 0.1, 0.5 + Math.floor(i / 3) * 0.1);
+    const m = std('rlchip:' + col, { color: col, roughness: 0.45 });
+    b.cyl(m, 0.038, 0.038, 0.05 + (i % 3) * 0.02, 14, { x: p.x, y: 0.823, z: p.z });
+  });
+  box(G.gold(), -1.22, 0.55, 0.36, 0.24, 0.824, 0.005);
+  limitSign(b, t, [{ text: 'SIC BO 骰寶', size: 70 }, { text: `MIN ¥${(t.minBet ?? 0).toLocaleString('en-US')}`, size: 60, color: '#fff0c8' }, { text: 'どの賭けも 1 か所から', size: 40 }], 1.25, 0.48, 0.823);
+  tableLamp(b, t, ceil, 'SIC BO 骰寶', `¥${(t.minBet ?? 0).toLocaleString('ja-JP')}〜`);
+}
+
 /** 革張りの椅子（金の脚・ボルドーの座面と背もたれ・金の縁）。卓に向く */
 function grandChair(b: GeoBuilder, p: Vec2, faceTo: Vec2): void {
   const yaw = Math.atan2(faceTo.x - p.x, faceTo.z - p.z);
@@ -777,7 +809,7 @@ function grandChair(b: GeoBuilder, p: Vec2, faceTo: Vec2): void {
 /** 台の上の吊り灯（真ちゅうの竿・黒い漆の傘・光る下面）と、傘の両側の看板 */
 function tableLamp(b: GeoBuilder, t: UgTableDef, ceil: number, title: string, sub: string): void {
   const side = Math.abs(Math.sin(t.yaw)) > 0.5;
-  const len = t.game === 'holdem' ? 2.3 : t.game === 'roulette' ? 3.0 : t.game === 'baccarat' ? 2.3 : 1.9;
+  const len = t.game === 'holdem' ? 2.3 : t.game === 'roulette' ? 3.0 : t.game === 'baccarat' ? 2.3 : t.game === 'sicbo' ? 2.6 : 1.9;
   const y = 3.05;
   const w = side ? 0.56 : len;
   const d = side ? len : 0.56;
@@ -815,8 +847,15 @@ function limitSign(b: GeoBuilder, t: UgTableDef, lines: { text: string; size: nu
 function buildGrandTables(b: GeoBuilder): void {
   const ceil = UG_MAP.floors.find((f) => f.id === 'grand')!.h;
   for (const t of UG_MAP.tables) {
-    if (ugLevelOf(t.pos) !== 2 || (t.game !== 'blackjack' && t.game !== 'holdem' && t.game !== 'roulette' && t.game !== 'baccarat')) continue;
+    if (ugLevelOf(t.pos) !== 2 || (t.game !== 'blackjack' && t.game !== 'holdem' && t.game !== 'roulette' && t.game !== 'baccarat' && t.game !== 'sicbo')) continue;
     const side = Math.abs(Math.sin(t.yaw)) > 0.5;
+    if (t.game === 'sicbo') {
+      sicboTableGeo(b, t, ceil);
+      const fx = Math.sin(t.yaw);
+      const fz = Math.cos(t.yaw);
+      for (const s of t.seats) grandChair(b, s, { x: s.x + fx * 2, z: s.z + fz * 2 });
+      continue;
+    }
     if (t.game === 'roulette') {
       rouletteTableGeo(b, t, ceil);
       // 椅子は台に向ける（席の正面の台の縁）
@@ -985,8 +1024,8 @@ export function buildGrand(b: GeoBuilder): GrandParts {
   rug(b, G.feltIsland(), { x0: -14.2, z0: B2 + 7.2, x1: -8.6, z1: B2 + 25.6 }, 0.08);
   rug(b, G.runner(), { x0: 12.4, z0: B2 + 6.9, x1: 14.95, z1: B2 + 13.1 }, 0.07);
   for (const p of UG_MAP.grand.spots) rug(b, G.feltIsland(), { x0: p.x - 2.1, z0: p.z - 2.4, x1: p.x + 2.1, z1: p.z + 2.4 }, 0.06);
-  // 置いた台（ルーレット・バカラ）の下にも同じ敷物（G5 で置き場所から外したときに敷物も消えていたのを戻す）
-  for (const t of UG_MAP.tables) if (ugLevelOf(t.pos) === 2 && (t.game === 'roulette' || t.game === 'baccarat')) rug(b, G.feltIsland(), { x0: t.pos.x - 2.1, z0: t.pos.z - 2.4, x1: t.pos.x + 2.1, z1: t.pos.z + 2.4 }, 0.06);
+  // 置いた台（ルーレット・バカラ・シックボー）の下にも同じ敷物（G5 で置き場所から外したときに敷物も消えていたのを戻す）
+  for (const t of UG_MAP.tables) if (ugLevelOf(t.pos) === 2 && (t.game === 'roulette' || t.game === 'baccarat' || t.game === 'sicbo')) rug(b, G.feltIsland(), { x0: t.pos.x - 2.1, z0: t.pos.z - 2.4, x1: t.pos.x + 2.1, z1: t.pos.z + 2.4 }, 0.06);
   buildGrandTables(b);
   buildGrandDecor(b, grandFloor);
   // バー（北東の角）: カウンター・奥の酒棚と鏡・スツール

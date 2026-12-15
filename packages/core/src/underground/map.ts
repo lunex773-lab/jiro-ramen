@@ -169,7 +169,7 @@ function baccaratTable(id: string, name: string, pos: Vec2, yaw: number, minBet:
 }
 
 /** シックボーの電動シェーカー（ガラスのドーム）の位置（統合カジノ G7。台の中心からの a・b。ディーラーの前の真ん中。描画と同じ値） */
-export const UG_SB_SHAKER = { a: 0, b: 0.4 } as const;
+export const UG_SB_SHAKER = { a: 0, b: 0.46 } as const;
 
 function sicboTable(id: string, name: string, pos: Vec2, yaw: number, minBet: number): UgTableDef {
   // 長方形の台（統合カジノ G7）: 奥の長い辺の真ん中にディーラーと電動シェーカー、手前の長い辺に 4 席。賭けの盤は台いっぱい

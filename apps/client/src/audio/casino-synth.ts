@@ -46,6 +46,11 @@ export type SfxId =
   // バカラ（統合カジノ G6）: 絞っている紙の音・開けた札を羅紗に置く音
   | 'bcPeel'
   | 'bcSlap'
+  // シックボー（統合カジノ G7）: 電動シェーカーのモーター・サイコロがガラスのドーム・ビロードの床に当たる・当たりの所が光る
+  | 'sbMotor'
+  | 'sbGlass'
+  | 'sbFloor'
+  | 'sbLamp'
   // 共用の場所・画面
   | 'elevDing'
   | 'door'
@@ -73,13 +78,14 @@ export const SFX_IDS: readonly SfxId[] = [
   'diceBowl', 'diceTable', 'chinBig', 'chinBad',
   'rlLaunch', 'rlRoll', 'rlDrop', 'rlClack', 'rlWin',
   'bcPeel', 'bcSlap',
+  'sbMotor', 'sbGlass', 'sbFloor', 'sbLamp',
   'elevDing', 'door', 'elevHum', 'uiTick', 'uiOpen', 'uiConfirm', 'cash', 'gesture',
   'bigWin', 'megaWin', 'chime',
   'glass', 'ice', 'pour', 'cup', 'page',
 ];
 
 /** よく続けて鳴る音は 3 通り作る */
-export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2, diceBowl: 3, diceTable: 2, rlClack: 3, bcPeel: 3, bcSlap: 2 };
+export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2, diceBowl: 3, diceTable: 2, rlClack: 3, bcPeel: 3, bcSlap: 2, sbGlass: 3, sbFloor: 2 };
 
 /** 作るときの標本化の周波数（鐘の倍音もこの半分より下に収まる） */
 export const SFX_SR = 24000;
@@ -460,6 +466,67 @@ export function renderSfx(id: SfxId, variant = 0, sr = SFX_SR): Float32Array {
       b.bell(0, 783.99, 0.45, 0.9, 0.6);
       b.bell(0.12, 1174.66, 0.4, 1.0, 0.5);
       return b.done(0.36);
+    case 'sbMotor': {
+      // 電動シェーカー（SB_SHAKE の 2.2 秒）: 継電器の「カチッ」、モーターの低いうなり（立ち上がって少し揺れ、最後に下がって止まる）と、
+      // 台座が震えるざらつき。サイコロがガラスに当たる音は 1 つずつ別に鳴らす（sbGlass）
+      const len = 2.45;
+      b = new Buf(sr, len);
+      b.modes(0, [[2400, 0.006, 1], [3900, 0.004, 0.5], [620, 0.01, 0.4]], 0.35);
+      const n = b.len;
+      const run = 2.2;
+      let ph = 0;
+      for (let i = 0; i < n; i++) {
+        const t = i / sr;
+        // 回転の速さ: 0.15 秒で上がり、回る間は少し揺れ、止めると 0.25 秒で下がる
+        const up = Math.min(1, t / 0.15);
+        const down = t < run ? 1 : Math.max(0, 1 - (t - run) / 0.25);
+        const spd = up * (0.35 + 0.65 * down) * (1 + 0.025 * Math.sin(TAU * 5.3 * t));
+        const f = 92 * spd;
+        ph += (TAU * f) / sr;
+        const hum = Math.sin(ph) * 0.55 + Math.sin(ph * 2) * 0.3 + Math.sin(ph * 3 + 0.4) * 0.16 + Math.sin(ph * 5) * 0.06;
+        const env = Math.min(1, t / 0.05) * down * down;
+        b.d[i]! += hum * env * 0.5;
+      }
+      // 台座のざらつき（帯域の雑音を 0.1 秒ずつ。止めると高さも下がる）
+      for (let t0 = 0.03; t0 < len - 0.05; t0 += 0.1) {
+        const k = t0 < run ? 1 : Math.max(0, 1 - (t0 - run) / 0.25);
+        b.noise(t0, 0.112, 900 + 500 * k, 900 + 500 * k, 1.4, 0.22 * k, (u) => (u < 0.1 ? u / 0.1 : u > 0.9 ? (1 - u) / 0.1 : 1), r);
+      }
+      return b.done(0.3);
+    }
+    case 'sbGlass': {
+      // サイコロ（樹脂）がガラスのドームに当たる「チン」: 高く澄み、ドームが少し鳴る（丼の磁器より薄く明るい）
+      b = new Buf(sr, 0.32);
+      const k = 0.92 + r() * 0.16;
+      b.noise(0, 0.003, 8000, 8000, 0.8, 0.45, decay(6), r, 'high');
+      b.modes(0, [
+        [2280 * k, 0.07, 0.7],
+        [3720 * k, 0.05, 1],
+        [5480 * k, 0.03, 0.55],
+        [7650 * k, 0.018, 0.3],
+        [1340 * k, 0.03, 0.2],
+      ]);
+      return b.done(0.4);
+    }
+    case 'sbFloor': {
+      // サイコロがビロードの床に落ちる「トッ」（布の下の板で鈍く短い）
+      b = new Buf(sr, 0.12);
+      const k = 0.9 + r() * 0.2;
+      b.noise(0, 0.012, 1200, 700, 0.8, 0.5, decay(5), r, 'low');
+      b.modes(0, [
+        [330 * k, 0.022, 1],
+        [780 * k, 0.012, 0.45],
+        [1650 * k, 0.006, 0.2],
+      ]);
+      return b.done(0.4);
+    }
+    case 'sbLamp':
+      // 当たりの所が光る: 小さな銅鑼の「ワーン」と、五音の音階（ド・レ・ミ・ソ・ラ）を上がる澄んだ鐘
+      b = new Buf(sr, 2.1);
+      b.modes(0, [[196, 1.1, 1], [263, 0.8, 0.5], [331, 0.6, 0.35], [415, 0.45, 0.2], [532, 0.3, 0.12]], 0.5, 0.012);
+      b.noise(0, 0.25, 600, 300, 1, 0.12, decay(4), r);
+      [1046.5, 1174.7, 1318.5, 1568, 1760].forEach((f, i) => b.bell(0.18 + i * 0.075, f, 0.32, 0.9, 0.6));
+      return b.done(0.4);
     case 'bcPeel':
       // 札を曲げる紙の音（こすれる音がふくらんで消える。細かいぱりっという音を少し）
       b = new Buf(sr, 0.26);
@@ -662,6 +729,7 @@ export const SFX_PRIORITY: Record<SfxId, 0 | 1 | 2 | 3 | 4> = {
   diceBowl: 2, diceTable: 2, chinBig: 0, chinBad: 1,
   rlLaunch: 2, rlRoll: 2, rlDrop: 2, rlClack: 2, rlWin: 1,
   bcPeel: 2, bcSlap: 2,
+  sbMotor: 2, sbGlass: 2, sbFloor: 2, sbLamp: 1,
   elevDing: 3, door: 3, elevHum: 3, uiTick: 3, uiOpen: 3, uiConfirm: 3, cash: 3, gesture: 3,
   bigWin: 0, megaWin: 0, chime: 1,
   glass: 4, ice: 4, pour: 4, cup: 4, page: 4,

@@ -33,6 +33,7 @@ import { bigWinPlace } from './bigwin-fx';
 import { buildGrand, G, grandFloorMat, grandWallMat } from './grand-scene';
 import { RouletteCorner } from './roulette-corner';
 import { BaccaratCorner } from './baccarat-corner';
+import { SicboCorner } from './sicbo-corner';
 
 const HORIZONTAL_FOV = 100;
 
@@ -836,6 +837,7 @@ export class UgScene {
   /** ルーレットのホイール（地下 2 階。台の様子に合わせて玉を回す） */
   readonly roulette = new RouletteCorner();
   readonly baccarat = new BaccaratCorner();
+  readonly sicbo = new SicboCorner();
   private hemi: THREE.HemisphereLight;
   /** 階ごとの物（今いる階だけ描く。iPhone の重さ） */
   private levels: Record<UgLevel, THREE.Group> = { 1: new THREE.Group(), 2: new THREE.Group() };
@@ -895,6 +897,7 @@ export class UgScene {
     L2.add(this.slots.groups[2]);
     L2.add(this.roulette.group);
     L2.add(this.baccarat.group);
+    L2.add(this.sicbo.group);
     // 大当たりの大型モニター（統合カジノ G3）
     const mon = UG_MAP.grand.monitor;
     this.boards = {
@@ -1060,6 +1063,7 @@ export class UgScene {
     // スロットの台の画面・ジャックポットの演出（当たると地下じゅうの照明が金色に脈打つ）
     this.slots.update(t, dt);
     this.roulette.update(dt);
+    this.sicbo.update(dt);
     const glow = this.slots.jpGlow;
     // 地下 2 階は少し明るい金色の環境光（大理石と金が映えるように）
     const base = this.level === 2 ? '#fff0d6' : '#ffd6a8';
@@ -1111,6 +1115,7 @@ export class UgScene {
     this.slots.dispose();
     this.roulette.dispose();
     this.baccarat.dispose();
+    this.sicbo.dispose();
     this.boards[1].dispose();
     this.boards[2].dispose();
     for (const c of this.members.values()) c.model.dispose();
@@ -1159,6 +1164,17 @@ export function tableInfo(t: UgTableDef): { title: string; lines: string[] } {
         '8 デッキ・標準の 3 枚目の決まり・4 席・賭けた側のカードは自分の画面で絞る',
         `プレイヤー・バンカーは ¥${mb.toLocaleString('ja-JP')}〜・タイは ¥${Math.ceil(mb / 10).toLocaleString('ja-JP')}〜（両方には賭けられない・上限なし）`,
         'プレイヤー 2倍・バンカー 1.95倍（コミッション 5%）・タイ 9倍（賭け金を含む）。罫線 5 種の電光掲示板',
+      ],
+    };
+  }
+  if (t.game === 'sicbo') {
+    const mb = t.minBet ?? 1_000_000;
+    return {
+      title: t.name,
+      lines: [
+        'サイコロ 3 個・電動シェーカー・4 席。大小・奇数偶数・合計・ゾロ目・ペア・2 つの目・1 つの目',
+        `どの賭けも 1 か所 ¥${mb.toLocaleString('ja-JP')}〜（上限なし）`,
+        '大小/奇偶 2倍（ゾロ目は負け）・合計 7〜61倍・ゾロ目の指定 181倍・どれかのゾロ目 31倍・ペア 11倍・2 つの目 6倍・1 つの目 2〜4倍（賭け金を含む）',
       ],
     };
   }

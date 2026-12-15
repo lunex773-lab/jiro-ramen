@@ -2985,6 +2985,57 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .cas-rl.portrait .rlx-log { right: calc(var(--sar) + 8px); bottom: auto; top: calc(var(--sat) + 100px); }
 .cas-rl.portrait .rlx-panel.mini { transform: scale(0.6); transform-origin: center bottom; }
 
+/* 統合カジノ G7（2026-12-15）: シックボー。画面の形はルーレット（.cas-rl・.rlx-*）を使い、盤（横 14・縦 5.1 マス）とサイコロだけ .sbx-*。
+   盤は赤い羅紗に金の印刷。結果を見せる間は当たりの所が左上から順に灯り、ほかは暗くなる */
+.cas-sb .rlx-panel { background: linear-gradient(rgba(44, 9, 11, 0.92), rgba(22, 4, 6, 0.94)); }
+.cas-sb .rlx-chip { --cs: calc(var(--u) * 0.54); }
+.cas-sb .rlx-chip.other { --cs: calc(var(--u) * 0.38); }
+.cas-sb.portrait .rlx-wheel, .cas-sb.portrait.spinning .rlx-wheel { bottom: calc(var(--sab) + 5.1 * var(--u) + 150px); }
+.cas-sb.portrait .rlx-log { top: calc(var(--sat) + 176px); }
+.sbx-board { height: calc(5.1 * var(--u)); background: radial-gradient(ellipse at 50% 30%, #8e1519 0%, #6a0d11 60%, #4c080b 100%); overflow: hidden; }
+.sbx-cell { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--u) * 0.03); cursor: pointer; color: #f3d27a; box-shadow: inset 0 0 0 1px rgba(216, 180, 90, 0.75); font-family: 'Hiragino Mincho ProN', 'Noto Serif JP', Georgia, serif; line-height: 1; text-align: center; transition: filter 0.12s, opacity 0.3s; overflow: hidden; }
+.sbx-cell > * { pointer-events: none; }
+.sbx-cell em { font: 700 max(7px, calc(var(--u) * 0.19)) / 1 Arial, sans-serif; font-style: normal; color: #ffd98a; letter-spacing: -0.2px; white-space: nowrap; }
+.sbx-cell small { font-size: max(6.5px, calc(var(--u) * 0.18)); font-weight: 700; white-space: nowrap; }
+.sbx-big { font-weight: 900; font-size: calc(var(--u) * 0.6); color: #fff0c4; text-shadow: 0 2px 2px rgba(0, 0, 0, 0.5); }
+.sbx-oe { font-weight: 800; font-size: calc(var(--u) * 0.3); }
+.sbx-num { font: 900 calc(var(--u) * 0.44) / 1 Georgia, 'Times New Roman', serif; color: #fff0c4; }
+.sbx-any { font-size: max(6px, calc(var(--u) * 0.16)) !important; }
+.sbx-dd { display: flex; gap: calc(var(--u) * 0.04); align-items: center; justify-content: center; }
+.sbx-dd .sbx-die { width: calc(var(--u) * 0.34); height: auto; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.5)); }
+.sbx-dd.t .sbx-die { width: calc(var(--u) * 0.3); }
+.sbx-dd.v { flex-direction: column; gap: calc(var(--u) * 0.03); }
+.sbx-dd.v .sbx-die { width: calc(var(--u) * 0.27); }
+.sbx-dd.any .sbx-die { width: calc(var(--u) * 0.2); }
+.sbx-dd.s .sbx-die { width: calc(var(--u) * 0.42); }
+.k-single { flex-direction: row; gap: calc(var(--u) * 0.16); }
+.k-single em { font-size: max(7.5px, calc(var(--u) * 0.2)); }
+.sbx-cell.hl { filter: brightness(1.45); box-shadow: inset 0 0 0 2px #ffe08a, inset 0 0 10px rgba(255, 224, 138, 0.6); z-index: 1; }
+@media (hover: hover) { .sbx-cell:hover { filter: brightness(1.3); } }
+.sbx-board.lit .sbx-cell:not(.win) { opacity: 0.5; filter: saturate(0.6); }
+.sbx-cell.win { z-index: 1; color: #3a1600; animation: sbx-lit 0.35s ease-out both, rlx-win 0.8s ease-in-out infinite alternate; }
+.sbx-cell.win em, .sbx-cell.win .sbx-big, .sbx-cell.win .sbx-num { color: #5a2600; text-shadow: none; }
+@keyframes sbx-lit {
+  from { background: transparent; box-shadow: inset 0 0 0 1px rgba(216, 180, 90, 0.75); }
+  to { background: radial-gradient(circle, #fff3c0 0%, #ffd060 70%, #e89a20 100%); box-shadow: inset 0 0 0 2px #fff6c8, 0 0 16px 4px rgba(255, 210, 80, 0.85); }
+}
+.sbx-hist { gap: 4px; max-height: 32px; }
+.sbx-pill { flex: none; display: inline-flex; align-items: center; gap: 1px; padding: 2px 5px 2px 3px; border-radius: 8px; background: rgba(10, 4, 4, 0.72); border: 1px solid rgba(255, 255, 255, 0.3); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); }
+.sbx-pill .sbx-die { width: 12px; height: 12px; }
+.sbx-pill b { margin-left: 3px; font: 900 11px/1 Arial, sans-serif; color: #fff; }
+.sbx-pill.c-big { border-color: #e8574a; }
+.sbx-pill.c-big b { color: #ff8f80; }
+.sbx-pill.c-small { border-color: #4a8fe8; }
+.sbx-pill.c-small b { color: #8fc0ff; }
+.sbx-pill.c-triple { border-color: #ffd84a; background: rgba(70, 48, 6, 0.85); }
+.sbx-pill.c-triple b { color: #ffe08a; }
+.sbx-pill.last { padding: 3px 7px 3px 4px; border-width: 2px; }
+.sbx-pill.last .sbx-die { width: 17px; height: 17px; }
+.sbx-pill.last b { font-size: 14px; }
+.sbx-bdice { display: flex; gap: 8px; }
+.sbx-bdice .sbx-die { width: clamp(36px, 13cqh, 66px); height: auto; filter: drop-shadow(0 0 10px rgba(255, 210, 90, 0.75)) drop-shadow(0 4px 6px rgba(0, 0, 0, 0.6)); }
+.sbx-banner.c-triple span { color: #ffe08a; box-shadow: 0 0 14px rgba(255, 210, 90, 0.7); }
+
 /* 統合カジノ G6（2026-12-12）: バカラ。左（縦長は下）に羅紗（カード・賭ける所・席）、右（縦長は上）に罫線 5 種と予測。
    カードの幅（--bc-cw）・罫線の大きさ（--bc-side・--bc-road-h）は baccarat-ui.ts が画面に合わせて決める。絞りは全画面に重ねる */
 .cas-bc { --bc-cw: 60px; --bc-side: 260px; --bc-road-h: 144px; --u: 46px; background: radial-gradient(ellipse at 40% 0%, #2c1b10 0%, #120a06 70%); }

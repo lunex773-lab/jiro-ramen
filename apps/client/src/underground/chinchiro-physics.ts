@@ -328,7 +328,7 @@ const CUBE_ROTS: THREE.Quaternion[] = (() => {
 })();
 
 /** 止まったときに上を向いた面に、出目の面を当てはめる入れ替え */
-function remapFor(q: THREE.Quaternion, value: number): THREE.Quaternion {
+export function remapFor(q: THREE.Quaternion, value: number): THREE.Quaternion {
   const inv = q.clone().invert();
   const upLocal = UP.clone().applyQuaternion(inv);
   // いちばん上を向いている面の軸
