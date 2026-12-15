@@ -111,6 +111,11 @@ export class UgConnection {
     this.send({ t: 'gesture', g });
   }
 
+  /** VIP のラウンジの席に座る（seat = -1 で立つ。統合カジノ G9） */
+  lounge(rid: string, seat: number): void {
+    this.send({ t: 'lounge', rid, seat });
+  }
+
   leave(): void {
     this.send({ t: 'leave' });
     const ws = this.ws;

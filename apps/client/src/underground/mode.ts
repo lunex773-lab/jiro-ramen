@@ -19,6 +19,7 @@ import {
   ugLevelOf,
   ugMove,
   ugTable,
+  vipCheer,
   type BigWin,
   type UgArea,
   type UgGateDef,
@@ -61,7 +62,7 @@ import { bjCues, DISTANT_OK, heCues, mjCues, type Cue } from './casino-cues';
 import type { FxLevel } from './casino-anim';
 import { TRACKS } from '../audio/bgm/tracks';
 
-type TargetKind = 'elevator' | 'table' | 'merchant' | 'bartender' | 'player' | 'gate' | 'npc';
+type TargetKind = 'elevator' | 'table' | 'merchant' | 'bartender' | 'player' | 'gate' | 'npc' | 'lounge';
 
 interface UgTarget {
   id: string;
@@ -81,11 +82,16 @@ interface UgTarget {
   level: UgLevel;
   /** 名前・照準の印・案内を出さない（隠しエレベーター。右下のボタンだけ出す） */
   secret?: boolean;
+  /** VIP のラウンジの席の番号（統合カジノ G9） */
+  seat?: number;
 }
 
 const yen = (n: number) => `¥${Math.round(n).toLocaleString('ja-JP')}`;
 
 const EYE = 1.58;
+/** 座ったときの目の高さ（台の椅子・ラウンジのソファ） */
+const EYE_SEAT = 1.22;
+const EYE_SOFA = 1.12;
 
 function targets(): UgTarget[] {
   const out: UgTarget[] = [];
@@ -117,6 +123,21 @@ function targets(): UgTarget[] {
     box: { id: 'concierge', min: [cg.x - 0.3, 0, cg.z - 0.3], max: [cg.x + 0.3, 1.85, cg.z + 0.3] },
     reach: 1.4,
     say: `VIP 受付「VIP HIGH ROLLER は総資産 ${yen(GRAND.vipMinAssets)} 以上の方専用です。入場料は日本時間の1日ごとに ${yen(GRAND.vipFee)}、その日のうちは出入り自由です」`,
+    level: 2,
+  });
+  // VIP のラウンジ（統合カジノ G9）: ソファ・ひじ掛け椅子の座る所と、バーのわきのウェイター
+  for (const [i, ls] of UG_MAP.vip.lounge.entries()) {
+    const chair = UG_MAP.vip.armchairs.some((a) => ls.x >= a.x0 && ls.x <= a.x1 && ls.z >= a.z0 && ls.z <= a.z1);
+    out.push({ id: `lounge:${i}`, kind: 'lounge', name: chair ? 'ひじ掛け椅子' : 'ソファ', box: { id: `lounge:${i}`, min: [ls.x - 0.38, 0, ls.z - 0.38], max: [ls.x + 0.38, 0.9, ls.z + 0.38] }, reach: 1.2, level: 2, seat: i });
+  }
+  const wh = UG_MAP.vip.waiter.home;
+  out.push({
+    id: 'vipWaiter',
+    kind: 'npc',
+    name: 'ウェイター',
+    box: { id: 'vipWaiter', min: [wh.x - 0.3, 0, wh.z - 0.3], max: [wh.x + 0.3, 1.85, wh.z + 0.3] },
+    reach: 1.4,
+    say: 'ウェイター「ようこそ。ソファにお掛けになれば、シャンパンをお持ちいたします（無料です）」',
     level: 2,
   });
   return out;
@@ -187,6 +208,11 @@ export class UndergroundMode {
   private tables = new Map<string, UgTableView>();
   /** 座っている台 */
   private seated: string | null = null;
+  /** 座っている VIP のラウンジの席（統合カジノ G9。座っていなければ null） */
+  private lounge: number | null = null;
+  /** ラウンジの席を頼んでいる途中 */
+  private loungeBusy = false;
+  private gestBtn: HTMLElement;
   /** 座った台の画面（draw があれば、地下の部屋の代わりにその 3D を描く。チンチロの丼） */
   private tableUi: { el: HTMLElement; update(v: UgTableView): void; tick(): void; dispose?(): void; jackpot?(coins: number): void; draw?(dt: number): void; bgmEnergy?(): number } | null = null;
   /** スロットの効果音（地下にいる間ずっと。ジャックポットの知らせにも使う）。大きさは地下カジノの効果音の大きさに従う */
@@ -262,6 +288,7 @@ export class UndergroundMode {
     );
     const gestBtn = h('button', { class: 'act ug-gest-btn', type: 'button', 'aria-label': 'ジェスチャー' }, h('span', { class: 'act-icon' }, '🙋'), h('span', { class: 'act-label' }, '動作'));
     gestBtn.addEventListener('click', () => (this.gestPanel.hidden = !this.gestPanel.hidden));
+    this.gestBtn = gestBtn;
     this.fade = h('div', { class: 'ug-fade' });
     this.menu = new CasinoMenu({
       ask: (q, period) => this.conn.menu(q, period),
@@ -306,6 +333,12 @@ export class UndergroundMode {
     });
     // 地下 1 階のモニターは地下 1 階にいる人だけが見るので、地下 2 階の場所はいつもぼかす
     this.scene.placeB1 = (w) => bigWinPlace(w, false);
+    // VIP のラウンジ: ウェイターがシャンパンを渡した（自分なら知らせる。統合カジノ G9）
+    this.scene.vip.onServed = (seat, pid) => {
+      const ls = UG_MAP.vip.lounge[seat]!;
+      this.sfx.playAt('glass', ls, this.ear(), { maxDist: 9 });
+      if (pid === this.myId) toast(this.o.root, '🥂 ウェイター「シャンパンをどうぞ。ごゆっくりお過ごしください」', 'good', 3200);
+    };
     this.conn = new UgConnection(o.url, { onMessage: (m) => this.onMessage(m), onClosed: (r) => this.onClosed(r) });
     this.conn.open();
   }
@@ -335,6 +368,8 @@ export class UndergroundMode {
           const before = this.members.get(v.pid);
           if (v.pid !== this.myId && v.g && before && v.gs !== before.gs) this.sfx.playAt('gesture', v, this.ear(), { maxDist: 10 });
           this.members.set(v.pid, v);
+          // サーバーが立たせた（ラウンジの席から）
+          if (v.pid === this.myId && this.lounge !== null && v.g !== 'sit' && !this.loungeBusy) this.lounge = null;
         }
         this.syncMembers();
         break;
@@ -367,6 +402,7 @@ export class UndergroundMode {
       }
       case 'table':
         this.tableSounds(this.tables.get(m.view.id) ?? null, m.view);
+        this.vipSeats(this.tables.get(m.view.id) ?? null, m.view);
         this.tables.set(m.view.id, m.view);
         if (m.view.game === 'slot') this.scene.slots.setView(m.view);
         if (m.view.game === 'roulette') this.scene.roulette.setView(m.view);
@@ -380,6 +416,9 @@ export class UndergroundMode {
         break;
       case 'bigwin':
         this.onBigWin(m.w);
+        break;
+      case 'vres':
+        this.onVipResult(m.tb, m.r);
         break;
       case 'menu':
         this.menu.onAnswer(m);
@@ -412,6 +451,83 @@ export class UndergroundMode {
     if (!mine && !keep && this.seated === v.id) this.standUp();
     if (this.seated === v.id) this.tableUi?.update(v);
     if (this.cardFor === v.id) this.cardFor = null;
+  }
+
+  // ───────────── VIP HIGH ROLLER（統合カジノ G9 2026-12-15） ─────────────
+
+  /** 専属ディーラーの台: 座った人に挨拶・立った人にお礼（はじめて台の様子が届いたときは、もう座っている人に挨拶しない） */
+  private vipSeats(prev: UgTableView | null, v: UgTableView): void {
+    const def = ugTable(v.id);
+    if (!def?.host || !prev) return;
+    const ids = (x: UgTableView) => new Set(seatsOf(x).flatMap((s) => (s ? [s.pid] : [])));
+    const before = ids(prev);
+    const after = ids(v);
+    for (const pid of after) if (!before.has(pid)) this.vipHost(def, pid, 'greet');
+    for (const pid of before) if (!after.has(pid)) this.vipHost(def, pid, 'bye');
+  }
+
+  private vipHost(def: UgTableDef, pid: string, kind: 'greet' | 'bye' | 'clap' | 'nod', seed = 0): void {
+    const name = this.members.get(pid)?.name ?? (pid === this.myId ? this.o.companyName : '');
+    const line = this.scene.vip.react(def.id, kind, name, hashSeed(pid) + seed);
+    // 自分への言葉は画面にも出す（台の画面に座っていると 3D の吹き出しが見えないので）
+    if (line && pid === this.myId) toast(this.o.root, `♛ ${def.host!.name}「${line}」`, kind === 'clap' ? 'good' : 'info', 4200);
+  }
+
+  /** VIP の台の勝負の結果（地下 2 階の人にだけ届く）: 大きく勝った人に拍手、勝った人にうなずく */
+  private onVipResult(tb: string, r: readonly { pid: string; name: string; net: number }[]): void {
+    const def = ugTable(tb);
+    if (!def?.host) return;
+    // いちばん大きく勝った人に反応する（同時に何人も勝ったときは拍手を優先）
+    let best: { pid: string; net: number; cheer: 'clap' | 'nod' } | null = null;
+    for (const x of r) {
+      const cheer = vipCheer(def, x.net);
+      if (!cheer) continue;
+      if (!best || (cheer === 'clap' && best.cheer !== 'clap') || (cheer === best.cheer && x.net > best.net)) best = { pid: x.pid, net: x.net, cheer };
+    }
+    if (best) this.vipHost(def, best.pid, best.cheer, Math.floor(best.net / 1e6));
+  }
+
+  private requestLounge(seat: number): Promise<Extract<UgServerMsg, { t: 'res' }>> {
+    const rid = `l${Date.now().toString(36)}${(++this.ridSeq).toString(36)}`;
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        this.pending.delete(rid);
+        resolve({ t: 'res', rid, ok: false, reason: '応答がありません。通信を確かめてください' });
+      }, 10_000);
+      this.pending.set(rid, (r) => {
+        window.clearTimeout(timer);
+        resolve(r);
+      });
+      this.conn.lounge(rid, seat);
+    });
+  }
+
+  /** ラウンジの席に座る（サーバーが席の所へ動かす。向きは席の向き） */
+  private async sitLounge(seat: number): Promise<void> {
+    if (this.loungeBusy || this.lounge !== null || this.seated) return;
+    this.loungeBusy = true;
+    const r = await this.requestLounge(seat);
+    this.loungeBusy = false;
+    if (!r.ok) {
+      toast(this.o.root, r.reason ?? '座れませんでした', 'warn', 3000);
+      return;
+    }
+    const ls = UG_MAP.vip.lounge[seat]!;
+    this.lounge = seat;
+    this.pos = { x: ls.x, z: ls.z };
+    this.o.controls.yaw = ls.yaw;
+    this.o.controls.pitch = -0.08;
+    this.gestPanel.hidden = true;
+    this.sfx.play('uiOpen');
+  }
+
+  /** ラウンジの席を立つ（サーバーが席の前へ動かす） */
+  private async standLounge(): Promise<void> {
+    if (this.loungeBusy || this.lounge === null) return;
+    this.loungeBusy = true;
+    const r = await this.requestLounge(-1);
+    this.loungeBusy = false;
+    if (r.ok) this.lounge = null;
   }
 
   private requestTable(table: string, op: UgTableOp): Promise<Extract<UgServerMsg, { t: 'res' }>> {
@@ -862,9 +978,16 @@ export class UndergroundMode {
   }
 
   private press(): void {
+    if (this.lounge !== null) {
+      void this.standLounge();
+      return;
+    }
     const t = this.focus;
     if (!t || this.leaving || !this.welcomed) return;
     switch (t.kind) {
+      case 'lounge':
+        void this.sitLounge(t.seat!);
+        return;
       case 'elevator':
         this.leave();
         return;
@@ -1082,12 +1205,14 @@ export class UndergroundMode {
     c.update();
     let moving = false;
     // 席を立った・台にめり込んだ: いちばん近い歩ける所へ出す（椅子にめり込んで動けなくなっていた。オーナーの指摘 2026-12-02）
-    if (!this.seated && this.welcomed) {
+    if (!this.seated && this.lounge === null && this.welcomed) {
       const out = ugEscape(this.pos, BALANCE.player.radius);
       if (out !== this.pos) this.pos = out;
     }
+    // ラウンジのソファに座っている間: 歩こうとしたら立つ（統合カジノ G9）
+    if (this.lounge !== null && c.enabled && (Math.abs(c.forward) > 0.2 || Math.abs(c.strafe) > 0.2)) void this.standLounge();
     // 席に座っている間は歩かない（見回すのはできる）
-    if (c.enabled && !this.seated) {
+    if (c.enabled && !this.seated && this.lounge === null) {
       const speed = BALANCE.player.walkSpeed;
       const fx = Math.sin(c.yaw);
       const fz = Math.cos(c.yaw);
@@ -1106,7 +1231,8 @@ export class UndergroundMode {
       this.doorTimer -= dt;
       if (this.doorTimer <= 0) this.scene.elevatorOpen = false;
     }
-    this.scene.setCamera(this.pos.x, this.pos.z, c.yaw, c.pitch, moving, dt, this.seated ? 1.22 : undefined);
+    this.scene.setCamera(this.pos.x, this.pos.z, c.yaw, c.pitch, moving, dt, this.seated ? EYE_SEAT : this.lounge !== null ? EYE_SOFA : undefined);
+    this.gestBtn.hidden = this.lounge !== null;
     this.tableUi?.tick();
     this.updateBgm(dt);
     if (this.welcomed && !this.leaving && !this.exited) {
@@ -1178,15 +1304,23 @@ export class UndergroundMode {
         if (distToBox(this.pos, tg.box) < 0.7) best = tg;
       }
     }
-    const inReach = !!best && distToBox(this.pos, best.box) <= best.reach && !this.seated && !this.traveling;
+    const inReach = !!best && distToBox(this.pos, best.box) <= best.reach && !this.seated && this.lounge === null && !this.traveling;
     this.focus = inReach ? best : null;
     const shown = best && !best.secret ? best : null;
     this.crosshair.className = `crosshair${shown ? (inReach ? ' active' : ' far') : ''}`;
     this.focusLabel.textContent = shown ? shown.name : '';
     const f = this.focus;
-    if (!f || this.leaving) {
+    if (this.lounge !== null && !this.leaving) {
+      // ラウンジに座っている間は「立つ」だけ
+      this.actBtn.hidden = false;
+      this.actBtn.replaceChildren(h('span', { class: 'act-icon' }, '🚶'), h('span', { class: 'act-label' }, '立つ'));
+      this.actBtn.setAttribute('aria-label', '立つ');
+      this.actBtn.dataset.ugLounge = String(this.lounge);
+    } else if (!f || this.leaving) {
+      delete this.actBtn.dataset.ugLounge;
       this.actBtn.hidden = true;
     } else {
+      delete this.actBtn.dataset.ugLounge;
       this.actBtn.hidden = false;
       const [icon, label] =
         f.kind === 'elevator'
@@ -1201,7 +1335,9 @@ export class UndergroundMode {
                   ? ['🤝', '取引を申し込む']
                   : f.kind === 'npc'
                     ? ['💬', '話す']
-                    : ['🥃', '話す'];
+                    : f.kind === 'lounge'
+                      ? ['🛋️', '座る']
+                      : ['🥃', '話す'];
       this.actBtn.replaceChildren(h('span', { class: 'act-icon' }, icon), h('span', { class: 'act-label' }, label));
       this.actBtn.setAttribute('aria-label', label);
     }
@@ -1623,6 +1759,13 @@ function chLastSeq(v: Extract<UgTableView, { game: 'chinchiro' }>): number {
   for (const t of v.dealer.throws) m = Math.max(m, t.seq);
   for (const s of v.seats) for (const t of s?.throws ?? []) m = Math.max(m, t.seq);
   return m;
+}
+
+/** せりふを選ぶ種（pid から。どの画面でも同じ人には同じ言い回し） */
+function hashSeed(id: string): number {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
+  return Math.abs(h);
 }
 
 /** 台の席（スロットは 1 席） */

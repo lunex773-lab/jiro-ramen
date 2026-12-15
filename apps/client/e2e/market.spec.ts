@@ -139,6 +139,7 @@ import {
   ugLeave as ugLeaveCore,
   ugGate,
   ugGateCheck,
+  ugLoungeNear,
   ugRenew,
   type UgGateId,
   UG_MAP,
@@ -3862,4 +3863,162 @@ test('クラップス（統合カジノ G8 2026-12-15）: 中央 2 段目の東�
   // 立つと高級カジノの曲に戻る
   await expect(ug).toHaveAttribute('data-bgm', 'grand');
   expect(CR.rollMs).toBe(3600);
+});
+
+test('VIP HIGH ROLLER（統合カジノ G9 2026-12-15）: 24m×14m の部屋に専用の台（ルーレット・BJ ¥1億〜・ポーカー ¥5,000万/1億）と専属ディーラー（名前つき）。座った人に会社名で挨拶し、大きく勝つと拍手。ラウンジのソファに座るとウェイターがシャンパンを運び、歩こうとすると立つ', async ({ page }) => {
+  test.setTimeout(240_000);
+  const mock = mockMarket(page);
+  await mock.install();
+  const V = UG_MAP.floors.find((f) => f.id === 'vip')!.z0;
+  const bj = bjNewTable('vbj1', 100_000_000, () => 0);
+  const lounge: number[] = [];
+  let push: ((m: unknown) => void) | null = null;
+  const me = { pid: 'u1', name: '大富豪亭', x: 0, z: -3.8, yaw: 0, mv: false, g: null as string | null, gs: 0 };
+  // ほかの人: ライバル亭はひじ掛け椅子に前から座っている（グラスを持っている）、株式会社とんこつはポーカーの台のそば
+  const a5 = UG_MAP.vip.lounge[5]!;
+  const others = [
+    { pid: 'u2', name: 'ライバル亭', x: a5.x, z: a5.z, yaw: a5.yaw, mv: false, g: 'sit', gs: 1 },
+    { pid: 'u3', name: '株式会社とんこつ', x: 2.6, z: V + 9.6, yaw: Math.PI / 2, mv: false, g: null, gs: 0 },
+  ];
+  await page.routeWebSocket(/\/underground\/ws/, (ws) => {
+    push = (m) => ws.send(JSON.stringify(m));
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw)) as { t: string; [k: string]: unknown };
+      if (m.t === 'hello') {
+        ws.send(JSON.stringify({ t: 'welcome', you: 'u1', name: '大富豪亭', spawn: { x: 0, z: -3.8, yaw: 0 }, members: [me, ...others] }));
+        ws.send(JSON.stringify({ t: 'table', view: bjView(bj) }));
+      }
+      if (m.t === 'lounge') {
+        // 本物のサーバーと同じく、近さを確かめてから席の所へ動かす（立つときは席の前へ）
+        const o = m as unknown as { rid: string; seat: number };
+        lounge.push(o.seat);
+        const res = (r: Record<string, unknown>) => ws.send(JSON.stringify({ t: 'res', rid: o.rid, ...r }));
+        if (o.seat < 0) {
+          const cur = UG_MAP.vip.lounge.find((l) => l.x === me.x && l.z === me.z);
+          if (cur) Object.assign(me, { x: cur.stand.x, z: cur.stand.z, g: null });
+          ws.send(JSON.stringify({ t: 'correct', x: me.x, z: me.z }));
+          ws.send(JSON.stringify({ t: 'members', m: [me] }));
+          return res({ ok: true });
+        }
+        const ls = UG_MAP.vip.lounge[o.seat]!;
+        const at = (pos as { x: number; z: number } | null) ?? me;
+        if (!ugLoungeNear(o.seat, at, 0.6)) return res({ ok: false, reason: '席に近づいてください' });
+        Object.assign(me, { x: ls.x, z: ls.z, yaw: ls.yaw, g: 'sit', gs: me.gs + 1 });
+        ws.send(JSON.stringify({ t: 'correct', x: ls.x, z: ls.z }));
+        ws.send(JSON.stringify({ t: 'members', m: [me] }));
+        res({ ok: true });
+      }
+      if (m.t === 'pos') pos = { x: m.x as number, z: m.z as number };
+      if (m.t === 'leave') {
+        ws.close();
+        setTimeout(() => ugLeaveCore(mock.market!, playerCompany(mock.market!, 'u1')!.id), 400);
+      }
+    });
+  });
+  let pos: { x: number; z: number } | null = null;
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('大富豪亭');
+  await lobby.locator('[data-create-market]').click();
+  await page.locator('.screen.market [data-market-play]').click();
+  await expect(page.locator('.hud-top')).toBeVisible();
+  type App = { host: { state: GameState; speed: number; tick(dt: number): void; act(a: Action): Promise<{ ok: boolean }> }; debugFace(id: string): boolean; ug: { pos: { x: number; z: number }; area: string | null } | null; controls: { yaw: number; pitch: number } };
+  await page.evaluate(async () => {
+    const h = (window as unknown as { __jiro: App }).__jiro.host;
+    await h.act({ type: 'openShop' });
+    h.speed = 3;
+    for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
+  });
+  await expect.poll(() => mock.commits.length).toBe(1);
+  await expect.poll(() => playerCompany(mock.market!, 'u1')!.openDay?.gameDate ?? null).toBe(2);
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('elevator'))).toBe(true);
+  await page.locator('.act[aria-label^="エレベーターに乗る"]').click();
+  const ug = page.locator('[data-underground]');
+  await expect(ug).toBeVisible();
+  await expect(ug.locator('.ug-fade')).toBeHidden();
+  const goTo = async (x: number, z: number, yaw: number, pitch: number, wait = 900) => {
+    await page.evaluate(
+      ([x, z, yaw, pitch]) => {
+        const a = (window as unknown as { __jiro: App }).__jiro;
+        a.ug!.pos = { x, z };
+        a.controls.yaw = yaw;
+        a.controls.pitch = pitch;
+      },
+      [x, z, yaw, pitch] as const,
+    );
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.area)).toBe('vip');
+    await page.waitForTimeout(wait);
+  };
+  const look = (yaw: number, pitch: number) =>
+    page.evaluate(
+      ([yaw, pitch]) => {
+        const a = (window as unknown as { __jiro: App }).__jiro;
+        a.controls.yaw = yaw;
+        a.controls.pitch = pitch;
+      },
+      [yaw, pitch] as const,
+    );
+  // 部屋を見回す（扉から北・ラウンジ・専用の台・シャンパンバー・ポーカー）
+  await goTo(0, V + 1.4, 0, 0.02);
+  await expect(ug).toHaveAttribute('data-ug-level', 'vip');
+  await expect(ug.locator('.ug-title')).toContainText('VIP HIGH ROLLER');
+  await shot(page, 'g9-1-entrance');
+  await goTo(-4.6, V + 9.8, Math.atan2(-5.4, -4.8), -0.12);
+  await shot(page, 'g9-2-lounge');
+  await goTo(-0.8, V + 7.4, Math.PI / 2, -0.08);
+  await shot(page, 'g9-3-tables');
+  await goTo(-6.4, V + 9.6, Math.atan2(-3.8, 3.3), -0.05);
+  await shot(page, 'g9-4-bar');
+  await goTo(0.9, V + 6.6, -Math.PI / 2, -0.25);
+  await shot(page, 'g9-5-poker');
+  // ラウンジのソファ（西の壁ぞいの 1 番目）に座る
+  const act = ug.locator('.ug-act');
+  const s0 = UG_MAP.vip.lounge[0]!;
+  await goTo(s0.stand.x + 0.2, s0.stand.z, -Math.PI / 2, -0.55);
+  await expect(ug.locator('.focus-label')).toHaveText('ソファ');
+  await expect(act).toHaveAttribute('aria-label', '座る');
+  await act.click();
+  await expect(act).toHaveAttribute('aria-label', '立つ');
+  await expect(act).toHaveAttribute('data-ug-lounge', '0');
+  expect(lounge).toEqual([0]);
+  const p1 = await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.pos);
+  expect(p1).toEqual({ x: s0.x, z: s0.z });
+  // ソファから部屋を見る（ウェイターがバーのわきから来る）
+  await look(0.55, -0.12);
+  await page.waitForTimeout(5200);
+  await shot(page, 'g9-6-waiter-coming');
+  await look(Math.PI / 2 + 0.35, -0.2);
+  await expect(page.locator('.toast').filter({ hasText: 'シャンパンをどうぞ' })).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(300);
+  await shot(page, 'g9-7-served');
+  // 座っている間は「立つ」だけ（身ぶりのボタンは出さない）。歩こうとすると立つ（ここではボタンで）
+  await expect(ug.locator('.ug-gest-btn')).toBeHidden();
+  await act.click();
+  await expect(act).not.toHaveAttribute('data-ug-lounge');
+  expect(lounge).toEqual([0, -1]);
+  const p2 = await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.pos);
+  expect(p2).toEqual(s0.stand);
+  await expect(ug.locator('.ug-gest-btn')).toBeVisible();
+  // 専属ディーラー: 株式会社とんこつが BJ に座ると、エレナが会社名で挨拶しておじぎ（頭の上に吹き出し）
+  const vbj = UG_MAP.tables.find((t) => t.id === 'vbj1')!;
+  expect(vbj.host).toEqual({ name: 'エレナ', female: true });
+  expect(vbj.minBet).toBe(100_000_000);
+  await goTo(2.4, V + 10.2, Math.PI / 2, -0.12, 200);
+  bjSit(bj, 'u3', '株式会社とんこつ', Date.now());
+  push!({ t: 'table', view: bjView(bj) });
+  await page.waitForTimeout(900);
+  await shot(page, 'g9-8-greet');
+  // 大きく勝つと拍手（台の最低額の 5 倍以上）
+  push!({ t: 'vres', tb: 'vbj1', r: [{ pid: 'u3', name: '株式会社とんこつ', net: 600_000_000 }] });
+  await page.waitForTimeout(1200);
+  await shot(page, 'g9-9-clap');
+  // 自分が大きく勝ったときは、画面にもディーラーの言葉を出す
+  push!({ t: 'vres', tb: 'vbj1', r: [{ pid: 'u1', name: '大富豪亭', net: 500_000_000 }] });
+  await expect(page.locator('.toast').filter({ hasText: '♛ エレナ「' }).filter({ hasText: '大富豪亭' })).toBeVisible();
 });

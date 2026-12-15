@@ -11,6 +11,7 @@ import {
   UG_MAP,
   ugAreaAt,
   ugLevelOf,
+  ugLoungeSeatAt,
   ugWalls,
   type UgFloor,
   type UgGateId,
@@ -24,6 +25,7 @@ import {
   type BigWin,
 } from '@jiro/core';
 import { createCharacter, type CharacterAct, type CharacterModel } from '../render/models/character';
+import { createHeldItem } from '../render/models/props';
 import { cached, GeoBuilder, meshesFromMerged } from '../render/models/common';
 import { canvasTexture } from '../render/models/textures';
 import { createWeapon } from '../render/models/weapons';
@@ -35,6 +37,8 @@ import { RouletteCorner } from './roulette-corner';
 import { BaccaratCorner } from './baccarat-corner';
 import { SicboCorner } from './sicbo-corner';
 import { CrapsCorner } from './craps-corner';
+import { VipLife } from './vip-life';
+import { buildVipRoom } from './vip-room';
 
 const HORIZONTAL_FOV = 100;
 
@@ -43,6 +47,8 @@ function chinDealer(def: UgNpcDef): boolean {
   return !!def.tableId && UG_MAP.tables.find((t) => t.id === def.tableId)?.game === 'chinchiro';
 }
 const EYE = 1.58;
+/** ラウンジのソファ・ひじ掛け椅子に座った人を下げる量（座面は椅子より 0.1m 低い。grand-scene.ts の VIP_SOFA） */
+const LOUNGE_SINK = -0.1;
 
 function std(key: string, p: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
   return cached('ugmat:' + key, () => new THREE.MeshStandardMaterial(p));
@@ -783,12 +789,15 @@ function buildElevator(b: GeoBuilder, car: UgRect = UG_MAP.elevator.car, interio
 }
 
 interface CharEntry {
+  pid: string;
   model: CharacterModel;
   shown: THREE.Vector3;
   target: THREE.Vector3;
   yaw: number;
   mv: boolean;
   g: UgGesture | null;
+  /** VIP のラウンジの席（座っていなければ -1） */
+  lounge: number;
 }
 
 /** 点光源の置き場所（階ごと 6 個。x, y, z, 色, 強さ, 届く距離） */
@@ -812,6 +821,20 @@ const LIGHTS: Record<UgLevel, (readonly [number, number, number, string, number,
   ],
 };
 
+/** VIP の部屋にいる間の点光源（統合カジノ G9: まん中のシャンデリア・ルーレット・BJ・ポーカー・ラウンジ・シャンパンバー） */
+const VIP_LIGHTS: (readonly [number, number, number, string, number, number])[] = (() => {
+  const V = UG_MAP.floors.find((f) => f.id === 'vip')!.z0;
+  const at = (id: string) => UG_MAP.tables.find((t) => t.id === id)!.pos;
+  return [
+    [0, 3.7, V + 7, '#ffe2b0', 30, 14],
+    [at('vrl1').x, 3.3, at('vrl1').z, '#ffd9a0', 20, 8],
+    [at('vbj1').x, 3.3, at('vbj1').z, '#ffd9a0', 20, 8],
+    [at('vpk1').x, 3.3, at('vpk1').z, '#ffd9a0', 22, 9],
+    [-9.4, 3.2, V + 6.8, '#ffb27a', 22, 10],
+    [-10.3, 3.0, V + 12.2, '#ffc890', 14, 7],
+  ] as const;
+})();
+
 const GESTURE_ACT: Record<UgGesture, CharacterAct | null> = { greet: 'bow', wave: 'wave', clap: 'clap', yes: 'nod', no: 'shake', sit: null };
 
 function hashId(id: string): number {
@@ -825,6 +848,13 @@ export class UgScene {
   readonly camera = new THREE.PerspectiveCamera(72, 1, 0.05, 80);
   private members = new Map<string, CharEntry>();
   private npcs: { def: UgNpcDef; model: CharacterModel }[] = [];
+  /** VIP の専属ディーラーの挨拶・拍手と、ラウンジのウェイター（統合カジノ G9） */
+  readonly vip = new VipLife();
+  /** 今の点光源の置き場所（階ごと。地下 2 階は VIP の部屋の中だけ別） */
+  private lightSet: UgLevel | 'vip' = 1;
+  /** 自分の pid（ラウンジでウェイターから受け取ったグラスを、一人称の視点の右下に出す） */
+  private myId = '';
+  private fpFlute: THREE.Object3D | null = null;
   private leafL: THREE.Group;
   private leafR: THREE.Group;
   private slide = 0;
@@ -865,6 +895,8 @@ export class UgScene {
 
   constructor(private renderer: THREE.WebGLRenderer) {
     this.camera.rotation.order = 'YXZ';
+    // 一人称の手もとの物（シャンパンのグラス）をカメラの子にするため、カメラも場面に入れる
+    this.scene.add(this.camera);
     this.scene.background = new THREE.Color('#050404');
     this.scene.fog = new THREE.Fog('#050404', 18, 52);
     const b = new GeoBuilder();
@@ -888,6 +920,7 @@ export class UgScene {
     // 地下 2 階（高級カジノ・VIP）
     const L2 = this.levels[2];
     const grand = buildGrand(b2);
+    buildVipRoom(b2);
     const car2 = UG_MAP.floors.find((f) => f.id === 'liftB2Car')!;
     const el2 = buildElevator(b2, car2, false);
     this.b2LeafL = el2.leafL;
@@ -931,12 +964,19 @@ export class UgScene {
       this.scene.add(l);
       this.lights.push(l);
     }
-    // NPC（バーテンダー・ディーラー・商人・VIP の受付）
+    // NPC（バーテンダー・ディーラー・商人・VIP の受付・VIP のウェイター）
     for (const def of UG_MAP.npcs) {
-      // 高級カジノのディーラーはタキシード（統合カジノ G4）
-      const look = def.role === 'merchant' ? 'merchant' : def.role === 'dealer' && ugLevelOf(def.pos) === 2 ? 'croupier' : 'bartender';
-      const model = createCharacter({ kind: 'customer', seed: hashId(def.id), look });
-      model.setLabel(def.role === 'merchant' ? '商人' : def.role === 'bartender' ? 'バーテンダー' : def.role === 'concierge' ? 'VIP 受付' : null);
+      // 高級カジノのディーラーはタキシード（統合カジノ G4）。VIP の専属ディーラーは白のジャケットで、名札は名前（G9）
+      const host = def.role === 'dealer' ? UG_MAP.tables.find((t) => t.id === def.tableId && t.host) : undefined;
+      const look = def.role === 'merchant' ? 'merchant' : host ? 'vip_dealer' : def.role === 'waiter' ? 'waiter' : def.role === 'dealer' && ugLevelOf(def.pos) === 2 ? 'croupier' : 'bartender';
+      const model = createCharacter({ kind: 'customer', seed: hashId(def.id), look, ...(host?.host ? { female: host.host.female } : {}) });
+      model.setLabel(def.role === 'merchant' ? '商人' : def.role === 'bartender' ? 'バーテンダー' : def.role === 'concierge' ? 'VIP 受付' : def.role === 'waiter' ? 'ウェイター' : host ? host.host!.name : null);
+      if (host) this.vip.addHost(host, model);
+      if (def.role === 'waiter') {
+        this.vip.setWaiter(model);
+        this.levels[2].add(model.group);
+        continue;
+      }
       // チンチロの親は座布団に座る（座る形のまま床まで下げる。脚は卓と床に隠れる）
       model.group.position.set(def.pos.x, chinDealer(def) ? -0.34 : 0, def.pos.z);
       model.group.rotation.y = def.yaw;
@@ -971,14 +1011,20 @@ export class UgScene {
     const lv = this.level;
     this.levels[1].visible = lv === 1;
     this.levels[2].visible = lv === 2;
-    LIGHTS[lv].forEach(([x, y, z, color, intensity, dist], i) => {
+    this.placeLights(lv);
+    (this.scene.fog as THREE.Fog).far = lv === 2 ? 62 : 52;
+  }
+
+  /** 点光源を置き直す（VIP の部屋は扉で仕切られているので、入ったら部屋の中の 6 か所に置く） */
+  private placeLights(set: UgLevel | 'vip'): void {
+    this.lightSet = set;
+    (set === 'vip' ? VIP_LIGHTS : LIGHTS[set]).forEach(([x, y, z, color, intensity, dist], i) => {
       const l = this.lights[i]!;
       l.position.set(x, y, z);
       l.color.set(color);
       l.intensity = intensity;
       l.distance = dist;
     });
-    (this.scene.fog as THREE.Fog).far = lv === 2 ? 62 : 52;
   }
 
   /** 画面の大きさに合わせる（お店の画面と同じ画角の決め方） */
@@ -1011,7 +1057,16 @@ export class UgScene {
   /** 地下にいるほかの人を合わせる（自分は描かない） */
   syncMembers(list: Iterable<UgMemberView>, myId: string): void {
     const seen = new Set<string>();
+    // VIP のラウンジの席に座っている人（自分もふくむ。ウェイターが運ぶ順）。今はじめて見た人は、前から座っていた人
+    const occ = new Map<number, string>();
+    const fresh = new Set<string>();
+    this.myId = myId;
     for (const m of list) {
+      const ls = m.g === 'sit' ? ugLoungeSeatAt(m) : -1;
+      if (ls >= 0) {
+        occ.set(ls, m.pid);
+        if (m.pid !== myId && !this.members.has(m.pid)) fresh.add(m.pid);
+      }
       if (m.pid === myId) continue;
       seen.add(m.pid);
       let c = this.members.get(m.pid);
@@ -1019,7 +1074,7 @@ export class UgScene {
         const model = createCharacter({ kind: 'player', seed: hashId(m.pid) });
         model.setLabel(m.name);
         this.scene.add(model.group);
-        c = { model, shown: new THREE.Vector3(m.x, 0, m.z), target: new THREE.Vector3(m.x, 0, m.z), yaw: m.yaw, mv: m.mv, g: m.g };
+        c = { pid: m.pid, model, shown: new THREE.Vector3(m.x, 0, m.z), target: new THREE.Vector3(m.x, 0, m.z), yaw: m.yaw, mv: m.mv, g: m.g, lounge: -1 };
         model.group.position.copy(c.shown);
         this.members.set(m.pid, c);
       }
@@ -1030,7 +1085,9 @@ export class UgScene {
       c.mv = m.mv;
       if (c.g !== m.g) c.model.setAct(m.g ? GESTURE_ACT[m.g] : null);
       c.g = m.g;
+      c.lounge = m.g === 'sit' ? ugLoungeSeatAt(m) : -1;
     }
+    this.vip.setSeated(occ, fresh);
     for (const [pid, c] of this.members) {
       if (seen.has(pid)) continue;
       this.scene.remove(c.model.group);
@@ -1053,8 +1110,13 @@ export class UgScene {
       // 4Hz で届く位置の間をなめらかにつなぐ
       c.shown.lerp(c.target, Math.min(1, dt * 8));
       c.model.group.position.copy(c.shown);
+      // ラウンジのソファは椅子より低い（深く沈む）。体は席の向きのまま（見回しても体は回さない）。グラスはウェイターから受け取ってから
+      const seat = c.lounge >= 0 ? UG_MAP.vip.lounge[c.lounge] : undefined;
+      if (seat) c.model.group.position.y = LOUNGE_SINK;
+      c.model.setHeld(seat && this.vip.hasFlute(c.pid) ? 'flute' : null);
+      const goal = seat ? seat.yaw : c.yaw;
       const cur = c.model.group.rotation.y;
-      const d = Math.atan2(Math.sin(c.yaw - cur), Math.cos(c.yaw - cur));
+      const d = Math.atan2(Math.sin(goal - cur), Math.cos(goal - cur));
       c.model.group.rotation.y = cur + d * Math.min(1, dt * 10);
       const walking = c.mv || c.shown.distanceTo(c.target) > 0.05;
       c.model.update(c.g === 'sit' && !walking ? 'sit' : walking ? 'walk' : 'stand', t, dt);
@@ -1064,6 +1126,24 @@ export class UgScene {
       n.model.group.visible = sameRoom(n.def.pos);
       if (n.model.group.visible) n.model.update(n.def.role === 'bartender' ? 'work' : chinDealer(n.def) ? 'sit' : 'stand', t, dt);
     }
+    // VIP: ディーラーの吹き出し・ウェイター（統合カジノ G9）。点光源は VIP の部屋に入ったら部屋の中へ
+    this.vip.update(t, dt, room === 'vip');
+    // 自分がグラスを受け取ったら、視点の右下にグラス（ときどき口もとへ運ぶ）
+    const fp = this.level === 2 && !!this.myId && this.vip.hasFlute(this.myId);
+    if (fp && !this.fpFlute) {
+      this.fpFlute = createHeldItem('flute');
+      this.camera.add(this.fpFlute);
+    }
+    if (this.fpFlute) {
+      this.fpFlute.visible = fp;
+      if (fp) {
+        const sip = Math.max(0, Math.sin(t * 0.42)) ** 8;
+        this.fpFlute.position.set(0.25 - sip * 0.18, -0.27 + sip * 0.15, -0.46 + sip * 0.14);
+        this.fpFlute.rotation.set(sip * 0.6, 0, 0.06 + sip * 0.12);
+      }
+    }
+    const set = room === 'vip' ? 'vip' : this.level;
+    if (set !== this.lightSet) this.placeLights(set);
     // スロットの台の画面・ジャックポットの演出（当たると地下じゅうの照明が金色に脈打つ）
     this.slots.update(t, dt);
     this.roulette.update(dt);
@@ -1126,6 +1206,7 @@ export class UgScene {
     this.boards[2].dispose();
     for (const c of this.members.values()) c.model.dispose();
     for (const n of this.npcs) n.model.dispose();
+    this.vip.dispose();
     this.members.clear();
     this.scene.clear();
   }

@@ -5,7 +5,7 @@
 // 台の下の敷物、壁の絵と壁付け灯、鉢植え。スロットの台は slot-scene.ts
 
 import * as THREE from 'three';
-import { rlColor, UG_B2_Z, UG_BC_BOARD, UG_MAP, UG_RL_WHEEL_A, ugLevelOf, type UgArea, type UgRect, type UgTableDef, type Vec2 } from '@jiro/core';
+import { rlColor, UG_B2_Z, UG_BC_BOARD, UG_MAP, UG_RL_WHEEL_A, ugIsVipTable, ugLevelOf, type UgArea, type UgRect, type UgTableDef, type Vec2 } from '@jiro/core';
 import { cached, GeoBuilder, meshesFromMerged } from '../render/models/common';
 import { canvasTexture } from '../render/models/textures';
 import { RLW } from './roulette-wheel';
@@ -13,7 +13,7 @@ import { BC_BOARD_SCREEN } from './baccarat-corner';
 
 const B2 = UG_B2_Z;
 
-function std(key: string, p: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
+export function std(key: string, p: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
   return cached('uggmat:' + key, () => new THREE.MeshStandardMaterial(p));
 }
 
@@ -119,7 +119,7 @@ function runnerTex(): THREE.CanvasTexture {
 }
 
 /** 文字の看板（金の文字・黒地）。光る素材にする */
-function signMat(key: string, lines: { text: string; size: number; color?: string }[], w = 1024, h = 256, bg = '#0b0806'): THREE.MeshStandardMaterial {
+export function signMat(key: string, lines: { text: string; size: number; color?: string }[], w = 1024, h = 256, bg = '#0b0806'): THREE.MeshStandardMaterial {
   return cached('uggsign:' + key, () => {
     const tex = canvasTexture(
       w,
@@ -169,6 +169,7 @@ export const G = {
   darkWood: () => std('darkWood', { color: '#22130b', roughness: 0.4, metalness: 0.05 }),
   doorWood: () => std('doorWood', { color: '#2e170c', roughness: 0.32, metalness: 0.08 }),
   leatherRed: () => std('leatherRed', { color: '#5a1018', roughness: 0.5 }),
+  ivoryLeather: () => std('ivoryLeather', { color: '#e4d8c0', roughness: 0.42 }),
   black: () => std('black', { color: '#080808', roughness: 0.5 }),
   ceiling: () => std('ceiling', { color: '#140d08', roughness: 0.9 }),
   mirror: () => std('mirror', { color: '#40362c', roughness: 0.05, metalness: 1 }),
@@ -203,10 +204,10 @@ export interface GrandParts {
   vipInner: { g: THREE.Group; sign: number }[];
 }
 
-const rectC = (r: UgRect) => ({ x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2, w: r.x1 - r.x0, d: r.z1 - r.z0 });
+export const rectC = (r: UgRect) => ({ x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2, w: r.x1 - r.x0, d: r.z1 - r.z0 });
 
 /** シャンデリア（金の輪 2 段・水晶の粒・まん中の光る玉・天井からの鎖） */
-function chandelier(b: GeoBuilder, x: number, z: number, ceil: number, r: number): void {
+export function chandelier(b: GeoBuilder, x: number, z: number, ceil: number, r: number): void {
   const y = ceil - 1.4;
   b.cyl(G.gold(), 0.015, 0.015, 1.1, 6, { x, y: ceil - 1.1, z });
   b.add(G.gold(), new THREE.TorusGeometry(r, 0.035, 8, 40), { x, y, z, rx: Math.PI / 2 });
@@ -246,7 +247,7 @@ function pillar(b: GeoBuilder, x: number, z: number, h: number): void {
 }
 
 /** 金の縁取りの敷物（床の上に薄く） */
-function rug(b: GeoBuilder, mat: THREE.Material, r: UgRect, edge = 0.08): void {
+export function rug(b: GeoBuilder, mat: THREE.Material, r: UgRect, edge = 0.08): void {
   const c = rectC(r);
   b.box(G.gold(), c.w, 0.008, c.d, { x: c.x, y: 0.004, z: c.z });
   b.box(mat, c.w - edge * 2, 0.012, c.d - edge * 2, { x: c.x, y: 0.006, z: c.z, uv: 2 });
@@ -278,7 +279,9 @@ function vipLeaf(group: THREE.Group, hingeX: number, z: number, w: number, h: nu
 // ───────────────────────── 高額テーブル（G4） ─────────────────────────
 
 /** 羅紗の色（台ごと。¥100,000 は深い緑、¥1,000,000 はボルドー、ポーカーは濃紺） */
-const FELT: Record<string, string> = { gbj1: '#0d4a33', gbj2: '#5a0f1e', gpk1: '#102a4c', gbc1: '#0b4f47' };
+const FELT: Record<string, string> = { gbj1: '#0d4a33', gbj2: '#5a0f1e', gpk1: '#102a4c', gbc1: '#0b4f47', vrl1: '#2b1650', vbj1: '#2b1650', vpk1: '#2b1650' };
+/** 羅紗の紋章の言葉（VIP の台は VIP HIGH ROLLER。統合カジノ G9） */
+const crest = (id: string) => (ugIsVipTable(UG_MAP.tables.find((t) => t.id === id)) ? 'VIP HIGH ROLLER' : 'JIRO GRAND CASINO');
 const PRINT = '#d8b45a';
 
 /** 円弧に沿って文字を置く（a0 → a1 の向きに、上が円の中心を向く） */
@@ -361,7 +364,7 @@ function bjFeltMat(id: string, minBet: number): THREE.MeshStandardMaterial {
         arcText(c, 'DEALER MUST STAND ON ALL 17s', cx, cy, R * 0.34, Math.PI / 2, "600 14px Georgia, 'Times New Roman', serif", 1.05);
         // ディーラーの側: 紋章と最低賭け金
         c.font = "700 20px Georgia, 'Times New Roman', serif";
-        c.fillText('♛  JIRO GRAND CASINO  ♛', cx, cy + R * 0.12);
+        c.fillText(`♛  ${crest(id)}  ♛`, cx, cy + R * 0.12);
         c.font = "600 15px Georgia, 'Times New Roman', serif";
         c.fillText(`MINIMUM ¥${minBet.toLocaleString('en-US')}`, cx, cy + R * 0.21);
       },
@@ -406,7 +409,7 @@ function pokerFeltMat(id: string): THREE.MeshStandardMaterial {
         c.textAlign = 'center';
         c.textBaseline = 'middle';
         c.font = "700 64px Georgia, 'Times New Roman', serif";
-        c.fillText('JIRO GRAND CASINO', 0, -6);
+        c.fillText(crest(id), 0, -6);
         c.font = "600 30px Georgia, 'Times New Roman', serif";
         c.fillText('♠  ♥  POT LIMIT HOLD’EM  ♦  ♣', 0, 44);
         c.restore();
@@ -532,7 +535,7 @@ function rouletteFeltMat(id: string, minBet: number): THREE.MeshStandardMaterial
         // 奥（ディーラーの側）: 紋章と最低額
         c.fillStyle = PRINT;
         c.font = "700 28px Georgia, 'Times New Roman', serif";
-        c.fillText('♛  JIRO GRAND CASINO  ♛', W * 0.62, oy * 0.36);
+        c.fillText(`♛  ${crest(id)}  ♛`, W * 0.62, oy * 0.36);
         c.font = "600 18px Georgia, 'Times New Roman', serif";
         c.fillText(`EUROPEAN ROULETTE  ·  MINIMUM ¥${minBet.toLocaleString('en-US')}`, W * 0.62, oy * 0.36 + 28);
       },
@@ -794,15 +797,15 @@ function sicboTableGeo(b: GeoBuilder, t: UgTableDef, ceil: number): void {
 }
 
 /** 革張りの椅子（金の脚・ボルドーの座面と背もたれ・金の縁）。卓に向く */
-function grandChair(b: GeoBuilder, p: Vec2, faceTo: Vec2): void {
+function grandChair(b: GeoBuilder, p: Vec2, faceTo: Vec2, leather: THREE.Material = G.leatherRed()): void {
   const yaw = Math.atan2(faceTo.x - p.x, faceTo.z - p.z);
   const bx = -Math.sin(yaw);
   const bz = -Math.cos(yaw);
   b.cyl(G.gold(), 0.2, 0.24, 0.04, 16, { x: p.x, y: 0, z: p.z });
   b.cyl(G.gold(), 0.045, 0.045, 0.46, 10, { x: p.x, y: 0.04, z: p.z });
-  b.box(G.leatherRed(), 0.5, 0.11, 0.48, { x: p.x, y: 0.555, z: p.z, ry: yaw });
+  b.box(leather, 0.5, 0.11, 0.48, { x: p.x, y: 0.555, z: p.z, ry: yaw });
   b.box(G.gold(), 0.52, 0.025, 0.5, { x: p.x, y: 0.495, z: p.z, ry: yaw });
-  b.box(G.leatherRed(), 0.48, 0.5, 0.08, { x: p.x + bx * 0.22, y: 0.86, z: p.z + bz * 0.22, ry: yaw });
+  b.box(leather, 0.48, 0.5, 0.08, { x: p.x + bx * 0.22, y: 0.86, z: p.z + bz * 0.22, ry: yaw });
   b.box(G.gold(), 0.5, 0.03, 0.1, { x: p.x + bx * 0.22, y: 1.12, z: p.z + bz * 0.22, ry: yaw });
 }
 
@@ -845,10 +848,15 @@ function limitSign(b: GeoBuilder, t: UgTableDef, lines: { text: string; size: nu
 
 /** 地下 2 階の BJ・ポーカーの台（地下 1 階の台と同じ形・大きさ。素材を高級に） */
 function buildGrandTables(b: GeoBuilder): void {
-  const ceil = UG_MAP.floors.find((f) => f.id === 'grand')!.h;
+  const grandH = UG_MAP.floors.find((f) => f.id === 'grand')!.h;
+  const vipH = UG_MAP.floors.find((f) => f.id === 'vip')!.h;
   for (const t of UG_MAP.tables) {
     if (ugLevelOf(t.pos) !== 2 || (t.game !== 'blackjack' && t.game !== 'holdem' && t.game !== 'roulette' && t.game !== 'baccarat' && t.game !== 'sicbo' && t.game !== 'craps')) continue;
     const side = Math.abs(Math.sin(t.yaw)) > 0.5;
+    // VIP の台（統合カジノ G9）: 天井が低い（吊り灯の竿の長さ）・椅子はアイボリーの革
+    const vip = ugIsVipTable(t);
+    const ceil = vip ? vipH : grandH;
+    const leather = vip ? G.ivoryLeather() : G.leatherRed();
     if (t.game === 'craps') {
       // クラップス（統合カジノ G8）: 桶の形の台・サイコロ・パックは動くので craps-corner.ts。ここは椅子と吊り灯
       const fx = Math.sin(t.yaw);
@@ -869,7 +877,7 @@ function buildGrandTables(b: GeoBuilder): void {
       // 椅子は台に向ける（席の正面の台の縁）
       const fx = Math.sin(t.yaw);
       const fz = Math.cos(t.yaw);
-      for (const s of t.seats) grandChair(b, s, { x: s.x + fx * 2, z: s.z + fz * 2 });
+      for (const s of t.seats) grandChair(b, s, { x: s.x + fx * 2, z: s.z + fz * 2 }, leather);
       continue;
     }
     if (t.game === 'baccarat') {
@@ -912,7 +920,7 @@ function buildGrandTables(b: GeoBuilder): void {
       limitSign(b, t, [{ text: 'POKER', size: 74 }, { text: `¥${sb.toLocaleString('en-US')} / ${bb.toLocaleString('en-US')}`, size: 52, color: '#fff0c8' }, { text: 'POT LIMIT', size: 44 }], 0.75, 0.55, 0.85);
       tableLamp(b, t, ceil, 'POKER', `¥${sb.toLocaleString('ja-JP')} / ¥${bb.toLocaleString('ja-JP')}`);
     }
-    for (const s of t.seats) grandChair(b, s, t.pos);
+    for (const s of t.seats) grandChair(b, s, t.pos, leather);
   }
 }
 
@@ -958,7 +966,7 @@ function paintingMat(k: number): THREE.MeshStandardMaterial {
 }
 
 /** 金の額縁の絵と、両わきの壁付け灯。ry は絵の向き（0: +z を向く） */
-function painting(b: GeoBuilder, x: number, z: number, y: number, w: number, h: number, ry: number, k: number): void {
+export function painting(b: GeoBuilder, x: number, z: number, y: number, w: number, h: number, ry: number, k: number): void {
   const nx = Math.sin(ry);
   const nz = Math.cos(ry);
   b.box(G.gold(), w + 0.16, h + 0.16, 0.06, { x: x + nx * 0.03, y, z: z + nz * 0.03, ry });
@@ -975,7 +983,7 @@ function painting(b: GeoBuilder, x: number, z: number, y: number, w: number, h: 
 }
 
 /** 鉢植え（金の鉢・濃い緑の葉） */
-function plant(b: GeoBuilder, p: Vec2): void {
+export function plant(b: GeoBuilder, p: Vec2): void {
   b.cyl(G.gold(), 0.3, 0.22, 0.55, 16, { x: p.x, y: 0, z: p.z });
   b.cyl(G.black(), 0.27, 0.27, 0.02, 16, { x: p.x, y: 0.54, z: p.z });
   for (let i = 0; i < 9; i++) {
@@ -1033,7 +1041,7 @@ export function buildGrand(b: GeoBuilder): GrandParts {
   rug(b, G.runner(), { x0: 12.4, z0: B2 + 6.9, x1: 14.95, z1: B2 + 13.1 }, 0.07);
   for (const p of UG_MAP.grand.spots) rug(b, G.feltIsland(), { x0: p.x - 2.1, z0: p.z - 2.4, x1: p.x + 2.1, z1: p.z + 2.4 }, 0.06);
   // 置いた台（ルーレット・バカラ・シックボー）の下にも同じ敷物（G5 で置き場所から外したときに敷物も消えていたのを戻す）
-  for (const t of UG_MAP.tables) if (ugLevelOf(t.pos) === 2 && (t.game === 'roulette' || t.game === 'baccarat' || t.game === 'sicbo' || t.game === 'craps')) rug(b, G.feltIsland(), { x0: t.pos.x - 2.1, z0: t.pos.z - 2.4, x1: t.pos.x + 2.1, z1: t.pos.z + 2.4 }, 0.06);
+  for (const t of UG_MAP.tables) if (ugLevelOf(t.pos) === 2 && !ugIsVipTable(t) && (t.game === 'roulette' || t.game === 'baccarat' || t.game === 'sicbo' || t.game === 'craps')) rug(b, G.feltIsland(), { x0: t.pos.x - 2.1, z0: t.pos.z - 2.4, x1: t.pos.x + 2.1, z1: t.pos.z + 2.4 }, 0.06);
   buildGrandTables(b);
   buildGrandDecor(b, grandFloor);
   // バー（北東の角）: カウンター・奥の酒棚と鏡・スツール
@@ -1102,33 +1110,9 @@ export function buildGrand(b: GeoBuilder): GrandParts {
   b.box(G.gold(), 5.0, 0.04, 0.06, { x: 0, y: hallFloor.h - 0.1, z: grandFloor.z0 + 0.12 });
   for (const sx of [-1, 1]) b.box(G.goldGlow(), 0.06, 2.4, 0.06, { x: sx * (hallFloor.x1 - 0.12), y: 1.6, z: hallFloor.z0 + 2.6 });
 
-  // ── VIP HIGH ROLLER ──
-  const vH = vipFloor.h;
-  chandelier(b, 0, (vipFloor.z0 + vipFloor.z1) / 2, vH, 0.9);
-  b.add(G.goldGlow(), new THREE.TorusGeometry(2.6, 0.03, 6, 48), { x: 0, y: vH - 0.08, z: (vipFloor.z0 + vipFloor.z1) / 2, rx: Math.PI / 2 });
-  // 大きな敷物（VIP の台を置く所。G9）
-  rug(b, G.runner(), { x0: -2.6, z0: vipFloor.z0 + 2, x1: 6.6, z1: vipFloor.z1 - 1.6 }, 0.1);
-  // L 字のソファ（ボルドーの革・金の脚）と黒い大理石の低いテーブル
-  for (const [i, r] of UG_MAP.vip.sofas.entries()) {
-    const c = rectC(r);
-    b.box(G.leatherRed(), c.w, 0.42, c.d, { x: c.x, y: 0.21, z: c.z });
-    if (i === 0) b.box(G.leatherRed(), 0.22, 0.5, c.d, { x: r.x0 + 0.11, y: 0.67, z: c.z });
-    else b.box(G.leatherRed(), c.w, 0.5, 0.22, { x: c.x, y: 0.67, z: r.z1 - 0.11 });
-    b.box(G.gold(), c.w + 0.02, 0.04, c.d + 0.02, { x: c.x, y: 0.02, z: c.z });
-  }
-  const tb = rectC(UG_MAP.vip.table);
-  b.box(G.marbleBlack(), tb.w, 0.05, tb.d, { x: tb.x, y: 0.42, z: tb.z, uv: 1.2 });
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.cyl(G.gold(), 0.025, 0.025, 0.395, 8, { x: tb.x + sx * (tb.w / 2 - 0.1), y: 0, z: tb.z + sz * (tb.d / 2 - 0.1) });
-  b.cyl(G.crystal(), 0.06, 0.08, 0.22, 10, { x: tb.x, y: 0.445, z: tb.z });
-  // 東の壁の酒棚（金の棚板・光る瓶）
-  const sh = rectC(UG_MAP.vip.shelf);
-  b.box(G.darkWood(), sh.w, 2.8, sh.d, { x: sh.x, y: 1.4, z: sh.z });
-  for (let k = 0; k < 4; k++) {
-    b.box(G.gold(), 0.3, 0.03, sh.d, { x: sh.x - sh.w / 2 - 0.1, y: 0.7 + k * 0.55, z: sh.z });
-    for (let i = 0; i < 12; i++) b.cyl(G.bottle(i * 3 + k), 0.035, 0.04, 0.3, 8, { x: sh.x - sh.w / 2 - 0.12, y: 0.715 + k * 0.55, z: sh.z - sh.d / 2 + 0.25 + (i * (sh.d - 0.5)) / 11 });
-  }
+  // ── VIP HIGH ROLLER ──（部屋の家具・飾りは vip-room.ts。統合カジノ G9）
   // 北の壁の紋章（金の王冠と看板）
-  b.box(signMat('vipWall', [{ text: '♛', size: 120 }, { text: 'VIP HIGH ROLLER', size: 64 }], 512, 384, '#0d1226'), 2.4, 1.8, 0.04, { x: 0, y: 2.6, z: vipFloor.z1 - 0.04, ry: Math.PI });
+  b.box(signMat('vipWall2', [{ text: '♛', size: 120 }, { text: 'VIP HIGH ROLLER', size: 50 }], 512, 384, '#0d1226'), 2.4, 1.8, 0.04, { x: 0, y: 2.6, z: vipFloor.z1 - 0.04, ry: Math.PI });
   b.box(G.gold(), 2.6, 0.05, 0.06, { x: 0, y: 3.55, z: vipFloor.z1 - 0.05 });
   b.box(G.gold(), 2.6, 0.05, 0.06, { x: 0, y: 1.65, z: vipFloor.z1 - 0.05 });
   // VIP の中の扉の枠
