@@ -1044,4 +1044,79 @@ describe('地下', () => {
       expect(t.lamp).toBe(true);
     });
   }, 120_000);
+
+  it('全国のカジノ収支ランキング（統合カジノ G10）: 0 時すぎのアラームで D1 に書き、☰ メニューの全国で同じ種類の市場の順位を返す。人がいなくなっても書く時刻のアラームは残る', async () => {
+    const a = await newPlayer('ぜ');
+    const m = await market(a);
+    const ea = await enter(a, m.marketId);
+    const w = await UgClient.open(m.marketId, ea.body.token);
+    w.send({ t: 'hello', v: UG_PROTOCOL });
+    await w.next('welcome');
+    const ug = env.UNDERGROUND.get(env.UNDERGROUND.idFromName(m.marketId));
+    type Cas = { loadStats(): Promise<Map<string, unknown>>; loadNat(now: number): Promise<{ last: number; due: number | null }>; statQueue: unknown[]; flushStats(now: number, force?: boolean): Promise<void> };
+    // 勝負が確定した（記録に入る）→ 次の 0 時すぎの時刻が決まる
+    const due = await runInDurableObject(ug, async (x: unknown) => {
+      const c = (x as { casino: Cas }).casino;
+      c.statQueue.push({ pid: a.playerId, name: ea.body.companyName, game: 'bj', table: 'bj1', net: 4321, n: 1, at: Date.now() });
+      await c.flushStats(Date.now(), true);
+      return (await c.loadNat(Date.now())).due;
+    });
+    expect(due).toBeGreaterThan(Date.now());
+    // 全国はまだ空（書くのは 0 時すぎ）
+    w.send({ t: 'menu', q: 'nrank', period: 'life' });
+    const before = await w.next('menu', (x) => x.q === 'nrank');
+    expect(before.q === 'nrank' && [before.rank.board, before.rank.scope, before.rank.rows.some((r) => r.me), before.rank.mine, before.rank.error]).toEqual(['grown', 'T', false, null, undefined]);
+    // 時刻が来た（時刻を前に倒してアラームを回す）→ D1 に書く
+    await runInDurableObject(ug, async (x: unknown) => {
+      const r = x as { casino: Cas; ctx: DurableObjectState; natCache: Map<string, unknown> };
+      (await r.casino.loadNat(Date.now())).due = Date.now() - 1;
+      r.natCache.clear();
+      await r.ctx.storage.setAlarm(Date.now() + 60_000);
+    });
+    expect(await runDurableObjectAlarm(ug)).toBe(true);
+    const rows = await env.DB.prepare('SELECT scope_key, entry, name, net, games FROM casino_agg WHERE market_id = ? ORDER BY scope_key').bind(m.marketId).all();
+    expect(rows.results.map((r) => [r.scope_key, r.entry, r.name, r.net, r.games])).toEqual([
+      ['T', 'grown', ea.body.companyName, 4321, 1],
+      [expect.stringMatching(/^W\d{4}-\d{2}-\d{2}$/), 'grown', ea.body.companyName, 4321, 1],
+    ]);
+    // ☰ メニューの全国: 本人の行に印。今週も同じ
+    for (const period of ['life', 'week'] as const) {
+      w.send({ t: 'menu', q: 'nrank', period });
+      const n = await w.next('menu', (x) => x.q === 'nrank' && x.rank.period === period);
+      if (n.q !== 'nrank') throw new Error('nrank');
+      const me = n.rank.rows.find((r) => r.me);
+      expect([me?.name, me?.net, me?.games, n.rank.board, n.rank.error]).toEqual([ea.body.companyName, 4321, 1, 'grown', undefined]);
+      expect(n.rank.total).toBeGreaterThanOrEqual(1);
+      expect(n.rank.rows.length).toBeLessThanOrEqual(100);
+    }
+    // 先週は載っていない
+    w.send({ t: 'menu', q: 'nrank', period: 'last' });
+    const last = await w.next('menu', (x) => x.q === 'nrank' && x.rank.period === 'last');
+    expect(last.q === 'nrank' && [last.rank.rows.some((r) => r.me), last.rank.mine]).toEqual([false, null]);
+    // 形の不正な問い合わせは無視する
+    w.send({ t: 'menu', q: 'nrank', period: 'month' });
+    w.send({ t: 'menu', q: 'nrank' });
+    // また遊んで、地上へ戻る（地下に誰もいない）→ 次の 0 時すぎに起きるアラームだけが残る
+    const due2 = await runInDurableObject(ug, async (x: unknown) => {
+      const c = (x as { casino: Cas }).casino;
+      c.statQueue.push({ pid: a.playerId, name: ea.body.companyName, game: 'bj', table: 'bj1', net: -321, n: 1, at: Date.now() });
+      await c.flushStats(Date.now(), true);
+      return (await c.loadNat(Date.now())).due;
+    });
+    expect(due2).toBeGreaterThan(Date.now());
+    w.send({ t: 'leave' });
+    await w.next('bye');
+    let alarm: number | null = null;
+    for (let i = 0; i < 40; i++) {
+      await sleep(100);
+      const left = await runInDurableObject(ug, (x: unknown) => (x as { members: Map<string, unknown> }).members.size);
+      if (left > 0) continue;
+      // 見回りのアラームが残っていれば回す（人がいなければ、書く時刻にかけ直す）
+      alarm = await runInDurableObject(ug, (x: unknown) => (x as { ctx: DurableObjectState }).ctx.storage.getAlarm());
+      if (alarm === due2) break;
+      if (alarm !== null && alarm < due2!) await runDurableObjectAlarm(ug);
+    }
+    expect(alarm).toBe(due2);
+    expect(w.queue.filter((x) => x.t === 'menu')).toHaveLength(0);
+  }, 60_000);
 });

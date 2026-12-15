@@ -5,7 +5,7 @@
 import type { ArmorySummary } from './blackmarket';
 import type { BjAction, BjView } from './blackjack';
 import type { ChView } from './chinchiro';
-import type { CsMe, CsPeriod, CsRanking } from './casino-stats';
+import type { CsMe, CsNatRanking, CsPeriod, CsRanking } from './casino-stats';
 import type { BigWin } from './bigwin';
 import type { UgGateCode, UgGateInfo } from './grand';
 import type { UgGateId } from './map';
@@ -31,7 +31,8 @@ import type { TradeGive } from './trade';
 // 10: 高級カジノのシックボー（台 gsb1・賭けをまとめて送る操作 sicbo・台の画面。統合カジノ G7 2026-12-15）
 // 11: 高級カジノのクラップス（台 gcr1・賭けをまとめて送る・下げる・投げる操作 craps・台の画面。統合カジノ G8 2026-12-15）
 // 12: VIP の専用の台（vrl1・vbj1・vpk1）・ラウンジの席に座る／立つ（lounge）・VIP の台の勝負の結果（vres。専属ディーラーの拍手）（統合カジノ G9 2026-12-15）
-export const UG_PROTOCOL = 12;
+// 13: 全国のカジノ収支ランキングの問い合わせ（menu の nrank。統合カジノ G10 2026-12-15）
+export const UG_PROTOCOL = 13;
 /** 地下に同時にいられる人数（オーナーの設計書 4-1） */
 export const UG_MAX_MEMBERS = 16;
 /** 位置を送る・配る間隔（秒） */
@@ -95,6 +96,8 @@ export type UgClientMsg =
   | { t: 'gate'; rid: string; gate: UgGateId; pay?: boolean }
   /** ☰ メニュー（統合カジノ G2 2026-12-11）: 収支のランキング（今週・先週・生涯）・自分の収支と履歴と VIP の様子 */
   | { t: 'menu'; q: 'rank'; period: CsPeriod }
+  /** 全国のカジノ収支ランキング（統合カジノ G10。この市場と同じ種類の市場をまとめた順位。1 日 1 回の集計） */
+  | { t: 'menu'; q: 'nrank'; period: CsPeriod }
   | { t: 'menu'; q: 'me' }
   /** ☰ メニュー（統合カジノ G3）: 最近の大当たり */
   | { t: 'menu'; q: 'wins' }
@@ -125,6 +128,7 @@ export type UgServerMsg =
   | { t: 'jackpot'; name: string; coins: number; machine: string; at: number; yen: number }
   /** ☰ メニューの答え（頼んだ人にだけ） */
   | { t: 'menu'; q: 'rank'; rank: CsRanking }
+  | { t: 'menu'; q: 'nrank'; rank: CsNatRanking }
   | { t: 'menu'; q: 'me'; me: CsMe }
   | { t: 'menu'; q: 'wins'; wins: BigWin[] }
   /** 大当たり（統合カジノ G3。地下にいる全員に一度だけ。スロットの JP は今までどおり jackpot で知らせる） */

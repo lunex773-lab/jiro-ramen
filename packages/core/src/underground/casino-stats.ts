@@ -6,11 +6,11 @@
 //   ・集計の鍵は変わらないプレイヤー ID。名前は最後に遊んだときの会社名
 //   ・週間は日本時間の月曜 0:00 で切り替わる。生涯はこの機能を始めた日からの累計
 //   ・地下 1 階・高級カジノ・VIP のすべてのゲーム（チンチロも）。VIP の入場料はゲームの収支に入れず、別に持つ
-//   ・ランキングはこの市場の中だけ（全国は G10）
+//   ・ランキングはこの市場の中。全国（全部の市場）は G10 で足した（下の CSNAT。D1 に 1 日 1 回書く）
 // ■ 数える時（ゲームの進行は変えない。地下のサーバーが確定した様子を読む）
 //   ブラックジャック・チンチロ: 1 勝負の精算。ポーカー: 1 手の終わり。スロット: 精算して立つとき（座ってから立つまで）。麻雀: 終局の精算
 
-import { jstDateKey, previousScopeKey, scopeKey } from '../jst';
+import { DAY_MS, JST_OFFSET_MS, jstDateKey, previousScopeKey, scopeKey } from '../jst';
 import { handValue, type BjTable } from './blackjack';
 import type { ChTable } from './chinchiro';
 import type { HeTable } from './holdem';
@@ -306,4 +306,92 @@ export function csMe(row: CasinoStatRow | undefined, now: number): CsMe {
     first: row && row.games > 0 ? row.first : null,
     since: CSTAT.since,
   };
+}
+
+// ───────────────────────── 全国のカジノ収支ランキング（統合カジノ G10 2026-12-15） ─────────────────────────
+//
+// オーナーの回答: 更新は 1 日 1 回（日本時間 0 時すぎに、その日に遊んだ人の分だけ D1 に書く。今日の分は翌日に載る）・
+// 市場の種類（新規の会社だけ fresh・育てた会社 grown）で分ける・称号は渡さない・見せるのはカジノの ☰ メニューだけ。
+// 期間はこの地下と同じ（今週・先週・生涯）。上位 100 人と自分の順位。名前は会社名（Q14）。1 つの市場の 1 社が 1 行
+
+export const CSNAT = {
+  /** 書き始める時刻（日本時間の 0 時から何分あと） */
+  pushMin: 5,
+  /** 市場ごとにずらす幅（分。D1 への書き込みが同じ時刻に集まらないように） */
+  spreadMin: 20,
+  /** 書けなかったときに、もう一度試すまで */
+  retryMs: 30 * 60_000,
+  /** 出す人数（自分が入っていなければ、自分の順位を別に出す） */
+  top: 100,
+  /** 読んだ順位を地下のサーバーに置いておく時間（D1 の読み出しを減らす） */
+  cacheMs: 5 * 60_000,
+} as const;
+
+/** 全国のランキングの種類（市場の種類） */
+export type CsBoard = 'fresh' | 'grown';
+
+/** 全国の集計へ書く 1 行（scope は週のキー 'W2026-12-14' か、生涯の 'T'） */
+export interface CsNatRow {
+  scope: string;
+  net: number;
+  games: number;
+}
+
+/** 全国の集計を書いた様子（地下のサーバーが `csn` に保存する） */
+export interface CsNatState {
+  /** 最後に書いた時刻（これより後に遊んだ人を次に書く） */
+  last: number;
+  /** 次に書く時刻（書く人がいなければ null） */
+  due: number | null;
+}
+
+/** 生涯のキー */
+export const CS_NAT_LIFE = 'T';
+
+/** 期間のキー（今週・先週は週のキー、生涯は 'T'） */
+export function csNatScope(period: CsPeriod, now: number): string {
+  const wk = csWeek(now);
+  if (period === 'life') return CS_NAT_LIFE;
+  return period === 'last' ? (previousScopeKey(wk) ?? wk) : wk;
+}
+
+/**
+ * 1 人分の、全国の集計へ書く行: 記録している週（遊んだ週）・その前の週（週が替わった直後に、終わった週の最後の値）・生涯。
+ * 遊んでいない期間は書かない。同じ値を何度書いても同じ（INSERT OR REPLACE）
+ */
+export function csNatRows(row: CasinoStatRow): CsNatRow[] {
+  const out: CsNatRow[] = [];
+  if (row.wGames > 0) out.push({ scope: row.wk, net: Math.round(row.wNet), games: row.wGames });
+  if (row.pwk && row.pwk !== row.wk && row.pwGames > 0) out.push({ scope: row.pwk, net: Math.round(row.pwNet), games: row.pwGames });
+  if (row.games > 0) out.push({ scope: CS_NAT_LIFE, net: Math.round(row.net), games: row.games });
+  return out;
+}
+
+/** 市場ごとのずらし（0〜spreadMin 分。市場の ID から決まる） */
+function natSpreadMs(seed: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619) >>> 0;
+  return (h % (CSNAT.spreadMin * 60)) * 1000;
+}
+
+/** 次に全国の集計を書く時刻: 次の日本時間 0:05（＋市場ごとのずらし） */
+export function csNatPushAt(now: number, seed: string): number {
+  const nextMidnight = Math.floor((now + JST_OFFSET_MS) / DAY_MS) * DAY_MS + DAY_MS - JST_OFFSET_MS;
+  return nextMidnight + CSNAT.pushMin * 60_000 + natSpreadMs(seed);
+}
+
+/** 全国のランキング（☰ メニュー） */
+export interface CsNatRanking {
+  period: CsPeriod;
+  /** 市場の種類（この市場と同じ種類の全国） */
+  board: CsBoard;
+  /** 期間のキー（週のキーか 'T'） */
+  scope: string;
+  rows: CsRankRow[];
+  /** 本人（この市場の会社）が上位に入っていないときの行（載っていなければ null） */
+  mine: CsRankRow | null;
+  /** 載っている会社の数 */
+  total: number;
+  /** 読めなかった（D1 の不調など） */
+  error?: string;
 }

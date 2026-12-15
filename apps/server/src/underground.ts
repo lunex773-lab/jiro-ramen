@@ -38,6 +38,12 @@ import {
   ugLoungeNear,
   ugLoungeSeatAt,
   UG_IDLE_MS,
+  CSNAT,
+  csNatScope,
+  type CsBoard,
+  type CsNatRanking,
+  type CsPeriod,
+  type CsRankRow,
   type UgGateCode,
   type UgGateId,
   type UgGateInfo,
@@ -55,10 +61,12 @@ import {
   type UgTradeOp,
 } from '@jiro/core';
 import type { Env } from './env';
+import { marketBoard, readNatBoard, readNatMine, type NatBoard } from './casino-rank';
 import { MARKET_IDENTITY } from './market';
 import { TokenBucket } from './ratelimit';
 import { UgCasino } from './ug-casino';
 import { UgTrades, type TradeExecResult } from './ug-trade';
+import { ensureSchema } from './schema';
 import { isObj, log, safeJsonParse } from './util';
 
 /** Worker が確かめた身元を渡すヘッダー（クライアントが付けたものは Worker で消す） */
@@ -179,6 +187,8 @@ export class UndergroundRoom extends DurableObject<Env> {
           if (m && ugLevelOf(m) === 2) this.send(ws, { t: 'vres', tb, r });
         }
       },
+      // 全国のカジノ収支ランキング（統合カジノ G10）: 書く時刻が決まった（次の日本時間 0 時すぎ）。休んでいても起きるようにアラームをかける
+      onNatDue: (at) => void this.alarmBy(at),
       onUnseat: (pid, cid) => {
         const m = this.members.get(pid);
         if (m && m.g === 'sit') {
@@ -202,6 +212,10 @@ export class UndergroundRoom extends DurableObject<Env> {
     void ctx.blockConcurrencyWhile(async () => {
       this.marketId = (await ctx.storage.get<string>('marketId')) ?? this.marketId;
       await this.casino.load(Date.now());
+      // 全国の集計を書く時刻（統合カジノ G10）: 書く人がいればアラームを残す（休んで起きても書けるように）
+      if (this.marketId) this.casino.setNatSeed(this.marketId);
+      const nat = await this.casino.loadNat(Date.now());
+      if (nat.due !== null) await this.alarmBy(nat.due);
       // 台で勝負・払うお金があればループを回す。人がいるだけなら、届いたもの・アラームで動く
       if (this.active(Date.now())) this.startLoop();
       // 再起動したとき（ループが回っていてアラームがなかった）: 見回りのアラームがなければかける（札が切れないように）
@@ -238,6 +252,7 @@ export class UndergroundRoom extends DurableObject<Env> {
     }
     if (this.marketId !== marketId) void this.ctx.storage.put('marketId', marketId);
     this.marketId = marketId;
+    this.casino.setNatSeed(marketId);
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
@@ -422,6 +437,7 @@ export class UndergroundRoom extends DurableObject<Env> {
         // ☰ メニュー（統合カジノ G2）: 記録はこの DO のメモリから（読むのは最初の 1 回だけ）。頼んだ人にだけ返す
         const at = Date.now();
         if (msg.q === 'rank') this.send(ws, { t: 'menu', q: 'rank', rank: await this.casino.rank(msg.period, a.pid, at) });
+        else if (msg.q === 'nrank') this.send(ws, { t: 'menu', q: 'nrank', rank: await this.national(msg.period, a.pid, at) });
         else if (msg.q === 'wins') this.send(ws, { t: 'menu', q: 'wins', wins: await this.casino.recentWins() });
         else this.send(ws, { t: 'menu', q: 'me', me: await this.casino.me(a.pid, a.name, at) });
         return;
@@ -454,8 +470,14 @@ export class UndergroundRoom extends DurableObject<Env> {
       const a = this.att(ws);
       if (a && !a.hello && now - a.at > HELLO_TIMEOUT_MS) this.close(ws, 4010, 'hello timeout');
     }
+    // 全国のカジノ収支ランキング（統合カジノ G10）: 時刻が来ていれば D1 に書く（1 日 1 回）
+    await this.pushNational(now);
     // 休んでいる間の見回り: 途切れた人を出し、札を延ばす（ループが回っていれば、ループがする）
-    if (this.loop) return;
+    if (this.loop) {
+      const due = this.casino.natDue();
+      if (due !== null) await this.alarmBy(due);
+      return;
+    }
     this.reap(now);
     if (now - this.lastRenew >= UG_RENEW_MS - 2000) {
       this.lastRenew = now;
@@ -665,13 +687,102 @@ export class UndergroundRoom extends DurableObject<Env> {
     void this.scheduleAlarm(Date.now());
   }
 
-  /** 次の見回り（札の延長・途切れた人）のアラーム。もっと早いアラームがあればそのまま（アラームをかけるのも書き込みになる） */
+  /**
+   * 次の見回り（札の延長・途切れた人）のアラーム。人も席の会社もいなければ、全国の集計を書く時刻だけ（統合カジノ G10）。
+   * もっと早いアラームがあればそのまま（アラームをかけるのも書き込みになる）
+   */
   private async scheduleAlarm(now: number): Promise<void> {
-    if (this.members.size === 0 && this.casino.seatedCompanies().length === 0) return;
-    const at = Math.max(now + 5000, this.lastRenew + UG_RENEW_MS);
+    const patrol = this.members.size > 0 || this.casino.seatedCompanies().length > 0 ? Math.max(now + 5000, this.lastRenew + UG_RENEW_MS) : null;
+    const due = this.casino.natDue();
+    const nat = due !== null ? Math.max(now + 1000, due) : null;
+    const at = patrol === null ? nat : nat === null ? patrol : Math.min(patrol, nat);
+    if (at === null) return;
     const cur = await this.ctx.storage.getAlarm();
     if (cur !== null && cur <= at && cur > now) return;
     await this.ctx.storage.setAlarm(at);
+  }
+
+  /** その時刻までに起きるアラーム（今のアラームが遅い・ない・過ぎていればかけ直す） */
+  private async alarmBy(at: number): Promise<void> {
+    try {
+      const cur = await this.ctx.storage.getAlarm();
+      if (cur !== null && cur <= at && cur > Date.now()) return;
+      await this.ctx.storage.setAlarm(Math.max(at, Date.now() + 1000));
+    } catch (e) {
+      log('warn', 'ug_alarm_failed', { error: String(e) });
+    }
+  }
+
+  // ───────────────────────── 全国のカジノ収支ランキング（統合カジノ G10） ─────────────────────────
+
+  /** 上位（期間・種類ごとに数分だけ置く。D1 の読み出しを減らす） */
+  private natCache = new Map<string, NatBoard>();
+  /** 本人の行と順位（期間・種類・人ごと。上と同じだけ置く。順位を数えるのは D1 の読み出しが多い） */
+  private natMine = new Map<string, { row: CsRankRow | null; at: number }>();
+  /** この市場の種類（変わらないので一度だけ読む） */
+  private natBoard: CsBoard | null = null;
+
+  /** 時刻が来ていれば、前に書いたあとに遊んだ人の合計を D1 に書く */
+  private async pushNational(now: number): Promise<void> {
+    const due = this.casino.natDue();
+    if (due === null || now < due) return;
+    try {
+      await ensureSchema(this.env.DB);
+    } catch (e) {
+      log('warn', 'ug_schema_failed', { error: String(e) });
+    }
+    try {
+      const n = await this.casino.pushNational(now, this.env.DB, this.marketId);
+      if (n !== null) {
+        this.natCache.clear();
+        this.natMine.clear();
+      }
+    } catch (e) {
+      log('warn', 'ug_casino_national_failed', { error: String(e) });
+    }
+  }
+
+  /** ☰ メニューの全国のランキング（この市場と同じ種類の全部の市場。本人はこの市場の会社の行だけ） */
+  private async national(period: CsPeriod, pid: string, now: number): Promise<CsNatRanking> {
+    const scope = csNatScope(period, now);
+    const db = this.env.DB;
+    const mid = this.marketId;
+    const empty = (board: CsBoard, error?: string): CsNatRanking => ({ period, board, scope, rows: [], mine: null, total: 0, ...(error ? { error } : {}) });
+    if (!db || !mid) return empty(this.natBoard ?? 'grown', '全国の記録を読めませんでした');
+    try {
+      await ensureSchema(db);
+      this.natBoard ??= await marketBoard(db, mid);
+      const board = this.natBoard;
+      const key = `${board}:${scope}`;
+      let top = this.natCache.get(key);
+      if (!top || now - top.at >= CSNAT.cacheMs) {
+        top = await readNatBoard(db, scope, board, now);
+        this.natCache.set(key, top);
+        // 古い期間は捨てる（週が替わったあと）
+        for (const [k, v] of this.natCache) if (now - v.at >= CSNAT.cacheMs) this.natCache.delete(k);
+      }
+      let inTop = false;
+      const rows: CsRankRow[] = top.lines.map((l) => {
+        const me = l.mid === mid && l.pid === pid;
+        if (me) inTop = true;
+        return { rank: l.rank, name: l.name, net: l.net, games: l.games, ...(me ? { me: true } : {}) };
+      });
+      let mine: CsRankRow | null = null;
+      if (!inTop) {
+        const mk = `${key}:${pid}`;
+        const got = this.natMine.get(mk);
+        if (got && now - got.at < CSNAT.cacheMs && got.at >= top.at) mine = got.row;
+        else {
+          mine = await readNatMine(db, scope, board, mid, pid);
+          for (const [k, v] of this.natMine) if (now - v.at >= CSNAT.cacheMs) this.natMine.delete(k);
+          this.natMine.set(mk, { row: mine, at: now });
+        }
+      }
+      return { period, board, scope, rows, mine, total: top.total };
+    } catch (e) {
+      log('warn', 'ug_casino_national_read_failed', { error: String(e) });
+      return empty(this.natBoard ?? 'grown', '全国の記録を読めませんでした。少しあとでお試しください');
+    }
   }
 
   private tick(): void {
@@ -925,7 +1036,10 @@ export function parseUgMsg(v: unknown): UgClientMsg | null {
     case 'menu':
       if (v.q === 'me') return { t: 'menu', q: 'me' };
       if (v.q === 'wins') return { t: 'menu', q: 'wins' };
-      return v.q === 'rank' && (v.period === 'week' || v.period === 'last' || v.period === 'life') ? { t: 'menu', q: 'rank', period: v.period } : null;
+      if (v.period !== 'week' && v.period !== 'last' && v.period !== 'life') return null;
+      if (v.q === 'rank') return { t: 'menu', q: 'rank', period: v.period };
+      // 全国のランキング（統合カジノ G10）
+      return v.q === 'nrank' ? { t: 'menu', q: 'nrank', period: v.period } : null;
     case 'lounge':
       return typeof v.rid === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v.rid) && typeof v.seat === 'number' && Number.isInteger(v.seat) && v.seat >= -1 && v.seat < UG_MAP.vip.lounge.length
         ? { t: 'lounge', rid: v.rid, seat: v.seat }

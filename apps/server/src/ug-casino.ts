@@ -27,6 +27,9 @@ import {
   BJ,
   CH,
   CSTAT,
+  CSNAT,
+  csNatPushAt,
+  type CsNatState,
   bigWinFor,
   bigWinList,
   bigWinPush,
@@ -213,6 +216,7 @@ import {
   type UgVipResult,
 } from '@jiro/core';
 import { log } from './util';
+import { writeCasinoAgg } from './casino-rank';
 
 /** 暗号の乱数で 0〜n-1（偏りが出ないよう棄却する） */
 export const cryptoRand: Rand = (n) => {
@@ -314,6 +318,8 @@ export interface CasinoHooks {
   onBigWin?(w: BigWin): void;
   /** VIP の台の 1 回の勝負の結果（統合カジノ G9。専属ディーラーの拍手の合図。記録と同じく確定した時に 1 回だけ） */
   onVipResult?(table: string, results: UgVipResult[]): void;
+  /** 全国の集計を書く時刻が決まった（統合カジノ G10。地下のサーバーがその時刻にアラームをかける） */
+  onNatDue?(at: number): void;
 }
 
 export type TableOpResult = { ok: boolean; reason?: string; money?: number; seat?: number };
@@ -399,6 +405,10 @@ export class UgCasino {
   /** 次の保存ですぐ書く（入場料・地下 2 階の初めての訪問） */
   private statForce = false;
   private statFlushing = false;
+  /** 全国のカジノ収支ランキング（統合カジノ G10）: 書いた様子（`csn`。null はまだ読んでいない）・書く時刻をずらす種（市場の ID）・前の保存のあとに遊んだ人がいる */
+  private nat: CsNatState | null = null;
+  private natSeed = '';
+  private natFresh = false;
   /** 最近の大当たり（統合カジノ G3。`bw` に残す。null はまだ読んでいない） */
   private wins: BigWin[] | null = null;
   private winsLoading: Promise<BigWin[]> | null = null;
@@ -1586,24 +1596,101 @@ export class UgCasino {
         csRecord(this.rowOf(map, r.pid, r.name, r.at), r);
         this.touch(r.pid, now);
       }
+      if (q.length > 0) this.natFresh = true;
       if (this.statDirty.size === 0) return;
       if (!force && !this.statForce && now - this.statDirtyAt < CSTAT.flushMs) return;
       const pids = [...this.statDirty];
       this.statDirty.clear();
       this.statForce = false;
+      // 全国の集計（統合カジノ G10）: 遊んだ人がいれば、次の日本時間 0 時すぎに書く（時刻は記録と同じ put で残す）
+      let natDue: number | null = null;
+      if (this.natFresh) {
+        this.natFresh = false;
+        const nat = await this.loadNat(now);
+        if (nat.due === null) {
+          nat.due = csNatPushAt(now, this.natSeed);
+          natDue = nat.due;
+        }
+      }
       for (let i = 0; i < pids.length; i += 100) {
-        const entries: Record<string, CasinoStatRow> = {};
+        const entries: Record<string, CasinoStatRow | CsNatState> = {};
         for (const pid of pids.slice(i, i + 100)) {
           const row = map.get(pid);
           if (row) entries[`cs:${pid}`] = row;
         }
+        if (i === 0 && natDue !== null && this.nat) entries.csn = this.nat;
         await this.storage.put(entries);
       }
+      if (natDue !== null) this.hooks.onNatDue?.(natDue);
     } catch (e) {
       log('warn', 'ug_stats_flush_failed', { error: String(e) });
     } finally {
       this.statFlushing = false;
     }
+  }
+
+  // ───────────────────────── 全国のカジノ収支ランキング（統合カジノ G10） ─────────────────────────
+
+  /** 書く時刻をずらす種（市場の ID。地下のサーバーが市場を知ったときに渡す） */
+  setNatSeed(seed: string): void {
+    if (seed) this.natSeed = seed;
+  }
+
+  /** 次に全国の集計を書く時刻（書く人がいなければ null。まだ読んでいなければ null） */
+  natDue(): number | null {
+    return this.nat?.due ?? null;
+  }
+
+  /**
+   * 書いた様子を読む（一度だけ）。初めて（G10 より前から記録がある地下）なら、記録があれば次の 0 時すぎにまとめて書く。
+   * 何も書いていない地下でも一度だけ `csn` を残す（起きるたびに記録を探さないように）
+   */
+  async loadNat(now: number): Promise<CsNatState> {
+    if (this.nat) return this.nat;
+    const got = await this.storage.get<CsNatState>('csn');
+    if (got && typeof got.last === 'number') {
+      this.nat = { last: got.last, due: typeof got.due === 'number' ? got.due : null };
+      return this.nat;
+    }
+    // 記録を読んであればそれで（読み出しを増やさない）。まだなら 1 行だけ探す
+    const has = this.stats ? this.stats.size > 0 : (await this.storage.list({ prefix: 'cs:', limit: 1 })).size > 0;
+    this.nat = { last: 0, due: has ? csNatPushAt(now, this.natSeed) : null };
+    await this.storage.put('csn', this.nat);
+    return this.nat;
+  }
+
+  /**
+   * 時刻が来ていれば全国の集計を書く（前に書いたあとに遊んだ人の今週・先週・生涯）。書けなければ少しあとにやり直す。
+   * 書いた行の数（書かなかったら null）
+   */
+  async pushNational(now: number, db: D1Database | undefined, marketId: string | null): Promise<number | null> {
+    const nat = await this.loadNat(now);
+    if (nat.due === null || now < nat.due) return null;
+    if (!db || !marketId) {
+      nat.due = now + CSNAT.retryMs;
+      await this.storage.put('csn', nat);
+      return null;
+    }
+    this.setNatSeed(marketId);
+    // 記録に入れていない結果を先に入れる（入れきれなかった分は、その時刻の手前までを書いたことにする）
+    await this.flushStats(now, true);
+    const cutoff = this.statQueue.length > 0 ? Math.min(now, ...this.statQueue.map((r) => r.at - 1)) : now;
+    const map = await this.loadStats();
+    const rows = [...map.values()].filter((r) => r.at > nat.last);
+    let n: number | null = null;
+    try {
+      n = await writeCasinoAgg(db, marketId, rows, now);
+      nat.last = cutoff;
+      nat.due = null;
+      log('info', 'ug_casino_national', { market: marketId, players: rows.length, rows: n });
+    } catch (e) {
+      nat.due = now + CSNAT.retryMs;
+      log('warn', 'ug_casino_national_failed', { error: String(e) });
+    }
+    // 書いている間に遊んだ人は、次の 0 時すぎに
+    if (nat.due === null && (this.statQueue.length > 0 || [...map.values()].some((r) => r.at > nat.last))) nat.due = csNatPushAt(now, this.natSeed);
+    await this.storage.put('csn', nat);
+    return n;
   }
 
   /** 地下 2 階（高級カジノ）に着いた（施設案内・VIP の案内を出す人）。初めてのときだけ書く */

@@ -149,6 +149,9 @@ export class CasinoMenu {
     if (m.q === 'rank') {
       this.rank.set(m.rank.period, { at: now, v: m.rank });
       this.waiting.delete(`rank:${m.rank.period}`);
+    } else if (m.q === 'nrank') {
+      // 全国のランキング（統合カジノ G10。画面は次の段階で）
+      return;
     } else if (m.q === 'wins') {
       this.wins = { at: now, v: m.wins };
       this.waiting.delete('wins');
