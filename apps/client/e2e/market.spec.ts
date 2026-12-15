@@ -4062,6 +4062,7 @@ test('ピットフォール（2026-12-15）: 高級カジノの東の壁の洞�
     for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
   });
   await expect.poll(() => mock.commits.length).toBe(1);
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('elevator'))).toBe(true);
   await page.locator('.act[aria-label^="エレベーターに乗る"]').click();
   const ug = page.locator('[data-underground]');
   await expect(ug).toBeVisible();
