@@ -18,8 +18,11 @@ export interface BjRefRules {
   enhc?: boolean;
 }
 
-/** 地下カジノの決まり */
-export const BJ_GAME_RULES: BjRefRules = { surrender: true, h17: false, splitAcesOneCard: false };
+/** 地下カジノの決まり（2026-12-15 からネットの一般的な決まり: 8 デッキ〔山は呼ぶ側〕・S17・ピーク・3:2・DAS・スプリットは 1 回・A は 1 枚ずつ・サレンダーなし） */
+export const BJ_GAME_RULES: BjRefRules = { surrender: false, h17: false, splitAcesOneCard: true, maxHands: 2, resplitAces: false };
+
+/** 2026-12-15 より前の決まり（6 デッキ・レイトサレンダー・4 手まで・A をまた分けられ、A を分けた手も引ける。胴元の取り分 0.12%） */
+export const BJ_OLD_RULES: BjRefRules = { surrender: true, h17: false, splitAcesOneCard: false, maxHands: 4, resplitAces: true };
 
 export function bjRefValue(cards: readonly number[]): { total: number; soft: boolean } {
   let s = 0;
@@ -33,7 +36,7 @@ export function bjRefValue(cards: readonly number[]): { total: number; soft: boo
 
 export type BjRefAction = 'H' | 'S' | 'D' | 'P' | 'R';
 
-/** 基本戦略（4〜8 デッキ・ディーラーはソフト 17 で止まる・スプリット後のダブル可・レイトサレンダー） */
+/** 基本戦略（4〜8 デッキ・ディーラーはソフト 17 で止まる・スプリット後のダブル可。サレンダー・分ける回数・ヨーロッパ式は rules で） */
 export function bjBasic(cards: readonly number[], nHands: number, up: number, canSurrender: boolean, rules: BjRefRules = BJ_GAME_RULES): BjRefAction {
   const two = cards.length === 2;
   const u = up === 1 ? 11 : up;

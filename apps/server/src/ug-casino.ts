@@ -324,7 +324,8 @@ export interface CasinoHooks {
 
 export type TableOpResult = { ok: boolean; reason?: string; money?: number; seat?: number };
 
-const BJ_ACTIONS: readonly string[] = ['hit', 'stand', 'double', 'split', 'surrender', 'insurance', 'noInsurance'];
+// サレンダーはない（2026-12-15 からネットの一般的な決まり）
+const BJ_ACTIONS: readonly string[] = ['hit', 'stand', 'double', 'split', 'insurance', 'noInsurance'];
 const HE_ACTIONS: readonly string[] = ['fold', 'check', 'call', 'raise', 'allin'];
 const yenStr = (n: number) => `¥${Math.abs(n).toLocaleString('ja-JP')}`;
 

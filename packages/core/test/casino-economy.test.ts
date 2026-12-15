@@ -1,6 +1,6 @@
 // 統合カジノ G10（2026-12-15）: 経済の試験。
 // - ブラックジャック: エンジンを基本戦略で回した結果が、別に書いた参照実装（bj-reference.ts）と同じ山で 1 勝負ずつ一致する。
-//   参照実装で 4 億回試した胴元の取り分は 0.120% ± 0.006%（scripts/bj-house-edge.mjs）。地下の全ゲームで一番薄いが、胴元が勝つ
+//   参照実装で 4 億回試した胴元の取り分は 0.49% ± 0.006%（scripts/bj-house-edge.mjs。2026-12-15 にネットの一般的な決まりにした。前の決まりは 0.12%）
 // - 記録に入る収支（bjRoundResults・heHandResults）は、実際に動いたお金と同じ
 // - スロット: 設定 4〜6 は機械割が 100% を超えるが、設定の重みで平均すると 3 機種とも 100% 未満
 // - ポーカー: 胴元の取り分はない（寺銭なし）。でたらめに打ってもチップは増えも減りもしない
@@ -47,7 +47,8 @@ function seeded(seed: number): (n: number) => number {
   };
 }
 
-const ACT: Record<ReturnType<typeof bjBasic>, BjAction> = { H: 'hit', S: 'stand', D: 'double', P: 'split', R: 'surrender' };
+// サレンダーはない（今の決まりでは基本戦略が R を返さない）
+const ACT: Record<ReturnType<typeof bjBasic>, BjAction> = { H: 'hit', S: 'stand', D: 'double', P: 'split', R: 'stand' };
 
 describe('経済（統合カジノ G10）', () => {
   it('ブラックジャック: エンジンを基本戦略で 6 万回。同じ山なら参照実装と 1 勝負ずつ同じ結果。記録の収支は動いたお金と同じ', () => {
@@ -57,7 +58,7 @@ describe('経済（統合カジノ G10）', () => {
     let now = 1_000_000;
     bjSit(t, 'p', 'P', now);
     bjTick(t, now, rand);
-    const tally = { hands: 0, net: 0, splits: 0, doubles: 0, surrenders: 0, naturals: 0, dealerBJ: 0, insurance: 0 };
+    const tally = { hands: 0, net: 0, splits: 0, splitAces: 0, doubles: 0, naturals: 0, dealerBJ: 0, insurance: 0 };
     for (let n = 0; n < 60_000; n++) {
       expect(t.phase).toBe('betting');
       // 配る前に山を見ておく（混ぜ直すならここで。エンジンが配るときに混ぜ直さないように）
@@ -81,12 +82,14 @@ describe('経済（統合カジノ G10）', () => {
         if (t.phase === 'playing' && t.turn) {
           const s = t.seats[t.turn.seat]!;
           const h = s.hands[t.turn.hand]!;
-          const a = ACT[bjBasic(h.cards.map(cardPoint), s.hands.length, cardPoint(t.dealer[0]!), s.hands.length === 1)];
+          const b = bjBasic(h.cards.map(cardPoint), s.hands.length, cardPoint(t.dealer[0]!), s.hands.length === 1);
+          expect(b).not.toBe('R');
+          const a = ACT[b];
           const c = bjActionCost(t, 'p', a);
           if ('error' in c) throw new Error(`${a}: ${c.error}`);
           if (a === 'split') tally.splits += 1;
+          if (a === 'split' && cardPoint(h.cards[0]!) === 1) tally.splitAces += 1;
           if (a === 'double') tally.doubles += 1;
-          if (a === 'surrender') tally.surrenders += 1;
           spent += c.cost;
           for (const m of bjApply(t, 'p', a, now)) back += m.amount;
           continue;
@@ -109,14 +112,14 @@ describe('経済（統合カジノ G10）', () => {
       now += BJ.showSec * 1000 + 1;
       bjTick(t, now, rand);
     }
-    // 全部の操作が出てきた（スプリット・ダブル・サレンダー・インシュランスの時間・ナチュラル・ディーラーの BJ）
-    for (const k of ['splits', 'doubles', 'surrenders', 'naturals', 'dealerBJ', 'insurance'] as const) expect(tally[k], k).toBeGreaterThan(100);
-    // 6 万回の戻り（標準偏差 約 0.47%）。胴元の取り分 0.12% から大きく外れない
+    // 全部の操作が出てきた（スプリット・A のスプリット・ダブル・インシュランスの時間・ナチュラル・ディーラーの BJ）
+    for (const k of ['splits', 'splitAces', 'doubles', 'naturals', 'dealerBJ', 'insurance'] as const) expect(tally[k], k).toBeGreaterThan(100);
+    // 6 万回の戻り（標準偏差 約 0.47%）。胴元の取り分 0.49% から大きく外れない
     const edge = -tally.net / tally.hands / BET;
-    expect(Math.abs(edge - 0.0012)).toBeLessThan(0.025);
+    expect(Math.abs(edge - 0.0049)).toBeLessThan(0.025);
   }, 120_000);
 
-  it('ブラックジャック: 参照実装で 200 万回（6 デッキ・25% で混ぜ直す）。胴元の取り分は 4 億回の測定（0.120%）と合う', () => {
+  it('ブラックジャック: 参照実装で 200 万回（8 デッキ・25% で混ぜ直す）。胴元の取り分は 4 億回の測定（0.49%）と合う', () => {
     const rand = seeded(7);
     const BET = 2;
     let shoe: number[] = [];
@@ -124,14 +127,14 @@ describe('経済（統合カジノ G10）', () => {
     let net2 = 0;
     const N = 2_000_000;
     for (let i = 0; i < N; i++) {
-      if (shoe.length < 312 * BJ.reshuffleAt) shoe = newShoe(rand).map(cardPoint);
+      if (shoe.length < BJ.decks * 52 * BJ.reshuffleAt) shoe = newShoe(rand).map(cardPoint);
       const r = bjRefHand(() => shoe.pop()!, BET);
       net += r;
       net2 += r * r;
     }
     const mean = net / N / BET;
     const se = Math.sqrt(net2 / N / (BET * BET) - mean * mean) / Math.sqrt(N);
-    expect(Math.abs(-mean - 0.0012)).toBeLessThan(4.5 * se);
+    expect(Math.abs(-mean - 0.0049)).toBeLessThan(4.5 * se);
   }, 60_000);
 
   it('スロット: 設定 4〜6 は 100% を超えるが（出る割合は 25%）、設定の重みで平均した機械割は 3 機種とも 100% 未満', () => {

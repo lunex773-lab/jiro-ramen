@@ -2,11 +2,13 @@
 // 決まり:
 //   ・最大 4 人。全員が個別にディーラー（バーテンダー）と勝負。賭け金は自由（最低 ¥1,000・上限なし）
 //   ・勝ちは賭け金の 2 倍、ブラックジャックは 2.5 倍を返す（賭け金を含めた額）。引き分けは賭け金を返す。バストは負け（ディーラーもバストしても）
-//   ・ダブルダウン可（最初の 2 枚。スプリット後も可）。スプリットは 3 回まで（4 手）。A を分けた手も、ほかの手と同じように
-//     ヒット・ダブル・再スプリットできる（オーナーの判断 2026-12-09。前はカジノの標準どおり 1 枚ずつ配って終わりだった）。
+//   ・ネットのブラックジャックの一般的な決まり（オーナーの判断 2026-12-15「ネットブラックジャックの標準ルールに従う」。胴元の取り分 0.49%）:
+//     8 デッキ・ディーラーはソフト 17 で止まる・表が A か 10 のときディーラーは裏を見て BJ ならすぐ精算（ピーク）・BJ は 3:2
+//   ・ダブルダウン可（どの最初の 2 枚でも。スプリット後も可）。スプリットは 1 回だけ（2 手まで）。A を分けたら 1 枚ずつ配って終わり
+//     （ヒット・ダブル・再スプリットはできない。2026-12-09 の「A を分けた手も引ける」は 2026-12-15 にやめた）。
 //     スプリット後の 21 はブラックジャックではない（2 倍）。同じ数のカード（10・J・Q・K は同じ 10）なら分けられる。合計 21 の手は自動でスタンド
-//   ・サレンダー（最初の 2 枚のときだけ。賭け金の半分を返して降りる）・インシュランス（ディーラーの表が A のとき、賭け金の半分まで。ディーラーが BJ なら掛けた額の 3 倍が戻る）
-//   ・6 デッキ。ディーラーはソフト 17 で止まる。表が A か 10 のとき、ディーラーは裏を見て BJ ならすぐ精算（サレンダーはそのあと）
+//   ・インシュランス（ディーラーの表が A のとき、賭け金の半分まで。ディーラーが BJ なら掛けた額の 3 倍が戻る）。サレンダーはない（2026-12-15 から。
+//     その前に始まった勝負の、サレンダーした手の精算と返金は今までどおり）
 //   ・全員の操作が終わってからディーラーの番。ディーラーは裏のカードをめくり、1 枚ずつ間をあけて引く（オーナーの指示 2026-12-09
 //     「親は一枚ずつカードをめくり、プレイヤーに緊張感を与えられるように」）。段階はサーバーが進める（どの端末でも同じ早さ）
 //   ・賭けは 20 秒、操作は 1 手 30 秒。時間切れはスタンド（切れている人も同じ）。60 秒戻らない人は、その勝負の終わりで席を立つ
@@ -14,7 +16,7 @@
 // 指示（BjMoney）として返し、地下のサーバーが市場の会社のお金を動かしてから当てる（二重にしない鍵つき）
 
 export const BJ = {
-  decks: 6,
+  decks: 8,
   minBetDefault: 1000,
   betSec: 20,
   insuranceSec: 12,
@@ -25,7 +27,8 @@ export const BJ = {
   revealMs: 900,
   /** ディーラーが 1 枚めくるごとの間（次のカード・精算まで） */
   dealerStepMs: 1100,
-  maxHands: 4,
+  /** 分けて持てる手の数（スプリットは 1 回だけ） */
+  maxHands: 2,
   /** 山の残りがこれより少なくなったら混ぜ直す（割合） */
   reshuffleAt: 0.25,
   /** 切れたまま席を立たせるまで */
@@ -42,7 +45,7 @@ export interface BjHand {
   surrendered: boolean;
   /** スプリットでできた手（21 でもブラックジャックではない） */
   split: boolean;
-  /** A を分けた手（記録だけ。2026-12-09 からは、ほかの手と同じように続けて引ける） */
+  /** A を分けた手（1 枚ずつ配って終わり） */
   splitAces: boolean;
   /** 精算の結果（settle のあと） */
   result?: 'win' | 'blackjack' | 'push' | 'lose' | 'bust' | 'surrender';
@@ -133,7 +136,7 @@ export function isNatural(h: Pick<BjHand, 'cards' | 'split'>): boolean {
   return !h.split && h.cards.length === 2 && handValue(h.cards).total === 21;
 }
 
-/** 混ぜた山（6 デッキ）。rand(n) は 0〜n-1 の一様な乱数（サーバーは暗号の乱数） */
+/** 混ぜた山（8 デッキ）。rand(n) は 0〜n-1 の一様な乱数（サーバーは暗号の乱数） */
 export function newShoe(rand: Rand, decks: number = BJ.decks): number[] {
   const shoe: number[] = [];
   for (let d = 0; d < decks; d++) for (let c = 0; c < 52; c++) shoe.push(c);
@@ -301,7 +304,7 @@ function startDealer(t: BjTable, now: number): void {
   t.deadline = now + BJ.revealMs;
 }
 
-export type BjAction = 'hit' | 'stand' | 'double' | 'split' | 'surrender' | 'insurance' | 'noInsurance';
+export type BjAction = 'hit' | 'stand' | 'double' | 'split' | 'insurance' | 'noInsurance';
 
 /** その操作に要るお金（ダブル・スプリット・インシュランス）。要らなければ 0。できなければ理由 */
 export function bjActionCost(t: BjTable, pid: string, a: BjAction, amount = 0): { cost: number } | { error: string } {
@@ -327,17 +330,17 @@ export function bjActionCost(t: BjTable, pid: string, a: BjAction, amount = 0): 
       return { cost: h.bet };
     case 'split': {
       if (h.cards.length !== 2 || cardPoint(h.cards[0]!) !== cardPoint(h.cards[1]!)) return { error: '同じ数の2枚のときだけ分けられます' };
-      if (s.hands.length >= BJ.maxHands) return { error: 'スプリットは3回までです' };
+      if (s.hands.length >= BJ.maxHands) return { error: 'スプリットは1回だけです' };
       return { cost: h.bet };
     }
-    case 'surrender':
-      if (h.cards.length !== 2 || s.hands.length > 1) return { error: 'サレンダーは最初の2枚のときだけです' };
-      return { cost: 0 };
+    default:
+      // サレンダー（2026-12-15 にやめた）や知らない操作
+      return { error: 'その操作はできません' };
   }
 }
 
 /**
- * 操作を当てる（要るお金は払ってから）。返り値は戻すお金（サレンダーの半分）
+ * 操作を当てる（要るお金は払ってから）。返り値は戻すお金（今の決まりではない。サレンダーがあった頃の名残で形だけ残す）
  */
 export function bjApply(t: BjTable, pid: string, a: BjAction, now: number, amount = 0): BjMoney[] {
   const si = bjSeatOf(t, pid);
@@ -375,17 +378,10 @@ export function bjApply(t: BjTable, pid: string, a: BjAction, now: number, amoun
       s.hands.splice(t.turn!.hand + 1, 0, nh);
       h.cards.push(draw(t));
       nh.cards.push(draw(t));
-      // 21 になった手は終わり（A を分けた手も、ほかの手と同じように続けて引ける。オーナーの判断 2026-12-09）
-      for (const x of [h, nh]) if (handValue(x.cards).total === 21) x.done = true;
+      // A を分けたら 1 枚ずつで終わり（2026-12-15。ネットの一般的な決まり）。ほかは 21 になった手が終わり
+      for (const x of [h, nh]) if (aces || handValue(x.cards).total === 21) x.done = true;
       break;
     }
-    case 'surrender':
-      h.surrendered = true;
-      h.done = true;
-      h.result = 'surrender';
-      h.payout = Math.floor(h.bet / 2);
-      out.push({ key: bjKey(t, pid, 'surrender'), pid, amount: h.payout, memo: 'ブラックジャック: サレンダー（半分を戻す）' });
-      break;
   }
   if (h.done) nextTurn(t, now);
   else t.deadline = now + BJ.actSec * 1000;

@@ -40,11 +40,12 @@ function heView(kind: string): any {
   };
 }
 
+// 自分の席は分けた 2 手（2026-12-15 からスプリットは 1 回だけ。前は 3 手で試していた）
 function bjView(kind: string): any {
   const hand = (cards: number[], bet: number, total: number, extra: Record<string, unknown> = {}) => ({ cards, bet, total, soft: false, doubled: false, done: false, result: null, payout: 0, ...extra });
   const seats = [
     { pid: 'p1', name: long[1], bet: 10_000, insurance: 5000, insured: true, away: false, leaving: false, hands: [hand([9, 22], 10_000, 20, kind === 'settle' ? { result: 'win', payout: 20_000 } : {})] },
-    { pid: 'me', name: long[0], bet: 10_000, insurance: 0, insured: true, away: false, leaving: false, hands: [hand([8, 21, 3], 10_000, 21, kind === 'settle' ? { result: 'blackjack', payout: 25_000 } : {}), hand([8, 4], 10_000, 15, kind === 'settle' ? { result: 'bust', payout: 0, doubled: true } : { doubled: true }), hand([8, 12], 10_000, 19, kind === 'settle' ? { result: 'push', payout: 10_000 } : {})] },
+    { pid: 'me', name: long[0], bet: 10_000, insurance: 0, insured: true, away: false, leaving: false, hands: [hand([8, 21, 3], 10_000, 21, kind === 'settle' ? { result: 'blackjack', payout: 25_000 } : {}), hand([8, 4], 10_000, 15, kind === 'settle' ? { result: 'bust', payout: 0, doubled: true } : { doubled: true })] },
     { pid: 'p3', name: long[3], bet: 1_000_000, insurance: 0, insured: true, away: true, leaving: true, hands: [hand([0, 12], 1_000_000, 21, kind === 'settle' ? { result: 'blackjack', payout: 2_500_000 } : {})] },
     { pid: 'p4', name: long[5], bet: 10_000, insurance: 0, insured: true, away: false, leaving: false, hands: [hand([5, 6, 7, 2], 10_000, 26, kind === 'settle' ? { result: 'bust' } : {})] },
   ];

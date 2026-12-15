@@ -190,7 +190,7 @@ describe('各ゲームの確定した結果 = 実際に動いたお金', () => {
       }
       if (t.phase === 'playing' && t.turn) {
         const s = t.seats[t.turn.seat]!;
-        const acts: BjAction[] = ['hit', 'stand', 'double', 'split', 'surrender'];
+        const acts: BjAction[] = ['hit', 'stand', 'double', 'split'];
         const a = acts[rand(acts.length)]!;
         const c = bjActionCost(t, s.pid, a);
         if (!('error' in c)) {

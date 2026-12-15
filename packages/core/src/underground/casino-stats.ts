@@ -165,7 +165,7 @@ export function csFee(row: CasinoStatRow, amount: number, now: number): void {
 
 // ───────────────────────── 各ゲームの確定した結果 ─────────────────────────
 
-/** ブラックジャックの 1 勝負の精算（phase が settle のとき）。賭けた人ごとの純収支（ダブル・スプリット・インシュランス・サレンダーを含む） */
+/** ブラックジャックの 1 勝負の精算（phase が settle のとき）。賭けた人ごとの純収支（ダブル・スプリット・インシュランスを含む。前の決まりのサレンダーも） */
 export function bjRoundResults(t: BjTable): { pid: string; name: string; net: number }[] {
   if (t.phase !== 'settle') return [];
   const dealerBJ = t.dealer.length === 2 && handValue(t.dealer).total === 21;

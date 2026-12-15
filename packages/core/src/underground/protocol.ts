@@ -32,7 +32,8 @@ import type { TradeGive } from './trade';
 // 11: 高級カジノのクラップス（台 gcr1・賭けをまとめて送る・下げる・投げる操作 craps・台の画面。統合カジノ G8 2026-12-15）
 // 12: VIP の専用の台（vrl1・vbj1・vpk1）・ラウンジの席に座る／立つ（lounge）・VIP の台の勝負の結果（vres。専属ディーラーの拍手）（統合カジノ G9 2026-12-15）
 // 13: 全国のカジノ収支ランキングの問い合わせ（menu の nrank。統合カジノ G10 2026-12-15）
-export const UG_PROTOCOL = 13;
+// 14: ブラックジャックをネットの一般的な決まりに（8 デッキ・スプリットは 1 回・A は 1 枚ずつ・サレンダーなし。操作 surrender をなくした。2026-12-15）
+export const UG_PROTOCOL = 14;
 /** 地下に同時にいられる人数（オーナーの設計書 4-1） */
 export const UG_MAX_MEMBERS = 16;
 /** 位置を送る・配る間隔（秒） */

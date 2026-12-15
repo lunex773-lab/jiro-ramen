@@ -1,5 +1,6 @@
 // 地下のブラックジャック（地下の計画 2026-12-01。オーナーの判断「本格」）: 決まった山で、配当・バスト・引き分け・ダブル・スプリット・
-// サレンダー・インシュランス・ソフト17・時間切れ・中止の返金を確かめる。2026-12-09 から A を分けた手も引ける・ディーラーは 1 枚ずつめくる
+// インシュランス・ソフト17・時間切れ・中止の返金を確かめる。2026-12-09 からディーラーは 1 枚ずつめくる。
+// 2026-12-15 からネットの一般的な決まり（8 デッキ・スプリットは 1 回・A を分けたら 1 枚ずつ・サレンダーなし）
 import { describe, expect, it } from 'vitest';
 import { BJ, bjActionCost, bjApply, bjNewTable, bjPayoutsDone, bjPlaceBet, bjRefundAll, bjSit, bjStand, bjTick, bjView, bjAway, handValue, newShoe, type BjMoney, type BjTable } from '../src';
 
@@ -115,7 +116,7 @@ describe('ブラックジャック', () => {
     expect('error' in bjActionCost(t2, 'p0', 'double')).toBe(true);
   });
 
-  it('スプリット: 同じ数の2枚を分ける（10とKも）。3回まで。分けた手の21はブラックジャックではない。A を分けた手も引ける（2026-12-09）', () => {
+  it('スプリット: 同じ数の2枚を分ける（10とKも）。1回だけ（2手まで）。分けた手の21はブラックジャックではない。A を分けたら 1 枚ずつで終わり（ネットの一般的な決まり 2026-12-15）', () => {
     // 8 8 → 分ける → 8 3 / 8 A（19）。スタンド・スタンド
     const t = table([c(8), c(10), c(8), c(7), c(3), A]);
     expect(bjActionCost(t, 'p0', 'split')).toEqual({ cost: 1000 });
@@ -133,33 +134,43 @@ describe('ブラックジャック', () => {
     bjApply(t2, 'p0', 'stand', now);
     settled(t2);
     expect(pays(t2).map((p) => p.amount)).toEqual([2000]);
-    // A を分けた手も、ほかの手と同じようにヒット・ダブル・再スプリットできる（前は 1 枚ずつで終わり、勝手に決着していた）
-    const t3 = table([A, c(10), A, c(7), A, c(9), c(5), c(3), c(2)]);
+    // A を分けたら 1 枚ずつ配って、2 手とも終わり（ヒット・ダブル・再スプリットはできない）。すぐディーラーの番
+    const t3 = table([A, c(10), A, c(7), c(9), K]);
     bjApply(t3, 'p0', 'split', now);
-    expect(t3.seats[0]!.hands.map((h) => [h.cards.length, h.done])).toEqual([
-      [2, false],
-      [2, false],
+    expect(t3.seats[0]!.hands.map((h) => [h.cards.length, h.done, h.splitAces])).toEqual([
+      [2, true, true],
+      [2, true, true],
     ]);
-    expect(t3.phase).toBe('playing');
-    expect(t3.turn).toEqual({ seat: 0, hand: 0 });
-    // 1 手目は A A: もう一度分けられる。ダブルもできる
-    expect(bjActionCost(t3, 'p0', 'split')).toEqual({ cost: 1000 });
-    expect(bjActionCost(t3, 'p0', 'double')).toEqual({ cost: 1000 });
-    bjApply(t3, 'p0', 'hit', now);
-    expect(t3.seats[0]!.hands[0]!.cards).toHaveLength(3);
-    bjApply(t3, 'p0', 'stand', now);
-    expect(t3.turn).toEqual({ seat: 0, hand: 1 });
-    bjApply(t3, 'p0', 'hit', now);
-    bjApply(t3, 'p0', 'stand', now);
     expect(t3.phase).toBe('dealer');
-    // 3回まで（4手）
-    const t4 = table([c(8), c(10), c(8), c(7), c(8), c(8), c(8), c(2), c(2), c(2), c(2)]);
-    for (let i = 0; i < 3; i++) {
-      expect(bjActionCost(t4, 'p0', 'split')).toEqual({ cost: 1000 });
-      bjApply(t4, 'p0', 'split', now);
-    }
-    expect(t4.seats[0]!.hands).toHaveLength(4);
-    expect('error' in bjActionCost(t4, 'p0', 'split')).toBe(true);
+    expect(t3.turn).toBeNull();
+    expect('error' in bjActionCost(t3, 'p0', 'hit')).toBe(true);
+    // A 9（20）と A K（21 だがブラックジャックではない）対 ディーラー 10 7 → 2 手とも 2 倍
+    settled(t3);
+    expect(pays(t3).map((p) => p.amount)).toEqual([2000, 2000]);
+    // 1回だけ: 分けた手にまた 8 が来ても分けられない（ダブルはできる）
+    const t4 = table([c(8), c(10), c(8), c(7), c(8), c(8), c(2), c(2)]);
+    expect(bjActionCost(t4, 'p0', 'split')).toEqual({ cost: 1000 });
+    bjApply(t4, 'p0', 'split', now);
+    expect(t4.seats[0]!.hands.map((h) => h.cards.length)).toEqual([2, 2]);
+    expect(bjActionCost(t4, 'p0', 'split')).toEqual({ error: 'スプリットは1回だけです' });
+    expect(bjActionCost(t4, 'p0', 'double')).toEqual({ cost: 1000 });
+    expect(t4.seats[0]!.hands).toHaveLength(BJ.maxHands);
+  });
+
+  it('山は 8 デッキ（416 枚）。ディーラーはソフト 17 で止まる（ネットの一般的な決まり 2026-12-15）', () => {
+    expect(BJ.decks).toBe(8);
+    expect(newShoe(rand)).toHaveLength(416);
+    const t0 = bjNewTable('x', 1000, rand);
+    expect(t0.shoe).toHaveLength(416);
+    expect(t0.shoeSize).toBe(416);
+    // ディーラー A 6（ソフト 17）は引かない
+    const t = table([c(10), A, c(8), c(6), c(5)]);
+    bjApply(t, 'p0', 'noInsurance', now);
+    bjApply(t, 'p0', 'stand', now);
+    settled(t);
+    expect(t.dealer).toHaveLength(2);
+    // 18 対 17 → 勝ち
+    expect(pays(t).map((p) => p.amount)).toEqual([2000]);
   });
 
   it('全員の操作が終わってからディーラーの番。裏をめくり、1 枚ずつ間をあけて引き、引き終えてから精算（オーナーの指示 2026-12-09）', () => {
@@ -208,15 +219,21 @@ describe('ブラックジャック', () => {
     expect(u.holeOpen).toBe(true);
   });
 
-  it('サレンダー: 最初の2枚のときだけ、賭け金の半分を返して降りる', () => {
+  it('サレンダーはない（2026-12-15）。その前に始まった勝負でサレンダーした手は、今までどおり精算に出ず、中止なら残りの半分だけ返す', () => {
     const t = table([c(10), c(10), c(6), c(7)]);
-    const back = bjApply(t, 'p0', 'surrender', now);
-    expect(back).toEqual([expect.objectContaining({ amount: 500 })]);
-    settled(t);
-    expect(pays(t)).toEqual([]);
-    const t2 = table([c(10), c(10), c(2), c(7), c(2)]);
-    bjApply(t2, 'p0', 'hit', now);
-    expect('error' in bjActionCost(t2, 'p0', 'surrender')).toBe(true);
+    expect('error' in bjActionCost(t, 'p0', 'surrender' as never)).toBe(true);
+    // 古い保存: 2 人のうち p0 はサレンダー済み（半分は返してある）
+    const old = table([c(10), c(10), c(9), c(6), c(9), K], [1000, 1000]);
+    const h0 = old.seats[0]!.hands[0]!;
+    Object.assign(h0, { surrendered: true, done: true, result: 'surrender', payout: 500 });
+    old.turn = { seat: 1, hand: 0 };
+    const back = bjRefundAll(JSON.parse(JSON.stringify(old)) as typeof old, now);
+    expect(back.map((b) => b.amount)).toEqual([500, 1000]);
+    bjApply(old, 'p1', 'stand', now);
+    settled(old);
+    // p0 は精算に出ない。p1 は 19 対 19 で引き分け
+    expect(pays(old).map((p) => [p.pid, p.amount])).toEqual([['p1', 1000]]);
+    expect(old.seats[0]!.hands[0]!.result).toBe('surrender');
   });
 
   it('インシュランス: ディーラーの表が A のとき賭け金の半分まで。ディーラーが BJ なら3倍が戻り、手は負け（ナチュラルは引き分け）', () => {

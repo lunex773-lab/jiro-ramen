@@ -1,20 +1,19 @@
 // 地下カジノのブラックジャックの胴元の取り分を、基本戦略で大量に試して測る（統合カジノ G10 2026-12-15）。
 // 進め方と基本戦略は packages/core/test/bj-reference.ts（エンジンと同じ山で同じ結果になることを casino-economy.test.ts が確かめている）。
 // 山は残り 25% 未満で混ぜ直す（エンジンと同じ）。
-// 使い方: node scripts/bj-house-edge.mjs 400000000 game
-//   組み合わせは ',' でつなぐ: d8（8 デッキ。既定 6）・saOne（A を分けたら 1 枚ずつ）・h17（ソフト 17 で引く）・noSur（サレンダーなし）・
+// 使い方: node scripts/bj-house-edge.mjs 400000000 game（game は今の決まり。old は 2026-12-15 より前の決まり〔d6 と一緒に〕）
+//   組み合わせは ',' でつなぐ: d6（6 デッキ。既定 8）・saOne（A を分けたら 1 枚ずつ）・h17（ソフト 17 で引く）・noSur／sur（サレンダーなし／あり）・
 //   split1（分けるのは 1 回だけ）・noRSA（A はもう分けない）・enhc（ヨーロッパ式: ピークなし、ディーラーのブラックジャックにはダブル・スプリットの分も負け）
 // 結果（2026-12-15、各 4 億回・± は標準誤差 0.006%）:
-//   今の決まり（6 デッキ・S17・ピーク・3:2・DAS・4 手まで・A をまた分けられ A もヒット可・レイトサレンダー）: 0.112〜0.119%
-//   ネットの一般的な台（8 デッキ・S17・ピーク・3:2・DAS・分けるのは 1 回・A は 1 枚ずつ・サレンダーなし）: 0.49%
+//   今の決まり game（ネットの一般的な台。オーナーの判断 2026-12-15: 8 デッキ・S17・ピーク・3:2・DAS・分けるのは 1 回・A は 1 枚ずつ・サレンダーなし）: 0.49%
 //     ＋レイトサレンダー 0.43%・6 デッキなら 0.48%・ヨーロッパ式（enhc）なら 0.61%
-//   今の決まりで 8 デッキ: 0.13%
+//   前の決まり old,d6（6 デッキ・S17・ピーク・3:2・DAS・4 手まで・A をまた分けられ A もヒット可・レイトサレンダー）: 0.112〜0.119%（8 デッキなら 0.13%）
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
-import { BJ_GAME_RULES, bjRefHand } from '../packages/core/test/bj-reference.ts';
+import { BJ_GAME_RULES, BJ_OLD_RULES, bjRefHand } from '../packages/core/test/bj-reference.ts';
 
-// デッキの数は 3 つ目の引数の後ろに付けた ',d8' などで変える（既定 6）
-const DECKS = Number((process.argv[3] ?? '').match(/(?:^|,)d(\d+)/)?.[1] ?? 6);
+// デッキの数は 3 つ目の引数の後ろに付けた ',d6' などで変える（既定 8）
+const DECKS = Number((process.argv[3] ?? '').match(/(?:^|,)d(\d+)/)?.[1] ?? 8);
 const SHOE = DECKS * 52;
 const BET = 2;
 
@@ -80,9 +79,11 @@ if (isMainThread) {
   const rules = { ...BJ_GAME_RULES };
   // 組み合わせは ',' でつなぐ（例: net = 8 デッキ・1 回だけ分ける・A は 1 枚ずつ・サレンダーなし）
   for (const v of variant.split(',')) {
+    if (v === 'old') Object.assign(rules, BJ_OLD_RULES);
     if (v === 'h17') rules.h17 = true;
     if (v === 'saOne') rules.splitAcesOneCard = true;
     if (v === 'noSur') rules.surrender = false;
+    if (v === 'sur') rules.surrender = true;
     if (v === 'split1') rules.maxHands = 2;
     if (v === 'noRSA') rules.resplitAces = false;
     if (v === 'enhc') rules.enhc = true;

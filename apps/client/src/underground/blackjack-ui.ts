@@ -31,6 +31,7 @@ const RESULT_BIG: Record<string, [string, string, string]> = {
   push: ['DRAW', '引き分け', 'draw'],
   lose: ['LOSE', '', 'lose'],
   bust: ['LOSE', 'バースト', 'lose'],
+  // サレンダーは 2026-12-15 になくした。その前に始まった勝負の結果を出すためだけに残す
   surrender: ['SURRENDER', '半分を返す', 'draw'],
 };
 
@@ -205,7 +206,7 @@ export class BlackjackUi {
     }
     if (hand && me) {
       const two = hand.cards.length === 2;
-      // A を分けた手もふつうの手と同じ（ヒット・ダブル・もう一度スプリットができる。オーナーの判断 2026-12-09）
+      // ネットの一般的な決まり（オーナーの判断 2026-12-15）: スプリットは 1 回だけ。A を分けた手は 1 枚ずつで終わる（サーバーが終わらせる）。サレンダーはない
       const canSplit = two && cardPoint(hand.cards[0]!) === cardPoint(hand.cards[1]!) && me.hands.length < BJ.maxHands;
       const btn = (a: BjAction, label: string, cls: string, enabled = true) => h('button', { class: `cas-btn ${cls}`, disabled: this.busy || !enabled, 'data-bj-act': a, onclick: () => this.send(a) }, label);
       controls.push(
@@ -216,7 +217,6 @@ export class BlackjackUi {
           btn('stand', 'スタンド', 'yellow big'),
           btn('double', `ダブル ${yenShort(hand.bet)}`, 'blue', two),
           btn('split', `スプリット ${yenShort(hand.bet)}`, 'blue', canSplit),
-          btn('surrender', 'サレンダー', 'ghost', two && me.hands.length === 1),
         ),
       );
     }

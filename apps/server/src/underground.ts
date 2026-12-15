@@ -1065,7 +1065,8 @@ export function parseUgMsg(v: unknown): UgClientMsg | null {
 
 const GATE_IDS = new Set<string>(UG_MAP.gates.map((g) => g.id));
 
-const TABLE_ACTIONS = new Set(['hit', 'stand', 'double', 'split', 'surrender', 'insurance', 'noInsurance', 'fold', 'check', 'call', 'raise', 'allin']);
+// BJ のサレンダーはない（2026-12-15 からネットの一般的な決まり）
+const TABLE_ACTIONS = new Set(['hit', 'stand', 'double', 'split', 'insurance', 'noInsurance', 'fold', 'check', 'call', 'raise', 'allin']);
 const isAmount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= 1e13;
 
 export function parseTableOp(o: Record<string, unknown>): UgTableOp | null {
