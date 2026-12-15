@@ -51,6 +51,11 @@ export type SfxId =
   | 'sbGlass'
   | 'sbFloor'
   | 'sbLamp'
+  // クラップス（統合カジノ G8）: 手の中でサイコロを振る・羅紗に落ちる・奥のゴムのピラミッドの壁に当たる・パックを置く
+  | 'crShake'
+  | 'crFelt'
+  | 'crWall'
+  | 'crPuck'
   // 共用の場所・画面
   | 'elevDing'
   | 'door'
@@ -79,13 +84,14 @@ export const SFX_IDS: readonly SfxId[] = [
   'rlLaunch', 'rlRoll', 'rlDrop', 'rlClack', 'rlWin',
   'bcPeel', 'bcSlap',
   'sbMotor', 'sbGlass', 'sbFloor', 'sbLamp',
+  'crShake', 'crFelt', 'crWall', 'crPuck',
   'elevDing', 'door', 'elevHum', 'uiTick', 'uiOpen', 'uiConfirm', 'cash', 'gesture',
   'bigWin', 'megaWin', 'chime',
   'glass', 'ice', 'pour', 'cup', 'page',
 ];
 
 /** よく続けて鳴る音は 3 通り作る */
-export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2, diceBowl: 3, diceTable: 2, rlClack: 3, bcPeel: 3, bcSlap: 2, sbGlass: 3, sbFloor: 2 };
+export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2, diceBowl: 3, diceTable: 2, rlClack: 3, bcPeel: 3, bcSlap: 2, sbGlass: 3, sbFloor: 2, crFelt: 3, crWall: 3 };
 
 /** 作るときの標本化の周波数（鐘の倍音もこの半分より下に収まる） */
 export const SFX_SR = 24000;
@@ -527,6 +533,49 @@ export function renderSfx(id: SfxId, variant = 0, sr = SFX_SR): Float32Array {
       b.noise(0, 0.25, 600, 300, 1, 0.12, decay(4), r);
       [1046.5, 1174.7, 1318.5, 1568, 1760].forEach((f, i) => b.bell(0.18 + i * 0.075, f, 0.32, 0.9, 0.6));
       return b.done(0.4);
+    case 'crShake': {
+      // 手の中でサイコロを振る「カラカラッ」: 樹脂のサイコロどうしと指輪に当たる短い音を 5 つ
+      b = new Buf(sr, 0.42);
+      for (let i = 0; i < 5; i++) {
+        const at = i * 0.055 + r() * 0.02;
+        const k = 0.9 + r() * 0.25;
+        b.noise(at, 0.004, 5200, 5200, 0.9, 0.35, decay(6), r, 'high');
+        b.modes(at, [[1850 * k, 0.018, 1], [3100 * k, 0.012, 0.5], [4700 * k, 0.008, 0.3]], 0.7 - i * 0.08);
+      }
+      return b.done(0.38);
+    }
+    case 'crFelt': {
+      // サイコロが羅紗（下は板）に落ちる「トッ」: 布で鈍く、角が当たる小さな高い音
+      b = new Buf(sr, 0.14);
+      const k = 0.88 + r() * 0.24;
+      b.noise(0, 0.014, 1500, 800, 0.8, 0.55, decay(5), r, 'low');
+      b.modes(0, [
+        [410 * k, 0.026, 1],
+        [960 * k, 0.014, 0.45],
+        [2150 * k, 0.006, 0.22],
+      ]);
+      return b.done(0.4);
+    }
+    case 'crWall': {
+      // 奥の壁のゴムのピラミッドに当たる「ボコッ」: ゴムのはずむ低い音と、壁の板が少し鳴る
+      b = new Buf(sr, 0.2);
+      const k = 0.9 + r() * 0.2;
+      b.noise(0, 0.02, 900, 500, 1, 0.5, decay(5), r, 'low');
+      b.modes(0, [
+        [240 * k, 0.045, 1],
+        [520 * k, 0.03, 0.55],
+        [1180 * k, 0.012, 0.3],
+        [2600 * k, 0.005, 0.15],
+      ]);
+      return b.done(0.44);
+    }
+    case 'crPuck':
+      // パックを数の箱に置く「コトン」（樹脂の円板が羅紗に当たる）
+      b = new Buf(sr, 0.22);
+      b.noise(0, 0.01, 2200, 1400, 0.9, 0.4, decay(5), r);
+      b.modes(0, [[760, 0.04, 1], [1630, 0.022, 0.5], [2980, 0.01, 0.25]]);
+      b.modes(0.06, [[780, 0.025, 0.35], [1660, 0.012, 0.15]], 0.6);
+      return b.done(0.38);
     case 'bcPeel':
       // 札を曲げる紙の音（こすれる音がふくらんで消える。細かいぱりっという音を少し）
       b = new Buf(sr, 0.26);
@@ -730,6 +779,7 @@ export const SFX_PRIORITY: Record<SfxId, 0 | 1 | 2 | 3 | 4> = {
   rlLaunch: 2, rlRoll: 2, rlDrop: 2, rlClack: 2, rlWin: 1,
   bcPeel: 2, bcSlap: 2,
   sbMotor: 2, sbGlass: 2, sbFloor: 2, sbLamp: 1,
+  crShake: 2, crFelt: 2, crWall: 2, crPuck: 2,
   elevDing: 3, door: 3, elevHum: 3, uiTick: 3, uiOpen: 3, uiConfirm: 3, cash: 3, gesture: 3,
   bigWin: 0, megaWin: 0, chime: 1,
   glass: 4, ice: 4, pour: 4, cup: 4, page: 4,

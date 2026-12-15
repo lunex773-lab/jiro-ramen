@@ -114,6 +114,25 @@ import {
   sbTick,
   sbView,
   type SbBets,
+  CR,
+  crBetProblem,
+  crBetsTotal,
+  crClearBets,
+  crDown,
+  crDownProblem,
+  crNewTable,
+  crPayoutsDone,
+  crPlaceBets,
+  crProfit,
+  crSeatOf,
+  crSit,
+  crStand,
+  crThrow,
+  crThrowProblem,
+  crTick,
+  crView,
+  type CrAction,
+  type CrBets,
   joinMarket as joinMarketCore,
   tradeExecute,
   ugEnter as ugEnterCore,
@@ -3490,4 +3509,348 @@ test('シックボー（統合カジノ G7 2026-12-15）: 中央 2 段目の西�
   // 立つと高級カジノの曲に戻る
   await expect(ug).toHaveAttribute('data-bgm', 'grand');
   expect(SB.rollMs).toBe(5000);
+});
+
+test('クラップス（統合カジノ G8 2026-12-15）: 中央 2 段目の東の台。盤にチップを置いて「賭ける」で1回だけ送り、ほかの人の投げでサイコロが台を転がって奥の壁に当たり、当たりの所が光り、配当が会社のお金に入る。7 アウトでシューターが回ってきたら、台の絵をはじいて投げる', async ({ page }) => {
+  test.setTimeout(420_000);
+  const mock = mockMarket(page);
+  await mock.install();
+  const t = crNewTable('gcr1', 1_000_000);
+  // 出目は試験で決めておく（本物はサーバーの乱数）
+  const queue: number[] = [];
+  const rand = (n: number) => (n === 6 && queue.length > 0 ? queue.shift()! - 1 : 0);
+  const sent: CrAction[] = [];
+  let push: ((m: unknown) => void) | null = null;
+  const view = () => push?.({ t: 'table', view: crView(t) });
+  const c = () => playerCompany(mock.market!, 'u1')!;
+  const payAll = () => {
+    const keys: string[] = [];
+    for (const m of t.payouts) {
+      if (m.pid === 'u1') casinoMoney(mock.market!, 'u1', m.amount, m.key, m.memo, mock.now());
+      keys.push(m.key);
+    }
+    crPayoutsDone(t, keys);
+    push?.({ t: 'money', money: c().state.money });
+  };
+  await page.routeWebSocket(/\/underground\/ws/, (ws) => {
+    push = (m) => ws.send(JSON.stringify(m));
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw)) as { t: string; table?: string };
+      if (m.t === 'hello') {
+        ws.send(JSON.stringify({ t: 'welcome', you: 'u1', name: '大富豪亭', spawn: { x: 0, z: -3.8, yaw: 0 }, members: [{ pid: 'u1', name: '大富豪亭', x: 0, z: -3.8, yaw: 0, mv: false, g: null, gs: 0 }] }));
+        view();
+      }
+      if (m.t === 'table' && m.table === 'gcr1') {
+        const o = m as unknown as { rid: string; op: { k: string; action?: CrAction } };
+        const res = (r: Record<string, unknown>) => ws.send(JSON.stringify({ t: 'res', rid: o.rid, ...r }));
+        if (o.op.k === 'sit') {
+          const r = crSit(t, 'u1', '大富豪亭');
+          if ('error' in r) return res({ ok: false, reason: r.error });
+          res({ ok: true, seat: r.seat });
+          view();
+        } else if (o.op.k === 'craps') {
+          // サーバー（ug-casino.ts の crOp）と同じ順番
+          const a = o.op.action!;
+          sent.push(a);
+          if (a.k === 'clear' || a.k === 'down') {
+            if (a.k === 'down') {
+              const bad = crDownProblem(t, 'u1', a.spots);
+              if (bad) return res({ ok: false, reason: bad });
+              crDown(t, 'u1', a.spots, o.rid);
+            } else if (!crClearBets(t, 'u1', o.rid)) return res({ ok: false, reason: '取り消す賭けがありません' });
+            payAll();
+            res({ ok: true });
+            view();
+            return;
+          }
+          if (a.k === 'throw' && (t.phase !== 'betting' || t.shooter !== crSeatOf(t, 'u1'))) return res({ ok: false, reason: 'あなたの番ではありません' });
+          let money: number | undefined;
+          if (a.bets && Object.keys(a.bets).length > 0) {
+            const problem = crBetProblem(t, 'u1', a.bets);
+            if (problem) return res({ ok: false, reason: problem });
+            const r = casinoMoney(mock.market!, 'u1', -crBetsTotal(a.bets), `cr:bet:${o.rid}`, 'クラップス: 賭け', mock.now());
+            if (!r.ok) return res({ ok: false, reason: r.reason });
+            crPlaceBets(t, 'u1', a.bets, Date.now());
+            money = r.money;
+          } else if (a.k === 'bet') return res({ ok: false, reason: '賭けがありません' });
+          if (a.k === 'throw') {
+            const bad = crThrowProblem(t, 'u1');
+            if (bad) return res({ ok: false, reason: bad, money });
+            crThrow(t, 'u1', a.fx, Date.now(), rand);
+          }
+          res({ ok: true, money });
+          view();
+        } else if (o.op.k === 'leave') {
+          crStand(t, 'u1', o.rid);
+          payAll();
+          res({ ok: true });
+          view();
+        }
+        return;
+      }
+      if (m.t === 'leave') {
+        ws.close();
+        setTimeout(() => ugLeaveCore(mock.market!, playerCompany(mock.market!, 'u1')!.id), 400);
+      }
+    });
+  });
+  // ほかの人（ラーメン大王）が投げる
+  const otherThrow = (d: [number, number]) => {
+    queue.push(...d);
+    expect(crThrow(t, 'u2', { p: 0.55, a: 0.15 }, Date.now(), rand)).toBe(true);
+    view();
+  };
+  // 転がり終わる時刻（サーバーの rollMs）に精算する
+  const settleNow = async () => {
+    await page.waitForTimeout(Math.max(0, t.deadline - Date.now()) + 50);
+    crTick(t, Date.now(), rand);
+    expect(t.phase).toBe('settle');
+    payAll();
+    view();
+  };
+  // 次の投げ（自動で投げるまでの時間は、試験の都合で長くしておく）
+  const nextRound = () => {
+    t.deadline = Date.now() - 1;
+    crTick(t, Date.now(), rand);
+    expect(t.phase).toBe('betting');
+    if (t.deadline > 0) t.deadline = Date.now() + 120_000;
+    view();
+  };
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('大富豪亭');
+  await lobby.locator('[data-create-market]').click();
+  await page.locator('.screen.market [data-market-play]').click();
+  await expect(page.locator('.hud-top')).toBeVisible();
+  type App = { host: { state: GameState; speed: number; tick(dt: number): void; act(a: Action): Promise<{ ok: boolean }> }; debugFace(id: string): boolean; ug: { pos: { x: number; z: number }; area: string | null } | null; controls: { yaw: number; pitch: number } };
+  await page.evaluate(async () => {
+    const h = (window as unknown as { __jiro: App }).__jiro.host;
+    await h.act({ type: 'openShop' });
+    h.speed = 3;
+    for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
+  });
+  await expect.poll(() => mock.commits.length).toBe(1);
+  await expect.poll(() => playerCompany(mock.market!, 'u1')!.openDay?.gameDate ?? null).toBe(2);
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('elevator'))).toBe(true);
+  await page.locator('.act[aria-label^="エレベーターに乗る"]').click();
+  const ug = page.locator('[data-underground]');
+  await expect(ug).toBeVisible();
+  await expect(ug.locator('.ug-fade')).toBeHidden();
+  c().state.money = 500_000_000;
+  push!({ t: 'money', money: c().state.money });
+  await expect(ug.locator('[data-ug-money]')).toHaveText('¥500,000,000');
+  const goTo = async (x: number, z: number, yaw: number, pitch: number) => {
+    await page.evaluate(
+      ([x, z, yaw, pitch]) => {
+        const a = (window as unknown as { __jiro: App }).__jiro;
+        a.ug!.pos = { x, z };
+        a.controls.yaw = yaw;
+        a.controls.pitch = pitch;
+      },
+      [x, z, yaw, pitch] as const,
+    );
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.area)).toBe('grand');
+    await page.waitForTimeout(900);
+  };
+  const B2 = UG_B2_Z;
+  const gcr1 = UG_MAP.tables.find((x) => x.id === 'gcr1')!;
+  expect(gcr1.pos).toEqual({ x: 4.5, z: B2 + 16.5 });
+  // 中央の通路から台を見る（2 段目の東）
+  await goTo(0.6, B2 + 13.2, 0.75, -0.2);
+  await shot(page, 'g8-1-table-far');
+  // ラーメン大王が先に座ってパスラインに賭け、投げる（4・2 でポイント 6）。歩いている人にも台を転がるサイコロが見える
+  crSit(t, 'u2', 'ラーメン大王');
+  crPlaceBets(t, 'u2', { pass: 3_000_000 }, Date.now());
+  view();
+  await goTo(gcr1.pos.x - 2.15, gcr1.pos.z + 0.2, Math.PI / 2 - 0.08, -0.5);
+  const card = ug.locator('.ug-card');
+  await expect(card).toContainText('クラップス ¥1,000,000〜');
+  await expect(card).toContainText('シューターは席の人が順番に');
+  await shot(page, 'g8-2-table-near');
+  otherThrow([4, 2]);
+  await page.waitForTimeout(800);
+  await shot(page, 'g8-3-room-rolling');
+  await settleNow();
+  expect(t.point).toBe(6);
+  await page.waitForTimeout(1000);
+  await shot(page, 'g8-4-room-point');
+  nextRound();
+  // 座る: 決まりの説明を確かめて座る
+  await goTo(gcr1.seats[1]!.x - 0.35, gcr1.seats[1]!.z, Math.PI / 2, -0.45);
+  await ug.locator('.ug-act[aria-label="参加"]').click();
+  const dlg = page.locator('.modal').last();
+  await expect(dlg).toContainText('シューター（投げる人）は席の人が順番');
+  await expect(dlg).toContainText('1 か所 ¥1,000,000 から');
+  await expect(dlg).toContainText('オッズは元の賭けの 2 倍まで');
+  await expect(dlg).toContainText('2・12 は 3倍');
+  await dlg.getByRole('button', { name: '座る' }).click();
+  const cr = page.locator('[data-cr]');
+  await expect(cr).toBeVisible();
+  const board = cr.locator('[data-cr-board]');
+  await expect(cr.locator('[data-cr-min]')).toHaveText('1 か所 ¥100万〜');
+  await expect(cr.locator('[data-cr-seat]')).toHaveCount(2);
+  await expect(cr.locator('[data-cr-seat="0"]')).toHaveClass(/shooter/);
+  await expect(cr.locator('[data-cr-phase]')).toHaveText('ラーメン大王 が投げます');
+  await expect(cr.locator('[data-cr-throw]')).toBeHidden();
+  // ポイント 6: パックは ON で 6 の箱に。前の出目（4・2）が履歴に出る
+  await expect(cr).toHaveAttribute('data-cr-point', '6');
+  await expect(cr.locator('[data-cr-puck]')).toHaveText('ON');
+  await expect(cr.locator('[data-cr-hist] .crx-pill.last')).toHaveText('6');
+  // 盤: 25 か所（ドントカム・プレイス・カムの数の箱 × 6 と、カム・ドントカム・フィールド・パスライン・ドントパスと、そのオッズ）
+  await expect(board.locator('[data-cr-spot]')).toHaveCount(25);
+  await expect(board.locator('[data-cr-spot="p4"]')).toContainText('9:5');
+  await expect(board.locator('[data-cr-spot="p6"]')).toContainText('7:6');
+  // ポイントがあるのでパスラインは置けない（暗い）。押すと理由が出る
+  await expect(board.locator('[data-cr-spot="pass"]')).toHaveClass(/off/);
+  await board.locator('[data-cr-spot="pass"]').click();
+  await expect(cr.locator('[data-cr-note]')).toContainText('カムアウト');
+  // ほかの人の賭けも盤に見える（席の色で小さく）
+  await expect(board.locator('.rlx-chip.other')).toHaveCount(1);
+  // 置く: カム・プレイスの 8・フィールドに 100万ずつ（まだ送らない）
+  await cr.locator('[data-cr-chip="0"]').click();
+  for (const id of ['come', 'p8', 'field']) await board.locator(`[data-cr-spot="${id}"]`).click();
+  await expect(cr.locator('[data-cr-bet]')).toHaveText('賭ける ¥300万');
+  expect(sent).toHaveLength(0);
+  await shot(page, 'g8-5-betting');
+  const before = c().state.money;
+  await cr.locator('[data-cr-bet]').click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).toEqual({ k: 'bet', bets: { come: 1_000_000, p8: 1_000_000, field: 1_000_000 } });
+  await expect.poll(() => c().state.money).toBe(before - 3_000_000);
+  await expect(board.locator('.rlx-chip.mine.draft')).toHaveCount(0);
+  await expect(board.locator('.rlx-chip.mine')).toHaveCount(3);
+  // ラーメン大王が投げる: 5・3 で 8（カムは 8 へ動く・プレイスの 8 の勝ち・フィールドの負け）
+  otherThrow([5, 3]);
+  await expect(cr.locator('[data-cr-phase]')).toHaveText('サイコロが転がっています');
+  await expect(cr).toHaveAttribute('data-cr-mode', 'roll');
+  await expect(cr.locator('[data-cr-panel]')).toHaveClass(/mini/);
+  await page.waitForTimeout(700);
+  await shot(page, 'g8-6-rolling');
+  await expect(cr.locator('[data-cr-result]')).toHaveAttribute('data-cr-result', '53', { timeout: 6000 });
+  await expect(cr.locator('[data-cr-result] .crx-sum')).toHaveText('8');
+  await expect(cr).toHaveAttribute('data-cr-mode', 'result');
+  await expect(board.locator('[data-cr-spot="p8"]')).toHaveClass(/win/);
+  await expect(board.locator('[data-cr-spot="p8"]')).toHaveClass(/rolled/);
+  await expect(board.locator('[data-cr-spot="field"]')).toHaveClass(/lose/);
+  await page.waitForTimeout(900);
+  await shot(page, 'g8-7-result');
+  await settleNow();
+  // プレイスの 8 は儲け 7:6（切り捨て）だけ戻り、賭けは残る
+  const p8 = crProfit('place', 8, 1_000_000);
+  expect(p8).toBe(1_166_666);
+  await expect.poll(() => c().state.money).toBe(before - 3_000_000 + p8);
+  await expect(cr.locator('.rlx-seat.mine [data-cr-net]')).toHaveAttribute('data-cr-net', String(p8 - 1_000_000));
+  await expect(cr.locator('[data-cr-log]')).toContainText('大富豪亭: +¥166,666');
+  // カムは 8 へ動いた
+  await expect(board.locator('[data-cr-chip-at="c8"]')).toHaveCount(1);
+  await expect(board.locator('[data-cr-chip-at="p8"]')).toHaveCount(1);
+  await expect(board.locator('[data-cr-chip-at="field"]')).toHaveCount(0);
+  await page.waitForTimeout(600);
+  await shot(page, 'g8-8-settle');
+  // 次の投げ: カムの 8 にオッズ（元の 2 倍まで。¥500万のチップでも ¥200万まで）
+  nextRound();
+  await expect(cr.locator('[data-cr-phase]')).toHaveText('ラーメン大王 が投げます');
+  await cr.locator('[data-cr-chip="2"]').click();
+  await board.locator('[data-cr-spot="co8"]').click();
+  await expect(cr.locator('[data-cr-bet]')).toHaveText('賭ける ¥200万');
+  await board.locator('[data-cr-spot="co8"]').click();
+  await expect(cr.locator('[data-cr-note]')).toContainText('2 倍');
+  await expect(cr.locator('[data-cr-bet]')).toHaveText('賭ける ¥200万');
+  await cr.locator('[data-cr-bet]').click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1]).toEqual({ k: 'bet', bets: { co8: 2_000_000 } });
+  // 下げる: プレイスの 8 は下げられる（戻る）。数に動いたカムは決まるまで下げられない
+  await cr.locator('[data-cr-down]').click();
+  await expect(board.locator('[data-cr-spot="p8"]')).toHaveClass(/downable/);
+  await shot(page, 'g8-9-down');
+  const before2 = c().state.money;
+  await board.locator('[data-cr-spot="p8"]').click();
+  await expect.poll(() => sent.length).toBe(3);
+  expect(sent[2]).toEqual({ k: 'down', spots: ['p8'] });
+  await expect.poll(() => c().state.money).toBe(before2 + 1_000_000);
+  await expect(board.locator('[data-cr-chip-at="p8"]')).toHaveCount(0);
+  // 7 アウト: 3・4（台の賭けは全部負け）。次の席の自分がシューター
+  otherThrow([3, 4]);
+  await expect(cr.locator('[data-cr-result]')).toHaveAttribute('data-cr-result', '34', { timeout: 6000 });
+  await expect(cr.locator('[data-cr-result]')).toContainText('7 アウト');
+  await expect(board.locator('[data-cr-spot="co8"]')).toHaveClass(/lose/);
+  await settleNow();
+  expect(t.shooter).toBe(1);
+  await expect(cr.locator('[data-cr-seat="1"]')).toHaveClass(/shooter/);
+  await expect(cr).toHaveAttribute('data-cr-point', 'off');
+  await expect(cr.locator('[data-cr-puck]')).toHaveText('OFF');
+  await expect(cr.locator('.rlx-seat.mine [data-cr-net]')).toHaveAttribute('data-cr-net', '-3000000');
+  await page.waitForTimeout(600);
+  await shot(page, 'g8-10-seven-out');
+  // 自分がシューター: 台に賭けがないと投げられない。パスラインに置くと投げられる
+  nextRound();
+  await expect(cr.locator('[data-cr-phase]')).toHaveText('あなたが投げる番');
+  await expect(cr.locator('[data-cr-throw]')).toBeVisible();
+  await expect(cr.locator('[data-cr-throw]')).toBeDisabled();
+  await cr.locator('[data-cr-chip="0"]').click();
+  await board.locator('[data-cr-spot="pass"]').click();
+  await expect(cr.locator('[data-cr-throw]')).toBeEnabled();
+  await expect(cr.locator('[data-cr-pad]')).toHaveClass(/on/);
+  await expect(cr.locator('[data-cr-pad]')).toContainText('右へはじいて');
+  await page.waitForTimeout(800);
+  await shot(page, 'g8-11-shooter');
+  // 台の絵を右上へはじく（45° はまっすぐ奥の壁の真ん中へ）。まだ送っていない賭けも一緒に送る
+  const before3 = c().state.money;
+  queue.push(6, 5);
+  const pad = (await cr.locator('[data-cr-pad]').boundingBox())!;
+  const x0 = pad.x + pad.width * 0.3;
+  const y0 = pad.y + pad.height * 0.75;
+  await page.mouse.move(x0, y0);
+  await page.mouse.down();
+  for (let i = 1; i <= 6; i++) await page.mouse.move(x0 + i * 25, y0 - i * 25);
+  await page.mouse.up();
+  await expect.poll(() => sent.length).toBe(4);
+  const th = sent[3]!;
+  if (th.k !== 'throw') throw new Error(`throw ではない: ${th.k}`);
+  expect(th.bets).toEqual({ pass: 1_000_000 });
+  expect(th.fx).not.toBeNull();
+  expect(Math.abs(th.fx!.a)).toBeLessThan(0.15);
+  // 強さは指の速さ（試験の画面は描くのが遅く、指が遅く見えることがある）
+  expect(th.fx!.p).toBeGreaterThanOrEqual(0);
+  expect(th.fx!.p).toBeLessThanOrEqual(1);
+  expect(t.fx).toEqual(th.fx);
+  await expect(cr).toHaveAttribute('data-cr-mode', 'roll');
+  await page.waitForTimeout(800);
+  await shot(page, 'g8-12-my-throw');
+  // 6・5 で 11（ナチュラル）: パスラインの勝ち（2 倍が戻る）
+  await expect(cr.locator('[data-cr-result]')).toHaveAttribute('data-cr-result', '65', { timeout: 6000 });
+  await expect(cr.locator('[data-cr-result]')).toContainText('ナチュラル');
+  await expect(board.locator('[data-cr-spot="pass"]')).toHaveClass(/win/);
+  await settleNow();
+  await expect.poll(() => c().state.money).toBe(before3 + 1_000_000);
+  await expect(cr.locator('.rlx-seat.mine [data-cr-net]')).toHaveAttribute('data-cr-net', '1000000');
+  await expect(cr.locator('[data-cr-hist] .crx-pill')).toHaveCount(4);
+  await page.waitForTimeout(800);
+  await shot(page, 'g8-13-natural');
+  // 縦長の画面（台が上・盤が下）
+  const vp = page.viewportSize()!;
+  await page.setViewportSize({ width: vp.height, height: vp.width });
+  await page.waitForTimeout(700);
+  await shot(page, 'g8-14-settle-portrait');
+  await page.setViewportSize(vp);
+  await page.waitForTimeout(300);
+  // 次の投げ: リピートで前の賭け（パスライン）を置き直せる（まだ送らない）
+  nextRound();
+  await expect(cr.locator('[data-cr-phase]')).toHaveText('あなたが投げる番');
+  await cr.locator('[data-cr-repeat]').click();
+  await expect(cr.locator('[data-cr-bet]')).toHaveText('賭ける ¥100万');
+  await cr.locator('[data-cr-clear]').click();
+  await expect(cr.locator('[data-cr-bet]')).toHaveText('賭ける');
+  expect(sent).toHaveLength(4);
+  // 席を立つ
+  await cr.locator('[data-cr-leave]').click();
+  await expect(cr).toHaveCount(0);
+  expect(t.seats.some((x) => x?.pid === 'u1')).toBe(false);
+  expect(CR.rollMs).toBe(3600);
 });

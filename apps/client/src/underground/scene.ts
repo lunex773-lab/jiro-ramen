@@ -34,6 +34,7 @@ import { buildGrand, G, grandFloorMat, grandWallMat } from './grand-scene';
 import { RouletteCorner } from './roulette-corner';
 import { BaccaratCorner } from './baccarat-corner';
 import { SicboCorner } from './sicbo-corner';
+import { CrapsCorner } from './craps-corner';
 
 const HORIZONTAL_FOV = 100;
 
@@ -838,6 +839,8 @@ export class UgScene {
   readonly roulette = new RouletteCorner();
   readonly baccarat = new BaccaratCorner();
   readonly sicbo = new SicboCorner();
+  /** クラップスの台（統合カジノ G8。サイコロ・パック） */
+  readonly craps = new CrapsCorner();
   private hemi: THREE.HemisphereLight;
   /** 階ごとの物（今いる階だけ描く。iPhone の重さ） */
   private levels: Record<UgLevel, THREE.Group> = { 1: new THREE.Group(), 2: new THREE.Group() };
@@ -898,6 +901,7 @@ export class UgScene {
     L2.add(this.roulette.group);
     L2.add(this.baccarat.group);
     L2.add(this.sicbo.group);
+    L2.add(this.craps.group);
     // 大当たりの大型モニター（統合カジノ G3）
     const mon = UG_MAP.grand.monitor;
     this.boards = {
@@ -1064,6 +1068,7 @@ export class UgScene {
     this.slots.update(t, dt);
     this.roulette.update(dt);
     this.sicbo.update(dt);
+    this.craps.update(dt);
     const glow = this.slots.jpGlow;
     // 地下 2 階は少し明るい金色の環境光（大理石と金が映えるように）
     const base = this.level === 2 ? '#fff0d6' : '#ffd6a8';
@@ -1116,6 +1121,7 @@ export class UgScene {
     this.roulette.dispose();
     this.baccarat.dispose();
     this.sicbo.dispose();
+    this.craps.dispose();
     this.boards[1].dispose();
     this.boards[2].dispose();
     for (const c of this.members.values()) c.model.dispose();
@@ -1175,6 +1181,17 @@ export function tableInfo(t: UgTableDef): { title: string; lines: string[] } {
         'サイコロ 3 個・電動シェーカー・4 席。大小・奇数偶数・合計・ゾロ目・ペア・2 つの目・1 つの目',
         `どの賭けも 1 か所 ¥${mb.toLocaleString('ja-JP')}〜（上限なし）`,
         '大小/奇偶 2倍（ゾロ目は負け）・合計 7〜61倍・ゾロ目の指定 181倍・どれかのゾロ目 31倍・ペア 11倍・2 つの目 6倍・1 つの目 2〜4倍（賭け金を含む）',
+      ],
+    };
+  }
+  if (t.game === 'craps') {
+    const mb = t.minBet ?? 1_000_000;
+    return {
+      title: t.name,
+      lines: [
+        'サイコロ 2 個・4 席・シューターは席の人が順番に（画面をはじいて投げる。10 秒で自動）',
+        `どの賭けも 1 か所 ¥${mb.toLocaleString('ja-JP')}〜（上限なし）・オッズは元の賭けの 2 倍まで`,
+        'パスライン・ドントパス・カム・ドントカム 2倍・フィールド 2倍（2 と 12 は 3倍）・プレイス・オッズは本当の確率',
       ],
     };
   }

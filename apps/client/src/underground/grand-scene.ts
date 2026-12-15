@@ -809,7 +809,7 @@ function grandChair(b: GeoBuilder, p: Vec2, faceTo: Vec2): void {
 /** 台の上の吊り灯（真ちゅうの竿・黒い漆の傘・光る下面）と、傘の両側の看板 */
 function tableLamp(b: GeoBuilder, t: UgTableDef, ceil: number, title: string, sub: string): void {
   const side = Math.abs(Math.sin(t.yaw)) > 0.5;
-  const len = t.game === 'holdem' ? 2.3 : t.game === 'roulette' ? 3.0 : t.game === 'baccarat' ? 2.3 : t.game === 'sicbo' ? 2.6 : 1.9;
+  const len = t.game === 'holdem' ? 2.3 : t.game === 'roulette' ? 3.0 : t.game === 'baccarat' ? 2.3 : t.game === 'sicbo' ? 2.6 : t.game === 'craps' ? 3.2 : 1.9;
   const y = 3.05;
   const w = side ? 0.56 : len;
   const d = side ? len : 0.56;
@@ -847,8 +847,16 @@ function limitSign(b: GeoBuilder, t: UgTableDef, lines: { text: string; size: nu
 function buildGrandTables(b: GeoBuilder): void {
   const ceil = UG_MAP.floors.find((f) => f.id === 'grand')!.h;
   for (const t of UG_MAP.tables) {
-    if (ugLevelOf(t.pos) !== 2 || (t.game !== 'blackjack' && t.game !== 'holdem' && t.game !== 'roulette' && t.game !== 'baccarat' && t.game !== 'sicbo')) continue;
+    if (ugLevelOf(t.pos) !== 2 || (t.game !== 'blackjack' && t.game !== 'holdem' && t.game !== 'roulette' && t.game !== 'baccarat' && t.game !== 'sicbo' && t.game !== 'craps')) continue;
     const side = Math.abs(Math.sin(t.yaw)) > 0.5;
+    if (t.game === 'craps') {
+      // クラップス（統合カジノ G8）: 桶の形の台・サイコロ・パックは動くので craps-corner.ts。ここは椅子と吊り灯
+      const fx = Math.sin(t.yaw);
+      const fz = Math.cos(t.yaw);
+      for (const s of t.seats) grandChair(b, s, { x: s.x + fx * 2, z: s.z + fz * 2 });
+      tableLamp(b, t, ceil, 'CRAPS', `¥${(t.minBet ?? 0).toLocaleString('ja-JP')}〜`);
+      continue;
+    }
     if (t.game === 'sicbo') {
       sicboTableGeo(b, t, ceil);
       const fx = Math.sin(t.yaw);

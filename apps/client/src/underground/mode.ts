@@ -47,6 +47,7 @@ import { MahjongUi } from './mahjong-ui';
 import { ChinchiroUi } from './chinchiro-ui';
 import { RouletteUi } from './roulette-ui';
 import { SicboUi } from './sicbo-ui';
+import { CrapsUi } from './craps-ui';
 import { BaccaratUi } from './baccarat-ui';
 import { TradeUi } from './trade-ui';
 import { CasinoMenu } from './casino-menu';
@@ -240,6 +241,8 @@ export class UndergroundMode {
     this.amb = new CasinoAmbience(this.sfx);
     // シックボー: 座っていない台は、シェーカーが震える音とサイコロがガラスに当たる音・当たりの所が光る音を台の所から小さく（部屋の 3D に合わせる）
     this.scene.sicbo.onShake = (id, kind) => this.sicboAmbient(id, kind);
+    // クラップス: 座っていない台は、サイコロが奥の壁に当たる音と止まる音を台の所から小さく
+    this.scene.craps.onRoll = (id, kind) => this.crapsAmbient(id, kind);
     this.bgmBtn = h('button', { class: 'ug-bgm-btn', type: 'button', 'data-ug-bgm-btn': '', 'aria-label': 'BGM' }) as HTMLButtonElement;
     this.bgmBtn.addEventListener('click', () => this.toggleBgmPanel());
     this.renderBgmBtn();
@@ -369,6 +372,7 @@ export class UndergroundMode {
         if (m.view.game === 'roulette') this.scene.roulette.setView(m.view);
         if (m.view.game === 'baccarat') this.scene.baccarat.setView(m.view);
         if (m.view.game === 'sicbo') this.scene.sicbo.setView(m.view);
+        if (m.view.game === 'craps') this.scene.craps.setView(m.view);
         this.onTable(m.view);
         break;
       case 'jackpot':
@@ -472,11 +476,6 @@ export class UndergroundMode {
   }
 
   private async joinTable(t: UgTableDef): Promise<void> {
-    // クラップス（統合カジノ G8）: 台の画面ができるまで座らない（決まりとサーバーは先にできた）
-    if (t.game === 'craps') {
-      toast(this.o.root, 'クラップスは準備中です（まもなく遊べます）', 'info', 2600);
-      return;
-    }
     if (t.game === 'slot') {
       const model = SLOT_MODELS[t.slotModel ?? 'standard'];
       const coin = t.coinYen ?? SLOT.coinYen;
@@ -536,6 +535,16 @@ export class UndergroundMode {
         this.o.root,
         t.name,
         `3 つのサイコロの出目に賭けるシックボーです。盤にチップを置いて「賭ける」で送ります（そのときに会社のお金から払います）。最初の賭けから20秒で締め切り、ガラスのドームの電動シェーカーでサイコロを振ります（全員が賭ければすぐ）。どの賭けも 1 か所 ${yenStr(mb)} から・上限なし。配当は賭け金を含めて 大小・奇数偶数2倍（ゾロ目は負け）・合計 4/17 61倍・5/16 31倍・6/15 18倍・7/14 13倍・8/13 9倍・9〜12 7倍・ゾロ目の指定181倍・どれかのゾロ目31倍・ペア11倍・2つの目の組み合わせ6倍・1つの目は出た数で2・3・4倍。`,
+        '座る',
+      );
+      if (!ok) return;
+    }
+    if (t.game === 'craps') {
+      const mb = t.minBet ?? 1_000_000;
+      const ok = await confirmDialog(
+        this.o.root,
+        t.name,
+        `2 つのサイコロの合計に賭けるクラップスです。盤にチップを置いて「賭ける」で送ります（そのときに会社のお金から払います）。シューター（投げる人）は席の人が順番で、自分の番は台の絵を指ではじくと投げます（台に賭けがあれば 10 秒で自動）。最初の投げ（カムアウト）は 7・11 でパスラインの勝ち、2・3・12 で負け、ほかの数はポイントになり、ポイントが 7 より先に出ればパスラインの勝ち・7 が先なら負け（7 アウトで次の人がシューター）。ドントパスはその逆（12 は引き分け）。カム・ドントカムはポイントのあとに置け、次の投げを自分だけのカムアウトとして同じ決まり。オッズは元の賭けの 2 倍まで・本当の確率で払う（胴元の取り分 0）。フィールドは 1 回きりで 3・4・9・10・11 は 2倍、2・12 は 3倍。プレイスは 4・10 が儲け 9:5、5・9 が 7:5、6・8 が 7:6（当たっても賭けは残る・カムアウトの投げでは休み）。どの賭けも 1 か所 ${yenStr(mb)} から・上限なし。数に動いた賭けは決まるまで下げられません。`,
         '座る',
       );
       if (!ok) return;
@@ -658,6 +667,34 @@ export class UndergroundMode {
         () => this.fxLevel(),
       );
       this.tableUi = { el: ui.el, update: (v) => v.game === 'sicbo' && ui.update(v), tick: () => ui.tick(), dispose: () => ui.dispose(), draw: (dt) => ui.draw(dt), bgmEnergy: () => ui.bgmEnergy() };
+    } else if (def?.game === 'craps') {
+      const ui = new CrapsUi(
+        this.myId,
+        {
+          bet: async (bets) => {
+            const r = await this.requestTable(id, { k: 'craps', action: { k: 'bet', bets } });
+            if (r.ok && typeof r.money === 'number') this.setMoney(r.money);
+            if (!r.ok) toast(this.o.root, r.reason ?? '賭けられませんでした', 'warn', 3000);
+            return r.ok;
+          },
+          clear: () => void this.tableOp(id, { k: 'craps', action: { k: 'clear' } }),
+          down: (spots) => void this.tableOp(id, { k: 'craps', action: { k: 'down', spots } }),
+          throw: async (fx, bets) => {
+            const r = await this.requestTable(id, { k: 'craps', action: bets ? { k: 'throw', fx, bets } : { k: 'throw', fx } });
+            if (typeof r.money === 'number') this.setMoney(r.money);
+            if (!r.ok) toast(this.o.root, r.reason ?? '投げられませんでした', 'warn', 3000);
+            return r.ok;
+          },
+          leave: () => void this.tableOp(id, { k: 'leave' }),
+          money: () => this.money,
+          say: (text) => this.sfx.say(text, 0.95),
+        },
+        this.o.renderer,
+        (sid, o) => this.sfx.play(sid, o),
+        () => this.fxLevel(),
+        def.minBet,
+      );
+      this.tableUi = { el: ui.el, update: (v) => v.game === 'craps' && ui.update(v), tick: () => ui.tick(), dispose: () => ui.dispose(), draw: (dt) => ui.draw(dt), bgmEnergy: () => ui.bgmEnergy() };
     } else if (def?.game === 'baccarat') {
       const ui = new BaccaratUi(
         this.myId,
@@ -1197,7 +1234,7 @@ export class UndergroundMode {
         h('div', { class: 'ug-card-title' }, info.title),
         h('div', { class: 'ug-card-seats' }, `参加 ${seatsOf(this.tables.get(tbl.id)).filter((x) => x).length} / ${tbl.seats.length} 人`),
         ...info.lines.map((l) => h('div', { class: 'ug-card-line' }, l)),
-        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : tbl.game === 'chinchiro' ? '「参加」で座り、勝負ごとに賭けます（負けの残りが払えなければツケ）' : tbl.game === 'roulette' ? '「参加」で座り、盤にチップを置いて賭けます（賭けたときに払う）' : tbl.game === 'baccarat' ? '「参加」で座り、プレイヤー・バンカー・タイに賭けます（賭けた側のカードは自分で絞る）' : tbl.game === 'sicbo' ? '「参加」で座り、盤にチップを置いて 3 つのサイコロの出目に賭けます（賭けたときに払う）' : tbl.game === 'craps' ? '準備中です（まもなく遊べます）' : '「参加」で席に座ります'),
+        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : tbl.game === 'chinchiro' ? '「参加」で座り、勝負ごとに賭けます（負けの残りが払えなければツケ）' : tbl.game === 'roulette' ? '「参加」で座り、盤にチップを置いて賭けます（賭けたときに払う）' : tbl.game === 'baccarat' ? '「参加」で座り、プレイヤー・バンカー・タイに賭けます（賭けた側のカードは自分で絞る）' : tbl.game === 'sicbo' ? '「参加」で座り、盤にチップを置いて 3 つのサイコロの出目に賭けます（賭けたときに払う）' : tbl.game === 'craps' ? '「参加」で座り、盤にチップを置いて賭けます。シューターの番は画面をはじいて投げます' : '「参加」で席に座ります'),
       );
       this.card.hidden = false;
     }
@@ -1320,6 +1357,17 @@ export class UndergroundMode {
     } else this.sfx.playAt('sbLamp', def.pos, at, { ...o, gain: 0.6 });
   }
 
+  /** 部屋のクラップスの台の音（座っていない人。投げた・奥の壁に当たった・止まった） */
+  private crapsAmbient(id: string, kind: 'release' | 'wall' | 'settled'): void {
+    if (!this.welcomed || this.leaving || this.seated === id) return;
+    const def = UG_MAP.tables.find((x) => x.id === id);
+    if (!def) return;
+    const at = { ...this.ear() };
+    const o = { ambient: true, maxDist: 12 };
+    if (kind === 'release') for (let i = 0; i < 3; i++) this.sfx.playAt('crFelt', def.pos, at, { ...o, delay: 0.25 + i * 0.12, gain: 0.5 - i * 0.12 });
+    else if (kind === 'wall') for (const [d, g] of [[0, 0.7], [0.05, 0.55]] as const) this.sfx.playAt('crWall', def.pos, at, { ...o, delay: d, gain: g });
+  }
+
   /** 台の画面の動き（設定の「カジノの演出」） */
   private fxLevel(): FxLevel {
     return this.o.fx?.() ?? 'normal';
@@ -1372,6 +1420,8 @@ export class UndergroundMode {
     }
     // シックボー: 座っている台の音は台の画面が鳴らす（サイコロが当たる時に合わせる）。ほかの人には部屋のシェーカーに合わせて（sicboAmbient）
     if (v.game === 'sicbo') return;
+    // クラップス: 座っている台の音は台の画面が鳴らす（サイコロが当たる時に合わせる）。ほかの人には部屋の台に合わせて（crapsAmbient）
+    if (v.game === 'craps') return;
     let cues: Cue[] = [];
     if (v.game === 'blackjack' && prev.game === 'blackjack') cues = bjCues(prev, v, this.myId);
     else if (v.game === 'holdem' && prev.game === 'holdem') cues = heCues(prev, v, this.myId);

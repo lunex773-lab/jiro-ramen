@@ -3036,6 +3036,81 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .sbx-bdice .sbx-die { width: clamp(36px, 13cqh, 66px); height: auto; filter: drop-shadow(0 0 10px rgba(255, 210, 90, 0.75)) drop-shadow(0 4px 6px rgba(0, 0, 0, 0.6)); }
 .sbx-banner.c-triple span { color: #ffe08a; box-shadow: 0 0 14px rgba(255, 210, 90, 0.7); }
 
+/* 統合カジノ G8（2026-12-15）: クラップス。画面の形はルーレット（.cas-rl・.rlx-*）を使い、盤（横 14・縦 6.9 マス）とサイコロだけ .crx-*。
+   盤は深い青の羅紗に白と金の印刷。上に数の箱（ドントカムの所・プレイス・カムの所の 3 段）、下へカム・フィールド・ドントパス・パスライン。
+   今置けない所は暗く、結果を見せる間は自分の勝った所が光り、負けた所は沈む。シューターの番は 3D の所をはじいて投げる */
+.cas-cr .rlx-panel { background: linear-gradient(rgba(8, 18, 44, 0.92), rgba(4, 10, 26, 0.94)); }
+.cas-cr .rlx-chip { --cs: calc(var(--u) * 0.56); }
+.cas-cr .rlx-chip.other { --cs: calc(var(--u) * 0.38); }
+.cas-cr .rlx-chip.odds { --cs: calc(var(--u) * 0.48); }
+.cas-cr.portrait .rlx-wheel, .cas-cr.portrait.spinning .rlx-wheel { bottom: calc(var(--sab) + 6.9 * var(--u) + 150px); }
+.cas-cr.portrait .rlx-log { top: calc(var(--sat) + 150px); }
+.crx-board { height: calc(6.9 * var(--u)); background: radial-gradient(ellipse at 50% 35%, #1f4b9c 0%, #143680 55%, #0b2459 100%); overflow: hidden; }
+.crx-board.downing { box-shadow: inset 0 0 0 2px #ff9a5a, 0 0 14px rgba(255, 140, 70, 0.6); }
+.crx-cell { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--u) * 0.04); cursor: pointer; color: #f3f0e4; box-shadow: inset 0 0 0 1px rgba(243, 240, 228, 0.7); font-family: 'Hiragino Sans', 'Noto Sans JP', sans-serif; line-height: 1.05; text-align: center; transition: filter 0.12s, opacity 0.3s; overflow: hidden; padding: 0 2px; }
+.crx-cell > * { pointer-events: none; }
+.crx-cell em { font: 700 max(7px, calc(var(--u) * 0.2)) / 1 Arial, sans-serif; font-style: normal; color: #f1cd6b; white-space: nowrap; }
+.crx-cell small { font-size: max(6.5px, calc(var(--u) * 0.19)); font-weight: 700; color: rgba(243, 240, 228, 0.82); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.crx-num { font: 900 calc(var(--u) * 0.5) / 1 Georgia, 'Times New Roman', serif; color: #fff; text-shadow: 0 2px 2px rgba(0, 0, 0, 0.45); }
+.crx-strip { font-size: max(6px, calc(var(--u) * 0.17)) !important; color: rgba(243, 240, 228, 0.6) !important; }
+.k-dcPt, .k-comePt { background: rgba(0, 0, 0, 0.16); }
+.crx-lbl { font-weight: 900; font-size: calc(var(--u) * 0.26); color: #fff; }
+.crx-lbl.s { font-size: calc(var(--u) * 0.3); color: #f1cd6b; }
+.crx-come { font: 900 calc(var(--u) * 0.44) / 1 Georgia, 'Times New Roman', serif; color: #ff6a5e; letter-spacing: 0.04em; }
+.crx-field { font: 900 calc(var(--u) * 0.34) / 1 Georgia, 'Times New Roman', serif; color: #f1cd6b; letter-spacing: 0.1em; }
+.crx-fnums { display: flex; gap: calc(var(--u) * 0.36); }
+.crx-fnums i { font: 800 calc(var(--u) * 0.34) / 1 Georgia, 'Times New Roman', serif; font-style: normal; color: #fff; }
+.crx-fnums i.t { color: #f1cd6b; outline: 2px solid #f1cd6b; outline-offset: 2px; border-radius: 50%; padding: 0 calc(var(--u) * 0.06); }
+.crx-pass { font: 900 calc(var(--u) * 0.38) / 1 Georgia, 'Times New Roman', serif; color: #f1cd6b; letter-spacing: 0.05em; }
+.k-pass { box-shadow: inset 0 0 0 2px rgba(241, 205, 107, 0.85); }
+.crx-cell.off { opacity: 0.38; filter: saturate(0.5); cursor: default; }
+.crx-cell.hl { filter: brightness(1.45); box-shadow: inset 0 0 0 2px #ffe08a, inset 0 0 10px rgba(255, 224, 138, 0.6); z-index: 1; }
+@media (hover: hover) { .crx-cell:not(.off):hover { filter: brightness(1.3); } }
+.crx-cell.rolled { box-shadow: inset 0 0 0 2px #ffffff, inset 0 0 14px rgba(255, 255, 255, 0.5); }
+.crx-board.lit .crx-cell:not(.win):not(.rolled) { opacity: 0.55; }
+.crx-cell.lose { opacity: 0.3 !important; filter: grayscale(0.6); }
+.crx-cell.win { z-index: 1; color: #3a1600; animation: sbx-lit 0.35s ease-out both, rlx-win 0.8s ease-in-out infinite alternate; }
+.crx-cell.win em, .crx-cell.win .crx-num, .crx-cell.win .crx-pass, .crx-cell.win .crx-come, .crx-cell.win .crx-field, .crx-cell.win .crx-lbl, .crx-cell.win small, .crx-cell.win i { color: #5a2600 !important; text-shadow: none; }
+.crx-cell.downable { box-shadow: inset 0 0 0 2px #ff9a5a, inset 0 0 12px rgba(255, 140, 70, 0.55); animation: rlx-win 0.6s ease-in-out infinite alternate; z-index: 1; }
+/* パック（ポイントがあれば数の箱に白い ON、なければドントカムの所に黒い OFF） */
+.crx-puck { position: absolute; z-index: 4; width: calc(var(--u) * 0.52); height: calc(var(--u) * 0.52); margin: calc(var(--u) * -0.26) 0 0 calc(var(--u) * -0.26); border-radius: 50%; display: grid; place-items: center; font: 900 max(7px, calc(var(--u) * 0.17)) / 1 Georgia, serif; background: #151515; color: #f6f3ea; border: 2px solid #d9d4c8; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.6); pointer-events: none; transition: left 0.5s ease, top 0.5s ease, background 0.3s; }
+.crx-puck.on { background: #f6f3ea; color: #111; border-color: #c9a24a; box-shadow: 0 0 10px rgba(255, 255, 255, 0.7), 0 2px 4px rgba(0, 0, 0, 0.6); }
+/* 3D の所（シューターの番ははじける） */
+.crx-pad { position: absolute; inset: 0; pointer-events: none; touch-action: none; display: flex; align-items: flex-start; justify-content: center; padding-top: 40px; }
+.crx-pad.on { pointer-events: auto; cursor: grab; }
+.crx-pad.on.hold { cursor: grabbing; }
+.crx-hint { font-weight: 900; font-size: 13px; color: #fff6d8; background: rgba(0, 0, 0, 0.6); border: 1px solid rgba(241, 205, 107, 0.6); border-radius: 999px; padding: 4px 12px; white-space: nowrap; }
+.crx-hint:empty { display: none; }
+.crx-pad.on .crx-hint { animation: chx-ready 1s ease-in-out infinite alternate; }
+.crx-throw { position: absolute; z-index: 6; left: calc(var(--sal) + 10px); bottom: calc(var(--sab) + 12px); min-width: 120px; min-height: 44px; font-size: 16px; font-weight: 900; color: #fff; background: linear-gradient(#e8483c, #a3191a); border: 2px solid #f1cd6b; border-radius: 12px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55); }
+.crx-throw:not(:disabled) { animation: chx-ready 1s ease-in-out infinite alternate; }
+.crx-throw:disabled { opacity: 0.5; }
+.crx-throw[hidden] { display: none; }
+.cas-cr.portrait .crx-pad { align-items: flex-end; justify-content: flex-start; padding: 0 0 16px calc(var(--sal) + 10px); }
+.cas-cr.portrait .crx-throw { left: auto; right: calc(var(--sar) + 10px); bottom: calc(var(--sab) + 6.9 * var(--u) + 160px); }
+.rlx-seat.shooter { box-shadow: 0 0 0 1px #f1cd6b, 0 0 10px rgba(241, 205, 107, 0.5); }
+.crx-downbtn.on { background: #a8441a; color: #fff; border-color: #ff9a5a; }
+/* 履歴と出目 */
+.crx-hist { gap: 4px; max-height: 32px; }
+.crx-pill { flex: none; display: inline-flex; align-items: center; gap: 1px; padding: 2px 5px 2px 3px; border-radius: 8px; background: rgba(4, 8, 20, 0.75); border: 1px solid rgba(255, 255, 255, 0.3); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); }
+.crx-pill .crx-die { width: 12px; height: 12px; }
+.crx-pill b { margin-left: 3px; font: 900 11px/1 Arial, sans-serif; color: #fff; }
+.crx-pill.c-seven { border-color: #e8483c; }
+.crx-pill.c-seven b { color: #ff8f80; }
+.crx-pill.c-craps { border-color: #e89a3a; }
+.crx-pill.c-craps b { color: #ffc07a; }
+.crx-pill.c-yo { border-color: #35c06e; }
+.crx-pill.c-yo b { color: #8ff0b4; }
+.crx-pill.last { padding: 3px 7px 3px 4px; border-width: 2px; }
+.crx-pill.last .crx-die { width: 17px; height: 17px; }
+.crx-pill.last b { font-size: 14px; }
+.rlx-banner-in.crx-banner { flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 10px; max-width: calc(100% - 16px); }
+.crx-bdice { display: flex; gap: 6px; }
+.crx-bdice .crx-die { width: clamp(30px, 10cqh, 56px); height: auto; filter: drop-shadow(0 0 10px rgba(255, 120, 100, 0.7)) drop-shadow(0 4px 6px rgba(0, 0, 0, 0.6)); }
+.crx-banner b.crx-sum { width: auto; height: auto; min-width: 1.6em; padding: 2px 12px; border-radius: 999px; font-size: clamp(22px, 8cqh, 40px); background: rgba(10, 20, 50, 0.85); }
+.crx-banner.c-seven b.crx-sum { background: radial-gradient(circle at 40% 35%, #de3b33, #8e140f); }
+.crx-banner.c-yo b.crx-sum { background: radial-gradient(circle at 40% 35%, #2fa45a, #0e5a2a); }
+
 /* 統合カジノ G6（2026-12-12）: バカラ。左（縦長は下）に羅紗（カード・賭ける所・席）、右（縦長は上）に罫線 5 種と予測。
    カードの幅（--bc-cw）・罫線の大きさ（--bc-side・--bc-road-h）は baccarat-ui.ts が画面に合わせて決める。絞りは全画面に重ねる */
 .cas-bc { --bc-cw: 60px; --bc-side: 260px; --bc-road-h: 144px; --u: 46px; background: radial-gradient(ellipse at 40% 0%, #2c1b10 0%, #120a06 70%); }
