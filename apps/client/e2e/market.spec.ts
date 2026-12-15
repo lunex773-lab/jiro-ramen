@@ -2351,7 +2351,15 @@ test('カジノの ☰ メニュー（統合カジノ G2）: VIP・会員情報�
   await expect(panel.locator('[data-cm-guide-b2]')).toContainText('ポーカー 1卓（ブラインド ¥1,000,000/¥2,000,000）');
   await expect(panel.locator('[data-cm-guide-b2]')).toContainText('スロット 3台（STANDARD・PREMIUM・HIGH ROLLER・1枚 ¥10,000）');
   await expect(panel.locator('[data-cm-guide-b2]')).not.toContainText('準備中');
+  // VIP の部屋の台（統合カジノ G9）は高級カジノの台と分けて、VIP の行の下に出す
+  await expect(panel.locator('[data-cm-guide-b2]')).toContainText('VIP HIGH ROLLER（総資産');
+  const vipLines = panel.locator('[data-cm-guide-b2] .cm-guide-line.sub');
+  await expect(vipLines).toHaveCount(3);
+  await expect(vipLines.filter({ hasText: 'ブラックジャック 1台（最低賭け金 ¥100,000,000）' })).toHaveCount(1);
+  await expect(panel.locator('[data-cm-guide-b2]')).not.toContainText('¥100,000〜¥100,000,000');
   await shot(page, 'menu-9-guide-b2');
+  await vipLines.last().scrollIntoViewIfNeeded();
+  await shot(page, 'menu-9b-guide-b2-vip');
 });
 
 test('大当たりの知らせ（統合カジノ G3 2026-12-11）: 地下1階は1億・地下2階は10億から。いる場所で形を変え（通路は館内放送・ホールはバナー・VIP は金のカード・高級カジノはモニターとシャンデリア）、当てた本人は全画面。同じ大当たりは1回だけ。地下2階を知らない人には場所をぼかす。☰ の「最近の大当たり」に20件まで', async ({ page }) => {

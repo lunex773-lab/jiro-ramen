@@ -1902,6 +1902,7 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .cm-guide { padding: 7px 9px; margin-bottom: 6px; border-radius: 10px; border: 1px solid rgba(201, 162, 74, 0.3); background: rgba(46, 32, 18, 0.45); }
 .cm-guide > b { color: #ffd98a; font-size: 13px; }
 .cm-guide-line { font-size: 12px; line-height: 1.55; color: #eadcc4; }
+.cm-guide-line.sub { padding-left: 1.4em; color: #d9c49a; }
 @container app (max-height: 500px) {
   .cm-btn { width: 36px; height: 28px; }
   .cm-panel { top: calc(var(--sat) + 40px); max-height: calc(100% - var(--sat) - var(--sab) - 46px); }

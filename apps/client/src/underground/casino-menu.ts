@@ -8,7 +8,7 @@
 // G10: 週間・生涯のランキングに「この地下／全国」の切り替え（オーナーの指示 2026-12-15）。全国は同じ種類の市場（新規・育成）の
 //   全部の会社。毎日 0 時すぎに前の日までの分を集計する。上位 100 と自分の順位
 
-import { BIGWIN, BIGWIN_LABEL, CSTAT, GRAND, SLOT, SLOT_MODELS, UG_GAME_NAME, UG_MAP, jstParts, scopeRange, ugLevelOf, ugTable, type BigWin, type CsMe, type CsNatRanking, type CsPeriod, type CsRanking, type UgGame, type UgServerMsg, type UgTableDef } from '@jiro/core';
+import { BIGWIN, BIGWIN_LABEL, CSTAT, GRAND, SLOT, SLOT_MODELS, UG_GAME_NAME, UG_MAP, jstParts, scopeRange, ugIsVipTable, ugLevelOf, ugTable, type BigWin, type CsMe, type CsNatRanking, type CsPeriod, type CsRanking, type UgGame, type UgServerMsg, type UgTableDef } from '@jiro/core';
 import { bigWinPlace } from './bigwin-fx';
 import { h, replace } from '../ui/dom';
 
@@ -501,8 +501,12 @@ export class CasinoMenu {
 
   private guideView(): HTMLElement {
     const b2 = this.b2();
-    const section = (title: string, lines: (string | null)[], attr: string) => h('div', { class: 'cm-guide', [attr]: '' }, h('b', null, title), lines.filter((x): x is string => !!x).map((l) => h('div', { class: 'cm-guide-line' }, l)));
-    const games = (level: 1 | 2) => gameLines(UG_MAP.tables.filter((t) => ugLevelOf(t.pos) === level));
+    // 行の頭が「>」の行は、上の行の中のもの（字下げ）
+    const section = (title: string, lines: (string | null)[], attr: string) =>
+      h('div', { class: 'cm-guide', [attr]: '' }, h('b', null, title), lines.filter((x): x is string => !!x).map((l) => (l.startsWith('>') ? h('div', { class: 'cm-guide-line sub' }, l.slice(1)) : h('div', { class: 'cm-guide-line' }, l))));
+    // 地下 2 階の高級カジノの台と VIP の部屋の台は分けて出す（VIP の台は入場した人だけ。統合カジノ G10 の回帰で直した）
+    const games = (level: 1 | 2) => gameLines(UG_MAP.tables.filter((t) => ugLevelOf(t.pos) === level && !ugIsVipTable(t)));
+    const vipGames = gameLines(UG_MAP.tables.filter((t) => ugIsVipTable(t))).map((l) => `>${l}`);
     return h(
       'div',
       null,
@@ -510,7 +514,7 @@ export class CasinoMenu {
       b2
         ? section(
             '地下2階 JIRO GRAND CASINO',
-            ['🛗 エレベーター（地下1階 闇取引所へ）', '🍸 バー', ...(games(2).length > 0 ? games(2) : ['🃏 高級テーブルは準備中です']), `💎 VIP HIGH ROLLER（総資産 ¥${GRAND.vipMinAssets.toLocaleString('ja-JP')} 以上・入場料 ¥${GRAND.vipFee.toLocaleString('ja-JP')}／日）`],
+            ['🛗 エレベーター（地下1階 闇取引所へ）', '🍸 バー', ...(games(2).length > 0 ? games(2) : ['🃏 高級テーブルは準備中です']), `💎 VIP HIGH ROLLER（総資産 ¥${GRAND.vipMinAssets.toLocaleString('ja-JP')} 以上・入場料 ¥${GRAND.vipFee.toLocaleString('ja-JP')}／日）`, ...vipGames],
             'data-cm-guide-b2',
           )
         : null,
