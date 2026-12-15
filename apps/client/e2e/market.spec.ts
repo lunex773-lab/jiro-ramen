@@ -1188,6 +1188,9 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
     };
     ws.onMessage((raw) => {
       const m = JSON.parse(String(raw)) as { t: string; [k: string]: unknown };
+      // 本物の地下のサーバーと同じく、地下にいる間は「地下にいる」札（90 秒）を延ばし続ける（遅い環境で試験が 90 秒を超えても、闇取引所で買えるように。統合カジノ G10 の回帰）
+      const me = playerCompany(mock.market!, 'u1');
+      if (!left && me?.underground) ugRenew(mock.market!, [me.id], mock.now());
       sent.push(m);
       if (m.t === 'trade') {
         // 取引（ライバル亭はすぐ受け、あなたが承認すると承認する。ライバル亭は何も渡さない）
@@ -1537,9 +1540,16 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await expect(bjp.locator('.bjx-dealer-spot .pc.back')).toHaveCount(1);
   await expect(bjp.locator('[data-bj-seat="0"] .pc:not(.back)')).toHaveCount(2);
   await shot(page, '79-ug-blackjack');
+  // 通った段階を残す（ディーラーの番は 2 秒ほどなので、重い環境では見ている間に過ぎることがある。統合カジノ G10 の回帰）
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    (window as unknown as { __bjPhases: string[] }).__bjPhases = seen;
+    const note = () => document.querySelectorAll('[data-bj-panel] [data-bj-phase]').forEach((e) => seen.push(e.getAttribute('data-bj-phase') ?? ''));
+    new MutationObserver(note).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-bj-phase'] });
+  });
   await bjp.locator('[data-bj-act="stand"]').click();
   // 全員の操作が終わってからディーラーの番。伏せたカードを 1 枚ずつめくる（2026-12-09）
-  await expect(bjp.locator('[data-bj-phase]')).toHaveAttribute('data-bj-phase', 'dealer');
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __bjPhases: string[] }).__bjPhases.includes('dealer'))).toBe(true);
   await expect(bjp.locator('[data-bj-log]')).toContainText('勝ち');
   await expect(bjp.locator('[data-bj-seat="0"] .bjx-res')).toHaveText('WIN');
   // 賭けたチップ・配ったカード・伏せたカードを表に・勝ちの鐘・チップが手元へ
@@ -4064,7 +4074,8 @@ test('VIP HIGH ROLLER（統合カジノ G9 2026-12-15）: 24m×14m の部屋に�
   await page.waitForTimeout(5200);
   await shot(page, 'g9-6-waiter-coming');
   await look(Math.PI / 2 + 0.35, -0.2);
-  await expect(page.locator('.toast').filter({ hasText: 'シャンパンをどうぞ' })).toBeVisible({ timeout: 20_000 });
+  // ウェイターの歩みは 1 枚 0.1 秒までで進む（遅いソフトウェアの描画では 5 枚/秒ほどで、半分の速さになる。統合カジノ G10 の回帰で余裕を広げた）
+  await expect(page.locator('.toast').filter({ hasText: 'シャンパンをどうぞ' })).toBeVisible({ timeout: 45_000 });
   await page.waitForTimeout(300);
   await shot(page, 'g9-7-served');
   // 座っている間は「立つ」だけ（身ぶりのボタンは出さない）。歩こうとすると立つ（ここではボタンで）
