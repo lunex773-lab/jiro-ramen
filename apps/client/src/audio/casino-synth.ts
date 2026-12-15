@@ -660,9 +660,10 @@ export function renderSfx(id: SfxId, variant = 0, sr = SFX_SR): Float32Array {
     }
     case 'pfWind':
       // 洞窟を抜ける風「ヒュォォ」: 鳴りのある雑音がふくらんで消える（2 つの高さ）
-      b = new Buf(sr, 2.6);
-      b.noise(0, 2.5, 380, 620, 5, 1, swell, r);
-      b.noise(0.3, 2.1, 900, 700, 6, 0.4, swell, r);
+      // 効果音の長さの上限 2.5 秒に収める
+      b = new Buf(sr, 2.45);
+      b.noise(0, 2.4, 380, 620, 5, 1, swell, r);
+      b.noise(0.3, 2.0, 900, 700, 6, 0.4, swell, r);
       return b.done(0.16);
     case 'pfHeart':
       // 心臓の音「ドクン」: 低い 2 つの鼓動
