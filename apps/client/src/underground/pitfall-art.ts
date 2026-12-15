@@ -317,12 +317,15 @@ export function pfGateTex(): THREE.CanvasTexture {
 export const PFM = {
   rock: () => cached('pfmat:rock', () => new THREE.MeshStandardMaterial({ map: pfRockTex(), roughness: 0.95, color: '#ffffff' })),
   rockDark: () => cached('pfmat:rockDark', () => new THREE.MeshStandardMaterial({ map: pfRockTex(), roughness: 1, color: '#6a5a4c' })),
+  /** 部屋の床に敷く岩（暗すぎると床の穴に見えるので明るめ） */
+  rockFloor: () => cached('pfmat:rockFloor', () => new THREE.MeshStandardMaterial({ map: pfRockTex(), roughness: 0.96, color: '#c4b098' })),
   stone: () => cached('pfmat:stone', () => new THREE.MeshStandardMaterial({ map: pfStoneTex(), roughness: 0.82 })),
   stoneDark: () => cached('pfmat:stoneDark', () => new THREE.MeshStandardMaterial({ map: pfStoneTex(), roughness: 0.85, color: '#9a8c7c' })),
   wood: () => cached('pfmat:wood', () => new THREE.MeshStandardMaterial({ color: '#4a2f1a', roughness: 0.8 })),
   iron: () => cached('pfmat:iron', () => new THREE.MeshStandardMaterial({ color: '#2b2622', roughness: 0.55, metalness: 0.7 })),
-  flame: () => cached('pfmat:flame', () => new THREE.MeshStandardMaterial({ color: '#ffb347', emissive: '#ff8a1e', emissiveIntensity: 2.4, roughness: 1 })),
-  flameCore: () => cached('pfmat:flameCore', () => new THREE.MeshStandardMaterial({ color: '#fff2b0', emissive: '#ffe27a', emissiveIntensity: 3, roughness: 1 })),
+  // 炎は発光を強くしすぎると白く飛ぶので、橙が残る強さに
+  flame: () => cached('pfmat:flame', () => new THREE.MeshStandardMaterial({ color: '#c2410c', emissive: '#ff6a10', emissiveIntensity: 1.35, roughness: 1 })),
+  flameCore: () => cached('pfmat:flameCore', () => new THREE.MeshStandardMaterial({ color: '#f59e0b', emissive: '#ffc04a', emissiveIntensity: 1.5, roughness: 1 })),
   ice: () => cached('pfmat:ice', () => new THREE.MeshStandardMaterial({ color: '#b9c6cf', roughness: 0.25, metalness: 0.1, transparent: true, opacity: 0.88 })),
   deep: () => cached('pfmat:deep', () => new THREE.MeshBasicMaterial({ color: '#050302' })),
   gateGlow: () => cached('pfmat:gateGlow', () => new THREE.MeshStandardMaterial({ color: '#1a0c05', emissive: '#5a2808', emissiveIntensity: 0.9, roughness: 1 })),

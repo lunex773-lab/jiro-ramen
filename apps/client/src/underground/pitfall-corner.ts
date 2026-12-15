@@ -126,7 +126,7 @@ export class PitfallCorner {
     const P = t.pos;
     const r = rng(t.id.length * 97 + Math.round(P.z * 13));
     // ── 足もとの岩の床（台から壁まで） ──
-    b.add(PFM.rockDark(), patchGeo(wallX - P.x + 0.6, 2.7, 11), { x: P.x + (wallX - P.x) * 0.42, y: 0.012, z: P.z, uv: 1.4 });
+    b.add(PFM.rockFloor(), patchGeo(wallX - P.x + 0.6, 2.7, 11), { x: P.x + (wallX - P.x) * 0.42, y: 0.012, z: P.z, uv: 1.4 });
     // ── 岩の台と 8×8 の石の盤 ──
     b.add(PFM.rock(), lumpCyl(0.56, 0.74, 0.66, 3), { x: P.x, y: 0, z: P.z, uv: 0.9 });
     b.box(PFM.stoneDark(), 1.86, 0.15, 1.86, { x: P.x, y: TOP - 0.075, z: P.z, uv: 0.8 });

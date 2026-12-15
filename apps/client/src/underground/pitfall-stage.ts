@@ -76,9 +76,15 @@ interface Cam {
   lx: number;
   ly: number;
   lz: number;
-  fw: number;
-  fh: number;
 }
+
+/** 画面に必ず入れる所（盤・縁の 1〜8 と A〜H・START）。カメラの向きを決めてから、これを全部フォーカスの四角に写して収める */
+const FIT_PTS: THREE.Vector3[] = (() => {
+  const out: THREE.Vector3[] = [];
+  for (const x of [-HALF - 0.24, HALF + 0.06]) for (const z of [-HALF - 0.06, HALF + 0.4]) for (const y of [-0.12, 0.12]) out.push(new THREE.Vector3(x, y, z));
+  return out;
+})();
+const FIT_V = new THREE.Vector3();
 
 const TILE_GEO = new THREE.BoxGeometry(TS, TH, TS);
 const FLAT_GEO = new THREE.PlaneGeometry(TS * 0.94, TS * 0.94).rotateX(-Math.PI / 2);
@@ -318,7 +324,7 @@ export class PitfallStage {
       m.position.set(x, y - 0.1 + (h === 0.9 ? 0 : 0), gz);
       sc.add(m);
     }
-    const doorMat = this.own(new THREE.MeshStandardMaterial({ color: '#3a2a08', emissive: '#ffbf4a', emissiveIntensity: 1.4, roughness: 1 }));
+    const doorMat = this.own(new THREE.MeshStandardMaterial({ color: '#6b4510', emissive: '#ffa31a', emissiveIntensity: 0.95, roughness: 1 }));
     const door = new THREE.Mesh(this.own(new THREE.PlaneGeometry(0.44, 0.68)), doorMat);
     door.position.set(gx, 0.18, gz + 0.02);
     sc.add(door);
@@ -544,9 +550,9 @@ export class PitfallStage {
 
   private target(): Cam {
     // 置いている間は真上に近く（押しやすい）、攻略・結果は斜め上から（洞窟の奥行き）
-    if (this.mode === 'place') return { px: 0, py: 4.6, pz: 1.9, lx: 0, ly: -0.1, lz: 0.12, fw: HALF + 0.42, fh: HALF + 0.3 };
+    if (this.mode === 'place') return { px: 0, py: 4.6, pz: 1.9, lx: 0, ly: -0.1, lz: 0.12 };
     const sway = Math.sin(this.time * 0.13) * 0.06;
-    return { px: sway, py: 3.5, pz: 3.0, lx: 0, ly: -0.15, lz: -0.12, fw: HALF + 0.5, fh: HALF * 0.86 + 0.35 };
+    return { px: sway, py: 3.5, pz: 3.0, lx: 0, ly: -0.15, lz: -0.12 };
   }
 
   update(dt: number): void {
@@ -761,14 +767,30 @@ export class PitfallStage {
     cam.position.set(c.px, c.py, c.pz);
     this.look.set(c.lx, c.ly, c.lz);
     cam.lookAt(this.look);
-    // 四角に収める: 縦は fh、横は fw が入る画角（広い方）
-    const dist = cam.position.distanceTo(this.look);
+    cam.updateMatrixWorld();
+    // 四角に収める: 盤の角をカメラから見た向き（奥行きで割った値）にして、その範囲が四角にちょうど入る焦点距離と中心のずれを決める
+    // （近い手前の列ほど大きく写るので、距離からの目安ではなく実際に写した範囲で合わせる）
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    let y0 = Infinity;
+    let y1 = -Infinity;
+    for (const p of FIT_PTS) {
+      FIT_V.copy(p).applyMatrix4(cam.matrixWorldInverse);
+      const d = Math.max(0.05, -FIT_V.z);
+      x0 = Math.min(x0, FIT_V.x / d);
+      x1 = Math.max(x1, FIT_V.x / d);
+      y0 = Math.min(y0, FIT_V.y / d);
+      y1 = Math.max(y1, FIT_V.y / d);
+    }
     const fw = Math.max(40, f.w);
     const fh = Math.max(40, f.h);
-    const halfV = Math.atan((c.fh / dist) * (H / fh));
-    const halfH = Math.atan((c.fw / dist) * (H / fw));
-    cam.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(Math.max(halfV, halfH) * 2), 10, 100);
-    cam.setViewOffset(W, H, W / 2 - (f.x + f.w / 2), H / 2 - (f.y + f.h / 2), W, H);
+    // 1 の向きの差が何ピクセルになるか（四角の 96% に収める）
+    const px = Math.min(fw / Math.max(1e-3, x1 - x0), fh / Math.max(1e-3, y1 - y0)) * 0.96;
+    cam.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(H / 2 / px)), 5, 120);
+    // カメラの正面が写る画面の位置: 写した範囲の中心が四角の中心に来るように
+    const ax = f.x + f.w / 2 - ((x0 + x1) / 2) * px;
+    const ay = f.y + f.h / 2 + ((y0 + y1) / 2) * px;
+    cam.setViewOffset(W, H, W / 2 - ax, H / 2 - ay, W, H);
     cam.updateProjectionMatrix();
     this.renderer.render(this.scene, cam);
   }
