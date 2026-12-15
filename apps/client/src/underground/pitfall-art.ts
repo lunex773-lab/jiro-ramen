@@ -232,6 +232,9 @@ export function pfLabelTex(text: string, color = '#f3dcae', size = 96): THREE.Ca
   return cached(`pftex:label:${text}:${color}:${size}`, () =>
     canvasTexture(256, 128, (c, w, h) => {
       c.font = `900 ${size}px "Hiragino Sans", "Noto Sans JP", sans-serif`;
+      // 長い字（START）は幅に収まる大きさに縮める（はみ出すと端が切れる）
+      const tw = c.measureText(text).width;
+      if (tw > w - 24) c.font = `900 ${Math.floor((size * (w - 24)) / tw)}px "Hiragino Sans", "Noto Sans JP", sans-serif`;
       c.textAlign = 'center';
       c.textBaseline = 'middle';
       c.lineWidth = 10;

@@ -3409,3 +3409,33 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .fx-burst.pf-fell { color: #ff8a6a; }
 .fx-burst.pf-goal { color: #ffe36a; }
 .fx-flash.pf-fell { background: radial-gradient(circle, rgba(255, 80, 30, 0), rgba(140, 10, 0, 0.55)); }
+/* ピットフォール: 背の低い横画面（iPhone の横持ち 342px など）。操作の板が縦に収まるように詰める（確定・下へのボタンが隠れない） */
+@container app (max-height: 500px) {
+  .cas-pf .pfx-panel { gap: 4px; padding: 5px 6px; max-height: calc(100% - var(--sat) - var(--sab) - 50px); }
+  .cas-pf .pfx-msg:not(.warn) { display: none; }
+  .cas-pf .pfx-msg.warn { font-size: 10.5px; line-height: 1.3; padding: 3px 6px; }
+  .cas-pf .rlx-seat { font-size: 10.5px; padding: 1px 4px 1px 2px; }
+  .cas-pf .rlx-seat .cas-av { --av: 18px; }
+  .cas-pf .rlx-seat.empty { min-height: 22px; }
+  .pfx-tool { padding: 3px 2px; }
+  .pfx-tool i { font-size: 15px; }
+  .pfx-tool b { font-size: 11px; }
+  .pfx-tool small { font-size: 9.5px; }
+  .pfx-tool .pfx-note { display: none; }
+  .pfx-path { font-size: 11px; }
+  .pfx-path b { font-size: 14px; }
+  .pfx-path small { display: none; }
+  .cas-pf .pfx-acts { flex-wrap: nowrap; gap: 4px; }
+  .cas-pf .pfx-acts .cas-btn { padding-left: 8px; padding-right: 8px; }
+  .pfx-confirm { min-width: 72px; flex: 1; }
+  .pfx-stats span { padding: 1px 0; }
+  .pfx-stats b { font-size: 13px; }
+  .pfx-stats small { font-size: 9px; }
+  .pfx-pad { --pf-btn: 44px; gap: 4px; }
+  .pfx-dir { font-size: 19px; border-radius: 11px; }
+  .pfx-restitle { font-size: 17px; }
+  .pfx-restitle small { font-size: 12px; }
+  .pfx-resrow { font-size: 10.5px; padding: 3px 6px; }
+  .pfx-tab { padding: 4px; font-size: 11px; }
+  .pfx-againnote { font-size: 9.5px; line-height: 1.25; }
+}

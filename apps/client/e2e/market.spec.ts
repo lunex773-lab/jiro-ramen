@@ -4116,6 +4116,15 @@ test('ピットフォール（2026-12-15）: 高級カジノの東の壁の洞�
   await expect(pf.locator('[data-pf-seat]')).toHaveCount(2);
   const me = pfSeatOf(t, 'u1');
   expect(me).toBe(1);
+  // 操作のボタンが画面と操作の板の中に見えている（背の低い iPhone の横持ちでも、板の外や画面の下に隠れない）
+  const fits = async (sel: string) => {
+    const b = (await pf.locator(sel).boundingBox())!;
+    const p = (await pf.locator('[data-pf-panel]').boundingBox())!;
+    const vp = page.viewportSize()!;
+    expect(b.y, sel).toBeGreaterThanOrEqual(p.y - 0.5);
+    expect(b.y + b.height, sel).toBeLessThanOrEqual(Math.min(vp.height, p.y + p.height) + 0.5);
+    expect(b.x + b.width, sel).toBeLessThanOrEqual(Math.min(vp.width, p.x + p.width) + 0.5);
+  };
   // 盤を押して通常の穴を 1 つ置き、もう一度押して消す
   const tool = (k: string) => pf.locator(`[data-pf-tool="${k}"]`);
   await expect(tool('normal')).toHaveClass(/on/);
@@ -4139,6 +4148,7 @@ test('ピットフォール（2026-12-15）: 高級カジノの東の壁の洞�
   await expect.poll(() => sent.filter((a) => a.k === 'draft').length).toBeGreaterThan(0);
   expect(sent.filter((a) => a.k === 'draft').length).toBeLessThanOrEqual(4);
   await shot(page, 'pf-4-place-auto');
+  for (const sel of ['[data-pf-tool="normal"]', '[data-pf-tool="erase"]', '[data-pf-auto]', '[data-pf-clear]', '[data-pf-confirm]']) await fits(sel);
   await pf.locator('[data-pf-confirm]').click();
   await expect(pf.locator('[data-pf-phase]')).toHaveText('相手が置き終わるのを待っています');
   expect(t.boards[me]!.placed).not.toBeNull();
@@ -4164,6 +4174,8 @@ test('ピットフォール（2026-12-15）: 高級カジノの東の壁の洞�
   await expect(pf.locator('[data-pf-msg]')).toContainText('攻略の途中で立つと失敗になります');
   await expect(pf.locator('[data-pf-leave]')).toHaveText('本当に立つ（失敗）');
   expect(t.seats[me]!.leaving).toBe(false);
+  // 知らせが出ていても、上下左右のボタンは全部見えている
+  for (const d of ['u', 'd', 'l', 'r']) await fits(`[data-pf-dir="${d}"]`);
   // 動く: 上（A2 のフェイク: 沈んで光る）→ 下 → 右 ×7 → 上 ×7 でゴール。ボタンとキーを混ぜる
   const step = async (d: 'u' | 'd' | 'l' | 'r', label: string, key?: string) => {
     if (key) await page.keyboard.press(key);

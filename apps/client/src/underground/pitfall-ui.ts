@@ -810,7 +810,11 @@ export class PitfallUi {
       b.disabled = !can;
       const sm = b.querySelector('small')!;
       const txt = t.k === 'erase' ? '押して消す' : `${count[t.k]}・${t.note}`;
-      if (sm.textContent !== txt) sm.textContent = txt;
+      // 背の低い画面では「・落ちる…」の説明を隠して数だけ出す（pfx-note）
+      if (sm.textContent !== txt) {
+        if (t.k === 'erase') sm.textContent = txt;
+        else sm.replaceChildren(document.createTextNode(count[t.k]), h('span', { class: 'pfx-note' }, `・${t.note}`));
+      }
     }
     const d = pfShortestPath(p);
     this.pathEl.replaceChildren(

@@ -211,12 +211,15 @@ export class PitfallStage {
       const a = (i / 22) * Math.PI * 2 + Math.sin(i * 3.1) * 0.12;
       const rad = 2.7 + ((i * 37) % 10) / 10;
       const len = 0.35 + ((i * 53) % 7) / 9;
-      const m = new THREE.Mesh(coneGeo, i % 3 === 0 ? iceMat : rockMat);
-      m.scale.set(0.07 + ((i * 17) % 5) / 90, len, 0.07 + ((i * 29) % 5) / 90);
-      m.rotation.x = Math.PI;
-      m.position.set(Math.cos(a) * rad, 2.6 - len / 2, Math.sin(a) * rad);
-      sc.add(m);
-      this.tips.push(new THREE.Vector3(m.position.x, 2.6 - len, m.position.z));
+      // カメラの側（手前）のつららは、上から見ると手前に浮いた三角に見えるので下げない
+      if (Math.sin(a) < 0.35) {
+        const m = new THREE.Mesh(coneGeo, i % 3 === 0 ? iceMat : rockMat);
+        m.scale.set(0.07 + ((i * 17) % 5) / 90, len, 0.07 + ((i * 29) % 5) / 90);
+        m.rotation.x = Math.PI;
+        m.position.set(Math.cos(a) * rad, 2.6 - len / 2, Math.sin(a) * rad);
+        sc.add(m);
+        this.tips.push(new THREE.Vector3(m.position.x, 2.6 - len, m.position.z));
+      }
       if (i % 2 === 0) {
         const s = new THREE.Mesh(coneGeo, rockMat);
         const h = 0.2 + ((i * 41) % 6) / 14;
@@ -306,7 +309,7 @@ export class PitfallStage {
       label(String(i + 1), -HALF - 0.09, (3.5 - i) * T, '#e9d4a8', 0.62);
     }
     const s = pfCellPos(PF.start);
-    label('START', s.x, HALF + 0.26, '#9ff0a6', 0.95);
+    label('START', s.x + 0.04, HALF + 0.26, '#9ff0a6', 1.25);
     const g = pfCellPos(PF.goal);
     label('GOAL', g.x, -HALF - 0.24, '#ffd77a', 0.95);
     // ゴールの出口（盤の奥の右の岩の門。中が金色に光る）
