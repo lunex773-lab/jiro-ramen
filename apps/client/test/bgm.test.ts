@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { bgmSpaceFor, UgBgm } from '../src/audio/bgm/engine';
 import { INST_SR, renderDrum, renderInst, renderPluck, renderSynthBass, mtof, seeded, type DrumId, type Inst } from '../src/audio/bgm/kit';
-import { QUALITY, bossaPhrase, chord, chordAt, chordTones, form, phrase, scaleNotes, tangoPhrase, voicing, walkBar } from '../src/audio/bgm/theory';
+import { QUALITY, bossaPhrase, chord, chordAt, chordTones, form, pentaPhrase, phrase, scaleNotes, tangoPhrase, voicing, walkBar } from '../src/audio/bgm/theory';
 import { TRACKS } from '../src/audio/bgm/tracks';
 
 /** 自己相関で基本の周波数を測る（f の ±12% の範囲で探す） */
@@ -62,10 +62,13 @@ describe('曲の選び方（オーナーの判断 2026-12-02）', () => {
   it('バカラに座ったら専用のボサノバ（統合カジノ G6）', () => {
     expect(bgmSpaceFor('grand', 'baccarat')).toBe('baccarat');
   });
-  it('9 つの空間すべてに別の曲がある', () => {
+  it('シックボーに座ったら専用の中華風の曲（統合カジノ G7）', () => {
+    expect(bgmSpaceFor('grand', 'sicbo')).toBe('sicbo');
+  });
+  it('10 の空間すべてに別の曲がある', () => {
     const titles = Object.values(TRACKS).map((t) => t.title);
-    expect(new Set(titles).size).toBe(9);
-    expect(titles).toEqual(['CASINO LOUNGE', 'THE SELECTION', 'BLACKJACK', 'POKER ROOM', 'MAHJONG ROOM', 'SLOT FLOOR', 'GRAND CASINO', 'ROULETTE TANGO', 'BACCARAT BOSSA']);
+    expect(new Set(titles).size).toBe(10);
+    expect(titles).toEqual(['CASINO LOUNGE', 'THE SELECTION', 'BLACKJACK', 'POKER ROOM', 'MAHJONG ROOM', 'SLOT FLOOR', 'GRAND CASINO', 'ROULETTE TANGO', 'BACCARAT BOSSA', 'SIC BO SHANGHAI']);
   });
 });
 
@@ -258,6 +261,44 @@ describe('ボサノバの旋律の句（バカラの曲。統合カジノ G6）'
   });
 });
 
+describe('中華風の旋律の句（シックボーの曲。統合カジノ G7）', () => {
+  const f = form(['Em7', 'Em7', 'Cmaj7', 'D7sus', 'Em7', 'Bm7', 'Cmaj7 D7sus', 'Em7']);
+  const PENTA = [4, 7, 9, 11, 2];
+  it('五音音階（E G A B D）の音だけ・範囲の中・重ならずに時間の順・4 小節に収まり、最後は決めた音名で伸ばす（和音の音を先に）。跳んでも 5 度まで', () => {
+    let calls = 0;
+    for (let seed = 1; seed <= 80; seed++) {
+      const r = seeded(seed);
+      const base = (seed % 2) * 4;
+      const endPcs = base === 0 ? [9, 2] : [4];
+      const ca = (b: number) => chordAt(f, base + Math.floor(b / 4), b % 4);
+      const notes = pentaPhrase(r, { bars: 4, chordAt: ca, lo: 64, hi: 84, start: 71, pcs: PENTA, endPcs });
+      expect(notes.length).toBeGreaterThan(4);
+      let end = 0;
+      notes.forEach((n, i) => {
+        expect(PENTA).toContain(n.m % 12);
+        expect(n.m).toBeGreaterThanOrEqual(64);
+        expect(n.m).toBeLessThanOrEqual(84);
+        expect(n.beat).toBeGreaterThanOrEqual(end - 1e-9);
+        expect(n.dur).toBeGreaterThan(0);
+        expect(n.vel).toBeGreaterThan(0);
+        expect(n.vel).toBeLessThanOrEqual(1);
+        if (i > 0) expect(Math.abs(n.m - notes[i - 1]!.m)).toBeLessThanOrEqual(7);
+        end = n.beat + n.dur;
+      });
+      expect(end).toBeLessThanOrEqual(16 + 1e-9);
+      const last = notes[notes.length - 1]!;
+      expect(last.beat).toBeGreaterThanOrEqual(12);
+      expect(last.dur).toBeGreaterThanOrEqual(2.5);
+      expect(endPcs).toContain(last.m % 12);
+      expect(chordTones(ca(last.beat), 0, 127)).toContain(last.m);
+      // 3 小節目が 1 小節目の型（拍と長さ）を繰り返す（呼びかけと答え）
+      const cell = (bar: number) => notes.filter((n) => n.beat >= bar * 4 && n.beat < bar * 4 + 4).map((n) => `${n.beat - bar * 4}:${n.dur}`).join(',');
+      if (cell(0) === cell(2)) calls++;
+    }
+    expect(calls).toBeGreaterThan(20);
+  });
+});
+
 describe('楽器の音（合成）', () => {
   // 3 つ目: 消えていくかを比べる窓（秒）。null は伸ばしたままの波形（鳴らすときに長さを切る。最後だけ消えていればよい）
   const insts: [Inst, number[], number | null][] = [
@@ -269,6 +310,8 @@ describe('楽器の音（合成）', () => {
     ['koto', [57, 62, 69, 81], 0.2],
     ['stacc', [55, 62, 69, 79], 0.08],
     ['reed', [60, 67, 74, 84], null],
+    ['pipa', [52, 59, 64, 71, 79], 0.2],
+    ['yangqin', [55, 64, 71, 79, 88], 0.2],
   ];
   for (const [inst, ms, win] of insts) {
     it(`${inst}: 音の高さが合っている（±12 セント）・割れない・消えていく`, () => {
@@ -291,7 +334,7 @@ describe('楽器の音（合成）', () => {
   }
   it('ベル・シンセの粒・シンセベース・打楽器も、数値が壊れず割れない', () => {
     const all: Float32Array[] = [renderInst('bell', 84, 32000), renderPluck(70, 32000, 0.5, true), renderPluck(80, 32000, 1, false), renderSynthBass(29, 24000, 0.25), renderSynthBass(41, 24000, 1)];
-    for (const id of ['kickSoft', 'kickE', 'brushTap', 'brushSwish', 'ride', 'hatPedal', 'hatC', 'hatO', 'rim', 'clap', 'tick', 'tomLow', 'scrape'] as DrumId[]) all.push(renderDrum(id, 32000));
+    for (const id of ['kickSoft', 'kickE', 'brushTap', 'brushSwish', 'ride', 'hatPedal', 'hatC', 'hatO', 'rim', 'clap', 'tick', 'tomLow', 'scrape', 'tanggu', 'woodBlock', 'bo'] as DrumId[]) all.push(renderDrum(id, 32000));
     for (const d of all) {
       let peak = 0;
       for (const x of d) {

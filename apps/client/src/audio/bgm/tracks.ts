@@ -12,6 +12,8 @@
 //                  玉が回る間は盛り上げた版（setEnergy 1）。玉が止まったら「チャン・チャン」で決めて、ふだんに戻る
 //   BACCARAT BOSSA ナイロン弦のギター・エレピ・ウッドベース・ブラシのドラム（地下2階のバカラ。統合カジノ G6）124 BPM・G。
 //                  カードを絞る間は張りつめた版（setEnergy 1）。開いたら主和音でそっと落ち着かせて、ふだんに戻る
+//   SIC BO SHANGHAI 琵琶・揚琴・二胡風の弓の旋律・低いシンセベース・堂鼓とハイハット（地下2階のシックボー。統合カジノ G7）98 BPM・E の羽調。
+//                  サイコロを振る間は盛り上げた版（setEnergy 1）。止まったら「ジャン！」と決めて、ふだんに戻る
 
 import {
   Ch,
@@ -21,6 +23,7 @@ import {
   chordNotes,
   drone,
   drum,
+  erhu,
   flute,
   makeDelay,
   note,
@@ -31,9 +34,10 @@ import {
   stacc,
   strings,
   synthBass,
+  type DrumId,
   type TrackEnv,
 } from './kit';
-import { bossaPhrase, chord, chordAt, chordTones, fold, form, nearest, phrase, scaleNotes, swingBeat, tangoPhrase, voicing, walkBar, type Chord, type Form, type MNote } from './theory';
+import { bossaPhrase, chord, chordAt, chordTones, fold, form, nearest, pentaPhrase, phrase, scaleNotes, swingBeat, tangoPhrase, voicing, walkBar, type Chord, type Form, type MNote } from './theory';
 
 export interface Composer {
   /** until（AudioContext の時刻）より前に始まる小節を予約する。now を渡すと、もう過ぎた小節は作らない */
@@ -1231,7 +1235,361 @@ class Bossa extends Bars {
   }
 }
 
-export type BgmSpace = 'lounge' | 'selection' | 'blackjack' | 'poker' | 'mahjong' | 'slot' | 'grand' | 'roulette' | 'baccarat';
+// ───────────── SIC BO SHANGHAI（統合カジノ G7・オーナーの判断 2026-12-15「中華風のモダンな新曲」） ─────────────
+//
+// 琵琶・揚琴・二胡風の弓の旋律・低いシンセベース・堂鼓（中国の太鼓）とハイハット・梆子（拍子木）。98 BPM・E の羽調（E G A B D の五音音階）。
+// 32 小節（A A B A）: A は二胡がうたい、琵琶が和音の音を 16 分のずれた形で弾く。2 回目の A は琵琶が旋律（長い音は輪指のトレモロ）で、
+// 揚琴が 8 分の分散和音、二胡は長い音で受ける。B はリズムを半分の速さにして、揚琴の 16 分の分散和音の上で二胡が高くうたう。
+// 最後の A は二胡と琵琶がオクターブでそろう。はじめの 2 小節は揚琴と琵琶とベースだけの前奏、次の 2 小節でリズムが入る（1 回目は 5 小節目から旋律）。
+// サイコロを振る間（setEnergy 1）は次の半小節から、E の低音の上で 16 分のハイハット・堂鼓の連打・琵琶の輪指・揚琴の速い走句が鳴り、
+// 二胡の伸ばした音が半小節ごとに滑って上がる。止まったら（0 に戻ったら）次の半小節で「ジャン！」（堂鼓・鈸・琵琶の掃弦・揚琴が駆け下りる）と決め、
+// 次の 8 小節の区切りからふだんの形に戻る。振る時間（約 3〜4 秒）が 1 小節（2.4 秒）と近いので、曲は半小節ずつ作る（合わせるまでの遅れが半分）
+
+/** E の羽調（E G A B D） */
+const PENTA = [4, 7, 9, 11, 2];
+/** 和音の伴奏に使う音（E の自然短音階。ボイシングの 9 度が C♯ になるときは外す） */
+const E_MINOR = [4, 6, 7, 9, 11, 0, 2];
+
+const SICBO: Form = form([
+  // A1
+  'Em7', 'Em7', 'Cmaj7', 'D7sus', 'Em7', 'Bm7', 'Cmaj7 D7sus', 'Em7',
+  // A2
+  'Em7', 'Em7', 'Cmaj7', 'D7sus', 'Am7', 'Bm7', 'Cmaj7 D7sus', 'Em7',
+  // B
+  'Cmaj7', 'D7sus', 'Bm7', 'Em7', 'Cmaj7', 'D7sus', 'Am7', 'B7sus',
+  // A3
+  'Em7', 'Em7', 'Cmaj7', 'D7sus', 'Em7', 'Bm7', 'Cmaj7 D7sus', 'Em7',
+]);
+/** 振る間の和音（E の低音の上で、Em7 と D7sus を 1 小節ずつ） */
+const SICBO_SHAKE: Chord[] = [chord('Em7'), chord('D7sus')];
+/** 句の終わりの音名（4 小節ずつ。A は 1 つ目を D7sus の A か D で止め、2 つ目を主音 E で終える。B は 1 つ目を B か G、2 つ目を B で止めて最後の A へ） */
+const SICBO_ENDS: number[][] = [[9, 2], [4], [9, 2], [4], [11, 7], [11], [9, 2], [4]];
+/** シンセベースの形（拍・長さ（拍）・根音からの高さ） */
+const SICBO_BASS: [number, number, number][] = [
+  [0, 1.3, 0],
+  [1.5, 0.4, 0],
+  [2, 0.9, 0],
+  [3, 0.4, 7],
+  [3.5, 0.4, 12],
+];
+/** 琵琶の伴奏（拍・和音の音の何番目）: 16 分ずれた形で、上へ行って戻る */
+const SICBO_PIPA: [number, number][] = [
+  [0, 0],
+  [0.75, 2],
+  [1.5, 3],
+  [2, 1],
+  [2.75, 2],
+  [3.5, 3],
+];
+
+function inScale(pcs: number[], lo: number, hi: number): number[] {
+  const out: number[] = [];
+  for (let m = lo; m <= hi; m++) if (pcs.includes(m % 12)) out.push(m);
+  return out;
+}
+
+class Sicbo extends Bars {
+  private pipa: Ch;
+  private yq: Ch;
+  private erh: Ch;
+  private padCh: Ch;
+  private bass: Ch;
+  private kit: Ch;
+  private hats: Ch;
+  /** 曲の形の中の半小節（振る間は止まる） */
+  private pos = 0;
+  /** 振り始めてから何個目の半小節 */
+  private shk = 0;
+  private was = 0;
+  /** いまの句（4 小節）と、その始まりの半小節。半小節ごとに、そこに入る音だけ鳴らす（振り始めたら残りは鳴らさない） */
+  private phr: { notes: MNote[]; from: number; who: 'erhu' | 'pipa' | 'both' } | null = null;
+  /** 二胡の前の音（滑って入る） */
+  private prevE: number | null = null;
+  private av: number[] | null = null;
+  private mel = 71;
+  private hi = 79;
+  private run = 67;
+  private cnt = 67;
+
+  constructor(env: TrackEnv, t0: number) {
+    super(env, t0, 60 / 98, 2);
+    const dl = env.lowLoad ? undefined : { node: makeDelay(env, this.beat * 0.75, 0.3, 3000, 0.5), send: 0.2 };
+    this.pipa = new Ch(env, { name: 'pipa', gain: 1.8, pan: -0.22, verb: 0.2, lp: 7500, peaks: [[220, -3, 0.8], [2600, 2, 1.2]] });
+    this.yq = new Ch(env, { name: 'yq', gain: 1.35, pan: 0.26, verb: 0.32, lp: 8000, delay: dl });
+    this.erh = new Ch(env, { name: 'erh', gain: 0.6, pan: 0.06, verb: 0.36, lp: 6500, peaks: [[300, -4, 0.7], [1000, 5, 1.4], [2300, 3, 1.8]], delay: dl ? { node: dl.node, send: 0.12 } : undefined });
+    this.padCh = new Ch(env, { name: 'padCh', gain: 0.3, pan: -0.05, verb: 0.4 });
+    this.bass = new Ch(env, { name: 'bass', gain: 0.62, verb: 0.03 });
+    this.kit = new Ch(env, { name: 'kit', gain: 0.42, verb: 0.12 });
+    this.hats = new Ch(env, { name: 'hats', gain: 2.5, pan: 0.16, verb: 0.08 });
+  }
+
+  protected compose(_bar: number, t: number): void {
+    if (this.energy > 0) {
+      this.shake(t, this.shk++);
+      this.was = this.energy;
+      this.phr = null;
+      return;
+    }
+    if (this.was > 0) {
+      this.was = 0;
+      this.shk = 0;
+      this.cang(t);
+      // 次の 8 小節の区切りから続ける（旋律の句の途中から始めない）
+      this.pos = (Math.floor(this.pos / 16) + 1) * 16;
+      return;
+    }
+    this.normal(t);
+    this.pos++;
+  }
+
+  /** 伴奏の和音（E の自然短音階に入らない 9 度は外す） */
+  private voice(c: Chord, center: number): number[] {
+    this.av = voicing(c, center, this.av);
+    return this.av.filter((m) => E_MINOR.includes(m % 12));
+  }
+
+  /** 琵琶の 1 音。長い音は輪指（細かく弾き直すトレモロ。少しずつ強く） */
+  private pipaNote(m: number, time: number, dur: number, vel: number, trem: boolean): void {
+    const e = this.env;
+    if (!trem) {
+      note(e, this.pipa, 'pipa', m, time, { gain: 0.5 * vel, dur: Math.max(dur, 0.25), rel: 0.25 });
+      return;
+    }
+    const step = this.beat / (e.lowLoad ? 4 : 8);
+    const n = Math.max(2, Math.floor((dur * 0.92) / step));
+    for (let k = 0; k < n; k++) {
+      const lastOne = k === n - 1;
+      const g = (k === 0 ? 0.5 : 0.3 + 0.12 * (k / n)) * vel * between(this.r, 0.85, 1.05);
+      note(e, this.pipa, 'pipa', m, time + k * step + (this.r() - 0.5) * 0.004, { gain: g, dur: lastOne ? 0.4 : step * 1.3, rel: lastOne ? 0.3 : 0.05 });
+    }
+  }
+
+  /** 二胡の 1 音（前の音から 5 度以内なら、ときどき滑って入る） */
+  private erhuNote(m: number, time: number, dur: number, vel: number, slideP = 0.45): void {
+    const from = this.prevE !== null && Math.abs(this.prevE - m) <= 7 && dur >= this.beat * 0.7 && chance(this.r, slideP) ? this.prevE : null;
+    erhu(this.env, this.erh, m, time, dur, vel, from);
+    this.prevE = m;
+  }
+
+  private normal(t: number): void {
+    const e = this.env;
+    const r = this.r;
+    const beat = this.beat;
+    const half = this.pos % 2;
+    const i = Math.floor(this.pos / 2) % SICBO.length;
+    const chorus = Math.floor(this.pos / (SICBO.length * 2));
+    const sec = Math.floor(i / 8);
+    const cs = SICBO[i]!;
+    const first = chorus === 0;
+    const intro = first && i < 2;
+    const b0 = half * 2;
+    const per = 4 / cs.length;
+    const chordOf = (b: number) => cs[Math.min(cs.length - 1, Math.floor(b / per))]!;
+    // この半小節に入る拍だけ（b は小節の中の拍）
+    const mine = (b: number) => b >= b0 && b < b0 + 2;
+    const at = (b: number, h = 0.005) => this.at(t, b - b0, 0.5, h);
+    // パッド（和音の頭で、そっと伸ばす）
+    cs.forEach((c, k) => {
+      if (!mine(k * per)) return;
+      pad(e, this.padCh, this.voice(c, sec === 2 ? 67 : 64), at(k * per, 0), per * beat * 0.98, { type: 'sawtooth', gain: intro ? 0.1 : 0.13, cutoff: sec === 2 ? 1500 : 1100, attack: 0.5, release: 1.2, detune: 6 });
+    });
+    // シンセベース（前奏は長く伸ばす）
+    const rootOf = (b: number) => fold(chordOf(b).root + 24, 28, 39);
+    if (intro) {
+      if (half === 0) synthBass(e, this.bass, rootOf(0), at(0, 0), beat * 3.8, 0.9, 0.1);
+    } else {
+      for (const [b, d, iv] of SICBO_BASS) {
+        if (!mine(b)) continue;
+        if (sec === 2 && b === 1.5) continue;
+        synthBass(e, this.bass, rootOf(b) + iv, at(b, 0.002), d * beat, b === 0 ? 1 : 0.8, sec === 3 ? 0.3 : 0.2);
+      }
+    }
+    // リズム
+    if (!intro) this.groove(at, mine, i, sec, chorus);
+    else if (i === 1 && half === 1) {
+      // 前奏の終わり: 堂鼓が駆け込む
+      for (const [b, g] of [[2, 0.2], [3, 0.24], [3.5, 0.28], [3.75, 0.34]] as const) drum(e, this.kit, 'tanggu', at(b, 0.002), g);
+    }
+    // 琵琶の伴奏（2 回目の A は旋律を弾くので休む）
+    const pipaLead = sec === 1;
+    if (!pipaLead && !(intro && i === 0)) {
+      for (const [b, j] of SICBO_PIPA) {
+        if (!mine(b)) continue;
+        const tones = chordTones(chordOf(b), 52, 74).filter((m) => PENTA.includes(m % 12));
+        const m = tones[Math.min(tones.length - 1, j)]!;
+        note(e, this.pipa, 'pipa', m, at(b, 0.004), { gain: (b === 0 || b === 2 ? 0.34 : 0.24) * (intro ? 0.8 : 1), dur: beat * 0.7, rel: 0.12 });
+      }
+    }
+    // 揚琴
+    if (intro && i === 0 && half === 0) {
+      // 前奏: E の五音音階を 16 分で 2 オクターブ駆け上がって伸ばす
+      const up = inScale(PENTA, 52, 76);
+      up.forEach((m, k) => note(e, this.yq, 'yangqin', m, t + (k * beat) / 4, { gain: 0.26 + k * 0.012 }));
+    } else if (sec === 1) {
+      // 2 回目の A: 8 分の分散和音（上がって戻る）
+      const tones = this.voice(chordOf(b0), 69);
+      const seq = [...tones, ...tones.slice(1, -1).reverse()];
+      for (let k = 0; k < 4; k++) note(e, this.yq, 'yangqin', seq[(half * 4 + k) % seq.length]!, at(b0 + k * 0.5, 0.004), { gain: k === 0 ? 0.3 : 0.22, dur: beat * 1.2, rel: 0.4 });
+    } else if (sec === 2) {
+      // B: 16 分の分散和音（低負荷は 8 分）
+      const c = chordOf(b0);
+      const tones = chordTones(c, 64, 88).filter((m) => PENTA.includes(m % 12));
+      const seq = [...tones.slice(0, 5), ...tones.slice(1, 4).reverse()];
+      const step = e.lowLoad ? 2 : 1;
+      for (let k = 0; k < 8; k += step) note(e, this.yq, 'yangqin', seq[(half * 8 + k) % seq.length]!, at(b0 + k * 0.25, 0.003), { gain: k % 4 === 0 ? 0.24 : 0.17, dur: beat * 0.8, rel: 0.3 });
+    } else if (!intro && half === 1 && i % 4 === 3) {
+      // A: 句の終わりに五音音階を 16 分で駆け下りる
+      const down = inScale(PENTA, 64, 88).reverse().slice(0, 7);
+      down.forEach((m, k) => note(e, this.yq, 'yangqin', m, at(2.25 + k * 0.25, 0.003), { gain: 0.2 + (k === 6 ? 0.06 : 0) }));
+    } else if (!intro && half === 0 && i % 4 === 1 && chance(r, 0.6)) {
+      // A: ときどき和音の 2 つの音を左右のばちで細かく打つ（ロール）
+      const ct = chordTones(chordOf(2), 72, 86).filter((m) => PENTA.includes(m % 12));
+      if (ct.length >= 2) for (let k = 0; k < (e.lowLoad ? 4 : 8); k++) note(e, this.yq, 'yangqin', ct[k % 2]!, at(2 + k * (e.lowLoad ? 0.5 : 0.25), 0.003), { gain: 0.1 + k * 0.012, dur: beat * 0.6, rel: 0.3 });
+    }
+    // 旋律（4 小節ずつ。1 回目の A1 は 5 小節目から）
+    if (half === 0 && i % 4 === 0 && !(first && i < 4)) {
+      const ca = (b: number) => chordAt(SICBO, i + Math.floor(b / 4), b % 4);
+      const endPcs = SICBO_ENDS[i / 4]!;
+      if (sec === 1) {
+        this.phr = { notes: pentaPhrase(r, { bars: 4, chordAt: ca, lo: 64, hi: 86, start: this.mel, pcs: PENTA, endPcs }), from: this.pos, who: 'pipa' };
+      } else if (sec === 2) {
+        this.phr = { notes: pentaPhrase(r, { bars: 4, chordAt: ca, lo: 71, hi: 88, start: this.hi, pcs: PENTA, endPcs }), from: this.pos, who: 'erhu' };
+      } else {
+        this.phr = { notes: pentaPhrase(r, { bars: 4, chordAt: ca, lo: 64, hi: 84, start: this.mel, pcs: PENTA, endPcs }), from: this.pos, who: sec === 3 && !e.lowLoad ? 'both' : 'erhu' };
+      }
+      const last = this.phr.notes[this.phr.notes.length - 1];
+      if (last) {
+        if (sec === 2) this.hi = last.m;
+        else this.mel = last.m;
+      }
+    }
+    if (this.phr) {
+      const rel = (this.pos - this.phr.from) * 2;
+      if (rel >= 16) this.phr = null;
+      else
+        for (const n of this.phr.notes) {
+          if (n.beat < rel || n.beat >= rel + 2) continue;
+          const time = Math.max(0, t + (n.beat - rel) * beat + (r() - 0.5) * 0.012);
+          const dur = n.dur * beat * 0.95;
+          if (this.phr.who === 'pipa') this.pipaNote(n.m, time, dur, n.vel, n.dur >= 1);
+          else {
+            this.erhuNote(n.m, time, dur, n.vel * (sec === 2 ? 0.95 : 0.88));
+            if (this.phr.who === 'both') this.pipaNote(n.m - 12, time, dur, n.vel * 0.8, n.dur >= 1.5);
+          }
+        }
+    }
+    // 2 回目の A: 二胡が長い音で受ける（小節の頭。前の音の近くの和音の音へ滑る）
+    if (sec === 1 && half === 0) {
+      const ct = chordTones(cs[0]!, 59, 74).filter((m) => PENTA.includes(m % 12));
+      const cand = ct.filter((m) => m !== this.cnt && Math.abs(m - this.cnt) <= 5);
+      const m = cand.length ? pick(r, cand) : ct.reduce((a, x) => (Math.abs(x - this.cnt) < Math.abs(a - this.cnt) ? x : a), ct[0]!);
+      this.erhuNote(m, at(0, 0.01), beat * 3.6, 0.62, 0.7);
+      this.cnt = m;
+    }
+  }
+
+  /** ふだんのリズム（A: キック・手拍子・8 分のハイハット・梆子の 3-3-2・堂鼓。B: 半分の速さ） */
+  private groove(at: (b: number, h?: number) => number, mine: (b: number) => boolean, i: number, sec: number, chorus: number): void {
+    const e = this.env;
+    const r = this.r;
+    const hits: [DrumId, number, number][] = [];
+    const lyric = sec === 2;
+    // 区切りの頭に鈸（最初の 1 回は除く）
+    if ((i === 0 && chorus > 0) || i === 24 || (i === 2 && chorus === 0)) hits.push(['bo', 0, 0.2]);
+    if (!lyric) {
+      hits.push(['kickE', 0, 0.55], ['kickE', 2.5, 0.42]);
+      if (sec === 3 && chance(r, 0.5)) hits.push(['kickE', 1.75, 0.25]);
+      for (const b of [1, 3]) hits.push(['clap', b, 0.26]);
+      if (sec === 3) hits.push(['rim', 3, 0.16]);
+      for (let k = 0; k < 8; k++) hits.push(['hatC', k / 2, k % 2 ? 0.3 : 0.2]);
+      if (!e.lowLoad) for (const b of [1.75, 3.75]) hits.push(['hatC', b, 0.12]);
+      if (sec === 3 && i % 2 === 1) hits.push(['hatO', 3.5, 0.14]);
+      for (const b of [0, 1.5, 3]) hits.push(['woodBlock', b, b === 0 ? 0.24 : 0.18]);
+    } else {
+      hits.push(['kickE', 0, 0.55], ['clap', 2, 0.3]);
+      if (chance(r, 0.4)) hits.push(['kickE', 3.5, 0.3]);
+      for (let k = 0; k < 4; k++) hits.push(['hatC', k, 0.2]);
+      if (!e.lowLoad) for (const b of [1.5, 3.5]) hits.push(['hatC', b, 0.12]);
+      for (const b of [0, 3]) hits.push(['woodBlock', b, 0.18]);
+    }
+    // 堂鼓: 4 拍目の裏。句の終わりは 16 分で駆け込む（B の終わりは 2 拍目から長く）
+    if (i === 23) for (let k = 0; k < 8; k++) hits.push(['tanggu', 2 + k * 0.25, 0.16 + k * 0.025]);
+    else if (i % 4 === 3) for (let k = 0; k < 4; k++) hits.push(['tanggu', 3 + k * 0.25, 0.18 + k * 0.05]);
+    else if (!lyric) hits.push(['tanggu', 3.5, 0.22]);
+    for (const [id, b, g] of hits) {
+      if (!mine(b)) continue;
+      drum(e, id === 'hatC' || id === 'hatO' ? this.hats : this.kit, id, at(b, id === 'kickE' ? 0 : 0.003), g);
+    }
+  }
+
+  /** 振る間: E の低音の上で、16 分のハイハット・堂鼓の連打・琵琶の輪指・揚琴の速い走句。二胡の伸ばした音が半小節ごとに滑って上がる */
+  private shake(t: number, k: number): void {
+    const e = this.env;
+    const r = this.r;
+    const beat = this.beat;
+    const c = SICBO_SHAKE[Math.floor(k / 2) % 2]!;
+    const lift = Math.min(k, 6);
+    const s16 = beat / 4;
+    const j16 = (j: number, h = 0.003) => Math.max(0, t + j * s16 + (r() - 0.5) * 2 * h);
+    // ベース: E の 8 分（オクターブを行き来）。フィルターが少しずつ開く
+    for (let j = 0; j < 8; j += 2) synthBass(e, this.bass, j % 4 === 0 ? 28 : 40, j16(j, 0), s16 * 1.7, j === 0 ? 1 : 0.82, Math.min(1, 0.35 + lift * 0.1));
+    // キック（毎拍）・16 分のハイハット（2 拍目の裏は開く）・堂鼓の連打（半小節の中で強くなる）・梆子の 3-3-2
+    for (const j of [0, 4]) drum(e, this.kit, 'kickE', j16(j, 0), 0.55);
+    for (let j = 0; j < 8; j++) drum(e, this.hats, j === 6 ? 'hatO' : 'hatC', j16(j), j === 6 ? 0.16 : j % 2 ? 0.3 : 0.2);
+    for (let j = 0; j < 8; j++) if (!e.lowLoad || j % 2 === 0) drum(e, this.kit, 'tanggu', j16(j), 0.12 + (j / 7) * 0.14 + lift * 0.012);
+    for (const j of [0, 3, 6]) drum(e, this.kit, 'woodBlock', j16(j), j === 0 ? 0.22 : 0.17);
+    if (k === 0) {
+      drum(e, this.kit, 'tomLow', t, 0.32);
+      drum(e, this.kit, 'bo', t, 0.2);
+    }
+    // パッド（明るく開いた和音）
+    if (k % 2 === 0) pad(e, this.padCh, this.voice(c, 66 + lift), t, beat * 3.9, { type: 'sawtooth', gain: 0.13, cutoff: 1800 + lift * 150, attack: 0.15, release: 0.8, detune: 8 });
+    // 琵琶: 和音を下からかき鳴らしてから、上の音を輪指で（半小節ごとに上がる）
+    const tones = chordTones(c, 52, 76 + lift * 2).filter((m) => PENTA.includes(m % 12));
+    const top = tones[tones.length - 1]!;
+    tones.slice(-4).forEach((m, n) => note(e, this.pipa, 'pipa', m, t + n * 0.012, { gain: 0.36, dur: s16 * 1.5, rel: 0.1 }));
+    this.pipaNote(top, j16(1), s16 * 7, 0.85 + lift * 0.02, true);
+    // 揚琴: 五音音階を 16 分で行き来する（低負荷は 8 分）
+    const pool = inScale(PENTA, 64 + lift, 88 + lift);
+    let idx = pool.reduce((best, x, n) => (Math.abs(x - this.run) < Math.abs(pool[best]! - this.run) ? n : best), 0);
+    let d = idx >= pool.length - 2 ? -1 : 1;
+    const step = e.lowLoad ? 2 : 1;
+    for (let j = 0; j < 8; j += step) {
+      const m = pool[idx]!;
+      note(e, this.yq, 'yangqin', m, j16(j), { gain: j % 4 === 0 ? 0.26 : 0.19, dur: s16 * 2, rel: 0.2 });
+      this.run = m;
+      if (idx + d < 0 || idx + d >= pool.length) d = -d;
+      idx += d;
+    }
+    // 二胡: 伸ばした音が半小節ごとに五音音階を 1 つずつ上がる（前の音から滑って入る）
+    const ladder = inScale(PENTA, 71, 88);
+    const em = ladder[Math.min(ladder.length - 1, k)]!;
+    const from = k === 0 ? null : this.prevE;
+    erhu(e, this.erh, em, t, beat * 1.96, 0.5 + lift * 0.02, from);
+    this.prevE = em;
+  }
+
+  /** 止まったあとの「ジャン！」: 堂鼓・大太鼓・鈸・琵琶の掃弦・低い E。揚琴が高い E から駆け下り、二胡は G から E へ滑り下りて伸ばす */
+  private cang(t: number): void {
+    const e = this.env;
+    const beat = this.beat;
+    drum(e, this.kit, 'tomLow', t, 0.4);
+    drum(e, this.kit, 'tanggu', t, 0.36);
+    drum(e, this.kit, 'kickE', t, 0.6);
+    drum(e, this.kit, 'bo', t, 0.3);
+    synthBass(e, this.bass, 28, t, beat * 1.8, 1, 0.5);
+    [52, 59, 64, 71, 76].forEach((m, n) => note(e, this.pipa, 'pipa', m, t + n * 0.014, { gain: 0.42 }));
+    pad(e, this.padCh, this.voice(SICBO_SHAKE[0]!, 67), t, beat * 1.8, { type: 'sawtooth', gain: 0.12, cutoff: 1600, attack: 0.02, release: 1, detune: 8 });
+    inScale(PENTA, 64, 88)
+      .reverse()
+      .slice(0, 7)
+      .forEach((m, n) => note(e, this.yq, 'yangqin', m, t + beat * 0.25 + (n * beat) / 4, { gain: 0.24 - n * 0.012 }));
+    erhu(e, this.erh, 76, t + 0.02, beat * 1.8, 0.85, 79);
+    this.prevE = 76;
+  }
+}
+
+export type BgmSpace = 'lounge' | 'selection' | 'blackjack' | 'poker' | 'mahjong' | 'slot' | 'grand' | 'roulette' | 'baccarat' | 'sicbo';
 
 export interface TrackDef {
   /** 設計書の曲名 */
@@ -1251,4 +1609,5 @@ export const TRACKS: Record<BgmSpace, TrackDef> = {
   grand: { title: 'GRAND CASINO', make: (e, t) => new Grand(e, t), level: 0.7 },
   roulette: { title: 'ROULETTE TANGO', make: (e, t) => new Tango(e, t), level: 0.68 },
   baccarat: { title: 'BACCARAT BOSSA', make: (e, t) => new Bossa(e, t), level: 0.8 },
+  sicbo: { title: 'SIC BO SHANGHAI', make: (e, t) => new Sicbo(e, t), level: 0.76 },
 };

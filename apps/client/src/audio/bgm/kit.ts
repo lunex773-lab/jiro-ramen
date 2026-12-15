@@ -1,8 +1,8 @@
 // 地下カジノの BGM の楽器（統合演出設計書 2・9。すべてオリジナルの合成で、音声ファイルは使わない）。
 //
-// 減衰する楽器（ピアノ・エレピ・ウッドベース・ギター・琴・ベル・ドラム）は、音の高さごとに 1 回だけ JS で波形を作って
+// 減衰する楽器（ピアノ・エレピ・ウッドベース・ギター・琴・琵琶・揚琴・ベル・ドラム）は、音の高さごとに 1 回だけ JS で波形を作って
 // AudioBuffer にしまい、鳴らすときは再生するだけにする（1 音 = 再生の節 1 つ + 音量の節 1 つ。スマホでも軽い）。
-// 伸ばす楽器（サックス・尺八風の笛・パッド・シンセベース・シンセの粒・持続音）は、その場で発振器を組む。
+// 伸ばす楽器（サックス・尺八風の笛・二胡風の弓・パッド・シンセベース・シンセの粒・持続音）は、その場で発振器を組む。
 
 export type Rand = () => number;
 
@@ -183,17 +183,21 @@ interface KsOpt {
   /** できた音の明るさ（1 極ローパス。1 = そのまま） */
   tone: number;
   len: number;
+  /** 音の高さを少しずらす（セント。揚琴の 2 本の弦） */
+  cents?: number;
+  /** 弾き方の雑音を変える（同じ高さの 2 本目の弦） */
+  seed?: number;
 }
 
 /** 弦をはじく音（Karplus-Strong。小数の遅延は線形補間） */
 function renderKs(m: number, sr: number, o: KsOpt): Float32Array {
-  const f = mtof(m);
+  const f = mtof(m) * Math.pow(2, (o.cents ?? 0) / 1200);
   const P = sr / f - 0.5;
   const N = Math.floor(P);
   const frac = P - N;
   const len = Math.floor(sr * o.len);
   const d = new Float32Array(len);
-  const exc = noiseArr(N + 2, m * 13 + 5);
+  const exc = noiseArr(N + 2, m * 13 + 5 + (o.seed ?? 0) * 101);
   onePole(exc, o.bright);
   const bump = o.bump ?? 0;
   for (let i = 0; i < N; i++) exc[i] = exc[i]! * (1 - bump) + bump * Math.pow(Math.sin((Math.PI * i) / N), 2);
@@ -212,6 +216,36 @@ function renderKs(m: number, sr: number, o: KsOpt): Float32Array {
   }
   if (o.tone < 1) onePole(d, o.tone);
   return edges(normalize(d, 0.5), sr, 1);
+}
+
+/**
+ * 琵琶（シックボーの曲。統合カジノ G7）: 義甲（つけ爪）で駒の近くを弾く、明るく硬い音。弾いた瞬間の「パッ」という爪の音があり、
+ * ギターより早く消える（輪指のトレモロは、この短い音を細かく弾き直して作る）
+ */
+function renderPipa(m: number, sr: number): Float32Array {
+  const d = renderKs(m, sr, { t60: clamp(1.8 - (m - 57) * 0.035, 0.7, 1.8), bright: 0.88, pos: 0.075, tone: 0.88, len: 1.5 });
+  const n = noiseArr(Math.floor(sr * 0.004), m * 17 + 3);
+  biquad(n, sr, 'highpass', 2600, 0.7);
+  normalize(n, 1);
+  for (let i = 0; i < n.length; i++) d[i]! += n[i]! * 0.14 * (1 - i / n.length);
+  return edges(normalize(d, 0.5), sr, 0.4);
+}
+
+/**
+ * 揚琴（シックボーの曲。統合カジノ G7）: 竹のばちで打つ。1 つの音に 2 本の弦があり、少しずれて揺れる澄んだ響きが長く残る。
+ * ばちが当たる瞬間は硬く、すぐ丸くなる
+ */
+function renderYangqin(m: number, sr: number): Float32Array {
+  const o: KsOpt = { t60: clamp(3 - (m - 60) * 0.04, 1.3, 3), bright: 0.5, pos: 0.12, bump: 0.35, tone: 0.8, len: 2.4 };
+  const a = renderKs(m, sr, { ...o, cents: -2.5 });
+  const b = renderKs(m, sr, { ...o, cents: 2.5, seed: 7 });
+  const d = new Float32Array(a.length);
+  for (let i = 0; i < d.length; i++) d[i] = a[i]! + b[i]!;
+  const n = noiseArr(Math.floor(sr * 0.003), m * 19 + 7);
+  biquad(n, sr, 'highpass', 3500, 0.7);
+  normalize(n, 1);
+  for (let i = 0; i < n.length; i++) d[i]! += n[i]! * 0.12 * (1 - i / n.length);
+  return edges(normalize(d, 0.5), sr, 0.4);
 }
 
 /** ベル・ガラスの音（FM。倍音がずれた澄んだ響き） */
@@ -237,7 +271,7 @@ function renderBell(m: number, sr: number): Float32Array {
   return edges(normalize(d, 0.45), sr, 3);
 }
 
-export type DrumId = 'kickSoft' | 'kickE' | 'brushTap' | 'brushSwish' | 'ride' | 'hatPedal' | 'hatC' | 'hatO' | 'rim' | 'clap' | 'tick' | 'tomLow' | 'scrape';
+export type DrumId = 'kickSoft' | 'kickE' | 'brushTap' | 'brushSwish' | 'ride' | 'hatPedal' | 'hatC' | 'hatO' | 'rim' | 'clap' | 'tick' | 'tomLow' | 'scrape' | 'tanggu' | 'woodBlock' | 'bo';
 
 /** 金属の響き（四角波を 6 つ。シンバル・ハイハット） */
 function metal(len: number, sr: number, base: number, seed: number): Float32Array {
@@ -378,6 +412,53 @@ export function renderDrum(id: DrumId, sr: number): Float32Array {
       }
       return edges(normalize(d, 0.4), sr, 0.3);
     }
+    case 'tanggu': {
+      // 堂鼓（中国の太鼓。統合カジノ G7）: 皮を強く張った小さめの太鼓。高めの音がすぐ下がり、ばちが皮を打つ「パン」という音
+      const len = L(0.5);
+      const d = new Float32Array(len);
+      let ph = 0,
+        ph2 = 0;
+      for (let i = 0; i < len; i++) {
+        const t = i / sr;
+        const f = 116 + 64 * Math.exp(-t / 0.03);
+        ph += (TAU * f) / sr;
+        ph2 += (TAU * f * 1.59) / sr;
+        d[i] = (Math.sin(ph) + 0.35 * Math.sin(ph2) * Math.exp(-t / 0.05)) * Math.exp(-t / 0.15);
+      }
+      const n = noiseArr(L(0.025), 131);
+      biquad(n, sr, 'bandpass', 1400, 0.9);
+      normalize(n, 1);
+      for (let i = 0; i < n.length; i++) d[i]! += n[i]! * 0.35 * Math.exp(-i / (0.005 * sr));
+      return edges(normalize(d, 0.55), sr, 0.3);
+    }
+    case 'woodBlock': {
+      // 梆子（拍子木。統合カジノ G7）: 硬い木を打つ「コッ」という短い音
+      const len = L(0.12);
+      const d = new Float32Array(len);
+      for (let i = 0; i < len; i++) {
+        const t = i / sr;
+        d[i] = Math.sin(TAU * 1180 * t) * Math.exp(-t / 0.02) + 0.45 * Math.sin(TAU * 2950 * t) * Math.exp(-t / 0.008);
+      }
+      const n = noiseArr(L(0.004), 141);
+      biquad(n, sr, 'highpass', 3000, 0.7);
+      normalize(n, 1);
+      for (let i = 0; i < n.length; i++) d[i]! += n[i]! * 0.25 * (1 - i / n.length);
+      return edges(normalize(d, 0.4), sr, 0.1);
+    }
+    case 'bo': {
+      // 鈸（中国のシンバル。統合カジノ G7）: ざらついた金属の「シャーン」。打った瞬間が強く、残りは少し短め
+      const len = L(1.3);
+      const d = metal(len, sr, 410, 151);
+      biquad(d, sr, 'highpass', 1500, 0.7);
+      const n = noiseArr(len, 153);
+      biquad(n, sr, 'bandpass', 4200, 0.6);
+      for (let i = 0; i < len; i++) {
+        const t = i / sr;
+        d[i] = d[i]! * (0.3 * Math.exp(-t / 0.4) + 0.5 * Math.exp(-t / 0.03)) + n[i]! * (0.6 * Math.exp(-t / 0.3) + 0.5 * Math.exp(-t / 0.02));
+      }
+      biquad(d, sr, 'lowpass', 10000, 0.7);
+      return edges(normalize(d, 0.4), sr, 0.3);
+    }
   }
 }
 
@@ -508,10 +589,10 @@ function renderReed(m: number, sr: number): Float32Array {
   return edges(d, sr, 1);
 }
 
-export type Inst = 'piano' | 'rhodes' | 'bass' | 'guitar' | 'nylon' | 'koto' | 'bell' | 'stacc' | 'reed';
+export type Inst = 'piano' | 'rhodes' | 'bass' | 'guitar' | 'nylon' | 'koto' | 'bell' | 'stacc' | 'reed' | 'pipa' | 'yangqin';
 
 // ナイロン弦のギターは高い倍音が少ないので 24 kHz（波形が小さく、作るのも速い）
-export const INST_SR: Record<Inst, number> = { piano: 32000, rhodes: 24000, bass: 24000, guitar: 32000, nylon: 24000, koto: 32000, bell: 32000, stacc: 32000, reed: 32000 };
+export const INST_SR: Record<Inst, number> = { piano: 32000, rhodes: 24000, bass: 24000, guitar: 32000, nylon: 24000, koto: 32000, bell: 32000, stacc: 32000, reed: 32000, pipa: 32000, yangqin: 32000 };
 
 /** 楽器の 1 音の波形（試験でも使う） */
 export function renderInst(inst: Inst, m: number, sr: number): Float32Array {
@@ -535,6 +616,10 @@ export function renderInst(inst: Inst, m: number, sr: number): Float32Array {
       return renderStacc(m, sr);
     case 'reed':
       return renderReed(m, sr);
+    case 'pipa':
+      return renderPipa(m, sr);
+    case 'yangqin':
+      return renderYangqin(m, sr);
   }
 }
 
@@ -596,7 +681,7 @@ export class SampleBank {
     const key = `d:${id}`;
     const hit = this.map.get(key);
     if (hit) return hit;
-    const sr = id === 'kickSoft' || id === 'kickE' || id === 'tomLow' ? 24000 : 32000;
+    const sr = id === 'kickSoft' || id === 'kickE' || id === 'tomLow' || id === 'tanggu' ? 24000 : 32000;
     return this.put(key, renderDrum(id, sr), sr);
   }
 }
@@ -861,6 +946,70 @@ export function flute(env: TrackEnv, ch: Ch, m: number, t: number, dur: number, 
   n.connect(bp).connect(ng).connect(ch.input);
   n.start(t, env.rand() * 1.2);
   n.stop(end);
+}
+
+/**
+ * 二胡風の弓の旋律（シックボーの曲。統合カジノ G7）: のこぎり波と三角波（弓でこする 1 本の弦）→ 明るさの変わるローパス。
+ * 鼻にかかった胴の響きは通り道（Ch の peaks）で足す。from（前の音）があって 5 度以内なら、そこから指を滑らせて入る（滑音）。
+ * なければ少し下からしゃくって入る。伸ばすと遅れて深いビブラート（指で弦を押す強さの揺れ）。弓の雑音も少し
+ */
+export function erhu(env: TrackEnv, ch: Ch, m: number, t: number, dur: number, vel: number, from: number | null = null): void {
+  const c = env.ctx;
+  const f = mtof(m);
+  const d = Math.max(0.08, dur);
+  const end = t + d + 0.6;
+  const top = Math.min(7000, 1700 + f * 2.2 + vel * 900);
+  const lp = c.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.Q.value = 0.8;
+  lp.frequency.setValueAtTime(top * 0.45, t);
+  lp.frequency.linearRampToValueAtTime(top, t + 0.08);
+  lp.frequency.setTargetAtTime(top * 0.8, t + 0.1, 0.3);
+  const g = envGain(c, t, 0.15 * vel, 0.07, d, 0.16);
+  lp.connect(g).connect(ch.input);
+  const slide = from !== null && from !== m && Math.abs(from - m) <= 7;
+  const bend = slide ? (from! - m) * 100 : -55;
+  const bendT = slide ? Math.min(0.17, d * 0.35) : 0.07;
+  let depth: GainNode | null = null;
+  if (d > 0.4) {
+    const lfo = c.createOscillator();
+    lfo.frequency.value = 6 + (env.rand() - 0.5) * 0.6;
+    depth = c.createGain();
+    depth.gain.setValueAtTime(0, t);
+    depth.gain.linearRampToValueAtTime(0, t + Math.min(0.3, d * 0.35));
+    depth.gain.linearRampToValueAtTime(24, t + Math.min(0.85, d * 0.8));
+    lfo.connect(depth);
+    lfo.start(t);
+    lfo.stop(end);
+  }
+  ([
+    ['sawtooth', 1],
+    ['triangle', 0.5],
+  ] as const).forEach(([type, a], k) => {
+    if (k === 1 && env.lowLoad) return;
+    const o = c.createOscillator();
+    o.type = type;
+    o.frequency.value = f;
+    o.detune.setValueAtTime(bend, t);
+    o.detune.setTargetAtTime(0, t + 0.01, bendT / 3);
+    if (depth) depth.connect(o.detune);
+    const og = c.createGain();
+    og.gain.value = a;
+    o.connect(og).connect(lp);
+    o.start(t);
+    o.stop(end);
+  });
+  // 弓の雑音（弾き始めが強い）
+  const n = c.createBufferSource();
+  n.buffer = env.noise;
+  const bp = c.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = Math.min(5000, f * 4);
+  bp.Q.value = 1;
+  const ng = envGain(c, t, 0.04 * vel, 0.02, Math.min(0.12, d * 0.5), 0.1);
+  n.connect(bp).connect(ng).connect(ch.input);
+  n.start(t, env.rand() * 1.4);
+  n.stop(Math.min(end, t + 0.5));
 }
 
 export interface PadOpt {

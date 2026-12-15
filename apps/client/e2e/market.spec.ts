@@ -3393,6 +3393,9 @@ test('シックボー（統合カジノ G7 2026-12-15）: 中央 2 段目の西�
   const board = sb.locator('[data-sb-board]');
   await expect(sb.locator('[data-sb-min]')).toHaveText('1 か所 ¥100万〜');
   await expect(sb.locator('[data-sb-seat]')).toHaveCount(2);
+  // 座るとシックボー専用の曲（中華風）に変わる。賭けている間はふつうの強さ
+  await expect(ug).toHaveAttribute('data-bgm', 'sicbo');
+  await expect(ug).toHaveAttribute('data-bgm-energy', '0');
   // 前の出目（2・5・5）が履歴に出る
   await expect(sb.locator('[data-sb-hist] .sbx-pill.last')).toHaveText('12');
   // ほかの人の賭けも盤に見える（席の色で小さく）
@@ -3432,6 +3435,8 @@ test('シックボー（統合カジノ G7 2026-12-15）: 中央 2 段目の西�
   await expect(sb.locator('[data-sb-phase]')).toHaveText('ノーモアベット');
   await expect(sb.locator('[data-sb-panel]')).toHaveClass(/mini/);
   await expect(sb).toHaveAttribute('data-sb-mode', 'shake');
+  // シェーカーが震えてサイコロが跳ねる間は曲が盛り上がる
+  await expect(ug).toHaveAttribute('data-bgm-energy', '1');
   await page.waitForTimeout(1300);
   await shot(page, 'g7-6-shaking');
   // サイコロが止まると出目を大きく出し、当たりの所が光る（最長 4.2 秒）
@@ -3440,6 +3445,8 @@ test('シックボー（統合カジノ G7 2026-12-15）: 中央 2 段目の西�
   await expect(sb).toHaveAttribute('data-sb-mode', 'result');
   for (const id of ['big', 'even', 't12', 'd5', 'c25', 's2', 's5']) await expect(board.locator(`[data-sb-spot="${id}"]`)).toHaveClass(/win/);
   await expect(board.locator('.sbx-cell.win')).toHaveCount(7);
+  // 止まったら曲はふつうに戻る（「ジャン！」と決めてから）
+  await expect(ug).toHaveAttribute('data-bgm-energy', '0');
   await page.waitForTimeout(1200);
   await shot(page, 'g7-7-result');
   // 精算（振り始めて 5 秒）
@@ -3480,5 +3487,7 @@ test('シックボー（統合カジノ G7 2026-12-15）: 中央 2 段目の西�
   await sb.locator('[data-sb-leave]').click();
   await expect(sb).toHaveCount(0);
   expect(t.seats.some((x) => x?.pid === 'u1')).toBe(false);
+  // 立つと高級カジノの曲に戻る
+  await expect(ug).toHaveAttribute('data-bgm', 'grand');
   expect(SB.rollMs).toBe(5000);
 });

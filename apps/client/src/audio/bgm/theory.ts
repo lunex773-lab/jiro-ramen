@@ -359,6 +359,100 @@ function cellPhrase(r: Rand, o: TangoPhraseOpt, cells: [number, number][][], end
   return out;
 }
 
+/** 中華風の旋律の 1 小節の型（シックボーの曲。統合カジノ G7）: 付点 4 分・付点 8 分と 16 分・8 分の連なり・16 分で駆け込む・頭を休む */
+const PENTA_CELLS: [number, number][][] = [
+  [[0, 1.5], [1.5, 0.5], [2, 2]],
+  [[0, 0.75], [0.75, 0.25], [1, 1], [2, 2]],
+  [[0, 0.5], [0.5, 0.5], [1, 1], [2, 1.5], [3.5, 0.5]],
+  [[0, 1], [1, 0.5], [1.5, 0.5], [2, 1], [3, 1]],
+  [[0, 2], [2, 0.75], [2.75, 0.25], [3, 1]],
+  [[0.5, 0.5], [1, 1.5], [2.5, 0.5], [3, 1]],
+  [[0, 0.25], [0.25, 0.25], [0.5, 0.5], [1, 1], [2, 2]],
+];
+/** 句の最後の小節（伸ばして終わる。前打ちの短い音から入ることも） */
+const PENTA_ENDS: [number, number][][] = [
+  [[0, 3.5]],
+  [[0, 1], [1, 2.5]],
+  [[0, 0.5], [0.5, 3]],
+];
+
+export interface PentaPhraseOpt extends TangoPhraseOpt {
+  /** 使う音（五音音階の音名） */
+  pcs: number[];
+  /** 最後の音の音名（主音で終わる・属音で止める など） */
+  endPcs: number[];
+}
+
+/**
+ * 中華風の旋律の句（シックボーの曲。統合カジノ G7）: 五音音階の音だけを使う。小節ごとに型を選び、3 小節目は 1 小節目の型を繰り返すことが多い
+ * （呼びかけと答え）。強い拍は和音の音（五音音階に入っているもの）で、ときどき 4 度・5 度跳んで、そのあとは逆へ戻る。
+ * ほかは音階を隣へ動き（ときどき同じ音を続ける）、最後は決めた音名で伸ばして終わる
+ */
+export function pentaPhrase(r: Rand, o: PentaPhraseOpt): MNote[] {
+  const on: { beat: number; dur: number }[] = [];
+  let first: [number, number][] | null = null;
+  for (let b = 0; b < o.bars; b++) {
+    const cell: [number, number][] = b === o.bars - 1 ? pick(r, PENTA_ENDS) : b === 2 && first && chance(r, 0.6) ? first : pick(r, PENTA_CELLS);
+    if (b === 0) first = cell;
+    for (const [x, d] of cell) on.push({ beat: b * 4 + x, dur: d });
+  }
+  const inPcs = (m: number) => o.pcs.includes(((m % 12) + 12) % 12);
+  const sc: number[] = [];
+  for (let m = o.lo; m <= o.hi; m++) if (inPcs(m)) sc.push(m);
+  const near = (x: number) => sc.reduce((a, y) => (Math.abs(y - x) < Math.abs(a - x) ? y : a), sc[0]!);
+  const out: MNote[] = [];
+  let p = near(o.start ?? Math.round((o.lo + o.hi) / 2));
+  let dir = chance(r, 0.5) ? 1 : -1;
+  let back = 0;
+  on.forEach((n, i) => {
+    const c = o.chordAt(n.beat);
+    const isLast = i === on.length - 1;
+    const strong = isLast || (n.beat % 1 === 0 && (n.beat % 2 === 0 || n.dur >= 1.5));
+    const ct = chordTones(c, o.lo, o.hi).filter(inPcs);
+    let m: number;
+    if (isLast) {
+      // 決めた音名のうち、和音の音を先に
+      const all = sc.filter((x) => o.endPcs.includes(x % 12));
+      const inChord = all.filter((x) => ct.includes(x));
+      const ends = inChord.length ? inChord : all;
+      const close = ends.filter((x) => Math.abs(x - p) <= 7);
+      m = close.length ? pick(r, close) : ends.reduce((a, x) => (Math.abs(x - p) < Math.abs(a - p) ? x : a), ends[0] ?? p);
+    } else if (strong && ct.length) {
+      let cand: number[] = [];
+      if (back === 0 && chance(r, 0.18)) {
+        // 4 度・5 度跳ぶ（端に近ければ逆向き）。そのあと 2 音は戻る向き
+        const d = p + dir * 6 > o.hi ? -1 : p + dir * 6 < o.lo ? 1 : dir;
+        cand = ct.filter((x) => (x - p) * d >= 5 && (x - p) * d <= 7);
+        if (cand.length) {
+          dir = -d;
+          back = 3;
+        }
+      }
+      if (!cand.length && back > 0) cand = ct.filter((x) => (x - p) * dir > 0 && Math.abs(x - p) <= 5);
+      if (!cand.length) cand = ct.filter((x) => x !== p && Math.abs(x - p) <= 5);
+      m = cand.length ? pick(r, cand) : ct.reduce((a, x) => (Math.abs(x - p) < Math.abs(a - p) ? x : a), ct[0]!);
+    } else if (!strong && chance(r, 0.1)) {
+      m = p;
+    } else {
+      if (back === 0 && chance(r, 0.25)) dir = -dir;
+      const idx = sc.indexOf(p);
+      const step = chance(r, 0.75) ? 1 : 2;
+      let j = idx + dir * step;
+      if (j < 0 || j >= sc.length) {
+        dir = -dir;
+        j = idx + dir * step;
+      }
+      m = sc[Math.max(0, Math.min(sc.length - 1, j))]!;
+    }
+    if (back > 0) back--;
+    if (m >= o.hi - 2) dir = -1;
+    if (m <= o.lo + 2) dir = 1;
+    out.push({ beat: n.beat, dur: n.dur, m, vel: (strong ? 0.86 : 0.72) + r() * 0.14 });
+    p = m;
+  });
+  return out;
+}
+
 /** スイング: 8 分音符の裏をどれだけ遅らせるか（0.5 = 跳ねない、0.66 = 3 連） */
 export function swingBeat(beat: number, swing: number): number {
   const q = Math.floor(beat + 1e-6);
