@@ -68,7 +68,7 @@ export interface UgGateDef {
   level: UgLevel;
 }
 
-export type UgGame = 'blackjack' | 'holdem' | 'mahjong' | 'slot' | 'chinchiro' | 'roulette' | 'baccarat' | 'sicbo' | 'craps';
+export type UgGame = 'blackjack' | 'holdem' | 'mahjong' | 'slot' | 'chinchiro' | 'roulette' | 'baccarat' | 'sicbo' | 'craps' | 'pitfall';
 
 export interface UgTableDef {
   id: string;
@@ -187,6 +187,16 @@ function crapsTable(id: string, name: string, pos: Vec2, yaw: number, minBet: nu
   // 長い桶の形の台（統合カジノ G8）: 手前の長い辺に 4 席（左の 2 席は右の端へ、右の 2 席は左の端へ投げる）、奥の長い辺の真ん中にディーラー（スティックマン）
   const seats = [-1.3, -0.45, 0.45, 1.3].map((a) => local(pos, yaw, a, -1.05));
   return { id, game: 'craps', name, pos, yaw, w: UG_CR_TABLE.w, d: UG_CR_TABLE.d, seats, dealer: local(pos, yaw, 0, 1.1), minBet };
+}
+
+/** ピットフォールの台（2026-12-15）: 岩の台（上に 8×8 の石の盤）。描画と同じ値 */
+export const UG_PF_TABLE = { w: 1.7, d: 1.7 } as const;
+
+export function pitfallTable(id: string, name: string, pos: Vec2, minBet: number): UgTableDef {
+  // 向かい合わせの 2 席（南と北）。ディーラーはいない（2 人の勝負）。yaw は東の壁（洞窟の門）の向き
+  const yaw = Math.PI / 2;
+  const seats = [local(pos, yaw, -1.25, 0), local(pos, yaw, 1.25, 0)];
+  return { id, game: 'pitfall', name, pos, yaw, w: UG_PF_TABLE.w, d: UG_PF_TABLE.d, seats, dealer: null, minBet };
 }
 
 /** バカラの罫線の電光掲示板の位置（統合カジノ G6。台の中心からの a・b。台の平らな側〔ディーラーの側〕の角に立てる。描画と同じ値） */
@@ -338,7 +348,7 @@ export const UG_MAP = (() => {
     monitor: { x: -8, z: B2 + 27.45, y: 3.7, w: 8, h: 2.3 },
     /** 高額スロットのジャックポットの表示（東の壁。台の上。統合カジノ G4） */
     slotBoard: { x: 14.95, z: B2 + 10, y: 3.05, w: 4.4, h: 0.82 },
-    /** これから台を置く所（オーナーの決定 2026-12-11 の配置: 中央の 2 列 × 3 段と東の中段。手前の西は G5 のルーレット、手前の東は G6 のバカラ、2 段目の西は G7 のシックボー、2 段目の東は G8 のクラップス） */
+    /** これから台を置く所（オーナーの決定 2026-12-11 の配置: 中央の 2 列 × 3 段と東の中段。手前の西は G5 のルーレット、手前の東は G6 のバカラ、2 段目の西は G7 のシックボー、2 段目の東は G8 のクラップス、東の中段はピットフォール〔2026-12-15〕） */
     spots: [
       { x: -4.5, z: B2 + 23 },
       { x: 4.5, z: B2 + 23 },

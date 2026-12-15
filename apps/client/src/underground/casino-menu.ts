@@ -532,8 +532,8 @@ function gameLines(tables: UgTableDef[]): string[] {
     const b = Math.max(...xs);
     return a === b ? f(a) : `${f(a)}〜${f(b)}`;
   };
-  const order: UgGame[] = ['blackjack', 'holdem', 'roulette', 'baccarat', 'sicbo', 'craps', 'chinchiro', 'mahjong', 'slot'];
-  const icon: Record<UgGame, string> = { blackjack: '🂡', holdem: '♠', roulette: '🎡', baccarat: '🎴', chinchiro: '🎲', mahjong: '🀄', slot: '🎰', sicbo: '⚄', craps: '⚂' };
+  const order: UgGame[] = ['blackjack', 'holdem', 'roulette', 'baccarat', 'sicbo', 'craps', 'chinchiro', 'mahjong', 'pitfall', 'slot'];
+  const icon: Record<UgGame, string> = { blackjack: '🂡', holdem: '♠', roulette: '🎡', baccarat: '🎴', chinchiro: '🎲', mahjong: '🀄', slot: '🎰', sicbo: '⚄', craps: '⚂', pitfall: '🕳' };
   for (const g of order) {
     const ts = tables.filter((t) => t.game === g);
     if (ts.length === 0) continue;
@@ -549,6 +549,8 @@ function gameLines(tables: UgTableDef[]): string[] {
     else if (g === 'craps') detail = `1 か所 ${range(ts.map((t) => t.minBet ?? 0), yen)} から`;
     else if (g === 'holdem') detail = `ブラインド ${range(ts.map((t) => t.blinds?.[1] ?? 0), (n) => `${yen(n / 2)}/${yen(n)}`)}`;
     else if (g === 'mahjong') detail = `1,000点 ${range(ts.map((t) => t.mjRate ?? 1000), yen)}`;
+    // ピットフォール: 2 人が同じ額を賭ける（先に座った人が決める）
+    else if (g === 'pitfall') detail = `2 人対戦・賭け金 ${range(ts.map((t) => t.minBet ?? 0), yen)} から`;
     // スロット: 機種と 1 枚の円（地下 2 階の高額台は ¥10,000。統合カジノ G4）
     else detail = `${[...new Set(ts.map((t) => SLOT_MODELS[t.slotModel ?? 'standard'].name))].join('・')}・1枚 ${range(ts.map((t) => t.coinYen ?? SLOT.coinYen), yen)}`;
     out.push(`${icon[g]} ${UG_GAME_NAME[g]} ${ts.length}${g === 'slot' || g === 'blackjack' || g === 'roulette' || g === 'baccarat' || g === 'sicbo' ? '台' : '卓'}（${detail}）`);
