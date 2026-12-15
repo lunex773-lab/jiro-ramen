@@ -4084,3 +4084,109 @@ test('VIP HIGH ROLLER（統合カジノ G9 2026-12-15）: 24m×14m の部屋に�
   push!({ t: 'vres', tb: 'vbj1', r: [{ pid: 'u1', name: '大富豪亭', net: 500_000_000 }] });
   await expect(page.locator('.toast').filter({ hasText: '♛ エレナ「' }).filter({ hasText: '大富豪亭' })).toBeVisible();
 });
+
+test('16 人の地下（統合カジノ G10）: 地下1階に自分と 15 人がいて、15 人が 1 秒に 4 回動いても止まらずに描け、1 人ふえるごとの描画の回数が決まった数におさまる（iPhone の重さの目安）', async ({ page }) => {
+  test.setTimeout(120_000);
+  const mock = mockMarket(page);
+  await mock.install();
+  const others = Array.from({ length: 15 }, (_, i) => ({ pid: `o${i}`, name: `相席の会社${i + 1}`, x: -3 + (i % 5) * 1.5, z: -1.2 + Math.floor(i / 5) * 1.4 }));
+  const view = (o: (typeof others)[number], k: number) => {
+    const a = k * 0.25 + Number(o.pid.slice(1));
+    return { pid: o.pid, name: o.name, x: o.x + Math.cos(a) * 0.4, z: o.z + Math.sin(a) * 0.4, yaw: a, mv: true, g: null, gs: 0 };
+  };
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let sent = 0;
+  let join = () => {};
+  await page.routeWebSocket(/\/underground\/ws/, (ws) => {
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw)) as { t: string; [k: string]: unknown };
+      if (m.t === 'hello') {
+        ws.send(JSON.stringify({ t: 'welcome', you: 'u1', name: '大富豪亭', spawn: { x: 0, z: -3.8, yaw: 0 }, members: [{ pid: 'u1', name: '大富豪亭', x: 0, z: -3.8, yaw: 0, mv: false, g: null, gs: 0 }] }));
+      }
+      if (m.t === 'leave') {
+        if (timer) clearInterval(timer);
+        ws.close();
+        setTimeout(() => ugLeaveCore(mock.market!, playerCompany(mock.market!, 'u1')!.id), 400);
+      }
+    });
+    // 15 人が入ってきて、1 秒に 4 回動く（サーバーの members と同じ形）
+    join = () => {
+      let k = 0;
+      timer = setInterval(() => {
+        k++;
+        sent++;
+        ws.send(JSON.stringify({ t: 'members', m: others.map((o) => view(o, k)) }));
+      }, 250);
+    };
+  });
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('大富豪亭');
+  await lobby.locator('[data-create-market]').click();
+  await page.locator('.screen.market [data-market-play]').click();
+  await expect(page.locator('.hud-top')).toBeVisible();
+  type App = { host: { state: GameState; speed: number; tick(dt: number): void; act(a: Action): Promise<{ ok: boolean }> }; debugFace(id: string): boolean };
+  await page.evaluate(async () => {
+    const h = (window as unknown as { __jiro: App }).__jiro.host;
+    await h.act({ type: 'openShop' });
+    h.speed = 3;
+    for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
+  });
+  await expect.poll(() => mock.commits.length).toBe(1);
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('elevator'))).toBe(true);
+  await page.locator('.act[aria-label^="エレベーターに乗る"]').click();
+  const ug = page.locator('[data-underground]');
+  await expect(ug).toBeVisible();
+  await expect(ug.locator('.ug-fade')).toBeHidden();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+  // 描画の回数・三角形の数（最後の 1 枚）と、3 秒で何枚描けたか
+  const measure = () =>
+    page.evaluate(async () => {
+      type R = { info: { render: { calls: number; triangles: number }; memory: { geometries: number; textures: number } } };
+      const r = (window as unknown as { __jiro: { world: { renderer: R } } }).__jiro.world.renderer;
+      let frames = 0;
+      let worst = 0;
+      let last = performance.now();
+      const t0 = last;
+      await new Promise<void>((done) => {
+        const step = () => {
+          const now = performance.now();
+          worst = Math.max(worst, now - last);
+          last = now;
+          frames++;
+          if (now - t0 < 3000) requestAnimationFrame(step);
+          else done();
+        };
+        requestAnimationFrame(step);
+      });
+      return { calls: r.info.render.calls, tris: r.info.render.triangles, geo: r.info.memory.geometries, tex: r.info.memory.textures, fps: frames / 3, worst };
+    });
+  const alone = await measure();
+  join();
+  await expect(ug.locator('.ug-count')).toHaveText(/👥 16\//);
+  await page.waitForTimeout(800);
+  const crowd = await measure();
+  console.log(`[16人] ${test.info().project.name} 1人: ${JSON.stringify(alone)} / 16人: ${JSON.stringify(crowd)} / 送った members ${sent}`);
+  await shot(page, 'ug-16-members');
+  // 15 人ふえても、1 人あたりの描画の回数・三角形・画像はおさまる（人形・名札）。
+  // 2026-12-15 の測り: 1 人 64 回・2.5 万三角形 → 16 人 94 回・4.6 万三角形（1 人あたり 2 回・約 1,400 三角形・画像 2 枚。人形の形は使い回し）
+  const perAvatar = (crowd.calls - alone.calls) / 15;
+  expect(perAvatar).toBeLessThanOrEqual(4);
+  expect((crowd.tris - alone.tris) / 15).toBeLessThanOrEqual(3000);
+  expect((crowd.tex - alone.tex) / 15).toBeLessThanOrEqual(3);
+  // 描くのが止まらない（ソフトウェアの描画でも、1 人のときの半分より落ちない）
+  expect(crowd.fps).toBeGreaterThan(Math.min(10, alone.fps * 0.5));
+  expect(sent).toBeGreaterThan(8);
+  expect(errors).toEqual([]);
+  if (timer) clearInterval(timer);
+});

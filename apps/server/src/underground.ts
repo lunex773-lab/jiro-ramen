@@ -229,7 +229,12 @@ export class UndergroundRoom extends DurableObject<Env> {
     if (url.pathname === '/internal/count' && req.method === 'GET') return Response.json({ count: this.members.size });
     // 地下から出す（市場の画面の「地下から出る」。本人だけ。オーナーの報告 2026-12-02）
     if (url.pathname === '/internal/kick' && req.method === 'POST') {
-      const body = safeJsonParse(await req.text());
+      let body: unknown = null;
+      try {
+        body = safeJsonParse(await req.text());
+      } catch {
+        // 下で 400
+      }
       const pid = isObj(body) && typeof body.pid === 'string' ? body.pid : null;
       if (!pid) return Response.json({ ok: false }, { status: 400 });
       return Response.json(await this.kick(pid));
@@ -282,7 +287,14 @@ export class UndergroundRoom extends DurableObject<Env> {
       this.bye(ws, 'closed', '送信が多すぎます', UG_CLOSE.rateLimited);
       return;
     }
-    const msg = parseUgMsg(safeJsonParse(message));
+    // 読めない送信は捨てる（例外を外に出さない。統合カジノ G10 の不正の試験で見つけた: 壊れた JSON ひとつで地下のサーバーが例外を出していた）
+    let raw: unknown;
+    try {
+      raw = safeJsonParse(message);
+    } catch {
+      return;
+    }
+    const msg = parseUgMsg(raw);
     if (!msg) return;
     if (msg.t === 'hello') {
       await this.hello(ws, a, msg.v);
