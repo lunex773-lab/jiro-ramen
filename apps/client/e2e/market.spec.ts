@@ -45,6 +45,7 @@ import {
   csFee,
   csMe,
   csNewRow,
+  csNatScope,
   csRanking,
   csRecord,
   type CasinoStatRow,
@@ -1996,6 +1997,21 @@ test('カジノの ☰ メニュー（統合カジノ G2 2026-12-11）: 右上�
   play('u5', '油そば本舗', 0, now - 700_000, 'chinchiro', 'ch2');
   for (let i = 0; i < 6; i++) play(`n${i}`, `新店${i + 1}号`, 90_000 - i * 37_000, now - 500_000 + i, 'slot', `sl${i + 1}`, 40);
   const asked: string[] = [];
+  // 全国（統合カジノ G10。サーバーは D1 の集計から）: 今週は上位 100 と自分（245 位）、先週は記録なし、生涯は読めなかった
+  let natFail = true;
+  const natRank = (period: 'week' | 'last' | 'life') => {
+    const base = { period, board: 'grown', scope: csNatScope(period, now) };
+    if (period === 'week') {
+      const top = Array.from({ length: 100 }, (_, i) => ({ rank: i + 1, name: i === 0 ? '全国一の店' : `全国${i + 1}号店`, net: 90_000_000 - i * 800_000, games: 300 - i }));
+      return { ...base, rows: top, mine: { rank: 245, name: '大富豪亭', net: 372_700, games: 4, me: true }, total: 1234 };
+    }
+    if (period === 'last') return { ...base, rows: [], mine: null, total: 0 };
+    if (natFail) {
+      natFail = false;
+      return { ...base, rows: [], mine: null, total: 0, error: '全国の記録を読めませんでした。少しあとでお試しください' };
+    }
+    return { ...base, rows: [{ rank: 1, name: '大富豪亭', net: 522_700, games: 191, me: true }, { rank: 2, name: '全国二の店', net: -10_000, games: 9 }], mine: null, total: 2 };
+  };
   const bj = bjNewTable('bj1', 1000, () => 0);
   await page.routeWebSocket(/\/underground\/ws/, (ws) => {
     const tableView = () => ws.send(JSON.stringify({ t: 'table', view: bjView(bj) }));
@@ -2014,10 +2030,11 @@ test('カジノの ☰ メニュー（統合カジノ G2 2026-12-11）: 右上�
         tableView();
       }
       if (m.t === 'menu') {
-        const q = m as unknown as { q: 'rank' | 'me'; period?: 'week' | 'last' | 'life' };
-        asked.push(q.q === 'rank' ? `rank:${q.period}` : 'me');
+        const q = m as unknown as { q: 'rank' | 'nrank' | 'me'; period?: 'week' | 'last' | 'life' };
+        asked.push(q.q === 'rank' || q.q === 'nrank' ? `${q.q}:${q.period}` : 'me');
         const at = Date.now();
         if (q.q === 'rank') ws.send(JSON.stringify({ t: 'menu', q: 'rank', rank: csRanking(rows.values(), q.period!, at, 'u1') }));
+        else if (q.q === 'nrank') ws.send(JSON.stringify({ t: 'menu', q: 'nrank', rank: natRank(q.period!) }));
         else ws.send(JSON.stringify({ t: 'menu', q: 'me', me: csMe(rows.get('u1'), at) }));
       }
       if (m.t === 'table') {
@@ -2107,6 +2124,39 @@ test('カジノの ☰ メニュー（統合カジノ G2 2026-12-11）: 右上�
   // VIP・高級カジノのことは書かない（オーナーの指示 2026-12-11）
   await expect(panel).not.toContainText('VIP');
   await shot(page, 'menu-2-week');
+  // 全国（統合カジノ G10）: 同じ種類の市場の全部の会社。上位 100 と自分の順位。毎日 0 時すぎに集計
+  await panel.locator('[data-cm-scope="nat"]').click();
+  await expect(panel.locator('[data-cm-scope="nat"]')).toHaveAttribute('aria-selected', 'true');
+  const nat = panel.locator('[data-cm-nrank="week"]');
+  await expect(nat.locator('[data-cm-rank-row]')).toHaveCount(101);
+  await expect(nat.locator('[data-cm-rank-row]').first()).toContainText('全国一の店');
+  await expect(nat.locator('[data-cm-rank-row]').first()).toContainText('+¥90,000,000');
+  await expect(nat.locator('.cm-rank-row.me')).toContainText('245');
+  await expect(nat.locator('.cm-rank-row.me')).toContainText('大富豪亭');
+  await expect(panel.locator('[data-cm-board="grown"]')).toContainText('育てた会社の市場');
+  await expect(panel).toContainText('1,234社');
+  await expect(panel).toContainText('0 時すぎ');
+  await expect(panel).not.toContainText('VIP');
+  // 自分の行・100 位の行が板の幅に収まる（はみ出さない）
+  const nb = (await panel.boundingBox())!;
+  for (const r of [nat.locator('.cm-rank-row.me'), nat.locator('[data-cm-rank-row]').nth(99)]) {
+    const b = (await r.boundingBox())!;
+    expect(b.x).toBeGreaterThanOrEqual(nb.x - 0.5);
+    expect(b.x + b.width).toBeLessThanOrEqual(nb.x + nb.width + 0.5);
+  }
+  await shot(page, 'menu-2b-national');
+  await nat.locator('.cm-rank-row.me').scrollIntoViewIfNeeded();
+  await shot(page, 'menu-2c-national-mine');
+  // 先週の全国（記録なし）
+  await panel.locator('[data-cm-period="last"]').click();
+  await expect(panel).toContainText('先週の全国の記録はありません');
+  // 切り替えても、1 分のうちは同じ全国のランキングを問い合わせない
+  await panel.locator('[data-cm-period="week"]').click();
+  await expect(nat.locator('[data-cm-rank-row]')).toHaveCount(101);
+  expect(asked.filter((x) => x === 'nrank:week')).toHaveLength(1);
+  // この地下へ戻す
+  await panel.locator('[data-cm-scope="here"]').click();
+  await expect(panel.locator('[data-cm-rank="week"]')).toBeVisible();
   // 先週
   await panel.locator('[data-cm-period="last"]').click();
   await expect(panel.locator('[data-cm-rank="last"] [data-cm-rank-row]')).toHaveCount(3);
@@ -2121,6 +2171,14 @@ test('カジノの ☰ メニュー（統合カジノ G2 2026-12-11）: 右上�
   await expect(life.locator('[data-cm-rank-row]').filter({ hasText: '大富豪亭' })).toContainText('+¥522,700');
   await expect(panel).not.toContainText('VIP');
   await shot(page, 'menu-3-life');
+  // 生涯の全国: 読めなかった（D1 の不調）→ もう一度で読める
+  await panel.locator('[data-cm-scope="nat"]').click();
+  await expect(panel.locator('[data-cm-nat-error]')).toContainText('全国の記録を読めませんでした');
+  await panel.locator('[data-cm-nat-error] .cm-retry').click();
+  await expect(panel.locator('[data-cm-nrank="life"] .cm-rank-row.me')).toContainText('+¥522,700');
+  await expect(panel.locator('[data-cm-nrank="life"] .cm-rank-row.me')).toContainText('🥇');
+  await panel.locator('[data-cm-scope="here"]').click();
+  await expect(life).toBeVisible();
   // 自分の収支: 今週・先週・生涯・最大の勝ち（入場料の欄は地下2階に行った人だけ）
   await panel.locator('[data-cm-back]').click();
   await panel.locator('[data-cm-item="me"]').click();

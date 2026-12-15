@@ -1868,6 +1868,16 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .cm-net.minus { color: #ff8f8f; }
 .cm-net.even { color: #d8cbb6; }
 .cm-rank-gap { text-align: center; color: #8d7a5c; line-height: 1; }
+/* この地下／全国の切り替え（統合カジノ G10） */
+.cm-scope { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 7px; border: 1px solid rgba(201, 162, 74, 0.65); border-radius: 9px; overflow: hidden; background: rgba(0, 0, 0, 0.35); }
+.cm-scope-btn { border: 0; background: transparent; color: #e8d6b2; font: inherit; font-size: 13px; font-weight: 900; padding: 6px 0; cursor: pointer; touch-action: manipulation; }
+.cm-scope-btn + .cm-scope-btn { border-left: 1px solid rgba(201, 162, 74, 0.45); }
+.cm-scope-btn.on { background: linear-gradient(180deg, rgba(214, 172, 80, 0.6), rgba(140, 100, 30, 0.6)); color: #fff4d6; text-shadow: 0 1px 0 rgba(0, 0, 0, 0.5); }
+.cm-board { display: flex; align-items: center; gap: 6px; margin: 0 2px 6px; font-size: 12px; }
+.cm-board span { color: #2b1a03; background: #c9a24a; border-radius: 4px; padding: 0 6px; font-weight: 900; font-size: 11px; }
+.cm-board b { color: #f6dc86; font-weight: 900; }
+.cm-rank-list.nat .cm-rank-row { grid-template-columns: 38px minmax(0, 1fr) auto auto; }
+.cm-rank.long { font-size: 10px; }
 .cm-empty { padding: 18px 6px; text-align: center; color: #c9b59a; font-size: 13px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .cm-note { margin: 8px 2px 0; color: #a8957a; font-size: 11px; line-height: 1.45; }
 .cm-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }

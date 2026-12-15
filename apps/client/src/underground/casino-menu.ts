@@ -5,8 +5,10 @@
 // 地下 2 階（高級カジノ）と VIP のこと（VIP・会員情報・入場料の欄・施設案内の地下 2 階・大当たりの地下 2 階の基準と場所）は、
 // 地下 2 階（VIP もふくむ）にいる間だけ出す。地下 1 階では、行ったことのある人にも出さない（隠しエレベーターは秘密。オーナーの指示 2026-12-11）
 // G3: 「最近の大当たり」（最近の 20 件。オーナーの指示 2026-12-11）。地下 1 階にいる間は、地下 2 階の大当たりの場所をぼかす
+// G10: 週間・生涯のランキングに「この地下／全国」の切り替え（オーナーの指示 2026-12-15）。全国は同じ種類の市場（新規・育成）の
+//   全部の会社。毎日 0 時すぎに前の日までの分を集計する。上位 100 と自分の順位
 
-import { BIGWIN, BIGWIN_LABEL, CSTAT, GRAND, SLOT, SLOT_MODELS, UG_GAME_NAME, UG_MAP, jstParts, scopeRange, ugLevelOf, ugTable, type BigWin, type CsMe, type CsPeriod, type CsRanking, type UgGame, type UgServerMsg, type UgTableDef } from '@jiro/core';
+import { BIGWIN, BIGWIN_LABEL, CSTAT, GRAND, SLOT, SLOT_MODELS, UG_GAME_NAME, UG_MAP, jstParts, scopeRange, ugLevelOf, ugTable, type BigWin, type CsMe, type CsNatRanking, type CsPeriod, type CsRanking, type UgGame, type UgServerMsg, type UgTableDef } from '@jiro/core';
 import { bigWinPlace } from './bigwin-fx';
 import { h, replace } from '../ui/dom';
 
@@ -24,6 +26,8 @@ const ITEMS: { id: Exclude<View, 'list'>; icon: string; label: string; b2?: bool
 
 /** 前の答えを使う時間 */
 const CACHE_MS = 10_000;
+/** 全国の答えを使う時間（1 日 1 回しか変わらない。問い合わせを減らす） */
+const NAT_CACHE_MS = 60_000;
 /** 答えが来ないとき */
 const TIMEOUT_MS = 6_000;
 
@@ -51,9 +55,21 @@ function when(ms: number): string {
   return `${p.month}/${p.day} ${pad(p.hour)}:${pad(p.minute)}`;
 }
 
+/** ランキングの 1 行（この地下・全国で同じ形） */
+function rankRow(r: CsRanking['rows'][number]): HTMLElement {
+  return h(
+    'div',
+    { class: `cm-rank-row${r.me ? ' me' : ''}${r.rank <= 3 ? ` top${r.rank}` : ''}`, 'data-cm-rank-row': '' },
+    h('span', { class: `cm-rank${r.rank >= 1000 ? ' long' : ''}` }, r.rank <= 3 ? ['🥇', '🥈', '🥉'][r.rank - 1]! : r.rank.toLocaleString('ja-JP')),
+    h('span', { class: 'cm-name' }, r.name, r.me ? h('em', null, 'あなた') : null),
+    h('span', { class: 'cm-games' }, `${r.games.toLocaleString('ja-JP')}回`),
+    h('b', { class: `cm-net ${tone(r.net)}` }, signedYen(r.net)),
+  );
+}
+
 export interface CasinoMenuOptions {
   /** 地下の DO に問い合わせる */
-  ask(q: 'rank' | 'me' | 'wins', period?: CsPeriod): void;
+  ask(q: 'rank' | 'nrank' | 'me' | 'wins', period?: CsPeriod): void;
   /** 今いる階（地下 2 階にいれば、地下 2 階と VIP の案内を出す） */
   level(): 1 | 2;
   /** 開いた・閉じた（BGM の小さな画面を閉じる など） */
@@ -73,6 +89,9 @@ export class CasinoMenu {
   private view: View = 'list';
   private lastPeriod: 'week' | 'last' = 'week';
   private rank = new Map<CsPeriod, { at: number; v: CsRanking }>();
+  /** ランキングの範囲（この地下・全国。切り替えたら覚えておく） */
+  private scope: 'here' | 'nat' = 'here';
+  private nrank = new Map<CsPeriod, { at: number; v: CsNatRanking }>();
   private me: { at: number; v: CsMe } | null = null;
   private wins: { at: number; v: BigWin[] } | null = null;
   private waiting = new Map<string, number>();
@@ -150,8 +169,8 @@ export class CasinoMenu {
       this.rank.set(m.rank.period, { at: now, v: m.rank });
       this.waiting.delete(`rank:${m.rank.period}`);
     } else if (m.q === 'nrank') {
-      // 全国のランキング（統合カジノ G10。画面は次の段階で）
-      return;
+      this.nrank.set(m.rank.period, { at: now, v: m.rank });
+      this.waiting.delete(`nrank:${m.rank.period}`);
     } else if (m.q === 'wins') {
       this.wins = { at: now, v: m.wins };
       this.waiting.delete('wins');
@@ -193,6 +212,13 @@ export class CasinoMenu {
   }
 
   private fetchRank(p: CsPeriod, force = false): void {
+    if (this.scope === 'nat') {
+      const c = this.nrank.get(p);
+      // 読めなかった答え（D1 の不調）は使い回さない
+      if (!force && c && !c.v.error && Date.now() - c.at < NAT_CACHE_MS) return;
+      this.request(`nrank:${p}`, () => this.o.ask('nrank', p));
+      return;
+    }
     const c = this.rank.get(p);
     if (!force && c && Date.now() - c.at < CACHE_MS) return;
     this.request(`rank:${p}`, () => this.o.ask('rank', p));
@@ -263,6 +289,35 @@ export class CasinoMenu {
     );
   }
 
+  /** 「この地下／全国」の切り替え（統合カジノ G10） */
+  private scopeSwitch(period: CsPeriod): HTMLElement {
+    return h(
+      'div',
+      { class: 'cm-scope', role: 'tablist', 'aria-label': 'ランキングの範囲' },
+      (['here', 'nat'] as const).map((sc) =>
+        h(
+          'button',
+          {
+            class: `cm-scope-btn${sc === this.scope ? ' on' : ''}`,
+            type: 'button',
+            role: 'tab',
+            'aria-selected': sc === this.scope ? 'true' : 'false',
+            'data-cm-scope': sc,
+            onclick: () => {
+              if (this.scope === sc) return;
+              this.o.tick?.();
+              this.scope = sc;
+              this.fetchRank(period);
+              this.render();
+              this.body.scrollTop = 0;
+            },
+          },
+          sc === 'here' ? '🏠 この地下' : '🗾 全国',
+        ),
+      ),
+    );
+  }
+
   private rankView(period: CsPeriod): HTMLElement {
     const c = this.rank.get(period)?.v;
     const tabs =
@@ -283,34 +338,57 @@ export class CasinoMenu {
                     this.fetchRank(p);
                     this.render();
                   },
+                  'aria-pressed': p === period ? 'true' : 'false',
                 },
                 p === 'week' ? '今週' : '先週',
               ),
             ),
           );
-    if (!c) return h('div', null, tabs, this.pending(`rank:${period}`, () => this.fetchRank(period, true)));
+    const sw = this.scopeSwitch(period);
+    if (this.scope === 'nat') return this.natView(period, sw, tabs);
+    if (!c) return h('div', null, sw, tabs, this.pending(`rank:${period}`, () => this.fetchRank(period, true)));
     const head = h('div', { class: 'cm-sub' }, period === 'life' ? `${CSTAT.since.replace(/-/g, '/')} からの累計` : `${period === 'week' ? '今週' : '先週'} ${weekLabel(c.week)}`, h('small', null, `${c.total}人`));
-    const row = (r: CsRanking['rows'][number]) =>
-      h(
-        'div',
-        { class: `cm-rank-row${r.me ? ' me' : ''}${r.rank <= 3 ? ` top${r.rank}` : ''}`, 'data-cm-rank-row': '' },
-        h('span', { class: 'cm-rank' }, r.rank <= 3 ? ['🥇', '🥈', '🥉'][r.rank - 1]! : `${r.rank}`),
-        h('span', { class: 'cm-name' }, r.name, r.me ? h('em', null, 'あなた') : null),
-        h('span', { class: 'cm-games' }, `${r.games.toLocaleString('ja-JP')}回`),
-        h('b', { class: `cm-net ${tone(r.net)}` }, signedYen(r.net)),
-      );
     const list =
       c.rows.length === 0
         ? h('div', { class: 'cm-empty' }, period === 'week' ? '今週はまだだれも遊んでいません' : period === 'last' ? '先週はだれも遊んでいません' : 'まだだれも遊んでいません')
-        : h('div', { class: 'cm-rank-list', 'data-cm-rank': period }, c.rows.map(row), c.mine ? [h('div', { class: 'cm-rank-gap' }, '⋮'), row(c.mine)] : null);
+        : h('div', { class: 'cm-rank-list', 'data-cm-rank': period }, c.rows.map(rankRow), c.mine ? [h('div', { class: 'cm-rank-gap' }, '⋮'), rankRow(c.mine)] : null);
     return h(
       'div',
       null,
+      sw,
       tabs,
       head,
       list,
       // VIP・高級カジノのことは書かない（オーナーの指示 2026-12-11。地下 2 階は秘密）
       h('p', { class: 'cm-note' }, period === 'life' ? '確定した勝負で受け取った額 − 賭けた額（プラスもマイナスも）。' : '確定した勝負だけを数えます。日本時間の月曜 0:00 に切り替わります。'),
+    );
+  }
+
+  /** 全国のランキング（統合カジノ G10）: 同じ種類の市場の全部の会社。上位 100 と自分の順位 */
+  private natView(period: CsPeriod, sw: HTMLElement, tabs: HTMLElement | null): HTMLElement {
+    const c = this.nrank.get(period)?.v;
+    if (!c) return h('div', null, sw, tabs, this.pending(`nrank:${period}`, () => this.fetchRank(period, true)));
+    const board = c.board === 'fresh' ? '新規の市場' : '育てた会社の市場';
+    const label = period === 'life' ? `${CSTAT.since.replace(/-/g, '/')} からの累計` : `${period === 'week' ? '今週' : '先週'} ${weekLabel(c.scope)}`;
+    const head = h('div', { class: 'cm-sub' }, label, h('small', null, `${c.total.toLocaleString('ja-JP')}社`));
+    const empty = period === 'week' ? '今週の全国の集計はまだありません（毎日 0 時すぎに集計）' : period === 'last' ? '先週の全国の記録はありません' : '全国の記録はまだありません（毎日 0 時すぎに集計）';
+    const list = c.error
+      ? h('div', { class: 'cm-empty', 'data-cm-nat-error': '' }, c.error, h('button', { class: 'cm-retry', type: 'button', onclick: () => this.fetchRank(period, true) }, 'もう一度'))
+      : c.rows.length === 0
+        ? h('div', { class: 'cm-empty' }, empty)
+        : h('div', { class: 'cm-rank-list nat', 'data-cm-nrank': period }, c.rows.map(rankRow), c.mine ? [h('div', { class: 'cm-rank-gap' }, '⋮'), rankRow(c.mine)] : null);
+    // 遊んでいるのに載っていない（まだ集計していない）
+    const notYet = period !== 'last' && !c.error && c.rows.length > 0 && !c.mine && !c.rows.some((r) => r.me) ? h('p', { class: 'cm-note' }, 'あなたの会社はまだ載っていません（遊んだ分は次の 0 時すぎに載ります）。') : null;
+    return h(
+      'div',
+      null,
+      sw,
+      h('div', { class: 'cm-board', 'data-cm-board': c.board }, h('span', null, '全国'), h('b', null, board)),
+      tabs,
+      head,
+      list,
+      notYet,
+      h('p', { class: 'cm-note' }, `全国は毎日 0 時すぎに、前の日までの分を集計します（今日の分は明日）。${board}どうしで比べます。名前は会社名です。`),
     );
   }
 

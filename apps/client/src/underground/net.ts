@@ -102,9 +102,9 @@ export class UgConnection {
     this.send({ t: 'gate', rid, gate, ...(pay ? { pay: true } : {}) });
   }
 
-  /** ☰ メニュー: 収支のランキング（今週・先週・生涯）・自分の収支と履歴（統合カジノ G2） */
-  menu(q: 'rank' | 'me' | 'wins', period: CsPeriod = 'week'): void {
-    this.send(q === 'rank' ? { t: 'menu', q, period } : { t: 'menu', q });
+  /** ☰ メニュー: 収支のランキング（今週・先週・生涯。この地下・全国 G10）・自分の収支と履歴（統合カジノ G2） */
+  menu(q: 'rank' | 'nrank' | 'me' | 'wins', period: CsPeriod = 'week'): void {
+    this.send(q === 'rank' || q === 'nrank' ? { t: 'menu', q, period } : { t: 'menu', q });
   }
 
   gesture(g: UgGesture): void {
