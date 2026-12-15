@@ -20,6 +20,9 @@ import {
   SB_SPOTS,
   CR_SPOTS,
   BC_SPOTS,
+  PF,
+  pfIsCell,
+  type PfPlacement,
   bigWinToMarket,
   UG_CLOSE,
   UG_GESTURES,
@@ -162,6 +165,17 @@ export class UndergroundRoom extends DurableObject<Env> {
           if (!a?.hello) continue;
           const view = this.casino.viewFor(id, a.pid);
           if (view) this.send(ws, { t: 'table', view });
+        }
+      },
+      // ピットフォールの 1 歩: 動いた本人の様子だけが変わる（相手・見ている人には送らない。通信を増やさない）
+      onTableFor: (id, pids) => {
+        for (const pid of pids) {
+          for (const ws of this.ctx.getWebSockets(pid)) {
+            const a = this.att(ws);
+            if (!a?.hello || a.pid !== pid) continue;
+            const view = this.casino.viewFor(id, a.pid);
+            if (view) this.send(ws, { t: 'table', view });
+          }
         }
       },
       onMoney: (pid, money) => {
@@ -1178,6 +1192,22 @@ export function parseTableOp(o: Record<string, unknown>): UgTableOp | null {
       }
       return null;
     }
+    case 'pitfall': {
+      // ピットフォール（2026-12-15）: 置いている途中の形・確定・1 マス動く（向きと通し番号）・もう一度。形の数とマスはここで、決まりは core で確かめる
+      if (!isObj(o.action)) return null;
+      const a = o.action;
+      if (a.k === 'again') return { k: 'pitfall', action: { k: 'again' } };
+      if (a.k === 'move') {
+        if (a.dir !== 'u' && a.dir !== 'd' && a.dir !== 'l' && a.dir !== 'r') return null;
+        if (typeof a.seq !== 'number' || !Number.isInteger(a.seq) || a.seq < 1 || a.seq > 1_000_000) return null;
+        return { k: 'pitfall', action: { k: 'move', dir: a.dir, seq: a.seq } };
+      }
+      if (a.k === 'draft' || a.k === 'confirm') {
+        const p = parsePfPlacement(a.p);
+        return p ? { k: 'pitfall', action: { k: a.k, p } } : null;
+      }
+      return null;
+    }
     case 'slot': {
       if (!isObj(o.action)) return null;
       const a = o.action;
@@ -1189,6 +1219,16 @@ export function parseTableOp(o: Record<string, unknown>): UgTableOp | null {
     default:
       return null;
   }
+}
+
+/** ピットフォールの罠の置き方（数とマスの番号だけ。重なり・スタートとゴール・道は core で確かめる） */
+function parsePfPlacement(v: unknown): PfPlacement | null {
+  if (!isObj(v) || !Array.isArray(v.normal) || v.normal.length > PF.normal || !v.normal.every(pfIsCell)) return null;
+  const one = (x: unknown): number | null | undefined => (x === null ? null : pfIsCell(x) ? x : undefined);
+  const stealth = one(v.stealth);
+  const fake = one(v.fake);
+  if (stealth === undefined || fake === undefined) return null;
+  return { normal: [...(v.normal as number[])], stealth, fake };
 }
 
 const isTile = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 136;

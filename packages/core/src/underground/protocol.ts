@@ -15,6 +15,7 @@ import type { RlBets, RlView } from './roulette';
 import type { BcBets, BcView } from './baccarat';
 import type { SbBets, SbView } from './sicbo';
 import type { CrBets, CrFx, CrView } from './craps';
+import type { PfDir, PfPlacement, PfView } from './pitfall';
 import type { SlotView } from './slot';
 import type { TradeGive } from './trade';
 
@@ -33,7 +34,8 @@ import type { TradeGive } from './trade';
 // 12: VIP の専用の台（vrl1・vbj1・vpk1）・ラウンジの席に座る／立つ（lounge）・VIP の台の勝負の結果（vres。専属ディーラーの拍手）（統合カジノ G9 2026-12-15）
 // 13: 全国のカジノ収支ランキングの問い合わせ（menu の nrank。統合カジノ G10 2026-12-15）
 // 14: ブラックジャックをネットの一般的な決まりに（8 デッキ・スプリットは 1 回・A は 1 枚ずつ・サレンダーなし。操作 surrender をなくした。2026-12-15）
-export const UG_PROTOCOL = 14;
+// 15: 地下 2 階のピットフォール（台 gpf1・置く／確定／動く／もう一度の操作 pitfall・台の画面。2026-12-15）
+export const UG_PROTOCOL = 15;
 /** 地下に同時にいられる人数（オーナーの設計書 4-1） */
 export const UG_MAX_MEMBERS = 16;
 /** 位置を送る・配る間隔（秒） */
@@ -172,7 +174,15 @@ export type UgTableOp =
   /** シックボーの操作（置いたチップをまとめて賭ける・締め切りの前に取り消す。統合カジノ G7） */
   | { k: 'sicbo'; action: SbAction }
   /** クラップスの操作（置いたチップをまとめて賭ける・投げる前に取り消す・下げる・シューターが投げる。統合カジノ G8） */
-  | { k: 'craps'; action: CrAction };
+  | { k: 'craps'; action: CrAction }
+  /** ピットフォールの操作（置いている途中の形・確定・1 マス動く・もう一度。2026-12-15） */
+  | { k: 'pitfall'; action: PfAction };
+
+/**
+ * ピットフォールの操作。draft は置いている途中の形（時間切れのときに残す分。端末は 1 秒に 1 回まで送る）、confirm は確定。
+ * move は 1 マス動く（seq は攻略の通し番号。1 から 1 ずつ増やす。同じ番号の送り直しは 1 回だけ数える）。again は結果のあとの「もう一度」（同じ額を払う）
+ */
+export type PfAction = { k: 'draft'; p: PfPlacement } | { k: 'confirm'; p: PfPlacement } | { k: 'move'; dir: PfDir; seq: number } | { k: 'again' };
 
 /** ルーレットの操作（bets は足す分。今の賭けと合わせた形で決まりを確かめる） */
 export type RlAction = { k: 'bet'; bets: RlBets } | { k: 'clear' };
@@ -193,7 +203,7 @@ export type CrAction = { k: 'bet'; bets: CrBets } | { k: 'clear' } | { k: 'down'
 export type SlotAction = { k: 'spin' } | { k: 'stop'; reel: number; press: number };
 
 /** ゲーム台の様子（ホールデム・麻雀は見る人ごと。手は本人だけ。スロットの台の中のコインは本人だけ） */
-export type UgTableView = BjView | HeView | MjView | SlotView | ChView | RlView | BcView | SbView | CrView;
+export type UgTableView = BjView | HeView | MjView | SlotView | ChView | RlView | BcView | SbView | CrView | PfView;
 
 /** プレイヤー間取引の操作 */
 export type UgTradeOp =
