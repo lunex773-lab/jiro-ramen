@@ -38,6 +38,7 @@ export const UG_GAME_NAME: Record<UgGame, string> = {
   chinchiro: 'チンチロ',
   roulette: 'ルーレット',
   baccarat: 'バカラ',
+  sicbo: 'シックボー',
 };
 
 /** 履歴の 1 件（同じ台で続けて遊んだひとまとまり） */

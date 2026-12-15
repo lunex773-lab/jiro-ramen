@@ -448,7 +448,7 @@ function gameLines(tables: UgTableDef[]): string[] {
     return a === b ? f(a) : `${f(a)}〜${f(b)}`;
   };
   const order: UgGame[] = ['blackjack', 'holdem', 'roulette', 'baccarat', 'chinchiro', 'mahjong', 'slot'];
-  const icon: Record<UgGame, string> = { blackjack: '🂡', holdem: '♠', roulette: '🎡', baccarat: '🎴', chinchiro: '🎲', mahjong: '🀄', slot: '🎰' };
+  const icon: Record<UgGame, string> = { blackjack: '🂡', holdem: '♠', roulette: '🎡', baccarat: '🎴', chinchiro: '🎲', mahjong: '🀄', slot: '🎰', sicbo: '⚄' };
   for (const g of order) {
     const ts = tables.filter((t) => t.game === g);
     if (ts.length === 0) continue;

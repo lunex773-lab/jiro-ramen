@@ -91,6 +91,7 @@ export * from './underground/chinchiro';
 export * from './underground/roulette';
 export * from './underground/baccarat';
 export * from './underground/baccarat-roads';
+export * from './underground/sicbo';
 export * from './underground/grand';
 export * from './underground/casino-stats';
 export * from './underground/bigwin';

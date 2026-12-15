@@ -17,6 +17,7 @@ import {
   GRAND,
   UG_GAME_NAME,
   RL_SPOTS,
+  SB_SPOTS,
   BC_SPOTS,
   bigWinToMarket,
   UG_CLOSE,
@@ -901,6 +902,21 @@ function parseTableOp(o: Record<string, unknown>): UgTableOp | null {
         bets[k] = v;
       }
       return { k: 'baccarat', action: { k: 'bet', bets } };
+    }
+    case 'sicbo': {
+      // シックボー（統合カジノ G7）: 置いたチップをまとめて賭ける・取り消す。所の ID と額はここで確かめる（決まりは core で）
+      if (!isObj(o.action)) return null;
+      const a = o.action;
+      if (a.k === 'clear') return { k: 'sicbo', action: { k: 'clear' } };
+      if (a.k !== 'bet' || !isObj(a.bets)) return null;
+      const entries = Object.entries(a.bets);
+      if (entries.length === 0 || entries.length > SB_SPOTS.size) return null;
+      const bets: Record<string, number> = {};
+      for (const [k, v] of entries) {
+        if (!SB_SPOTS.has(k) || !isAmount(v)) return null;
+        bets[k] = v;
+      }
+      return { k: 'sicbo', action: { k: 'bet', bets } };
     }
     case 'slot': {
       if (!isObj(o.action)) return null;

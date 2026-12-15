@@ -13,6 +13,7 @@ import type { HeAction, HeView } from './holdem';
 import type { MjAction, MjView } from './mahjong/game';
 import type { RlBets, RlView } from './roulette';
 import type { BcBets, BcView } from './baccarat';
+import type { SbBets, SbView } from './sicbo';
 import type { SlotView } from './slot';
 import type { TradeGive } from './trade';
 
@@ -26,7 +27,8 @@ import type { TradeGive } from './trade';
 //    ジャックポットの知らせに円（yen）を足す（統合カジノ G4 2026-12-11）
 // 8: 高級カジノのルーレット（台 grl1・賭けをまとめて送る操作 roulette・台の画面。統合カジノ G5 2026-12-11）
 // 9: 高級カジノのバカラ（台 gbc1・賭けをまとめて送る・開けた合図の操作 baccarat・台の画面。統合カジノ G6 2026-12-11）
-export const UG_PROTOCOL = 9;
+// 10: 高級カジノのシックボー（台 gsb1・賭けをまとめて送る操作 sicbo・台の画面。統合カジノ G7 2026-12-15）
+export const UG_PROTOCOL = 10;
 /** 地下に同時にいられる人数（オーナーの設計書 4-1） */
 export const UG_MAX_MEMBERS = 16;
 /** 位置を送る・配る間隔（秒） */
@@ -147,7 +149,9 @@ export type UgTableOp =
   /** ルーレットの操作（置いたチップをまとめて賭ける・締め切りの前に取り消す。統合カジノ G5） */
   | { k: 'roulette'; action: RlAction }
   /** バカラの操作（置いたチップをまとめて賭ける・締め切りの前に取り消す・絞って開け終わった合図。統合カジノ G6） */
-  | { k: 'baccarat'; action: BcAction };
+  | { k: 'baccarat'; action: BcAction }
+  /** シックボーの操作（置いたチップをまとめて賭ける・締め切りの前に取り消す。統合カジノ G7） */
+  | { k: 'sicbo'; action: SbAction };
 
 /** ルーレットの操作（bets は足す分。今の賭けと合わせた形で決まりを確かめる） */
 export type RlAction = { k: 'bet'; bets: RlBets } | { k: 'clear' };
@@ -155,11 +159,14 @@ export type RlAction = { k: 'bet'; bets: RlBets } | { k: 'clear' };
 /** バカラの操作（bets は足す分。open は開け終わった段階: 1 最初の 2 枚・2 の 3 枚目） */
 export type BcAction = { k: 'bet'; bets: BcBets } | { k: 'clear' } | { k: 'open'; stage: number };
 
+/** シックボーの操作（bets は足す分。今の賭けと合わせた形で決まりを確かめる） */
+export type SbAction = { k: 'bet'; bets: SbBets } | { k: 'clear' };
+
 /** スロットの操作 */
 export type SlotAction = { k: 'spin' } | { k: 'stop'; reel: number; press: number };
 
 /** ゲーム台の様子（ホールデム・麻雀は見る人ごと。手は本人だけ。スロットの台の中のコインは本人だけ） */
-export type UgTableView = BjView | HeView | MjView | SlotView | ChView | RlView | BcView;
+export type UgTableView = BjView | HeView | MjView | SlotView | ChView | RlView | BcView | SbView;
 
 /** プレイヤー間取引の操作 */
 export type UgTradeOp =
