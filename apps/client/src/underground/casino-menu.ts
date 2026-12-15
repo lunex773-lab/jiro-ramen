@@ -447,8 +447,8 @@ function gameLines(tables: UgTableDef[]): string[] {
     const b = Math.max(...xs);
     return a === b ? f(a) : `${f(a)}〜${f(b)}`;
   };
-  const order: UgGame[] = ['blackjack', 'holdem', 'roulette', 'baccarat', 'sicbo', 'chinchiro', 'mahjong', 'slot'];
-  const icon: Record<UgGame, string> = { blackjack: '🂡', holdem: '♠', roulette: '🎡', baccarat: '🎴', chinchiro: '🎲', mahjong: '🀄', slot: '🎰', sicbo: '⚄' };
+  const order: UgGame[] = ['blackjack', 'holdem', 'roulette', 'baccarat', 'sicbo', 'craps', 'chinchiro', 'mahjong', 'slot'];
+  const icon: Record<UgGame, string> = { blackjack: '🂡', holdem: '♠', roulette: '🎡', baccarat: '🎴', chinchiro: '🎲', mahjong: '🀄', slot: '🎰', sicbo: '⚄', craps: '⚂' };
   for (const g of order) {
     const ts = tables.filter((t) => t.game === g);
     if (ts.length === 0) continue;
@@ -460,6 +460,8 @@ function gameLines(tables: UgTableDef[]): string[] {
     else if (g === 'baccarat') detail = `最低賭け金 ${range(ts.map((t) => t.minBet ?? 0), yen)}`;
     // シックボー（統合カジノ G7）: どの賭けも 1 か所ごとの最低
     else if (g === 'sicbo') detail = `1 か所 ${range(ts.map((t) => t.minBet ?? 0), yen)} から`;
+    // クラップス（統合カジノ G8）: どの賭けも 1 か所ごとの最低（オッズは元の賭けの 2 倍まで）
+    else if (g === 'craps') detail = `1 か所 ${range(ts.map((t) => t.minBet ?? 0), yen)} から`;
     else if (g === 'holdem') detail = `ブラインド ${range(ts.map((t) => t.blinds?.[1] ?? 0), (n) => `${yen(n / 2)}/${yen(n)}`)}`;
     else if (g === 'mahjong') detail = `1,000点 ${range(ts.map((t) => t.mjRate ?? 1000), yen)}`;
     // スロット: 機種と 1 枚の円（地下 2 階の高額台は ¥10,000。統合カジノ G4）

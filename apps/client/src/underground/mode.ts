@@ -472,6 +472,11 @@ export class UndergroundMode {
   }
 
   private async joinTable(t: UgTableDef): Promise<void> {
+    // クラップス（統合カジノ G8）: 台の画面ができるまで座らない（決まりとサーバーは先にできた）
+    if (t.game === 'craps') {
+      toast(this.o.root, 'クラップスは準備中です（まもなく遊べます）', 'info', 2600);
+      return;
+    }
     if (t.game === 'slot') {
       const model = SLOT_MODELS[t.slotModel ?? 'standard'];
       const coin = t.coinYen ?? SLOT.coinYen;
@@ -1192,7 +1197,7 @@ export class UndergroundMode {
         h('div', { class: 'ug-card-title' }, info.title),
         h('div', { class: 'ug-card-seats' }, `参加 ${seatsOf(this.tables.get(tbl.id)).filter((x) => x).length} / ${tbl.seats.length} 人`),
         ...info.lines.map((l) => h('div', { class: 'ug-card-line' }, l)),
-        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : tbl.game === 'chinchiro' ? '「参加」で座り、勝負ごとに賭けます（負けの残りが払えなければツケ）' : tbl.game === 'roulette' ? '「参加」で座り、盤にチップを置いて賭けます（賭けたときに払う）' : tbl.game === 'baccarat' ? '「参加」で座り、プレイヤー・バンカー・タイに賭けます（賭けた側のカードは自分で絞る）' : tbl.game === 'sicbo' ? '「参加」で座り、盤にチップを置いて 3 つのサイコロの出目に賭けます（賭けたときに払う）' : '「参加」で席に座ります'),
+        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : tbl.game === 'chinchiro' ? '「参加」で座り、勝負ごとに賭けます（負けの残りが払えなければツケ）' : tbl.game === 'roulette' ? '「参加」で座り、盤にチップを置いて賭けます（賭けたときに払う）' : tbl.game === 'baccarat' ? '「参加」で座り、プレイヤー・バンカー・タイに賭けます（賭けた側のカードは自分で絞る）' : tbl.game === 'sicbo' ? '「参加」で座り、盤にチップを置いて 3 つのサイコロの出目に賭けます（賭けたときに払う）' : tbl.game === 'craps' ? '準備中です（まもなく遊べます）' : '「参加」で席に座ります'),
       );
       this.card.hidden = false;
     }

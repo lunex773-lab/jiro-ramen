@@ -14,6 +14,7 @@ import type { MjAction, MjView } from './mahjong/game';
 import type { RlBets, RlView } from './roulette';
 import type { BcBets, BcView } from './baccarat';
 import type { SbBets, SbView } from './sicbo';
+import type { CrBets, CrFx, CrView } from './craps';
 import type { SlotView } from './slot';
 import type { TradeGive } from './trade';
 
@@ -28,7 +29,8 @@ import type { TradeGive } from './trade';
 // 8: 高級カジノのルーレット（台 grl1・賭けをまとめて送る操作 roulette・台の画面。統合カジノ G5 2026-12-11）
 // 9: 高級カジノのバカラ（台 gbc1・賭けをまとめて送る・開けた合図の操作 baccarat・台の画面。統合カジノ G6 2026-12-11）
 // 10: 高級カジノのシックボー（台 gsb1・賭けをまとめて送る操作 sicbo・台の画面。統合カジノ G7 2026-12-15）
-export const UG_PROTOCOL = 10;
+// 11: 高級カジノのクラップス（台 gcr1・賭けをまとめて送る・下げる・投げる操作 craps・台の画面。統合カジノ G8 2026-12-15）
+export const UG_PROTOCOL = 11;
 /** 地下に同時にいられる人数（オーナーの設計書 4-1） */
 export const UG_MAX_MEMBERS = 16;
 /** 位置を送る・配る間隔（秒） */
@@ -151,7 +153,9 @@ export type UgTableOp =
   /** バカラの操作（置いたチップをまとめて賭ける・締め切りの前に取り消す・絞って開け終わった合図。統合カジノ G6） */
   | { k: 'baccarat'; action: BcAction }
   /** シックボーの操作（置いたチップをまとめて賭ける・締め切りの前に取り消す。統合カジノ G7） */
-  | { k: 'sicbo'; action: SbAction };
+  | { k: 'sicbo'; action: SbAction }
+  /** クラップスの操作（置いたチップをまとめて賭ける・投げる前に取り消す・下げる・シューターが投げる。統合カジノ G8） */
+  | { k: 'craps'; action: CrAction };
 
 /** ルーレットの操作（bets は足す分。今の賭けと合わせた形で決まりを確かめる） */
 export type RlAction = { k: 'bet'; bets: RlBets } | { k: 'clear' };
@@ -162,11 +166,17 @@ export type BcAction = { k: 'bet'; bets: BcBets } | { k: 'clear' } | { k: 'open'
 /** シックボーの操作（bets は足す分。今の賭けと合わせた形で決まりを確かめる） */
 export type SbAction = { k: 'bet'; bets: SbBets } | { k: 'clear' };
 
+/**
+ * クラップスの操作（bets は足す分。clear はこの投げの前に足した分を取り消す。down はプレイス・オッズなどを下げる。
+ * throw はシューターが投げる: fx は端末がはじいた強さと向き〔全員が同じ転がりを見る〕。bets は投げる直前に置いたチップ〔払ってから投げる〕）
+ */
+export type CrAction = { k: 'bet'; bets: CrBets } | { k: 'clear' } | { k: 'down'; spots: string[] } | { k: 'throw'; fx: CrFx | null; bets?: CrBets };
+
 /** スロットの操作 */
 export type SlotAction = { k: 'spin' } | { k: 'stop'; reel: number; press: number };
 
 /** ゲーム台の様子（ホールデム・麻雀は見る人ごと。手は本人だけ。スロットの台の中のコインは本人だけ） */
-export type UgTableView = BjView | HeView | MjView | SlotView | ChView | RlView | BcView | SbView;
+export type UgTableView = BjView | HeView | MjView | SlotView | ChView | RlView | BcView | SbView | CrView;
 
 /** プレイヤー間取引の操作 */
 export type UgTradeOp =

@@ -1025,7 +1025,7 @@ export function buildGrand(b: GeoBuilder): GrandParts {
   rug(b, G.runner(), { x0: 12.4, z0: B2 + 6.9, x1: 14.95, z1: B2 + 13.1 }, 0.07);
   for (const p of UG_MAP.grand.spots) rug(b, G.feltIsland(), { x0: p.x - 2.1, z0: p.z - 2.4, x1: p.x + 2.1, z1: p.z + 2.4 }, 0.06);
   // 置いた台（ルーレット・バカラ・シックボー）の下にも同じ敷物（G5 で置き場所から外したときに敷物も消えていたのを戻す）
-  for (const t of UG_MAP.tables) if (ugLevelOf(t.pos) === 2 && (t.game === 'roulette' || t.game === 'baccarat' || t.game === 'sicbo')) rug(b, G.feltIsland(), { x0: t.pos.x - 2.1, z0: t.pos.z - 2.4, x1: t.pos.x + 2.1, z1: t.pos.z + 2.4 }, 0.06);
+  for (const t of UG_MAP.tables) if (ugLevelOf(t.pos) === 2 && (t.game === 'roulette' || t.game === 'baccarat' || t.game === 'sicbo' || t.game === 'craps')) rug(b, G.feltIsland(), { x0: t.pos.x - 2.1, z0: t.pos.z - 2.4, x1: t.pos.x + 2.1, z1: t.pos.z + 2.4 }, 0.06);
   buildGrandTables(b);
   buildGrandDecor(b, grandFloor);
   // バー（北東の角）: カウンター・奥の酒棚と鏡・スツール

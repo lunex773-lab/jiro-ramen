@@ -18,6 +18,7 @@ import {
   UG_GAME_NAME,
   RL_SPOTS,
   SB_SPOTS,
+  CR_SPOTS,
   BC_SPOTS,
   bigWinToMarket,
   UG_CLOSE,
@@ -851,7 +852,7 @@ const GATE_IDS = new Set<string>(UG_MAP.gates.map((g) => g.id));
 const TABLE_ACTIONS = new Set(['hit', 'stand', 'double', 'split', 'surrender', 'insurance', 'noInsurance', 'fold', 'check', 'call', 'raise', 'allin']);
 const isAmount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= 1e13;
 
-function parseTableOp(o: Record<string, unknown>): UgTableOp | null {
+export function parseTableOp(o: Record<string, unknown>): UgTableOp | null {
   switch (o.k) {
     case 'sit':
       if (o.amount !== undefined && !isAmount(o.amount)) return null;
@@ -917,6 +918,48 @@ function parseTableOp(o: Record<string, unknown>): UgTableOp | null {
         bets[k] = v;
       }
       return { k: 'sicbo', action: { k: 'bet', bets } };
+    }
+    case 'craps': {
+      // クラップス（統合カジノ G8）: 置いたチップをまとめて賭ける・取り消す・下げる・シューターが投げる（強さ・向きと、投げる直前に置いたチップ）。
+      // 所の ID と額・投げ方の数はここで確かめる（決まりは core で）
+      if (!isObj(o.action)) return null;
+      const a = o.action;
+      const parseBets = (b: unknown): Record<string, number> | null => {
+        if (!isObj(b)) return null;
+        const entries = Object.entries(b);
+        if (entries.length === 0 || entries.length > CR_SPOTS.size) return null;
+        const bets: Record<string, number> = {};
+        for (const [k, v] of entries) {
+          if (!CR_SPOTS.has(k) || !isAmount(v)) return null;
+          bets[k] = v;
+        }
+        return bets;
+      };
+      if (a.k === 'clear') return { k: 'craps', action: { k: 'clear' } };
+      if (a.k === 'down') {
+        if (!Array.isArray(a.spots) || a.spots.length === 0 || a.spots.length > CR_SPOTS.size) return null;
+        const spots: string[] = [];
+        for (const k of a.spots) {
+          if (typeof k !== 'string' || !CR_SPOTS.has(k) || spots.includes(k)) return null;
+          spots.push(k);
+        }
+        return { k: 'craps', action: { k: 'down', spots } };
+      }
+      if (a.k === 'bet') {
+        const bets = parseBets(a.bets);
+        return bets ? { k: 'craps', action: { k: 'bet', bets } } : null;
+      }
+      if (a.k === 'throw') {
+        let fx: { p: number; a: number } | null = null;
+        if (a.fx !== null && a.fx !== undefined) {
+          if (!isObj(a.fx) || typeof a.fx.p !== 'number' || typeof a.fx.a !== 'number' || !Number.isFinite(a.fx.p) || !Number.isFinite(a.fx.a)) return null;
+          fx = { p: a.fx.p, a: a.fx.a };
+        }
+        if (a.bets === undefined) return { k: 'craps', action: { k: 'throw', fx } };
+        const bets = parseBets(a.bets);
+        return bets ? { k: 'craps', action: { k: 'throw', fx, bets } } : null;
+      }
+      return null;
     }
     case 'slot': {
       if (!isObj(o.action)) return null;

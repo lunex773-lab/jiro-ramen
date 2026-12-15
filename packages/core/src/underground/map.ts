@@ -67,7 +67,7 @@ export interface UgGateDef {
   level: UgLevel;
 }
 
-export type UgGame = 'blackjack' | 'holdem' | 'mahjong' | 'slot' | 'chinchiro' | 'roulette' | 'baccarat' | 'sicbo';
+export type UgGame = 'blackjack' | 'holdem' | 'mahjong' | 'slot' | 'chinchiro' | 'roulette' | 'baccarat' | 'sicbo' | 'craps';
 
 export interface UgTableDef {
   id: string;
@@ -177,6 +177,15 @@ function sicboTable(id: string, name: string, pos: Vec2, yaw: number, minBet: nu
   return { id, game: 'sicbo', name, pos, yaw, w: 3.0, d: 1.4, seats, dealer: local(pos, yaw, 0, 1.05), minBet };
 }
 
+/** クラップスの台（統合カジノ G8）: 楕円の桶の形。長さ w（席の並ぶ向き）・奥行き d。サイコロは席から台の反対の端の壁へ投げる。描画と同じ値 */
+export const UG_CR_TABLE = { w: 3.6, d: 1.5 } as const;
+
+function crapsTable(id: string, name: string, pos: Vec2, yaw: number, minBet: number): UgTableDef {
+  // 長い桶の形の台（統合カジノ G8）: 手前の長い辺に 4 席（左の 2 席は右の端へ、右の 2 席は左の端へ投げる）、奥の長い辺の真ん中にディーラー（スティックマン）
+  const seats = [-1.3, -0.45, 0.45, 1.3].map((a) => local(pos, yaw, a, -1.05));
+  return { id, game: 'craps', name, pos, yaw, w: UG_CR_TABLE.w, d: UG_CR_TABLE.d, seats, dealer: local(pos, yaw, 0, 1.1), minBet };
+}
+
 /** バカラの罫線の電光掲示板の位置（統合カジノ G6。台の中心からの a・b。台の平らな側〔ディーラーの側〕の角に立てる。描画と同じ値） */
 export const UG_BC_BOARD = { a: 1.15, b: 0.48 } as const;
 
@@ -278,6 +287,9 @@ export const UG_MAP = (() => {
     // 中央の 2 段目の西にシックボー 1 台（統合カジノ G7 2026-12-15。オーナーの決定: 1 台・4 席・どの賭けも 1 か所 ¥1,000,000 から・2 段目の西〔ルーレットの奥〕）。
     // ディーラーは西（BJ の側）、席は東（赤い通路の側）。2 段目の東はクラップス（G8）のために空けておく
     sicboTable('gsb1', 'シックボー ¥1,000,000〜', { x: -4.5, z: B2 + 16.5 }, -Math.PI / 2, 1_000_000),
+    // 中央の 2 段目の東にクラップス 1 台（統合カジノ G8 2026-12-15。オーナーの決定: 1 台・4 席・どの賭けも 1 か所 ¥1,000,000 から・2 段目の東〔シックボーの向かい〕）。
+    // ディーラーは東（スロットの側）、席は西（赤い通路の側）
+    crapsTable('gcr1', 'クラップス ¥1,000,000〜', { x: 4.5, z: B2 + 16.5 }, Math.PI / 2, 1_000_000),
     // 東の壁ぞいに高額スロット 3 機種 × 1 台（1 コイン ¥10,000。オーナーの決定 2026-12-11）。台の前は西（中央）を向く
     ...(['standard', 'premium', 'high_roller'] as const).map((model, i) =>
       slotTable(`gsl${i + 1}`, `GRAND ${model === 'standard' ? 'STANDARD' : model === 'premium' ? 'PREMIUM' : 'HIGH ROLLER'}`, { x: 14.45, z: B2 + 8.4 + i * 1.6 }, model, { yaw: Math.PI / 2, coinYen: UG_GRAND_SLOT_COIN }),
@@ -291,9 +303,8 @@ export const UG_MAP = (() => {
     monitor: { x: -8, z: B2 + 27.45, y: 3.7, w: 8, h: 2.3 },
     /** 高額スロットのジャックポットの表示（東の壁。台の上。統合カジノ G4） */
     slotBoard: { x: 14.95, z: B2 + 10, y: 3.05, w: 4.4, h: 0.82 },
-    /** これから台を置く所（G8〜。オーナーの決定 2026-12-11 の配置: 中央の 2 列 × 3 段と東の中段。手前の西は G5 のルーレット、手前の東は G6 のバカラ、2 段目の西は G7 のシックボー） */
+    /** これから台を置く所（オーナーの決定 2026-12-11 の配置: 中央の 2 列 × 3 段と東の中段。手前の西は G5 のルーレット、手前の東は G6 のバカラ、2 段目の西は G7 のシックボー、2 段目の東は G8 のクラップス） */
     spots: [
-      { x: 4.5, z: B2 + 16.5 },
       { x: -4.5, z: B2 + 23 },
       { x: 4.5, z: B2 + 23 },
       { x: 11.5, z: B2 + 16.5 },
