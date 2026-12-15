@@ -1153,6 +1153,91 @@ export function brass(env: TrackEnv, ch: Ch, m: number, t: number, dur: number, 
   });
 }
 
+/**
+ * ミュート（ハーマン・ミュート）をつけたトランペット（VIP の曲。統合カジノ G9）: のこぎり波 2 本 → 低い音を削る → 鼻にかかった細い山（1.4 kHz と 3 kHz）→ 高い音を丸める。
+ * 息で少し低くからそっと入り、ビブラートはほとんどかけない（長く伸ばした音の終わりにわずかに）。かすれた息の音を少し足す
+ */
+export function mutedTrumpet(env: TrackEnv, ch: Ch, m: number, t: number, dur: number, vel: number): void {
+  const c = env.ctx;
+  const f = mtof(m);
+  const d = Math.max(0.12, dur);
+  const end = t + d + 0.4;
+  const hp = c.createBiquadFilter();
+  hp.type = 'highpass';
+  hp.frequency.value = Math.max(480, f * 1.15);
+  hp.Q.value = 0.8;
+  const nose = c.createBiquadFilter();
+  nose.type = 'peaking';
+  nose.frequency.value = 1400;
+  nose.Q.value = 2.4;
+  nose.gain.value = 10;
+  const buzz = c.createBiquadFilter();
+  buzz.type = 'peaking';
+  buzz.frequency.value = 3000;
+  buzz.Q.value = 3;
+  buzz.gain.value = 5;
+  const lp = c.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.Q.value = 0.7;
+  const top = 3600 + vel * 2000;
+  lp.frequency.setValueAtTime(1500, t);
+  lp.frequency.linearRampToValueAtTime(top, t + 0.05);
+  lp.frequency.setTargetAtTime(top * 0.78, t + 0.06, 0.3);
+  const peak = 0.12 * vel;
+  const g = c.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(peak, t + 0.035);
+  // 伸ばす音は少し引いてから、終わりへ向けてわずかにふくらむ
+  if (d > 0.7) {
+    g.gain.setTargetAtTime(peak * 0.78, t + 0.05, 0.18);
+    g.gain.setValueAtTime(peak * 0.8, t + d * 0.55);
+    g.gain.linearRampToValueAtTime(peak * 0.92, t + d);
+  } else g.gain.setTargetAtTime(peak * 0.88, t + 0.05, 0.1);
+  g.gain.setTargetAtTime(0, t + d, 0.06);
+  hp.connect(nose).connect(buzz).connect(lp).connect(g).connect(ch.input);
+  let depth: GainNode | null = null;
+  if (d > 1.1) {
+    const lfo = c.createOscillator();
+    lfo.frequency.value = 5 + (env.rand() - 0.5) * 0.4;
+    depth = c.createGain();
+    depth.gain.setValueAtTime(0, t);
+    depth.gain.setValueAtTime(0, t + d * 0.6);
+    depth.gain.linearRampToValueAtTime(7, t + d);
+    lfo.connect(depth);
+    lfo.start(t);
+    lfo.stop(end);
+  }
+  const scoop = 30 + env.rand() * 30;
+  [-4, 4].forEach((det, k) => {
+    if (k === 1 && env.lowLoad) return;
+    const osc = c.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.value = f;
+    osc.detune.setValueAtTime(det - scoop, t);
+    osc.detune.linearRampToValueAtTime(det, t + 0.06);
+    if (depth) depth.connect(osc.detune);
+    osc.connect(hp);
+    osc.start(t);
+    osc.stop(end);
+  });
+  // 息（ミュートの中でかすれる音）
+  const n = c.createBufferSource();
+  n.buffer = env.noise;
+  n.loop = true;
+  const bp = c.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = 2600;
+  bp.Q.value = 1.4;
+  const ng = c.createGain();
+  ng.gain.setValueAtTime(0, t);
+  ng.gain.linearRampToValueAtTime(0.03 * vel, t + 0.02);
+  ng.gain.setTargetAtTime(0.008 * vel, t + 0.05, 0.12);
+  ng.gain.setTargetAtTime(0, t + d, 0.05);
+  n.connect(bp).connect(ng).connect(ch.input);
+  n.start(t, env.rand() * 1.4);
+  n.stop(end);
+}
+
 /** 尺八風の笛: 正弦波＋三角波、息の雑音、始めは低めから上げる（メリ）、ゆっくりのビブラート */
 export function flute(env: TrackEnv, ch: Ch, m: number, t: number, dur: number, vel: number, meri = 0): void {
   const c = env.ctx;

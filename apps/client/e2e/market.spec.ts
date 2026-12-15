@@ -3968,6 +3968,8 @@ test('VIP HIGH ROLLER（統合カジノ G9 2026-12-15）: 24m×14m の部屋に�
   await goTo(0, V + 1.4, 0, 0.02);
   await expect(ug).toHaveAttribute('data-ug-level', 'vip');
   await expect(ug.locator('.ug-title')).toContainText('VIP HIGH ROLLER');
+  // VIP の部屋を歩く間は夜のジャズ・ピアノトリオ（オーナーの判断 2026-12-15）
+  await expect(ug).toHaveAttribute('data-bgm', 'vip');
   await shot(page, 'g9-1-entrance');
   await goTo(-4.6, V + 9.8, Math.atan2(-5.4, -4.8), -0.12);
   await shot(page, 'g9-2-lounge');
@@ -3986,6 +3988,8 @@ test('VIP HIGH ROLLER（統合カジノ G9 2026-12-15）: 24m×14m の部屋に�
   await act.click();
   await expect(act).toHaveAttribute('aria-label', '立つ');
   await expect(act).toHaveAttribute('data-ug-lounge', '0');
+  // ラウンジに座っても台のゲームではないので、曲は VIP の部屋のまま
+  await expect(ug).toHaveAttribute('data-bgm', 'vip');
   expect(lounge).toEqual([0]);
   const p1 = await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.pos);
   expect(p1).toEqual({ x: s0.x, z: s0.z });

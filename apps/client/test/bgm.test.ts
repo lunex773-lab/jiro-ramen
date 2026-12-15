@@ -48,9 +48,8 @@ describe('曲の選び方（オーナーの判断 2026-12-02）', () => {
     expect(bgmSpaceFor('slots', null)).toBe('slot');
     for (const a of ['lobby', 'lounge', 'hall', 'corridor', 'market', null] as const) expect(bgmSpaceFor(a, null)).toBe('lounge');
   });
-  it('地下2階（高級カジノ・VIP）を歩く間は GRAND CASINO。座ったら今までどおりその台のゲームの曲（統合カジノ G4）', () => {
+  it('地下2階の高級カジノを歩く間は GRAND CASINO。座ったら今までどおりその台のゲームの曲（統合カジノ G4）', () => {
     expect(bgmSpaceFor('grand', null)).toBe('grand');
-    expect(bgmSpaceFor('vip', null)).toBe('grand');
     expect(bgmSpaceFor('grand', 'blackjack')).toBe('blackjack');
     expect(bgmSpaceFor('grand', 'holdem')).toBe('poker');
     expect(bgmSpaceFor('grand', 'slot')).toBe('slot');
@@ -68,10 +67,16 @@ describe('曲の選び方（オーナーの判断 2026-12-02）', () => {
   it('クラップスに座ったら専用のラスベガスのファンク（統合カジノ G8）', () => {
     expect(bgmSpaceFor('grand', 'craps')).toBe('craps');
   });
-  it('11 の空間すべてに別の曲がある', () => {
+  it('VIP の部屋は夜のジャズ・ピアノトリオ。VIP の台に座ったら、その台のゲームの曲（統合カジノ G9）', () => {
+    expect(bgmSpaceFor('vip', null)).toBe('vip');
+    expect(bgmSpaceFor('vip', 'blackjack')).toBe('blackjack');
+    expect(bgmSpaceFor('vip', 'roulette')).toBe('roulette');
+    expect(bgmSpaceFor('vip', 'holdem')).toBe('poker');
+  });
+  it('12 の空間すべてに別の曲がある', () => {
     const titles = Object.values(TRACKS).map((t) => t.title);
-    expect(new Set(titles).size).toBe(11);
-    expect(titles).toEqual(['CASINO LOUNGE', 'THE SELECTION', 'BLACKJACK', 'POKER ROOM', 'MAHJONG ROOM', 'SLOT FLOOR', 'GRAND CASINO', 'ROULETTE TANGO', 'BACCARAT BOSSA', 'SIC BO SHANGHAI', 'CRAPS VEGAS FUNK']);
+    expect(new Set(titles).size).toBe(12);
+    expect(titles).toEqual(['CASINO LOUNGE', 'THE SELECTION', 'BLACKJACK', 'POKER ROOM', 'MAHJONG ROOM', 'SLOT FLOOR', 'GRAND CASINO', 'ROULETTE TANGO', 'BACCARAT BOSSA', 'SIC BO SHANGHAI', 'CRAPS VEGAS FUNK', 'VIP MIDNIGHT TRIO']);
   });
 });
 
