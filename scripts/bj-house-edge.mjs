@@ -1,24 +1,49 @@
 // 地下カジノのブラックジャックの胴元の取り分を、基本戦略で大量に試して測る（統合カジノ G10 2026-12-15）。
 // 進め方と基本戦略は packages/core/test/bj-reference.ts（エンジンと同じ山で同じ結果になることを casino-economy.test.ts が確かめている）。
-// 山は 6 デッキ・残り 25% 未満で混ぜ直す（エンジンと同じ）。
-// 使い方: node scripts/bj-house-edge.mjs 400000000 game（ほかに saOne: A を分けたら 1 枚ずつ・h17: ソフト 17 で引く・noSur: サレンダーなし）
-// 結果（2026-12-15、4 億回）: 胴元の取り分 0.118〜0.120% ± 0.006%（2 回測った。saOne 0.36〜0.37%・h17 0.31%）
+// 山は残り 25% 未満で混ぜ直す（エンジンと同じ）。
+// 使い方: node scripts/bj-house-edge.mjs 400000000 game
+//   組み合わせは ',' でつなぐ: d8（8 デッキ。既定 6）・saOne（A を分けたら 1 枚ずつ）・h17（ソフト 17 で引く）・noSur（サレンダーなし）・
+//   split1（分けるのは 1 回だけ）・noRSA（A はもう分けない）・enhc（ヨーロッパ式: ピークなし、ディーラーのブラックジャックにはダブル・スプリットの分も負け）
+// 結果（2026-12-15、各 4 億回・± は標準誤差 0.006%）:
+//   今の決まり（6 デッキ・S17・ピーク・3:2・DAS・4 手まで・A をまた分けられ A もヒット可・レイトサレンダー）: 0.112〜0.119%
+//   ネットの一般的な台（8 デッキ・S17・ピーク・3:2・DAS・分けるのは 1 回・A は 1 枚ずつ・サレンダーなし）: 0.49%
+//     ＋レイトサレンダー 0.43%・6 デッキなら 0.48%・ヨーロッパ式（enhc）なら 0.61%
+//   今の決まりで 8 デッキ: 0.13%
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
 import { BJ_GAME_RULES, bjRefHand } from '../packages/core/test/bj-reference.ts';
 
-const DECKS = 6;
+// デッキの数は 3 つ目の引数の後ろに付けた ',d8' などで変える（既定 6）
+const DECKS = Number((process.argv[3] ?? '').match(/(?:^|,)d(\d+)/)?.[1] ?? 6);
 const SHOE = DECKS * 52;
 const BET = 2;
 
+// 乱数は xoshiro128**（周期 2^128 − 1）。種は splitmix32 で広げる。
+// （前の mulberry32 は周期が 2^32 しかなく、4 億回では 1 つの作業が周期の 1〜2 割を使い、作業どうしの並びが重なっていた）
 function rng(seed) {
-  let a = seed >>> 0;
+  let s = seed >>> 0;
+  const mix = () => {
+    s = (s + 0x9e3779b9) >>> 0;
+    let z = s;
+    z = Math.imul(z ^ (z >>> 16), 0x85ebca6b);
+    z = Math.imul(z ^ (z >>> 13), 0xc2b2ae35);
+    return (z ^ (z >>> 16)) >>> 0;
+  };
+  let a = mix();
+  let b = mix();
+  let c = mix();
+  let d = mix();
+  const rotl = (x, k) => (x << k) | (x >>> (32 - k));
   return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    const r = Math.imul(rotl(Math.imul(b, 5), 7), 9) >>> 0;
+    const t = b << 9;
+    c ^= a;
+    d ^= b;
+    b ^= c;
+    a ^= d;
+    c ^= t;
+    d = rotl(d, 11);
+    return r / 4294967296;
   };
 }
 
@@ -53,9 +78,15 @@ if (isMainThread) {
   const total = Number(process.argv[2] ?? 4e7);
   const variant = process.argv[3] ?? 'game';
   const rules = { ...BJ_GAME_RULES };
-  if (variant === 'h17') rules.h17 = true;
-  if (variant === 'saOne') rules.splitAcesOneCard = true;
-  if (variant === 'noSur') rules.surrender = false;
+  // 組み合わせは ',' でつなぐ（例: net = 8 デッキ・1 回だけ分ける・A は 1 枚ずつ・サレンダーなし）
+  for (const v of variant.split(',')) {
+    if (v === 'h17') rules.h17 = true;
+    if (v === 'saOne') rules.splitAcesOneCard = true;
+    if (v === 'noSur') rules.surrender = false;
+    if (v === 'split1') rules.maxHands = 2;
+    if (v === 'noRSA') rules.resplitAces = false;
+    if (v === 'enhc') rules.enhc = true;
+  }
   const W = 4;
   const per = Math.ceil(total / W);
   const t0 = Date.now();
@@ -64,7 +95,7 @@ if (isMainThread) {
       { length: W },
       (_, i) =>
         new Promise((ok, ng) => {
-          const w = new Worker(fileURLToPath(import.meta.url), { workerData: { hands: per, seed: 0x1234567 + i * 7919 + variant.length * 104729, rules } });
+          const w = new Worker(fileURLToPath(import.meta.url), { argv: process.argv.slice(2), workerData: { hands: per, seed: 0x1234567 + i * 7919 + variant.length * 104729, rules } });
           w.on('message', ok);
           w.on('error', ng);
         }),

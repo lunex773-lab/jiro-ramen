@@ -10,6 +10,12 @@ export interface BjRefRules {
   h17: boolean;
   /** A を分けたら 1 枚ずつで終わり */
   splitAcesOneCard: boolean;
+  /** 分けて持てる手の数の上限（4 = 3 回まで分ける・2 = 1 回だけ。省略は 4） */
+  maxHands?: number;
+  /** A をまた分けられる（省略は true） */
+  resplitAces?: boolean;
+  /** ヨーロッパ式（ディーラーは 2 枚目を後で引き、ピークしない。ディーラーのブラックジャックにはダブル・スプリットの分も全部負け） */
+  enhc?: boolean;
 }
 
 /** 地下カジノの決まり */
@@ -31,10 +37,13 @@ export type BjRefAction = 'H' | 'S' | 'D' | 'P' | 'R';
 export function bjBasic(cards: readonly number[], nHands: number, up: number, canSurrender: boolean, rules: BjRefRules = BJ_GAME_RULES): BjRefAction {
   const two = cards.length === 2;
   const u = up === 1 ? 11 : up;
-  if (two && cards[0] === cards[1] && nHands < 4) {
+  const enhcBig = !!rules.enhc && (u === 10 || u === 11);
+  const canSplit = two && cards[0] === cards[1] && nHands < (rules.maxHands ?? 4) && !(cards[0] === 1 && nHands > 1 && rules.resplitAces === false);
+  if (canSplit) {
     const p = cards[0]!;
+    // ヨーロッパ式では 10・A に対して A と 8 を分けない（ディーラーのブラックジャックで両方負けるため）
     const split =
-      p === 1 || p === 8 ? true : p === 2 || p === 3 ? u <= 7 : p === 4 ? u === 5 || u === 6 : p === 6 ? u <= 6 : p === 7 ? u <= 7 : p === 9 ? u !== 7 && u !== 10 && u !== 11 : false;
+      p === 1 ? !(enhcBig && u === 11) : p === 8 ? !enhcBig : p === 2 || p === 3 ? u <= 7 : p === 4 ? u === 5 || u === 6 : p === 6 ? u <= 6 : p === 7 ? u <= 7 : p === 9 ? u !== 7 && u !== 10 && u !== 11 : false;
     if (split) return 'P';
   }
   const { total, soft } = bjRefValue(cards);
@@ -57,7 +66,7 @@ export function bjBasic(cards: readonly number[], nHands: number, up: number, ca
   if (total >= 17) return 'S';
   if (total >= 13) return u <= 6 ? 'S' : 'H';
   if (total === 12) return u >= 4 && u <= 6 ? 'S' : 'H';
-  if (total === 11) return u <= 10 && two ? 'D' : 'H';
+  if (total === 11) return (rules.enhc ? u <= 9 : u <= 10) && two ? 'D' : 'H';
   if (total === 10) return u <= 9 && two ? 'D' : 'H';
   if (total === 9) return u >= 3 && u <= 6 && two ? 'D' : 'H';
   return 'H';
@@ -74,9 +83,10 @@ export function bjRefHand(draw: () => number, bet: number, rules: BjRefRules = B
   d.push(draw());
   const up = d[0]!;
   const pNat = bjRefValue(p).total === 21;
+  const dNat = bjRefValue(d).total === 21;
   // ピーク: ディーラーのブラックジャックはすぐ精算
-  if ((up === 1 || up === 10) && bjRefValue(d).total === 21) return pNat ? 0 : -bet;
-  if (pNat) return Math.floor(bet * 2.5) - bet;
+  if (!rules.enhc && (up === 1 || up === 10) && dNat) return pNat ? 0 : -bet;
+  if (pNat) return dNat ? 0 : Math.floor(bet * 2.5) - bet;
   const hs: { cards: number[]; bet: number; done: boolean; sur: boolean }[] = [{ cards: p, bet, done: false, sur: false }];
   for (let i = 0; i < hs.length; i++) {
     const h = hs[i]!;
@@ -108,6 +118,8 @@ export function bjRefHand(draw: () => number, bet: number, rules: BjRefRules = B
       }
     }
   }
+  // ヨーロッパ式: ディーラーのブラックジャックには、ダブル・スプリットの分も全部負け（サレンダーした手は半分）
+  if (rules.enhc && dNat) return hs.reduce((r, h) => r + (h.sur ? Math.floor(h.bet / 2) - h.bet : -h.bet), 0);
   // 勝負の残っている手があればディーラーが引く（ソフト 17 で止まる）
   if (hs.some((h) => !h.sur && bjRefValue(h.cards).total <= 21)) {
     for (;;) {
