@@ -56,6 +56,17 @@ export type SfxId =
   | 'crFelt'
   | 'crWall'
   | 'crPuck'
+  // ピットフォール（2026-12-15）: 石の上の足音・警告の光・ひび・落ちる・フェイクが沈む・ゴール・罠を置く。洞窟の環境音（しずく・風・心臓の音）
+  | 'pfStep'
+  | 'pfGlow'
+  | 'pfCrack'
+  | 'pfFall'
+  | 'pfSink'
+  | 'pfGoal'
+  | 'pfPlace'
+  | 'pfDrip'
+  | 'pfWind'
+  | 'pfHeart'
   // 共用の場所・画面
   | 'elevDing'
   | 'door'
@@ -85,13 +96,14 @@ export const SFX_IDS: readonly SfxId[] = [
   'bcPeel', 'bcSlap',
   'sbMotor', 'sbGlass', 'sbFloor', 'sbLamp',
   'crShake', 'crFelt', 'crWall', 'crPuck',
+  'pfStep', 'pfGlow', 'pfCrack', 'pfFall', 'pfSink', 'pfGoal', 'pfPlace', 'pfDrip', 'pfWind', 'pfHeart',
   'elevDing', 'door', 'elevHum', 'uiTick', 'uiOpen', 'uiConfirm', 'cash', 'gesture',
   'bigWin', 'megaWin', 'chime',
   'glass', 'ice', 'pour', 'cup', 'page',
 ];
 
 /** よく続けて鳴る音は 3 通り作る */
-export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2, diceBowl: 3, diceTable: 2, rlClack: 3, bcPeel: 3, bcSlap: 2, sbGlass: 3, sbFloor: 2, crFelt: 3, crWall: 3 };
+export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2, diceBowl: 3, diceTable: 2, rlClack: 3, bcPeel: 3, bcSlap: 2, sbGlass: 3, sbFloor: 2, crFelt: 3, crWall: 3, pfStep: 3, pfDrip: 3, pfPlace: 2 };
 
 /** 作るときの標本化の周波数（鐘の倍音もこの半分より下に収まる） */
 export const SFX_SR = 24000;
@@ -569,6 +581,95 @@ export function renderSfx(id: SfxId, variant = 0, sr = SFX_SR): Float32Array {
       ]);
       return b.done(0.44);
     }
+    case 'pfStep': {
+      // 石の上の足音「ザッ」: ブーツの鈍い当たりと、砂利のこすれ
+      b = new Buf(sr, 0.18);
+      const k = 0.9 + r() * 0.2;
+      b.noise(0, 0.05, 420 * k, 160, 1, 0.9, decay(5), r, 'low');
+      b.modes(0, [[110 * k, 0.03, 1], [240 * k, 0.02, 0.4]], 0.6);
+      b.noise(0.01, 0.09, 3200, 2400, 0.8, 0.22, swell, r, 'high');
+      return b.done(0.3);
+    }
+    case 'pfGlow':
+      // 警告の光「ふぉーん」: 洞窟に響く澄んだ低めの鐘 2 つ（少しずらして揺れる）と、空気の鳴り
+      b = new Buf(sr, 1.6);
+      b.bell(0, 523.25, 0.7, 1.1, 0.6);
+      b.bell(0.004, 528, 0.5, 1.0, 0.5);
+      b.bell(0.06, 784, 0.32, 0.8, 0.4);
+      b.noise(0, 1.2, 2400, 1800, 3, 0.12, swell, r);
+      return b.done(0.3);
+    case 'pfCrack': {
+      // 石にひびが入る「ピキピキッ」: 鋭い割れる音をいくつか続けて
+      b = new Buf(sr, 0.42);
+      for (let i = 0; i < 9; i++) {
+        const at = i * 0.035 + r() * 0.02;
+        b.noise(at, 0.006, 4800, 4800, 0.8, 0.6 + r() * 0.4, decay(6), r, 'high');
+        b.modes(at, [[1300 + r() * 1400, 0.012, 1], [3200 + r() * 1500, 0.006, 0.5]], 0.5 + r() * 0.3);
+      }
+      b.noise(0.12, 0.25, 700, 300, 1, 0.3, decay(3), r, 'low');
+      return b.done(0.4);
+    }
+    case 'pfFall':
+      // 崩れて落ちる: 石が崩れる低い轟き・落ちていく風の音・遠い底に当たる鈍い音
+      b = new Buf(sr, 1.7);
+      b.noise(0, 0.9, 260, 70, 1, 1, decay(3), r, 'low');
+      b.noise(0, 0.5, 1800, 900, 1.2, 0.45, decay(4), r);
+      b.noise(0.15, 0.85, 1600, 260, 1.6, 0.4, swell, r);
+      b.modes(1.15, [[62, 0.18, 1], [118, 0.1, 0.5], [240, 0.05, 0.25]], 0.55);
+      b.noise(1.15, 0.3, 400, 120, 1, 0.3, decay(4), r, 'low');
+      return b.done(0.5);
+    case 'pfSink':
+      // フェイクの石が沈む「ゴトン」: 下が空洞の鈍い音と、砂のこぼれる音
+      b = new Buf(sr, 0.5);
+      b.modes(0, [[150, 0.09, 1], [310, 0.05, 0.55], [640, 0.025, 0.25]]);
+      b.noise(0, 0.03, 900, 500, 1, 0.5, decay(5), r, 'low');
+      b.noise(0.05, 0.35, 5200, 3600, 0.9, 0.12, decay(3), r, 'high');
+      return b.done(0.4);
+    case 'pfGoal':
+      // ゴール: 明るい鐘の和音を上へ（ド・ミ・ソ・ド）
+      b = new Buf(sr, 2);
+      for (const [i, f] of [523.25, 659.25, 783.99, 1046.5].entries()) b.bell(i * 0.09, f, 0.7, 1.4, 0.8);
+      b.bell(0.36, 1318.5, 0.4, 1.2, 0.6);
+      return b.done(0.42);
+    case 'pfPlace': {
+      // 罠を置く「コトッ」（小さな石を置く）
+      b = new Buf(sr, 0.16);
+      const k = 0.92 + r() * 0.16;
+      b.modes(0, [[620 * k, 0.03, 1], [1340 * k, 0.018, 0.5], [2700 * k, 0.008, 0.25]]);
+      b.noise(0, 0.008, 3000, 3000, 0.9, 0.3, decay(5), r);
+      return b.done(0.3);
+    }
+    case 'pfDrip': {
+      // 水のしずく「ピチョン」: 上へ滑る短い音と、洞窟の響き（遅れて小さく 2 回）
+      b = new Buf(sr, 0.9);
+      const f0 = 800 + r() * 300;
+      const plip = (at: number, g: number) => {
+        const s0 = Math.floor(at * sr);
+        const n = Math.floor(0.05 * sr);
+        let ph = 0;
+        for (let i = 0; i < n && s0 + i < b.len; i++) {
+          const x = i / n;
+          ph += (TAU * (f0 + (f0 * 1.9 - f0) * x)) / sr;
+          b.d[s0 + i]! += Math.sin(ph) * Math.exp(-x * 4) * g;
+        }
+      };
+      plip(0, 1);
+      plip(0.16, 0.32);
+      plip(0.37, 0.12);
+      return b.done(0.24);
+    }
+    case 'pfWind':
+      // 洞窟を抜ける風「ヒュォォ」: 鳴りのある雑音がふくらんで消える（2 つの高さ）
+      b = new Buf(sr, 2.6);
+      b.noise(0, 2.5, 380, 620, 5, 1, swell, r);
+      b.noise(0.3, 2.1, 900, 700, 6, 0.4, swell, r);
+      return b.done(0.16);
+    case 'pfHeart':
+      // 心臓の音「ドクン」: 低い 2 つの鼓動
+      b = new Buf(sr, 0.55);
+      b.modes(0, [[52, 0.1, 1], [84, 0.06, 0.5], [160, 0.02, 0.2]], 1, 0.008);
+      b.modes(0.22, [[48, 0.09, 0.7], [78, 0.05, 0.35]], 1, 0.008);
+      return b.done(0.5);
     case 'crPuck':
       // パックを数の箱に置く「コトン」（樹脂の円板が羅紗に当たる）
       b = new Buf(sr, 0.22);
@@ -780,6 +881,7 @@ export const SFX_PRIORITY: Record<SfxId, 0 | 1 | 2 | 3 | 4> = {
   bcPeel: 2, bcSlap: 2,
   sbMotor: 2, sbGlass: 2, sbFloor: 2, sbLamp: 1,
   crShake: 2, crFelt: 2, crWall: 2, crPuck: 2,
+  pfStep: 2, pfGlow: 1, pfCrack: 1, pfFall: 0, pfSink: 1, pfGoal: 0, pfPlace: 3, pfDrip: 4, pfWind: 4, pfHeart: 2,
   elevDing: 3, door: 3, elevHum: 3, uiTick: 3, uiOpen: 3, uiConfirm: 3, cash: 3, gesture: 3,
   bigWin: 0, megaWin: 0, chime: 1,
   glass: 4, ice: 4, pour: 4, cup: 4, page: 4,

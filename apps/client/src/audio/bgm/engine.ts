@@ -29,7 +29,7 @@ const BUS_LEVEL = 0.9;
  * カジノの部屋（BJ・ポーカーの台が並ぶ所）は「台を選ぶ場所」として THE SELECTION、麻雀の部屋とスロットコーナーは入ったときからその曲、
  * ロビー・バー・休憩所・通路・闇取引所は CASINO LOUNGE。地下2階の高級カジノは GRAND CASINO（統合カジノ G4）、VIP の部屋は VIP MIDNIGHT TRIO（統合カジノ G9）
  */
-export function bgmSpaceFor(area: UgArea | null, seated: UgGame | null): BgmSpace {
+export function bgmSpaceFor(area: UgArea | null, seated: UgGame | null): BgmSpace | null {
   switch (seated) {
     case 'blackjack':
       return 'blackjack';
@@ -54,6 +54,9 @@ export function bgmSpaceFor(area: UgArea | null, seated: UgGame | null): BgmSpac
     case 'craps':
       // クラップス専用のラスベガスのファンク（オーナーの判断 2026-12-15）
       return 'craps';
+    case 'pitfall':
+      // ピットフォールは曲を流さない。洞窟の環境音（しずく・風・残り時間が少ないときの心臓の音）だけ（オーナーの判断 2026-12-15）
+      return null;
   }
   switch (area) {
     case 'casino':

@@ -135,9 +135,9 @@ describe('地下の地図', () => {
     const t = rl[0]!;
     expect(ugLevelOf(t.pos)).toBe(2);
     expect(ugAreaAt(t.pos)).toBe('grand');
-    // 置いた所は予約から外した（G6 のバカラ・G7 のシックボー・G8 のクラップスも置いて、残り 3 か所）
+    // 置いた所は予約から外した（G6 のバカラ・G7 のシックボー・G8 のクラップス・ピットフォールも置いて、残り 2 か所）
     expect(UG_MAP.grand.spots.some((p) => p.x === t.pos.x && p.z === t.pos.z)).toBe(false);
-    expect(UG_MAP.grand.spots).toHaveLength(3);
+    expect(UG_MAP.grand.spots).toHaveLength(2);
     // 台・席・ディーラーは赤い通路にかからない。台は敷物（±2.1 × ±2.4）の中
     const box = tableRect(t);
     expect(box.x1).toBeLessThan(-1.5 - R);
@@ -230,6 +230,35 @@ describe('地下の地図', () => {
     expect(t.dealer!.x).toBeGreaterThan(t.pos.x);
     for (const p of t.seats) expect(Math.abs(p.z - t.pos.z)).toBeLessThan(t.w / 2);
     // 地下 2 階に着いた所から、どの席にも歩いて行ける
+    const ok = reachable(ugGate('liftB1')!.to);
+    const G = 0.2;
+    for (const p of t.seats) expect(ok.has(`${Math.round(p.x / G)},${Math.round(p.z / G)}`), `${p.x},${p.z}`).toBe(true);
+  });
+
+  it('ピットフォール（オーナーの決定 2026-12-15）: 1 台・最低 ¥100,000・2 席（向かい合わせ）。高級カジノの東の壁ぎわ（2 段目の東・スロットの奥）で、スロット・柱・バー・クラップスとぶつからない。席には歩いて行ける', () => {
+    const pf = UG_MAP.tables.filter((t) => t.game === 'pitfall');
+    expect(pf.map((t) => [t.id, t.minBet, t.seats.length, t.pos, t.dealer])).toEqual([['gpf1', 100_000, 2, { x: 11.5, z: UG_B2_Z + 16.5 }, null]]);
+    const t = pf[0]!;
+    expect(ugLevelOf(t.pos)).toBe(2);
+    expect(ugAreaAt(t.pos)).toBe('grand');
+    expect(UG_MAP.grand.spots.some((p) => p.x === t.pos.x && p.z === t.pos.z)).toBe(false);
+    const grand = UG_MAP.floors.find((f) => f.id === 'grand')!;
+    const box = tableRect(t);
+    // 台は東の壁（洞窟の門）の手前。壁との間は 1m 以上（人が通れる）
+    expect(box.x1).toBeLessThan(grand.x1 - 1);
+    // ほかの台・柱・バーと重ならない（0.6m 以上あける）
+    const gap = (a: { x0: number; z0: number; x1: number; z1: number }, b: typeof a) => Math.max(a.x0 - b.x1, b.x0 - a.x1, a.z0 - b.z1, b.z0 - a.z1);
+    for (const o of UG_MAP.tables) if (o.id !== t.id && ugAreaAt(o.pos) === 'grand') expect(gap(box, tableRect(o)), o.id).toBeGreaterThan(0.6);
+    for (const p of UG_MAP.grand.pillars) expect(gap(box, { x0: p.x - 0.45, z0: p.z - 0.45, x1: p.x + 0.45, z1: p.z + 0.45 })).toBeGreaterThan(0.6);
+    expect(gap(box, UG_MAP.grand.bar)).toBeGreaterThan(0.6);
+    // 2 席は台の南と北（向かい合わせ）。高級カジノの中で、歩ける所
+    const [s0, s1] = t.seats as [Vec2, Vec2];
+    expect(s0.x).toBeCloseTo(t.pos.x);
+    expect(s1.x).toBeCloseTo(t.pos.x);
+    expect(s0.z).toBeLessThan(box.z0);
+    expect(s1.z).toBeGreaterThan(box.z1);
+    for (const p of t.seats) expect(p.x > grand.x0 && p.x < grand.x1 && p.z > grand.z0 && p.z < grand.z1).toBe(true);
+    // 地下 2 階に着いた所から、どちらの席にも歩いて行ける
     const ok = reachable(ugGate('liftB1')!.to);
     const G = 0.2;
     for (const p of t.seats) expect(ok.has(`${Math.round(p.x / G)},${Math.round(p.z / G)}`), `${p.x},${p.z}`).toBe(true);

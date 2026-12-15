@@ -654,7 +654,8 @@ export interface PfView {
   startAt: number;
   /** この様子を作ったサーバーの時刻（端末の時計とのずれを直す） */
   now: number;
-  seats: ({ pid: string; name: string; away: boolean; ready: boolean; again: boolean } | null)[];
+  /** leaving: 攻略中に席を立った（失敗。結果で席が空く。その人の画面は閉じてよい） */
+  seats: ({ pid: string; name: string; away: boolean; ready: boolean; again: boolean; leaving: boolean } | null)[];
   /** 見ている人の席（座っていなければ −1） */
   me: number;
   /** 自分が相手のために置いている形（置いている間だけ。本人にだけ） */
@@ -690,7 +691,7 @@ export function pfView(t: PfTable, pid: string | null, now: number): PfView {
     deadline: t.deadline,
     startAt: t.startAt,
     now,
-    seats: t.seats.map((s, k) => (s ? { pid: s.pid, name: s.name, away: s.awaySince !== null, ready: !!t.boards[k]!.placed, again: s.again } : null)),
+    seats: t.seats.map((s, k) => (s ? { pid: s.pid, name: s.name, away: s.awaySince !== null, ready: !!t.boards[k]!.placed, again: s.again, leaving: s.leaving } : null)),
     me,
     mine: me >= 0 && t.phase === 'placing' ? pfCopy(t.boards[me]!.draft) : null,
     placed: me >= 0 && !!t.boards[me]!.placed,

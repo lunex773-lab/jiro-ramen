@@ -49,6 +49,8 @@ import { ChinchiroUi } from './chinchiro-ui';
 import { RouletteUi } from './roulette-ui';
 import { SicboUi } from './sicbo-ui';
 import { CrapsUi } from './craps-ui';
+import { PitfallUi } from './pitfall-ui';
+import { yenShort } from './casino-ui';
 import { BaccaratUi } from './baccarat-ui';
 import { TradeUi } from './trade-ui';
 import { CasinoMenu } from './casino-menu';
@@ -409,6 +411,7 @@ export class UndergroundMode {
         if (m.view.game === 'baccarat') this.scene.baccarat.setView(m.view);
         if (m.view.game === 'sicbo') this.scene.sicbo.setView(m.view);
         if (m.view.game === 'craps') this.scene.craps.setView(m.view);
+        if (m.view.game === 'pitfall') this.scene.pitfall.setView(m.view);
         this.onTable(m.view);
         break;
       case 'jackpot':
@@ -444,7 +447,7 @@ export class UndergroundMode {
 
   private onTable(v: UgTableView): void {
     // 麻雀: 対局の途中で席を立った人（最後まで自動で打つ）は、座っていない扱い（歩ける）
-    const mine = v.game === 'mahjong' ? v.seats.some((x) => x?.pid === this.myId && !x.leaving) : seatsOf(v).some((x) => x?.pid === this.myId);
+    const mine = stillSeated(v, this.myId);
     // 麻雀の終局のあと（精算が済むと席は空く）: 順位と精算を閉じるまで見せる
     const keep = v.game === 'mahjong' && this.seated === v.id && v.phase === 'waiting' && !!v.final?.some((f) => f.pid === this.myId);
     if (mine && this.seated !== v.id) this.sitDown(v.id);
@@ -607,6 +610,18 @@ export class UndergroundMode {
       this.sitDown(t.id);
       return;
     }
+    if (t.game === 'pitfall') {
+      const pick = await this.pfStake(t);
+      if (pick === null) return;
+      const r = await this.requestTable(t.id, { k: 'sit', amount: pick });
+      if (r.ok && typeof r.money === 'number') this.setMoney(r.money);
+      if (!r.ok) {
+        toast(this.o.root, r.reason ?? '座れませんでした', 'warn', 3000);
+        return;
+      }
+      this.sitDown(t.id);
+      return;
+    }
     if (t.game === 'mahjong') {
       const ok = await confirmDialog(
         this.o.root,
@@ -679,6 +694,26 @@ export class UndergroundMode {
       return;
     }
     this.sitDown(t.id);
+  }
+
+  /**
+   * ピットフォールの賭け金（2026-12-15。オーナーの決定: 2 人同じ額・最初に座った人が決める・最低 ¥100,000・上限なし・手数料なし）。
+   * 待っている人がいれば、その額で受けるかを聞く。だれもいなければ額を選ぶ。選ばなければ null
+   */
+  private async pfStake(t: UgTableDef): Promise<number | null> {
+    const v = this.tables.get(t.id);
+    const min = t.minBet ?? 100_000;
+    const rules = '相手が進む盤に罠（通常の穴 6・光らないステルス 1・落ちないフェイク 1）を 60 秒で置き、自分は相手の盤をスタートからゴールへ 1 マスずつ進みます（120 秒）。光ったマスの上下左右のどこかに穴があります。先にゴールした方の勝ちで 2 人分の賭け金を受け取り、2 人とも落ちるか時間切れなら引き分け（賭け金は返る）。攻略の途中で席を立つと失敗です。';
+    if (v?.game === 'pitfall' && v.phase !== 'idle' && v.phase !== 'waiting') {
+      toast(this.o.root, 'いま対戦中です。終わるまでお待ちください', 'info', 2600);
+      return null;
+    }
+    if (v?.game === 'pitfall' && v.phase === 'waiting' && v.stake > 0) {
+      const who = v.seats.find((x) => x)?.name ?? '相手';
+      const ok = await confirmDialog(this.o.root, `🕳 ${t.name}`, `${who} が賭け金 ${yenStr(v.stake)} で相手を待っています。同じ額を会社のお金から払って勝負を受けます。${rules}`, `${yenShort(v.stake)} で受ける`);
+      return ok ? v.stake : null;
+    }
+    return pfStakeDialog(this.o.root, t.name, min, this.money, rules);
   }
 
   /** 席に座った: 台を向き、歩けなくし、ゲームの画面を出す */
@@ -811,6 +846,34 @@ export class UndergroundMode {
         def.minBet,
       );
       this.tableUi = { el: ui.el, update: (v) => v.game === 'craps' && ui.update(v), tick: () => ui.tick(), dispose: () => ui.dispose(), draw: (dt) => ui.draw(dt), bgmEnergy: () => ui.bgmEnergy() };
+    } else if (def?.game === 'pitfall') {
+      const ui = new PitfallUi(
+        this.myId,
+        {
+          draft: (p) => this.conn.table(`pfd${(++this.ridSeq).toString(36)}`, id, { k: 'pitfall', action: { k: 'draft', p } }),
+          confirm: async (p) => {
+            const r = await this.requestTable(id, { k: 'pitfall', action: { k: 'confirm', p } });
+            if (!r.ok) toast(this.o.root, r.reason ?? '確定できませんでした', 'warn', 3000);
+            return r.ok;
+          },
+          move: async (dir, seq) => {
+            const r = await this.requestTable(id, { k: 'pitfall', action: { k: 'move', dir, seq } });
+            return { ok: r.ok, reason: r.reason };
+          },
+          again: async () => {
+            const r = await this.requestTable(id, { k: 'pitfall', action: { k: 'again' } });
+            if (typeof r.money === 'number') this.setMoney(r.money);
+            if (!r.ok) toast(this.o.root, r.reason ?? 'もう一度できませんでした', 'warn', 3000);
+            return r.ok;
+          },
+          leave: () => void this.tableOp(id, { k: 'leave' }),
+          money: () => this.money,
+        },
+        this.o.renderer,
+        (sid, o) => this.sfx.play(sid, o),
+        () => this.fxLevel(),
+      );
+      this.tableUi = { el: ui.el, update: (v) => v.game === 'pitfall' && ui.update(v), tick: () => ui.tick(), dispose: () => ui.dispose(), draw: (dt) => ui.draw(dt), bgmEnergy: () => ui.bgmEnergy() };
     } else if (def?.game === 'baccarat') {
       const ui = new BaccaratUi(
         this.myId,
@@ -919,7 +982,7 @@ export class UndergroundMode {
         if (v.seats.some((x) => x?.pid === this.myId)) toast(this.o.root, '終局まで自動で打ちます（精算は終局のとき）', 'info', 3000);
         else toast(this.o.root, '預かり金を返しました', 'info', 2200);
         this.standUp();
-      } else if (!v || !seatsOf(v).some((x) => x?.pid === this.myId)) this.standUp();
+      } else if (!v || !stillSeated(v, this.myId)) this.standUp();
       else toast(this.o.root, 'この勝負が終わったら席を立ちます', 'info', 2500);
     }
   }
@@ -1370,7 +1433,7 @@ export class UndergroundMode {
         h('div', { class: 'ug-card-title' }, info.title),
         h('div', { class: 'ug-card-seats' }, `参加 ${seatsOf(this.tables.get(tbl.id)).filter((x) => x).length} / ${tbl.seats.length} 人`),
         ...info.lines.map((l) => h('div', { class: 'ug-card-line' }, l)),
-        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : tbl.game === 'chinchiro' ? '「参加」で座り、勝負ごとに賭けます（負けの残りが払えなければツケ）' : tbl.game === 'roulette' ? '「参加」で座り、盤にチップを置いて賭けます（賭けたときに払う）' : tbl.game === 'baccarat' ? '「参加」で座り、プレイヤー・バンカー・タイに賭けます（賭けた側のカードは自分で絞る）' : tbl.game === 'sicbo' ? '「参加」で座り、盤にチップを置いて 3 つのサイコロの出目に賭けます（賭けたときに払う）' : tbl.game === 'craps' ? '「参加」で座り、盤にチップを置いて賭けます。シューターの番は画面をはじいて投げます' : '「参加」で席に座ります'),
+        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : tbl.game === 'chinchiro' ? '「参加」で座り、勝負ごとに賭けます（負けの残りが払えなければツケ）' : tbl.game === 'roulette' ? '「参加」で座り、盤にチップを置いて賭けます（賭けたときに払う）' : tbl.game === 'baccarat' ? '「参加」で座り、プレイヤー・バンカー・タイに賭けます（賭けた側のカードは自分で絞る）' : tbl.game === 'sicbo' ? '「参加」で座り、盤にチップを置いて 3 つのサイコロの出目に賭けます（賭けたときに払う）' : tbl.game === 'craps' ? '「参加」で座り、盤にチップを置いて賭けます。シューターの番は画面をはじいて投げます' : tbl.game === 'pitfall' ? '「参加」で賭け金を払って座ります（相手が待っていればその額。勝てば 2 人分）' : '「参加」で席に座ります'),
       );
       this.card.hidden = false;
     }
@@ -1558,6 +1621,8 @@ export class UndergroundMode {
     if (v.game === 'sicbo') return;
     // クラップス: 座っている台の音は台の画面が鳴らす（サイコロが当たる時に合わせる）。ほかの人には部屋の台に合わせて（crapsAmbient）
     if (v.game === 'craps') return;
+    // ピットフォール: 音は座っている 2 人の画面だけが鳴らす（洞窟の環境音と 1 歩ごとの音）
+    if (v.game === 'pitfall') return;
     let cues: Cue[] = [];
     if (v.game === 'blackjack' && prev.game === 'blackjack') cues = bjCues(prev, v, this.myId);
     else if (v.game === 'holdem' && prev.game === 'holdem') cues = heCues(prev, v, this.myId);
@@ -1753,6 +1818,37 @@ function buyInDialog(root: HTMLElement, name: string, min: number, def: number, 
   });
 }
 
+/** ピットフォールの賭け金を決める（最低 min・上限なし。選ばなければ null） */
+function pfStakeDialog(root: HTMLElement, name: string, min: number, money: number, rules: string): Promise<number | null> {
+  return new Promise((resolve) => {
+    let amount = Math.max(min, Math.min(money, min));
+    const input = h('input', { class: 'bj-amount', type: 'number', min: String(min), step: String(min), value: String(amount), 'data-pf-stake-input': '', oninput: (ev: Event) => (amount = Math.floor(Number((ev.target as HTMLInputElement).value) || 0)) }) as HTMLInputElement;
+    const set = (n: number) => {
+      amount = n;
+      input.value = String(n);
+    };
+    const done = (v: number | null) => {
+      overlay.remove();
+      resolve(v);
+    };
+    const pick = (k: number) => h('button', { class: 'mini', onclick: () => set(min * k) }, yenShort(min * k));
+    const overlay = h(
+      'div',
+      { class: 'modal-overlay' },
+      h(
+        'div',
+        { class: 'modal' },
+        h('h3', null, `🕳 ${name}`),
+        h('p', { class: 'modal-body' }, `賭け金を決めて座り、相手を待ちます（会社のお金から。最低 ${yenStr(min)}・上限なし・手数料なし）。相手は同じ額で座ります。相手が来る前なら、席を立つと全額返ります。所持金 ${yenStr(money)}`),
+        h('p', { class: 'modal-body' }, rules),
+        h('div', { class: 'row wrap' }, input, pick(1), pick(5), pick(10), pick(100)),
+        h('div', { class: 'row end wrap' }, h('button', { class: 'btn ghost', onclick: () => done(null) }, 'やめる'), h('button', { class: 'btn primary', 'data-pf-stake-ok': '', onclick: () => done(amount) }, '払って座る')),
+      ),
+    );
+    root.appendChild(overlay);
+  });
+}
+
 /** チンチロの台の、いちばん新しい振りの番号 */
 function chLastSeq(v: Extract<UgTableView, { game: 'chinchiro' }>): number {
   let m = 0;
@@ -1766,6 +1862,12 @@ function hashSeed(id: string): number {
   let h = 0;
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
   return Math.abs(h);
+}
+
+/** まだ座っているか（麻雀の対局中・ピットフォールの攻略中に席を立った人は、決まるまで席が残るが座っていない扱い） */
+function stillSeated(v: UgTableView, myId: string): boolean {
+  if (v.game === 'mahjong' || v.game === 'pitfall') return v.seats.some((x) => x?.pid === myId && !x.leaving);
+  return seatsOf(v).some((x) => x?.pid === myId);
 }
 
 /** 台の席（スロットは 1 席） */

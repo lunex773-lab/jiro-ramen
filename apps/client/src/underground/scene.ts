@@ -37,6 +37,7 @@ import { RouletteCorner } from './roulette-corner';
 import { BaccaratCorner } from './baccarat-corner';
 import { SicboCorner } from './sicbo-corner';
 import { CrapsCorner } from './craps-corner';
+import { PitfallCorner } from './pitfall-corner';
 import { VipLife } from './vip-life';
 import { buildVipRoom } from './vip-room';
 
@@ -871,6 +872,7 @@ export class UgScene {
   readonly sicbo = new SicboCorner();
   /** クラップスの台（統合カジノ G8。サイコロ・パック） */
   readonly craps = new CrapsCorner();
+  readonly pitfall = new PitfallCorner();
   private hemi: THREE.HemisphereLight;
   /** 階ごとの物（今いる階だけ描く。iPhone の重さ） */
   private levels: Record<UgLevel, THREE.Group> = { 1: new THREE.Group(), 2: new THREE.Group() };
@@ -935,6 +937,7 @@ export class UgScene {
     L2.add(this.baccarat.group);
     L2.add(this.sicbo.group);
     L2.add(this.craps.group);
+    L2.add(this.pitfall.group);
     // 大当たりの大型モニター（統合カジノ G3）
     const mon = UG_MAP.grand.monitor;
     this.boards = {
@@ -1149,6 +1152,7 @@ export class UgScene {
     this.roulette.update(dt);
     this.sicbo.update(dt);
     this.craps.update(dt);
+    this.pitfall.update(dt);
     const glow = this.slots.jpGlow;
     // 地下 2 階は少し明るい金色の環境光（大理石と金が映えるように）
     const base = this.level === 2 ? '#fff0d6' : '#ffd6a8';
@@ -1202,6 +1206,7 @@ export class UgScene {
     this.baccarat.dispose();
     this.sicbo.dispose();
     this.craps.dispose();
+    this.pitfall.dispose();
     this.boards[1].dispose();
     this.boards[2].dispose();
     for (const c of this.members.values()) c.model.dispose();
@@ -1273,6 +1278,17 @@ export function tableInfo(t: UgTableDef): { title: string; lines: string[] } {
         'サイコロ 2 個・4 席・シューターは席の人が順番に（画面をはじいて投げる。10 秒で自動）',
         `どの賭けも 1 か所 ¥${mb.toLocaleString('ja-JP')}〜（上限なし）・オッズは元の賭けの 2 倍まで`,
         'パスライン・ドントパス・カム・ドントカム 2倍・フィールド 2倍（2 と 12 は 3倍）・プレイス・オッズは本当の確率',
+      ],
+    };
+  }
+  if (t.game === 'pitfall') {
+    const mb = t.minBet ?? 100_000;
+    return {
+      title: t.name,
+      lines: [
+        '2 人対戦・8×8 の洞窟の盤。相手が進む盤に罠（通常 6・ステルス 1・フェイク 1）を 60 秒で置く',
+        '自分は相手が置いた盤を 1 マスずつ進み、先にゴールした方の勝ち（120 秒）。光ったマスの上下左右に穴がある',
+        `賭け金は 2 人同じ（最初に座った人が決める・¥${mb.toLocaleString('ja-JP')}〜・上限なし）・勝てば 2 人分・手数料なし`,
       ],
     };
   }

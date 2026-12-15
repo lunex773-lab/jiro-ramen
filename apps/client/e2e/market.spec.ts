@@ -133,6 +133,21 @@ import {
   crTick,
   crView,
   type CrAction,
+  PF,
+  pfAgain,
+  pfConfirm,
+  pfDraft,
+  pfMove,
+  pfNewTable,
+  pfPayoutsDone,
+  pfSeatOf,
+  pfSit,
+  pfSitProblem,
+  pfStand,
+  pfTick,
+  pfView,
+  type PfAction,
+  type PfPlacement,
   type CrBets,
   joinMarket as joinMarketCore,
   tradeExecute,
@@ -3939,6 +3954,308 @@ test('クラップス（統合カジノ G8 2026-12-15）: 中央 2 段目の東�
   // 立つと高級カジノの曲に戻る
   await expect(ug).toHaveAttribute('data-bgm', 'grand');
   expect(CR.rollMs).toBe(3600);
+});
+
+test('ピットフォール（2026-12-15）: 高級カジノの東の壁の洞窟の台。待っている人の賭け金で受けて座り、相手の盤に罠を置き（盤を押す・おまかせ・確定）、3・2・1 で攻略。光る・沈む・ゴールし、2 人分の賭け金が入る。結果は両方の盤を見られ、もう一度で次の勝負、落ちて 2 人とも失敗なら引き分けで返り、席を立つ', async ({ page }) => {
+  test.setTimeout(420_000);
+  const mock = mockMarket(page);
+  await mock.install();
+  const t = pfNewTable('gpf1', 100_000);
+  const rand = (n: number) => Math.floor(Math.random() * n);
+  let uidN = 0;
+  const uid = () => `e2e${++uidN}`;
+  const sent: PfAction[] = [];
+  let push: ((m: unknown) => void) | null = null;
+  const view = () => push?.({ t: 'table', view: pfView(t, 'u1', Date.now()) });
+  const c = () => playerCompany(mock.market!, 'u1')!;
+  const payAll = () => {
+    const keys: string[] = [];
+    for (const m of t.payouts) {
+      if (m.pid === 'u1') casinoMoney(mock.market!, 'u1', m.amount, m.key, m.memo, mock.now());
+      keys.push(m.key);
+    }
+    pfPayoutsDone(t, keys);
+    push?.({ t: 'money', money: c().state.money });
+  };
+  await page.routeWebSocket(/\/underground\/ws/, (ws) => {
+    push = (m) => ws.send(JSON.stringify(m));
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw)) as { t: string; table?: string };
+      if (m.t === 'hello') {
+        ws.send(JSON.stringify({ t: 'welcome', you: 'u1', name: '大富豪亭', spawn: { x: 0, z: -3.8, yaw: 0 }, members: [{ pid: 'u1', name: '大富豪亭', x: 0, z: -3.8, yaw: 0, mv: false, g: null, gs: 0 }] }));
+        view();
+      }
+      if (m.t === 'table' && m.table === 'gpf1') {
+        const o = m as unknown as { rid: string; op: { k: string; amount?: number; action?: PfAction } };
+        const res = (r: Record<string, unknown>) => ws.send(JSON.stringify({ t: 'res', rid: o.rid, ...r }));
+        // サーバー（ug-casino.ts の pfOp）と同じ順番
+        if (o.op.k === 'sit') {
+          const amount = o.op.amount ?? 0;
+          const bad = pfSitProblem(t, 'u1', amount);
+          if (bad) return res({ ok: false, reason: bad });
+          const r = casinoMoney(mock.market!, 'u1', -amount, `pf:sit:${o.rid}`, 'ピットフォール: 賭け金', mock.now());
+          if (!r.ok) return res({ ok: false, reason: r.reason });
+          const s = pfSit(t, 'u1', '大富豪亭', amount, `pf:sit:${o.rid}`, Date.now());
+          if ('error' in s) return res({ ok: false, reason: s.error });
+          view();
+          res({ ok: true, seat: s.seat, money: r.money });
+        } else if (o.op.k === 'leave') {
+          pfStand(t, 'u1', uid(), Date.now());
+          view();
+          payAll();
+          res({ ok: true });
+        } else if (o.op.k === 'pitfall') {
+          const a = o.op.action!;
+          sent.push(a);
+          if (a.k === 'draft') {
+            const bad = pfDraft(t, 'u1', a.p);
+            return res(bad ? { ok: false, reason: bad } : { ok: true });
+          }
+          if (a.k === 'confirm') {
+            const bad = pfConfirm(t, 'u1', a.p, Date.now());
+            if (bad) return res({ ok: false, reason: bad });
+            view();
+            return res({ ok: true });
+          }
+          if (a.k === 'move') {
+            const before = t.phase;
+            const r = pfMove(t, 'u1', a.dir, a.seq, Date.now());
+            if (!r.ok) return res({ ok: false, reason: r.error });
+            if (!r.dup) {
+              view();
+              if (t.phase !== before) payAll();
+            }
+            return res({ ok: true });
+          }
+          const r = casinoMoney(mock.market!, 'u1', -t.stake, `pf:again:${o.rid}`, 'ピットフォール: 賭け金（もう一度）', mock.now());
+          if (!r.ok) return res({ ok: false, reason: r.reason });
+          const err = pfAgain(t, 'u1', `pf:again:${o.rid}`, Date.now());
+          if (err) return res({ ok: false, reason: err });
+          view();
+          res({ ok: true, money: r.money });
+        }
+        return;
+      }
+      if (m.t === 'leave') {
+        ws.close();
+        setTimeout(() => ugLeaveCore(mock.market!, playerCompany(mock.market!, 'u1')!.id), 400);
+      }
+    });
+  });
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('大富豪亭');
+  await lobby.locator('[data-create-market]').click();
+  await page.locator('.screen.market [data-market-play]').click();
+  await expect(page.locator('.hud-top')).toBeVisible();
+  type App = { host: { state: GameState; speed: number; tick(dt: number): void; act(a: Action): Promise<{ ok: boolean }> }; debugFace(id: string): boolean; ug: { pos: { x: number; z: number }; area: string | null } | null; controls: { yaw: number; pitch: number } };
+  await page.evaluate(async () => {
+    const h = (window as unknown as { __jiro: App }).__jiro.host;
+    await h.act({ type: 'openShop' });
+    h.speed = 3;
+    for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
+  });
+  await expect.poll(() => mock.commits.length).toBe(1);
+  await page.locator('.act[aria-label^="エレベーターに乗る"]').click();
+  const ug = page.locator('[data-underground]');
+  await expect(ug).toBeVisible();
+  await expect(ug.locator('.ug-fade')).toBeHidden();
+  c().state.money = 500_000_000;
+  push!({ t: 'money', money: c().state.money });
+  await expect(ug.locator('[data-ug-money]')).toHaveText('¥500,000,000');
+  const goTo = async (x: number, z: number, yaw: number, pitch: number) => {
+    await page.evaluate(
+      ([x, z, yaw, pitch]) => {
+        const a = (window as unknown as { __jiro: App }).__jiro;
+        a.ug!.pos = { x, z };
+        a.controls.yaw = yaw;
+        a.controls.pitch = pitch;
+      },
+      [x, z, yaw, pitch] as const,
+    );
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.area)).toBe('grand');
+    await page.waitForTimeout(900);
+  };
+  const B2 = UG_B2_Z;
+  const gpf1 = UG_MAP.tables.find((x) => x.id === 'gpf1')!;
+  expect(gpf1.game).toBe('pitfall');
+  expect(gpf1.pos).toEqual({ x: 11.5, z: B2 + 16.5 });
+  // ラーメン大王が先に ¥300,000 で座って待っている
+  expect(pfSit(t, 'u2', 'ラーメン大王', 300_000, 'k:u2:1', Date.now())).toEqual({ seat: 0 });
+  view();
+  // 部屋から東の壁の洞窟の入口と台を見る
+  await goTo(6.2, B2 + 16.5, Math.PI / 2, -0.12);
+  await shot(page, 'pf-1-room-far');
+  await goTo(gpf1.pos.x - 1.4, gpf1.pos.z + 2.3, Math.PI / 2 + 0.55, -0.42);
+  const card = ug.locator('.ug-card');
+  await expect(card).toContainText('ピットフォール ¥100,000〜');
+  await expect(card).toContainText('2 人対戦・8×8 の洞窟の盤');
+  await shot(page, 'pf-2-room-near');
+  // 座る: 待っている人の額（¥300,000）で受ける
+  await goTo(gpf1.seats[1]!.x, gpf1.seats[1]!.z + 0.4, Math.PI, -0.45);
+  await ug.locator('.ug-act[aria-label="参加"]').click();
+  const dlg = page.locator('.modal').last();
+  await expect(dlg).toContainText('ラーメン大王 が賭け金 ¥300,000 で相手を待っています');
+  await expect(dlg).toContainText('光ったマスの上下左右のどこかに穴があります');
+  await dlg.getByRole('button', { name: '¥30万 で受ける' }).click();
+  const pf = page.locator('[data-pf]');
+  await expect(pf).toBeVisible();
+  expect(t.phase).toBe('placing');
+  expect(c().state.money).toBe(499_700_000);
+  // 曲は止まる（洞窟の環境音だけ）
+  await expect(ug).toHaveAttribute('data-bgm', '');
+  await expect(pf.locator('[data-pf-stake]')).toHaveText('賭け金 ¥30万');
+  await expect(pf.locator('[data-pf-phase]')).toHaveText('相手の盤に罠を置いてください');
+  await expect(pf.locator('[data-pf-seat]')).toHaveCount(2);
+  const me = pfSeatOf(t, 'u1');
+  expect(me).toBe(1);
+  // 盤を押して通常の穴を 1 つ置き、もう一度押して消す
+  const tool = (k: string) => pf.locator(`[data-pf-tool="${k}"]`);
+  await expect(tool('normal')).toHaveClass(/on/);
+  await expect(tool('normal').locator('small')).toContainText('0/6');
+  const box = (await pf.locator('[data-pf-stage]').boundingBox())!;
+  const cell = { x: box.x + box.width / 2 + box.height * 0.055, y: box.y + box.height / 2 - box.height * 0.055 };
+  await page.mouse.click(cell.x, cell.y);
+  await expect(tool('normal').locator('small')).toContainText('1/6');
+  await shot(page, 'pf-3-place-one');
+  await page.mouse.click(cell.x, cell.y);
+  await expect(tool('normal').locator('small')).toContainText('0/6');
+  // おまかせで残りを置く → 確定できる
+  await expect(pf.locator('[data-pf-confirm]')).toBeDisabled();
+  await pf.locator('[data-pf-auto]').click();
+  await expect(tool('normal').locator('small')).toContainText('6/6');
+  await expect(tool('stealth').locator('small')).toContainText('1/1');
+  await expect(tool('fake').locator('small')).toContainText('1/1');
+  await expect(pf.locator('[data-pf-path]')).toContainText('手');
+  await expect(pf.locator('[data-pf-confirm]')).toBeEnabled();
+  // 置いている途中の形は 1 秒に 1 回まで送る
+  await expect.poll(() => sent.filter((a) => a.k === 'draft').length).toBeGreaterThan(0);
+  expect(sent.filter((a) => a.k === 'draft').length).toBeLessThanOrEqual(4);
+  await shot(page, 'pf-4-place-auto');
+  await pf.locator('[data-pf-confirm]').click();
+  await expect(pf.locator('[data-pf-phase]')).toHaveText('相手が置き終わるのを待っています');
+  expect(t.boards[me]!.placed).not.toBeNull();
+  // 相手の盤（自分が進む盤）: 2 行目の B〜G が通常の穴、A3 がステルス、A2 がフェイク。H の列を上ればゴール（最短 14 手）
+  const theirs: PfPlacement = { normal: [9, 10, 11, 12, 13, 14], stealth: 16, fake: 8 };
+  expect(pfConfirm(t, 'u2', theirs, Date.now())).toBeNull();
+  view();
+  expect(t.phase).toBe('countdown');
+  await expect(pf.locator('[data-pf-banner]')).toContainText(/[123]/);
+  await shot(page, 'pf-5-countdown');
+  await page.waitForTimeout(Math.max(0, t.deadline - Date.now()) + 50);
+  pfTick(t, Date.now(), rand, uid);
+  expect(t.phase).toBe('attack');
+  view();
+  await expect(pf.locator('[data-pf-phase]')).toHaveText('ゴールを目指してください');
+  await expect(pf.locator('[data-pf-pos]')).toHaveText('A1');
+  // スタートの隣（A2）にフェイクがあるので、スタートが光っている
+  await expect(pf.locator('[data-pf-stats]')).toContainText('光った1');
+  await page.waitForTimeout(700);
+  await shot(page, 'pf-6-attack-start');
+  // 攻略の途中で席を立つのは 2 回押す（1 回目は知らせだけ）
+  await pf.locator('[data-pf-leave]').click();
+  await expect(pf.locator('[data-pf-msg]')).toContainText('攻略の途中で立つと失敗になります');
+  await expect(pf.locator('[data-pf-leave]')).toHaveText('本当に立つ（失敗）');
+  expect(t.seats[me]!.leaving).toBe(false);
+  // 動く: 上（A2 のフェイク: 沈んで光る）→ 下 → 右 ×7 → 上 ×7 でゴール。ボタンとキーを混ぜる
+  const step = async (d: 'u' | 'd' | 'l' | 'r', label: string, key?: string) => {
+    if (key) await page.keyboard.press(key);
+    else await pf.locator(`[data-pf-dir="${d}"]`).click();
+    await expect(pf.locator('[data-pf-pos]')).toHaveText(label);
+    await page.waitForTimeout(260);
+  };
+  await step('u', 'A2');
+  await expect.poll(() => t.runs[me]!.fakeSteps).toBe(1);
+  await page.waitForTimeout(250);
+  await shot(page, 'pf-7-fake-sink');
+  await step('d', 'A1', 'ArrowDown');
+  for (const [i, l] of ['B1', 'C1', 'D1', 'E1', 'F1', 'G1', 'H1'].entries()) await step('r', l, i % 2 === 0 ? 'ArrowRight' : undefined);
+  await expect(pf.locator('[data-pf-stats]')).toContainText('歩数9');
+  await expect(pf.locator('[data-pf-stats]')).toContainText('光った8');
+  await shot(page, 'pf-8-glows');
+  for (const [i, l] of ['H2', 'H3', 'H4', 'H5', 'H6', 'H7'].entries()) await step('u', l, i % 2 === 0 ? 'KeyW' : undefined);
+  await pf.locator('[data-pf-dir="u"]').click();
+  // ゴール: 勝ち（2 人分 ¥60万）。罠の正体と歩いた道が出る
+  await expect.poll(() => t.phase).toBe('result');
+  expect(t.result!.winner).toBe(me);
+  expect(t.runs[me]!.moves).toBe(16);
+  expect(t.runs[me]!.warnings).toBe(9);
+  await page.waitForTimeout(400);
+  await shot(page, 'pf-9-goal');
+  await expect(pf.locator('[data-pf-outcome]')).toHaveAttribute('data-pf-outcome', 'win');
+  await expect(pf.locator('[data-pf-result]')).toContainText('あなたの勝ち！');
+  await expect(pf.locator('[data-pf-result]')).toContainText('16 歩');
+  await expect(pf.locator('[data-pf-result]')).toContainText('光 9・フェイク 1');
+  await expect(pf.locator('[data-pf-result]')).toContainText('相手が先にゴール');
+  await expect.poll(() => c().state.money).toBe(500_300_000);
+  await expect(pf.locator('[data-pf-board="attacked"]')).toHaveClass(/on/, { timeout: 5000 });
+  await shot(page, 'pf-10-result-attacked');
+  await pf.locator('[data-pf-board="mine"]').click();
+  await expect(pf.locator('[data-pf-board="mine"]')).toHaveClass(/on/);
+  await shot(page, 'pf-11-result-mine');
+  // 送ったのは 1 歩ずつ（番号 1〜16 が 1 回ずつ）
+  const moves = sent.filter((a): a is Extract<PfAction, { k: 'move' }> => a.k === 'move');
+  expect(moves.map((a) => a.seq)).toEqual(Array.from({ length: 16 }, (_, i) => i + 1));
+  // もう一度（同じ ¥30万を払う）→ 相手も押して次の勝負
+  await expect(pf.locator('[data-pf-again]')).toContainText('賭け金 ¥30万');
+  await pf.locator('[data-pf-again]').click();
+  await expect(pf.locator('[data-pf-again]')).toContainText('もう一度 ✓');
+  expect(c().state.money).toBe(500_000_000);
+  expect(pfAgain(t, 'u2', 'k:u2:2', Date.now())).toBeNull();
+  view();
+  expect(t.phase).toBe('placing');
+  await expect(pf.locator('[data-pf-phase]')).toHaveText('相手の盤に罠を置いてください');
+  await expect(tool('normal').locator('small')).toContainText('0/6');
+  await pf.locator('[data-pf-auto]').click();
+  await pf.locator('[data-pf-confirm]').click();
+  await expect(pf.locator('[data-pf-phase]')).toHaveText('相手が置き終わるのを待っています');
+  // 2 回目の相手の盤: B1 が通常の穴（右へ 1 歩で落ちる）
+  expect(pfConfirm(t, 'u2', { normal: [1, 10, 19, 28, 37, 46], stealth: 2, fake: 3 }, Date.now())).toBeNull();
+  view();
+  await page.waitForTimeout(Math.max(0, t.deadline - Date.now()) + 50);
+  pfTick(t, Date.now(), rand, uid);
+  view();
+  await expect(pf.locator('[data-pf-phase]')).toHaveText('ゴールを目指してください');
+  await page.waitForTimeout(500);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => t.runs[me]!.status).toBe('fell');
+  await expect(pf.locator('[data-pf-phase]')).toHaveText('相手の結果を待っています');
+  await expect(pf.locator('[data-pf-msg]')).toContainText('落ちてしまいました');
+  await page.waitForTimeout(700);
+  await shot(page, 'pf-12-fell');
+  // 落ちたあとは動けない
+  await expect(pf.locator('[data-pf-dir="u"]')).toBeDisabled();
+  // 相手も時間切れ → 2 人とも失敗で引き分け（賭け金が返る）
+  t.deadline = Date.now() - 1;
+  pfTick(t, Date.now(), rand, uid);
+  expect(t.phase).toBe('result');
+  expect(t.result!.winner).toBe(-1);
+  view();
+  payAll();
+  await expect(pf.locator('[data-pf-outcome]')).toHaveAttribute('data-pf-outcome', 'draw');
+  await expect(pf.locator('[data-pf-result]')).toContainText('引き分け');
+  await expect.poll(() => c().state.money).toBe(500_300_000);
+  await page.waitForTimeout(2600);
+  await shot(page, 'pf-13-draw');
+  // 縦長の画面（盤が上・板が下）
+  const vp = page.viewportSize()!;
+  await page.setViewportSize({ width: vp.height, height: vp.width });
+  await page.waitForTimeout(700);
+  await shot(page, 'pf-14-result-portrait');
+  await page.setViewportSize(vp);
+  await page.waitForTimeout(300);
+  // 席を立つ（結果の間はすぐ）→ 歩けるようになり、高級カジノの曲に戻る
+  await pf.locator('[data-pf-leave]').click();
+  await expect(pf).toHaveCount(0);
+  expect(t.seats.some((x) => x?.pid === 'u1')).toBe(false);
+  await expect(ug).toHaveAttribute('data-bgm', 'grand');
+  expect(PF.attackMs).toBe(120_000);
 });
 
 test('VIP HIGH ROLLER（統合カジノ G9 2026-12-15）: 24m×14m の部屋に専用の台（ルーレット・BJ ¥1億〜・ポーカー ¥5,000万/1億）と専属ディーラー（名前つき）。座った人に会社名で挨拶し、大きく勝つと拍手。ラウンジのソファに座るとウェイターがシャンパンを運び、歩こうとすると立つ', async ({ page }) => {

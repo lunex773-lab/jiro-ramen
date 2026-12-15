@@ -54,6 +54,10 @@ describe('曲の選び方（オーナーの判断 2026-12-02）', () => {
     expect(bgmSpaceFor('grand', 'holdem')).toBe('poker');
     expect(bgmSpaceFor('grand', 'slot')).toBe('slot');
   });
+  it('ピットフォールに座ったら曲を止める（洞窟の環境音だけ。オーナーの判断 2026-12-15）', () => {
+    expect(bgmSpaceFor('grand', 'pitfall')).toBeNull();
+    expect(bgmSpaceFor('grand', null)).toBe('grand');
+  });
   it('ルーレットに座ったら専用のタンゴ。歩いている間は今までどおり GRAND CASINO（統合カジノ G5）', () => {
     expect(bgmSpaceFor('grand', 'roulette')).toBe('roulette');
     expect(bgmSpaceFor('grand', null)).toBe('grand');
