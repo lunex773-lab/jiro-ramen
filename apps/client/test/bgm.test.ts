@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { bgmSpaceFor, UgBgm } from '../src/audio/bgm/engine';
 import { INST_SR, renderDrum, renderInst, renderPluck, renderSynthBass, mtof, seeded, type DrumId, type Inst } from '../src/audio/bgm/kit';
-import { QUALITY, bossaPhrase, chord, chordAt, chordTones, form, pentaPhrase, phrase, scaleNotes, tangoPhrase, voicing, walkBar } from '../src/audio/bgm/theory';
+import { FUNK_CELLS, FUNK_ENDS, QUALITY, bossaPhrase, chord, chordAt, chordTones, form, pentaPhrase, phrase, scaleNotes, tangoPhrase, voicing, walkBar } from '../src/audio/bgm/theory';
 import { TRACKS } from '../src/audio/bgm/tracks';
 
 /** 自己相関で基本の周波数を測る（f の ±12% の範囲で探す） */
@@ -65,10 +65,13 @@ describe('曲の選び方（オーナーの判断 2026-12-02）', () => {
   it('シックボーに座ったら専用の中華風の曲（統合カジノ G7）', () => {
     expect(bgmSpaceFor('grand', 'sicbo')).toBe('sicbo');
   });
-  it('10 の空間すべてに別の曲がある', () => {
+  it('クラップスに座ったら専用のラスベガスのファンク（統合カジノ G8）', () => {
+    expect(bgmSpaceFor('grand', 'craps')).toBe('craps');
+  });
+  it('11 の空間すべてに別の曲がある', () => {
     const titles = Object.values(TRACKS).map((t) => t.title);
-    expect(new Set(titles).size).toBe(10);
-    expect(titles).toEqual(['CASINO LOUNGE', 'THE SELECTION', 'BLACKJACK', 'POKER ROOM', 'MAHJONG ROOM', 'SLOT FLOOR', 'GRAND CASINO', 'ROULETTE TANGO', 'BACCARAT BOSSA', 'SIC BO SHANGHAI']);
+    expect(new Set(titles).size).toBe(11);
+    expect(titles).toEqual(['CASINO LOUNGE', 'THE SELECTION', 'BLACKJACK', 'POKER ROOM', 'MAHJONG ROOM', 'SLOT FLOOR', 'GRAND CASINO', 'ROULETTE TANGO', 'BACCARAT BOSSA', 'SIC BO SHANGHAI', 'CRAPS VEGAS FUNK']);
   });
 });
 
@@ -105,6 +108,29 @@ describe('和音・ボイシング', () => {
     expect(chord('Eb')).toEqual({ root: 3, q: 'maj7' });
     expect(chord('Dm')).toEqual({ root: 2, q: 'm' });
     expect(() => chord('H7')).toThrow();
+  });
+  it('ファンクの属七（統合カジノ G8）: E9 は 3・7・9 度、E7♯9 は長 3 度と ♯9（短 3 度）が両方入る', () => {
+    expect(chord('E9')).toEqual({ root: 4, q: '9' });
+    expect(chord('B7s9')).toEqual({ root: 11, q: '7s9' });
+    let prev: number[] | null = null;
+    for (let i = 0; i < 40; i++) {
+      const c = chord(i % 2 ? 'E9' : 'A9');
+      prev = voicing(c, 66, prev);
+      const pcs = prev.map((m) => (((m - c.root) % 12) + 12) % 12);
+      for (const x of pcs) expect([4, 7, 10, 2]).toContain(x);
+      expect(pcs).toContain(4);
+      expect(pcs).toContain(10);
+      expect(pcs).toContain(2);
+    }
+    prev = null;
+    for (const name of ['E7s9', 'B7s9', 'C7s9', 'D7s9']) {
+      const c = chord(name);
+      prev = voicing(c, 68, prev);
+      const pcs = prev.map((m) => (((m - c.root) % 12) + 12) % 12);
+      for (const x of pcs) expect([4, 7, 10, 3]).toContain(x);
+      expect(pcs).toContain(4);
+      expect(pcs).toContain(3);
+    }
   });
   it('短三和音の旋律は和声的短音階（D マイナーなら C# へ寄る）', () => {
     const sc = scaleNotes(chord('Dm'), 60, 71).map((m) => m % 12);
@@ -299,6 +325,44 @@ describe('中華風の旋律の句（シックボーの曲。統合カジノ G7�
   });
 });
 
+describe('ファンクの金管のリフ（クラップスの曲。統合カジノ G8）', () => {
+  const f = form(['E9', 'E9', 'A9', 'A9', 'E9', 'G9 A9', 'C9 B7s9', 'E7s9']);
+  const BLUES = [4, 7, 9, 10, 11, 2];
+  it('E のブルース音階（E G A B♭ B D）の音だけ・範囲の中・重ならずに時間の順・小節に収まり、16 分の裏から食う音があり、最後は決めた音名で 2 拍以上伸ばす', () => {
+    let offbeats = 0;
+    let total = 0;
+    for (let seed = 1; seed <= 80; seed++) {
+      const r = seeded(seed);
+      const bars = seed % 3 === 0 ? 4 : 2;
+      const base = seed % 2 ? 0 : 4;
+      const ca = (b: number) => chordAt(f, base + Math.floor(b / 4), b % 4);
+      const endPcs = base === 0 ? [4, 11] : [9, 4, 7];
+      const notes = pentaPhrase(r, { bars, chordAt: ca, lo: 64, hi: 79, start: 71, pcs: BLUES, endPcs, cells: FUNK_CELLS, ends: bars === 2 ? FUNK_ENDS : undefined });
+      expect(notes.length).toBeGreaterThan(3);
+      let end = 0;
+      for (const n of notes) {
+        expect(BLUES).toContain(n.m % 12);
+        expect(n.m).toBeGreaterThanOrEqual(64);
+        expect(n.m).toBeLessThanOrEqual(79);
+        expect(n.beat).toBeGreaterThanOrEqual(end - 1e-9);
+        expect(n.dur).toBeGreaterThan(0);
+        // 16 分の格子の上
+        expect(Math.abs(n.beat * 4 - Math.round(n.beat * 4))).toBeLessThan(1e-9);
+        if (n.beat % 0.5 !== 0) offbeats++;
+        total++;
+        end = n.beat + n.dur;
+      }
+      expect(end).toBeLessThanOrEqual(bars * 4 + 1e-9);
+      const last = notes[notes.length - 1]!;
+      expect(last.beat).toBeGreaterThanOrEqual((bars - 1) * 4);
+      expect(last.dur).toBeGreaterThanOrEqual(2);
+      expect(endPcs).toContain(last.m % 12);
+    }
+    // 16 分の裏（1 拍の 2 つ目・4 つ目）から入る音が多い（ファンクのずれ）
+    expect(offbeats / total).toBeGreaterThan(0.25);
+  });
+});
+
 describe('楽器の音（合成）', () => {
   // 3 つ目: 消えていくかを比べる窓（秒）。null は伸ばしたままの波形（鳴らすときに長さを切る。最後だけ消えていればよい）
   const insts: [Inst, number[], number | null][] = [
@@ -312,6 +376,11 @@ describe('楽器の音（合成）', () => {
     ['reed', [60, 67, 74, 84], null],
     ['pipa', [52, 59, 64, 71, 79], 0.2],
     ['yangqin', [55, 64, 71, 79, 88], 0.2],
+    ['ebass', [28, 33, 40, 45], 0.2],
+    ['pop', [40, 45, 52], 0.2],
+    ['fgtr', [56, 62, 68, 74], 0.2],
+    ['clav', [60, 66, 72], 0.2],
+    ['brass', [50, 62, 69, 76, 81], null],
   ];
   for (const [inst, ms, win] of insts) {
     it(`${inst}: 音の高さが合っている（±12 セント）・割れない・消えていく`, () => {
@@ -334,7 +403,7 @@ describe('楽器の音（合成）', () => {
   }
   it('ベル・シンセの粒・シンセベース・打楽器も、数値が壊れず割れない', () => {
     const all: Float32Array[] = [renderInst('bell', 84, 32000), renderPluck(70, 32000, 0.5, true), renderPluck(80, 32000, 1, false), renderSynthBass(29, 24000, 0.25), renderSynthBass(41, 24000, 1)];
-    for (const id of ['kickSoft', 'kickE', 'brushTap', 'brushSwish', 'ride', 'hatPedal', 'hatC', 'hatO', 'rim', 'clap', 'tick', 'tomLow', 'scrape', 'tanggu', 'woodBlock', 'bo'] as DrumId[]) all.push(renderDrum(id, 32000));
+    for (const id of ['kickSoft', 'kickE', 'brushTap', 'brushSwish', 'ride', 'hatPedal', 'hatC', 'hatO', 'rim', 'clap', 'tick', 'tomLow', 'scrape', 'tanggu', 'woodBlock', 'bo', 'snare', 'crash', 'cowbell', 'scratch'] as DrumId[]) all.push(renderDrum(id, 32000));
     for (const d of all) {
       let peak = 0;
       for (const x of d) {

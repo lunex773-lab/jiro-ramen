@@ -3695,6 +3695,9 @@ test('クラップス（統合カジノ G8 2026-12-15）: 中央 2 段目の東�
   const board = cr.locator('[data-cr-board]');
   await expect(cr.locator('[data-cr-min]')).toHaveText('1 か所 ¥100万〜');
   await expect(cr.locator('[data-cr-seat]')).toHaveCount(2);
+  // 座るとクラップス専用の曲（ラスベガスのファンク）に変わる。賭けている間はふつうの強さ
+  await expect(ug).toHaveAttribute('data-bgm', 'craps');
+  await expect(ug).toHaveAttribute('data-bgm-energy', '0');
   await expect(cr.locator('[data-cr-seat="0"]')).toHaveClass(/shooter/);
   await expect(cr.locator('[data-cr-phase]')).toHaveText('ラーメン大王 が投げます');
   await expect(cr.locator('[data-cr-throw]')).toBeHidden();
@@ -3729,12 +3732,16 @@ test('クラップス（統合カジノ G8 2026-12-15）: 中央 2 段目の東�
   otherThrow([5, 3]);
   await expect(cr.locator('[data-cr-phase]')).toHaveText('サイコロが転がっています');
   await expect(cr).toHaveAttribute('data-cr-mode', 'roll');
+  // 投げてからサイコロが止まるまで曲が盛り上がる
+  await expect(ug).toHaveAttribute('data-bgm-energy', '1');
   await expect(cr.locator('[data-cr-panel]')).toHaveClass(/mini/);
   await page.waitForTimeout(700);
   await shot(page, 'g8-6-rolling');
   await expect(cr.locator('[data-cr-result]')).toHaveAttribute('data-cr-result', '53', { timeout: 6000 });
   await expect(cr.locator('[data-cr-result] .crx-sum')).toHaveText('8');
   await expect(cr).toHaveAttribute('data-cr-mode', 'result');
+  // 止まったら曲はふつうに戻る（「ジャン！」と締めてから）
+  await expect(ug).toHaveAttribute('data-bgm-energy', '0');
   await expect(board.locator('[data-cr-spot="p8"]')).toHaveClass(/win/);
   await expect(board.locator('[data-cr-spot="p8"]')).toHaveClass(/rolled/);
   await expect(board.locator('[data-cr-spot="field"]')).toHaveClass(/lose/);
@@ -3852,5 +3859,7 @@ test('クラップス（統合カジノ G8 2026-12-15）: 中央 2 段目の東�
   await cr.locator('[data-cr-leave]').click();
   await expect(cr).toHaveCount(0);
   expect(t.seats.some((x) => x?.pid === 'u1')).toBe(false);
+  // 立つと高級カジノの曲に戻る
+  await expect(ug).toHaveAttribute('data-bgm', 'grand');
   expect(CR.rollMs).toBe(3600);
 });

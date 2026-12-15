@@ -51,6 +51,9 @@ export function bgmSpaceFor(area: UgArea | null, seated: UgGame | null): BgmSpac
     case 'sicbo':
       // シックボー専用の中華風の曲（オーナーの判断 2026-12-15）
       return 'sicbo';
+    case 'craps':
+      // クラップス専用のラスベガスのファンク（オーナーの判断 2026-12-15）
+      return 'craps';
   }
   switch (area) {
     case 'casino':

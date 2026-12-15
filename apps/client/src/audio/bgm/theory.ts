@@ -2,7 +2,7 @@
 
 import { chance, pick, type Rand } from './kit';
 
-export type Quality = 'maj7' | 'm7' | '7' | '7b9' | '7alt' | 'm7b5' | '7sus' | 'madd9' | 'm6' | 'sus2' | 'm';
+export type Quality = 'maj7' | 'm7' | '7' | '7b9' | '7alt' | 'm7b5' | '7sus' | 'madd9' | 'm6' | 'sus2' | 'm' | '9' | '7s9';
 
 export interface Chord {
   /** 根音（0 = C … 11 = B） */
@@ -33,11 +33,14 @@ export const QUALITY: Record<Quality, QualityDef> = {
   sus2: { tones: [0, 2, 7], scale: [0, 2, 3, 5, 7, 8, 10], a: [2, 7, 12, 14], b: [7, 12, 14, 19] },
   // 短三和音（タンゴの主和音）。旋律は和声的短音階（導音へ半音で寄る）
   m: { tones: [0, 3, 7], scale: [0, 2, 3, 5, 7, 8, 11], a: [3, 7, 12, 15], b: [7, 12, 15, 19] },
+  // ファンクの属七（クラップスの曲。統合カジノ G8）: 9 の和音（E9）と、♯9 の和音（E7♯9。長 3 度と短 3 度がぶつかる濁った響き）
+  '9': { tones: [0, 4, 7, 10], scale: [0, 2, 4, 5, 7, 9, 10], a: [4, 10, 14, 19], b: [10, 14, 16, 19] },
+  '7s9': { tones: [0, 4, 7, 10], scale: [0, 3, 4, 7, 9, 10], a: [4, 10, 15, 19], b: [10, 16, 19, 27] },
 };
 
 const NAMES: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 
-/** 'Fmaj7' 'Bbm7' 'C7b9' 'Em7b5' 'D7alt' 'G7sus' 'Cmadd9' 'Dm' のような名前から */
+/** 'Fmaj7' 'Bbm7' 'C7b9' 'Em7b5' 'D7alt' 'G7sus' 'Cmadd9' 'Dm' 'E9' 'B7s9'（7♯9）のような名前から */
 export function chord(name: string): Chord {
   const mm = /^([A-G])([#b]?)(.*)$/.exec(name);
   if (!mm) throw new Error(`bad chord ${name}`);
@@ -381,18 +384,41 @@ export interface PentaPhraseOpt extends TangoPhraseOpt {
   pcs: number[];
   /** 最後の音の音名（主音で終わる・属音で止める など） */
   endPcs: number[];
+  /** 小節の型（なければ中華風の型。ファンクのリフは FUNK_CELLS） */
+  cells?: [number, number][][];
+  /** 最後の小節の型 */
+  ends?: [number, number][][];
 }
+
+/**
+ * ファンクの金管のリフ・ソロの型（クラップスの曲。統合カジノ G8）: 16 分の裏から食って入る、短く切った音の組み合わせ（拍・長さ）
+ */
+export const FUNK_CELLS: [number, number][][] = [
+  [[0, 0.25], [0.5, 0.25], [0.75, 0.5], [1.5, 0.5], [2.5, 0.25], [2.75, 0.75]],
+  [[0.75, 0.25], [1, 0.25], [1.5, 0.5], [2.25, 0.25], [2.5, 1]],
+  [[0, 0.5], [0.75, 0.25], [1.25, 0.25], [1.5, 0.5], [3, 0.25], [3.25, 0.5]],
+  [[0.5, 0.25], [0.75, 0.25], [1, 0.5], [2, 0.25], [2.25, 0.25], [2.5, 0.25], [2.75, 0.75]],
+  [[0, 0.75], [1, 0.25], [1.25, 0.25], [1.5, 0.25], [1.75, 1]],
+  [[0, 0.25], [0.25, 0.25], [0.5, 0.5], [1.25, 0.25], [1.5, 0.5], [2.5, 0.5], [3, 0.5]],
+];
+/** リフの最後の小節（短く 1〜2 音で弾みをつけて、2 拍以上伸ばす） */
+export const FUNK_ENDS: [number, number][][] = [
+  [[0, 0.25], [0.25, 0.25], [0.5, 2]],
+  [[0.75, 0.25], [1, 2]],
+  [[0, 0.5], [0.5, 0.25], [0.75, 2.25]],
+];
 
 /**
  * 中華風の旋律の句（シックボーの曲。統合カジノ G7）: 五音音階の音だけを使う。小節ごとに型を選び、3 小節目は 1 小節目の型を繰り返すことが多い
  * （呼びかけと答え）。強い拍は和音の音（五音音階に入っているもの）で、ときどき 4 度・5 度跳んで、そのあとは逆へ戻る。
- * ほかは音階を隣へ動き（ときどき同じ音を続ける）、最後は決めた音名で伸ばして終わる
+ * ほかは音階を隣へ動き（ときどき同じ音を続ける）、最後は決めた音名で伸ばして終わる。
+ * 型を渡せばファンクのリフ・ソロにも使う（クラップスの曲。E のブルース音階 E G A B♭ B D と 16 分の型。統合カジノ G8）
  */
 export function pentaPhrase(r: Rand, o: PentaPhraseOpt): MNote[] {
   const on: { beat: number; dur: number }[] = [];
   let first: [number, number][] | null = null;
   for (let b = 0; b < o.bars; b++) {
-    const cell: [number, number][] = b === o.bars - 1 ? pick(r, PENTA_ENDS) : b === 2 && first && chance(r, 0.6) ? first : pick(r, PENTA_CELLS);
+    const cell: [number, number][] = b === o.bars - 1 ? pick(r, o.ends ?? PENTA_ENDS) : b === 2 && first && chance(r, 0.6) ? first : pick(r, o.cells ?? PENTA_CELLS);
     if (b === 0) first = cell;
     for (const [x, d] of cell) on.push({ beat: b * 4 + x, dur: d });
   }

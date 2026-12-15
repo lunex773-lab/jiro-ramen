@@ -14,11 +14,14 @@
 //                  カードを絞る間は張りつめた版（setEnergy 1）。開いたら主和音でそっと落ち着かせて、ふだんに戻る
 //   SIC BO SHANGHAI 琵琶・揚琴・二胡風の弓の旋律・低いシンセベース・堂鼓とハイハット（地下2階のシックボー。統合カジノ G7）98 BPM・E の羽調。
 //                  サイコロを振る間は盛り上げた版（setEnergy 1）。止まったら「ジャン！」と決めて、ふだんに戻る
+//   CRAPS VEGAS FUNK 金管のセクション・ワウのカッティング・クラビネット・エレキベース（指弾きとスラップ）・ドラム（地下2階のクラップス。統合カジノ G8）104 BPM・E。
+//                  サイコロを投げてから止まるまでは盛り上げた版（setEnergy 1）。止まったら「ジャン！」と決めて、ふだんに戻る
 
 import {
   Ch,
   bandoneon,
   between,
+  brass,
   chance,
   chordNotes,
   drone,
@@ -37,7 +40,7 @@ import {
   type DrumId,
   type TrackEnv,
 } from './kit';
-import { bossaPhrase, chord, chordAt, chordTones, fold, form, nearest, pentaPhrase, phrase, scaleNotes, swingBeat, tangoPhrase, voicing, walkBar, type Chord, type Form, type MNote } from './theory';
+import { FUNK_CELLS, FUNK_ENDS, bossaPhrase, chord, chordAt, chordTones, fold, form, nearest, pentaPhrase, phrase, scaleNotes, swingBeat, tangoPhrase, voicing, walkBar, type Chord, type Form, type MNote } from './theory';
 
 export interface Composer {
   /** until（AudioContext の時刻）より前に始まる小節を予約する。now を渡すと、もう過ぎた小節は作らない */
@@ -1589,7 +1592,508 @@ class Sicbo extends Bars {
   }
 }
 
-export type BgmSpace = 'lounge' | 'selection' | 'blackjack' | 'poker' | 'mahjong' | 'slot' | 'grand' | 'roulette' | 'baccarat' | 'sicbo';
+// ───────────── CRAPS VEGAS FUNK（統合カジノ G8・オーナーの判断 2026-12-15「ラスベガスのファンク」） ─────────────
+//
+// 金管のセクション（トランペット・テナーサックス・トロンボーン）・ワウのカッティングのギター・クラビネット・エレピ・
+// エレキベース（指弾きとスラップ）・ドラム（ゴーストノートのスネア・16 分のハイハット）・カウベル。104 BPM・E（E9 のファンク）。16 分の裏は少し跳ねる。
+// 32 小節（A A B A）: A は E9 と A9 を行き来し、金管が 2 小節のリフ（E のブルース音階・16 分の裏から食う）をオクターブでそろえて 2 回吹く
+// （1 回目と最後の A で同じリフ）。4 小節目は「バッ・バッ」の合いの手と半音の駆け上がり、7 小節目は C9 → B7♯9 の決め、
+// 8 小節目は E7♯9 で止めてから駆け上がって次へ。2 回目の A はテナーサックスのソロで、クラビネットが加わる。
+// B は 4 つ打ちのキックと裏のオープンハイハット・カウベル、ベースはオクターブを 8 分で弾き、サックスとトロンボーンが長い和音でふくらみ、
+// エレピが和音を置き、トランペットが高くうたう。はじめの 4 小節は前奏（ギターとハイハット → リズム → 合いの手）で、1 回目のリフは 5 小節目から。
+// サイコロを投げてから止まるまで（setEnergy 1）は次の拍から盛り上げた版: B7♯9 から 1 拍ごとに半音ずつ上がる金管の「バッ・バッ」、
+// オクターブを 16 分で弾くベース、だんだん強くなるスネアの連打・16 分のハイハットとカウベル。止まったら（0 に戻ったら）次の拍で
+// 「ジャン！」（E7♯9 の金管・クラッシュ・低い E。トランペットの高い音が落ちる）と決め、2 拍休んでドラムと金管が駆け込み、
+// 次の 8 小節の区切りからふだんに戻る。投げてから止まるまでが約 2〜3 秒と短いので、曲は 1 拍ずつ作る（合わせるまでの遅れが 1 拍以内）
+
+/** E のブルース音階（E G A B♭ B D） */
+const BLUES = [4, 7, 9, 10, 11, 2];
+/** 16 分の裏をどれだけ遅らせるか（16 分の長さに対して） */
+const FUNK_SWING = 0.12;
+
+const FUNK: Form = form([
+  // A1
+  'E9', 'E9', 'A9', 'A9', 'E9', 'E9', 'C9 B7s9', 'E7s9',
+  // A2（テナーサックスのソロ）
+  'E9', 'E9', 'A9', 'A9', 'E9', 'G9 A9', 'C9 B7s9', 'E7s9',
+  // B
+  'A9', 'A9', 'G9', 'G9', 'F#m7', 'B7s9', 'C9', 'B7s9',
+  // A3
+  'E9', 'E9', 'A9', 'A9', 'E9', 'E9', 'C9 B7s9', 'E7s9',
+]);
+/** 投げてから止まるまでの和音の根音（B7♯9 から 1 拍ごとに半音ずつ上がり、D7♯9 で続ける） */
+const FUNK_ROLL = [11, 0, 1, 2];
+/** ベースの形（16 分の位置・根音からの高さ・長さ（16 分）・弾き方 0 = 指・1 = スラップのポップ・2 = 空ピッキング・3 = 短 3 度から長 3 度へ） */
+const FUNK_BASS: [number, number, number, number][][] = [
+  [[0, 0, 3, 0], [3, 0, 1, 2], [6, 12, 1, 1], [7, 10, 1, 0], [8, 0, 2, 0], [10, 7, 1, 0], [11, 10, 1, 0], [12, 12, 1, 1], [14, 0, 1, 0]],
+  [[0, 0, 2, 0], [2, 0, 1, 2], [3, 12, 1, 1], [4, 0, 1, 0], [6, 10, 1, 0], [7, 12, 1, 1], [8, 0, 1, 0], [9, 0, 1, 2], [10, 4, 2, 3], [12, 7, 1, 0], [13, 7, 1, 2], [14, 10, 1, 0]],
+  [[0, 0, 4, 0], [5, 0, 1, 2], [6, 12, 1, 1], [8, 7, 2, 0], [11, 10, 1, 0], [12, 0, 1, 0], [13, 12, 1, 1], [14, 7, 1, 0]],
+];
+/** A のドラム（16 分の位置）: キックとゴーストノート（スネアは 2・4 拍） */
+const FUNK_DRUMS: { kick: number[]; ghost: number[] }[] = [
+  { kick: [0, 7, 10], ghost: [2, 6, 9, 14] },
+  { kick: [0, 2, 10, 13], ghost: [7, 9, 11, 15] },
+];
+/** カッティングの和音を足す所（2・4 拍のほかに） */
+const GTR_EXTRA: number[][] = [[7], [10], [2, 10], [7, 14]];
+/** クラビネットの形（16 分の位置・長さ（16 分）） */
+const CLAV_PATS: [number, number][][] = [
+  [[0, 1], [3, 1], [6, 1], [8, 1], [11, 1], [14, 2]],
+  [[2, 1], [3, 1], [6, 2], [10, 1], [11, 1], [14, 1]],
+  [[0, 2], [3, 1], [5, 1], [8, 1], [10, 1], [13, 1], [14, 1]],
+];
+
+type At16 = (j: number, fn: (time: number) => void) => void;
+
+class Funk extends Bars {
+  private kit: Ch;
+  private hats: Ch;
+  private bass: Ch;
+  private gtr: Ch;
+  private clav: Ch;
+  private keys: Ch;
+  private tpt: Ch;
+  private sax: Ch;
+  private tbn: Ch;
+  /** 曲の形の中の拍（投げている間は止まる） */
+  private pos = 0;
+  /** 投げてから何拍目 */
+  private k = 0;
+  private was = 0;
+  /** 「ジャン！」のあとの残りの拍（2 拍休んで、最後の拍でドラムと金管が駆け込む） */
+  private tail = 0;
+  /** これから鳴らす音（曲の形の中の拍で）。1 拍ずつ、そこに入る音だけ鳴らす。投げたら残りは捨てる */
+  private q: { p: number; fn: (time: number) => void }[] = [];
+  /** この回（32 小節）のリフ（1 回目と最後の A で同じものを吹く） */
+  private riff: MNote[] | null = null;
+  private riffOf = -1;
+  private gv: number[] | null = null;
+  private kv: number[] | null = null;
+  private hv: number[] | null = null;
+  private pv: number[] | null = null;
+  private lead = 74;
+  private solo = 64;
+
+  constructor(env: TrackEnv, t0: number) {
+    super(env, t0, 60 / 104, 1);
+    const dl = env.lowLoad ? undefined : { node: makeDelay(env, this.beat * 0.75, 0.25, 3500, 0.45), send: 0.12 };
+    this.kit = new Ch(env, { name: 'kit', gain: 0.58, verb: 0.1 });
+    this.hats = new Ch(env, { name: 'hats', gain: 4, pan: 0.18, verb: 0.06 });
+    this.bass = new Ch(env, { name: 'bass', gain: 0.54, verb: 0.02, peaks: [[90, 2, 0.8], [800, 3, 1.2]] });
+    this.gtr = new Ch(env, { name: 'gtr', gain: 1.27, pan: -0.32, verb: 0.12, lp: 6000, wah: true });
+    this.clav = new Ch(env, { name: 'clav', gain: 1.2, pan: 0.3, verb: 0.1, lp: 7000 });
+    this.keys = new Ch(env, { name: 'keys', gain: 0.6, pan: -0.1, verb: 0.3 });
+    this.tpt = new Ch(env, { name: 'tpt', gain: 1, pan: 0.14, verb: 0.24, peaks: [[1400, 3, 1], [3200, 2, 1.4]], delay: dl });
+    this.sax = new Ch(env, { name: 'sax', gain: 1, pan: -0.16, verb: 0.24, peaks: [[700, 3, 1], [2400, 2, 1.5]], delay: dl ? { node: dl.node, send: 0.08 } : undefined });
+    this.tbn = new Ch(env, { name: 'tbn', gain: 1.15, pan: 0.04, verb: 0.2, lp: 4500 });
+  }
+
+  protected compose(_bar: number, t: number): void {
+    if (this.energy > 0) {
+      if (this.was === 0) this.q = [];
+      this.roll(t, this.k++);
+      this.was = 1;
+      this.tail = 0;
+      return;
+    }
+    if (this.was > 0) {
+      this.was = 0;
+      this.k = 0;
+      this.hit(t);
+      this.tail = 3;
+      // 次の 8 小節の区切りから続ける（リフの途中から始めない）
+      this.pos = (Math.floor(this.pos / 32) + 1) * 32;
+      return;
+    }
+    if (this.tail > 0) {
+      if (this.tail === 1) this.pickup(t);
+      this.tail--;
+      return;
+    }
+    if (this.pos % 4 === 0) this.makeBar(this.pos / 4);
+    const keep: { p: number; fn: (time: number) => void }[] = [];
+    for (const ev of this.q) {
+      if (ev.p < this.pos - 1e-6) continue;
+      if (ev.p >= this.pos + 1 - 1e-6) keep.push(ev);
+      else ev.fn(this.time(t, ev.p - this.pos));
+    }
+    this.q = keep;
+    this.pos++;
+  }
+
+  /** 拍の頭 t から f 拍あとの時刻（16 分の裏を少し遅らせる・人の手のゆらぎ） */
+  private time(t: number, f: number, h = 0.004): number {
+    const s = f * 4;
+    const j = Math.round(s);
+    const sw = Math.abs(s - j) < 1e-6 && j % 2 === 1 ? (FUNK_SWING * this.beat) / 4 : 0;
+    return Math.max(0, t + f * this.beat + sw + (this.r() - 0.5) * 2 * h);
+  }
+
+  private ev(p: number, fn: (time: number) => void): void {
+    this.q.push({ p, fn });
+  }
+
+  /** 1 小節ぶんの音を作って、鳴らす順番待ちに入れる（n = 曲の頭からの小節） */
+  private makeBar(n: number): void {
+    const i = n % FUNK.length;
+    const chorus = Math.floor(n / FUNK.length);
+    const sec = Math.floor(i / 8);
+    const ib = i % 8;
+    const first = chorus === 0;
+    const base = n * 4;
+    const cs = FUNK[i]!;
+    const per = 4 / cs.length;
+    const chordOf = (b: number) => cs[Math.min(cs.length - 1, Math.floor(b / per))]!;
+    const next = FUNK[(i + 1) % FUNK.length]![0]!;
+    const at16: At16 = (j, fn) => this.ev(base + j / 4, fn);
+    const intro0 = first && i === 0;
+    this.drums(at16, i, sec, ib, first);
+    if (!intro0) this.bassBar(at16, chordOf, next, sec === 2);
+    this.guitarBar(at16, chordOf, sec === 2, intro0);
+    if (sec === 1 || sec === 3) this.clavBar(at16, chordOf);
+    if (sec === 2) this.keysBar(at16, chordOf);
+    this.horns(at16, base, i, sec, ib, chorus, chordOf, next);
+  }
+
+  private drums(at16: At16, i: number, sec: number, ib: number, first: boolean): void {
+    const e = this.env;
+    const r = this.r;
+    const D = (j: number, id: DrumId, g: number, ch: Ch = this.kit) => at16(j, (time) => drum(e, ch, id, time, g));
+    const fill = ib === 7 || (sec === 2 && ib === 3);
+    // 区切りの頭にクラッシュ（曲の最初の小節は除く。1 回目は前奏のあとのリフの頭にも）
+    if ((ib === 0 && !(first && i === 0)) || (first && i === 4)) D(0, 'crash', 0.22);
+    if (first && i === 0) {
+      // 前奏の 1 小節目: ハイハットだけ（ギターと）
+      for (let j = 0; j < 16; j++) if (!e.lowLoad || j % 2 === 0) D(j, 'hatC', j % 4 === 0 ? 0.24 : j % 2 === 0 ? 0.17 : 0.1, this.hats);
+      return;
+    }
+    if (sec === 2) {
+      // B: 4 つ打ちのキック・2 と 4 のスネア・裏のオープンハイハット・カウベル
+      for (const j of [0, 4, 8, 12]) if (!(fill && j === 12)) D(j, 'kickE', j === 0 ? 0.6 : 0.5);
+      for (const j of [4, 12]) if (!(fill && j === 12)) D(j, 'snare', 0.5);
+      for (const j of [0, 4, 8, 12]) if (!(fill && j === 12)) D(j, 'hatC', 0.2, this.hats);
+      for (const j of [2, 6, 10, 14]) if (!(fill && j === 14)) D(j, 'hatO', 0.15, this.hats);
+      for (const j of [0, 4, 8, 12]) if (!(fill && j === 12)) D(j, 'cowbell', j === 0 ? 0.13 : 0.1, this.hats);
+      if (!e.lowLoad && !fill && chance(r, 0.5)) D(15, 'snare', 0.09);
+    } else {
+      const pat = FUNK_DRUMS[ib % 2]!;
+      for (const j of pat.kick) if (!(fill && j >= 12)) D(j, 'kickE', j === 0 ? 0.62 : 0.5);
+      if (sec === 3 && ib % 2 === 1 && !fill && chance(r, 0.5)) D(14, 'kickE', 0.4);
+      for (const j of [4, 12]) if (!(fill && j === 12)) D(j, 'snare', 0.55);
+      if (!e.lowLoad) for (const j of pat.ghost) if (!(fill && j >= 12) && chance(r, 0.75)) D(j, 'snare', 0.07 + r() * 0.05);
+      const open = ib % 2 === 1 && !fill;
+      for (let j = 0; j < 16; j++) {
+        if (fill && j >= 12) break;
+        if (open && j === 15) continue;
+        if (open && j === 14) D(j, 'hatO', 0.17, this.hats);
+        else if (!e.lowLoad || j % 2 === 0) D(j, 'hatC', j % 4 === 0 ? 0.28 : j % 2 === 0 ? 0.21 : 0.12, this.hats);
+      }
+    }
+    if (fill) {
+      // 4 拍目: スネアの 16 分で駆け込む（低いタムを混ぜる）
+      D(12, 'kickE', 0.45);
+      for (let j = 12; j < 16; j++) D(j, j === 14 ? 'tomLow' : 'snare', 0.22 + (j - 12) * 0.07);
+    }
+  }
+
+  private bassBar(at16: At16, chordOf: (b: number) => Chord, next: Chord, bridge: boolean): void {
+    const e = this.env;
+    const r = this.r;
+    const s16 = this.beat / 4;
+    const rootOf = (c: Chord) => fold(c.root + 24, 28, 39);
+    const play = (j: number, m: number, len: number, kind: number) =>
+      at16(j, (time) => {
+        if (kind === 1) note(e, this.bass, 'pop', m, time, { gain: 0.5, dur: s16 * len * 0.9, rel: 0.05 });
+        else if (kind === 2) note(e, this.bass, 'ebass', m, time, { gain: 0.3, dur: 0.045, rel: 0.02 });
+        else note(e, this.bass, 'ebass', m, time, { gain: j === 0 ? 0.95 : 0.8, dur: s16 * len * 0.92, rel: 0.04, ...(kind === 3 ? { bendFrom: -100, bendTime: 0.06 } : {}) });
+      });
+    if (bridge) {
+      // B: オクターブを 8 分で（上はスラップのポップ）
+      for (let j = 0; j < 16; j += 2) {
+        const up = j % 4 === 2;
+        play(j, rootOf(chordOf(j / 4)) + (up ? 12 : 0), 1.6, up ? 1 : 0);
+      }
+      if (!e.lowLoad) for (const j of [7, 15]) if (chance(r, 0.4)) play(j, rootOf(chordOf(j / 4)), 1, 2);
+      return;
+    }
+    for (const [j, iv, len, kind] of pick(r, FUNK_BASS)) {
+      const c = chordOf(j / 4);
+      // 短調の和音（F♯m7）では短 3 度のまま
+      const minor = c.q === 'm7';
+      play(j, rootOf(c) + (kind === 3 && minor ? 3 : iv), len, kind === 3 && minor ? 0 : kind);
+    }
+    // 16 分の最後: 次の和音へ半音で寄る（同じ和音なら、ときどきオクターブのポップ）
+    const cur = chordOf(3.75);
+    if (next.root !== cur.root) {
+      const target = rootOf(next);
+      play(15, target - 1 >= 28 && chance(r, 0.6) ? target - 1 : target + 1, 1, 0);
+    } else if (chance(r, 0.5)) play(15, rootOf(cur) + 12, 1, 1);
+  }
+
+  /** カッティングの和音（3 音。E9 なら G♯ D F♯、E7♯9 なら G♯ D G） */
+  private gtrVoice(c: Chord): number[] {
+    this.gv = voicing(c, 68, this.gv);
+    return this.gv.slice(0, 3);
+  }
+
+  /** ワウのカッティング: 16 分の空ピッキング（ミュート）と、2・4 拍などの和音。ワウは 8 分ごとに閉じた所から開く */
+  private guitarBar(at16: At16, chordOf: (b: number) => Chord, bridge: boolean, intro0: boolean): void {
+    const e = this.env;
+    const r = this.r;
+    const s16 = this.beat / 4;
+    const wah = this.gtr.wah!;
+    const chanks = bridge ? [2, 6, 10, 14] : [4, 12, ...pick(r, GTR_EXTRA)];
+    for (let j = 0; j < 16; j++) {
+      const chank = chanks.includes(j);
+      if (!chank && e.lowLoad && j % 2 === 1) continue;
+      if (!chank && !intro0 && chance(r, bridge ? 0.45 : 0.12)) continue;
+      at16(j, (time) => {
+        if (j % 2 === 0) {
+          wah.frequency.setValueAtTime(bridge ? 700 : 480, time);
+          wah.frequency.setTargetAtTime(bridge ? 2600 : 2200, time + 0.005, 0.045);
+        }
+        if (chank) this.gtrVoice(chordOf(j / 4)).forEach((m, k) => note(e, this.gtr, 'fgtr', m, time + k * 0.006, { gain: 0.3, dur: s16 * (bridge ? 1.6 : 1.1), rel: 0.04 }));
+        else drum(e, this.gtr, 'scratch', time, j % 2 === 0 ? 0.32 : 0.2);
+      });
+    }
+  }
+
+  /** クラビネット: 属七の 7 度と 3 度（三全音）を 16 分のずれた形で短く弾く */
+  private clavBar(at16: At16, chordOf: (b: number) => Chord): void {
+    const e = this.env;
+    const s16 = this.beat / 4;
+    for (const [j, len] of pick(this.r, CLAV_PATS)) {
+      if (e.lowLoad && j % 2 === 1) continue;
+      const c = chordOf(j / 4);
+      const lo = fold(c.root + 10, 60, 71);
+      const hi = fold(c.root + (c.q === 'm7' ? 3 : 4), lo + 1, lo + 12);
+      at16(j, (time) => {
+        for (const m of [lo, hi]) note(e, this.clav, 'clav', m, time, { gain: 0.3, dur: s16 * len * 0.8, rel: 0.03 });
+      });
+    }
+  }
+
+  /** エレピ（B）: 小節の頭と、2 拍目の裏・3 拍目の裏に和音を置く */
+  private keysBar(at16: At16, chordOf: (b: number) => Chord): void {
+    const e = this.env;
+    for (const [j, d, g] of [
+      [0, 1.4, 0.26],
+      [6, 0.4, 0.2],
+      [10, 1.2, 0.22],
+    ] as const) {
+      const c = chordOf(j / 4);
+      at16(j, (time) => {
+        this.kv = voicing(c, 64, this.kv);
+        chordNotes(e, this.keys, 'rhodes', this.kv, time, { gain: g, dur: d * this.beat, rel: 0.3, spread: 0.012 });
+      });
+    }
+  }
+
+  private horns(at16: At16, base: number, i: number, sec: number, ib: number, chorus: number, chordOf: (b: number) => Chord, next: Chord): void {
+    const r = this.r;
+    const first = chorus === 0;
+    const ca = (b: number) => chordAt(FUNK, i + Math.floor(b / 4), b % 4);
+    if (sec === 0 || sec === 3) {
+      // リフ（1 回目と最後の A で同じもの。1 回目は前奏のあとの 5 小節目から）
+      if ((ib === 0 && !(first && sec === 0)) || ib === 4) {
+        if (!this.riff || this.riffOf !== chorus) {
+          this.riff = pentaPhrase(r, { bars: 2, chordAt: (b) => chordAt(FUNK, Math.floor(b / 4), b % 4), lo: 64, hi: 79, start: 71, pcs: BLUES, endPcs: [4, 11], cells: FUNK_CELLS, ends: FUNK_ENDS });
+          this.riffOf = chorus;
+        }
+        this.unison(base, this.riff, 0.9);
+      }
+      if (ib === 3) {
+        // 合いの手（バッ・バッ）と、次のリフへの駆け上がり
+        this.stab(at16, 6, chordOf(1.5), 1, 0.8);
+        this.stab(at16, 8, chordOf(2), 1.5, 0.9);
+        this.run(at16, base, next);
+      }
+    } else if (sec === 1) {
+      // テナーサックスのソロ（4 小節と 2 小節）
+      if (ib === 0 || ib === 4) {
+        const bars = ib === 0 ? 4 : 2;
+        const notes = pentaPhrase(r, { bars, chordAt: ca, lo: 57, hi: 76, start: this.solo, pcs: BLUES, endPcs: ib === 0 ? [9, 4] : [9, 4, 7], cells: FUNK_CELLS });
+        this.solo = notes[notes.length - 1]?.m ?? this.solo;
+        for (const n of notes) this.ev(base + n.beat, (time) => sax(this.env, this.sax, n.m, time, n.dur * this.beat * 0.9, n.vel * 0.95));
+      }
+    } else {
+      // B: サックスとトロンボーンが長い和音でふくらみ、トランペットが高くうたう
+      if (ib === 0 || ib === 2 || ib === 4 || ib === 5) {
+        const c = chordOf(0);
+        const bars = ib < 4 ? 2 : 1;
+        at16(0, (time) => this.swell(c, time, bars * 4 * this.beat * 0.97));
+      }
+      if (ib === 0 || ib === 4) {
+        const bars = ib === 0 ? 4 : 2;
+        const notes = pentaPhrase(r, { bars, chordAt: ca, lo: 67, hi: 84, start: this.lead, pcs: BLUES, endPcs: ib === 0 ? [7, 11] : [11, 9], cells: FUNK_CELLS });
+        this.lead = notes[notes.length - 1]?.m ?? this.lead;
+        this.leadLine(base, notes);
+      }
+      if (ib === 6) {
+        // C9 の決め（バッ・バッ・バッ・バーッ）
+        for (const j of [0, 3, 6]) this.stab(at16, j, chordOf(0), 1, 0.8 + j * 0.03);
+        this.stab(at16, 8, chordOf(2), 6, 0.9);
+      }
+      if (ib === 7) {
+        this.stab(at16, 0, chordOf(0), 7, 0.95);
+        this.run(at16, base, next);
+      }
+      return;
+    }
+    if (ib === 6) {
+      // C9 → B7♯9 の決め
+      this.stab(at16, 0, chordOf(0), 1, 0.8);
+      this.stab(at16, 3, chordOf(0), 1, 0.85);
+      this.stab(at16, 7, chordOf(2), 6, 0.95);
+    }
+    if (ib === 7) {
+      // E7♯9 で止めて、次の区切りへ駆け上がる
+      this.stab(at16, 0, chordOf(0), 1.5, 1);
+      this.run(at16, base, next);
+    }
+  }
+
+  /** 金管のセクションの和音（いちばん下はトロンボーン（オクターブ下）、2 つ目はサックス、上の 2 つはトランペット）。長い音は発振器で */
+  private stab(at16: At16, j: number, c: Chord, len: number, vel: number): void {
+    const e = this.env;
+    at16(j, (time) => {
+      this.hv = voicing(c, 70, this.hv);
+      const dur = (len * this.beat) / 4;
+      this.hv.forEach((m, k) => {
+        if (e.lowLoad && k === 2) return;
+        const ch = k === 0 ? this.tbn : k === 1 ? this.sax : this.tpt;
+        const mm = k === 0 ? m - 12 : m;
+        if (dur > 0.5) brass(e, ch, mm, time + k * 0.003, dur, vel);
+        else note(e, ch, 'brass', mm, time + k * 0.003, { gain: 0.34 * vel, dur, rel: 0.06 });
+      });
+    });
+  }
+
+  /** リフをトランペットとテナーサックス（オクターブ下）でそろえて吹く。最後の音は、ときどき落とす（フォール） */
+  private unison(base: number, notes: MNote[], vel: number): void {
+    const e = this.env;
+    notes.forEach((n, idx) => {
+      const last = idx === notes.length - 1;
+      const dur = n.dur * this.beat * (n.dur <= 0.25 ? 0.7 : 0.85);
+      const fall = last && this.r() < 0.5 ? 4 : 0;
+      this.ev(base + n.beat, (time) => {
+        for (const [ch, m, g] of [
+          [this.tpt, n.m, 1],
+          [this.sax, n.m - 12, 0.85],
+        ] as const) {
+          if (n.dur >= 1) brass(e, ch, m, time, dur, n.vel * vel * g, { fall });
+          else note(e, ch, 'brass', m, time, { gain: 0.36 * n.vel * vel * g, dur, rel: 0.05 });
+        }
+      });
+    });
+  }
+
+  /** B のトランペットの旋律（長い音は発振器でビブラート） */
+  private leadLine(base: number, notes: MNote[]): void {
+    const e = this.env;
+    for (const n of notes) {
+      const dur = n.dur * this.beat * 0.9;
+      this.ev(base + n.beat, (time) => {
+        if (n.dur >= 1) brass(e, this.tpt, n.m, time, dur, n.vel * 0.9);
+        else note(e, this.tpt, 'brass', n.m, time, { gain: 0.34 * n.vel, dur, rel: 0.06 });
+      });
+    }
+  }
+
+  /** B のサックスとトロンボーンの長い和音（小さく入ってふくらむ） */
+  private swell(c: Chord, time: number, dur: number): void {
+    const e = this.env;
+    this.pv = voicing(c, 60, this.pv);
+    const v = this.pv;
+    brass(e, this.tbn, v[0]! - 12, time, dur, 0.62, { swell: true });
+    brass(e, this.sax, v[1]!, time, dur, 0.55, { swell: true });
+    if (!e.lowLoad) brass(e, this.sax, v[2]!, time, dur, 0.5, { swell: true });
+  }
+
+  /** 4 拍目: 次の和音の根音へ 16 分で半音ずつ駆け上がり、次の小節の頭で決める */
+  private run(at16: At16, base: number, next: Chord): void {
+    const top = fold(next.root + 72, 69, 80);
+    for (let k = 0; k < 4; k++) at16(12 + k, (time) => this.runNote(top - 4 + k, time, 0.22 + k * 0.04, this.beat / 4));
+    this.ev(base + 4, (time) => this.runNote(top, time, 0.4, this.beat / 2));
+  }
+
+  private runNote(m: number, time: number, g: number, dur: number): void {
+    note(this.env, this.tpt, 'brass', m, time, { gain: g, dur: dur * 0.85, rel: 0.04 });
+    note(this.env, this.sax, 'brass', m - 12, time, { gain: g * 0.85, dur: dur * 0.85, rel: 0.04 });
+  }
+
+  /** 投げてから止まるまで（1 拍ずつ）: B7♯9 から半音ずつ上がる金管の「バッ・バッ」、オクターブを 16 分で弾くベース、スネアの連打 */
+  private roll(t: number, k: number): void {
+    const e = this.env;
+    const r = this.r;
+    const s16 = this.beat / 4;
+    const root = FUNK_ROLL[Math.min(k, FUNK_ROLL.length - 1)]!;
+    const lift = Math.min(k, 4);
+    const j16 = (j: number, h = 0.003) => Math.max(0, t + j * s16 + (j % 2 ? FUNK_SWING * s16 : 0) + (r() - 0.5) * 2 * h);
+    const c: Chord = { root, q: '7s9' };
+    // ドラム: キック・だんだん強くなるスネアの 16 分・16 分のハイハット（3 つ目は開く）・カウベル。投げた瞬間にクラッシュ
+    drum(e, this.kit, 'kickE', j16(0, 0), 0.62);
+    if (k === 0) drum(e, this.kit, 'crash', j16(0, 0), 0.24);
+    for (let j = 0; j < 4; j++) if (!e.lowLoad || j % 2 === 0) drum(e, this.kit, 'snare', j16(j), Math.min(0.5, 0.12 + j * 0.04 + lift * 0.06));
+    for (let j = 0; j < 4; j++) drum(e, this.hats, j === 2 ? 'hatO' : 'hatC', j16(j), j === 2 ? 0.15 : j % 2 ? 0.14 : 0.24);
+    for (const j of [0, 2]) drum(e, this.hats, 'cowbell', j16(j), j === 0 ? 0.13 : 0.1);
+    // ベース: 根音（指）とオクターブ（ポップ）を 16 分で
+    const bm = fold(root + 24, 33, 44);
+    for (let j = 0; j < 4; j++) {
+      if (j % 2 === 0) note(e, this.bass, 'ebass', bm, j16(j, 0), { gain: 0.9, dur: s16 * 0.9, rel: 0.03 });
+      else note(e, this.bass, 'pop', bm + 12, j16(j), { gain: 0.5, dur: s16 * 0.8, rel: 0.03 });
+    }
+    // ギター: 頭で和音、あとは 16 分のカッティング（ワウは開いていく）
+    this.gtr.wah!.frequency.setTargetAtTime(2300 + lift * 150, j16(0, 0), 0.05);
+    this.gtrVoice(c).forEach((m, n) => note(e, this.gtr, 'fgtr', m, j16(0) + n * 0.006, { gain: 0.3, dur: s16 * 1.2, rel: 0.04 }));
+    for (let j = 1; j < 4; j++) if (!e.lowLoad || j === 2) drum(e, this.gtr, 'scratch', j16(j), j % 2 ? 0.22 : 0.3);
+    // 金管: 7♯9 の和音を 8 分で 2 回（2 回目を伸ばす）。4 拍目からは 16 分で 4 回
+    this.hv = voicing(c, 68 + lift, this.hv);
+    const v = this.hv;
+    const hits = k >= 3 ? [0, 1, 2, 3] : [0, 2];
+    for (const j of hits) {
+      const g = (0.26 + lift * 0.03) * (j === 2 ? 1.15 : 1);
+      v.forEach((m, n) => {
+        if (e.lowLoad && n === 2) return;
+        const ch = n === 0 ? this.tbn : n === 1 ? this.sax : this.tpt;
+        note(e, ch, 'brass', n === 0 ? m - 12 : m, j16(j) + n * 0.002, { gain: g, dur: s16 * (j === 2 && k < 3 ? 1.7 : 0.8), rel: 0.05 });
+      });
+    }
+  }
+
+  /** 止まったら「ジャン！」: E7♯9 の金管（トランペットの高い E が最後に落ちる）・クラッシュ・低い E・ギターの全部の弦 */
+  private hit(t: number): void {
+    const e = this.env;
+    const beat = this.beat;
+    drum(e, this.kit, 'crash', t, 0.34);
+    drum(e, this.kit, 'kickE', t, 0.66);
+    drum(e, this.kit, 'snare', t, 0.5);
+    drum(e, this.kit, 'tomLow', t, 0.3);
+    note(e, this.bass, 'ebass', 28, t, { gain: 1, dur: beat * 1.8, rel: 0.25 });
+    note(e, this.bass, 'pop', 40, t + 0.005, { gain: 0.45, dur: beat, rel: 0.15 });
+    this.gtr.wah!.frequency.setTargetAtTime(1500, t, 0.05);
+    [52, 56, 62, 67, 71].forEach((m, n) => note(e, this.gtr, 'fgtr', m, t + n * 0.01, { gain: 0.26, dur: beat * 1.6, rel: 0.3 }));
+    brass(e, this.tbn, 52, t, beat * 1.5, 1);
+    brass(e, this.sax, 56, t + 0.004, beat * 1.5, 0.95);
+    if (!e.lowLoad) brass(e, this.sax, 62, t + 0.004, beat * 1.5, 0.95);
+    brass(e, this.tpt, 67, t + 0.008, beat * 1.5, 1);
+    brass(e, this.tpt, 76, t + 0.008, beat * 1.5, 1.05, { fall: 5 });
+  }
+
+  /** 「ジャン！」の 4 拍目: スネアとタムの 16 分で駆け込み、金管も半音で駆け上がって、次の区切りの頭で決める */
+  private pickup(t: number): void {
+    const e = this.env;
+    const s16 = this.beat / 4;
+    const at = (j: number) => Math.max(0, t + j * s16 + (j % 2 ? FUNK_SWING * s16 : 0));
+    for (let j = 0; j < 4; j++) drum(e, this.kit, j >= 2 ? 'tomLow' : 'snare', at(j), 0.26 + j * 0.06);
+    const next = FUNK[Math.floor(this.pos / 4) % FUNK.length]![0]!;
+    const top = fold(next.root + 72, 69, 80);
+    for (let k = 0; k < 4; k++) this.runNote(top - 4 + k, at(k), 0.22 + k * 0.04, s16);
+    this.ev(this.pos, (time) => this.runNote(top, time, 0.4, this.beat / 2));
+  }
+}
+
+export type BgmSpace = 'lounge' | 'selection' | 'blackjack' | 'poker' | 'mahjong' | 'slot' | 'grand' | 'roulette' | 'baccarat' | 'sicbo' | 'craps';
 
 export interface TrackDef {
   /** 設計書の曲名 */
@@ -1610,4 +2114,5 @@ export const TRACKS: Record<BgmSpace, TrackDef> = {
   roulette: { title: 'ROULETTE TANGO', make: (e, t) => new Tango(e, t), level: 0.68 },
   baccarat: { title: 'BACCARAT BOSSA', make: (e, t) => new Bossa(e, t), level: 0.8 },
   sicbo: { title: 'SIC BO SHANGHAI', make: (e, t) => new Sicbo(e, t), level: 0.76 },
+  craps: { title: 'CRAPS VEGAS FUNK', make: (e, t) => new Funk(e, t), level: 0.51 },
 };
