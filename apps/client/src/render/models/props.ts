@@ -8,7 +8,7 @@ import { MAT, plastic } from './materials';
 import { BOWL_DIMS, bowlDirtyPool, bowlShellGeometry, bowlStainGeometry, bowlStainMaterial } from './bowl';
 import { canvasTexture, JP_FONT, texGrime, texSpill } from './textures';
 
-export type HeldKind = 'bowl' | 'clean' | 'dirty' | 'mop' | 'lostItem' | 'trash' | 'phone' | 'cigarette' | 'tvcamera' | 'handcuffs' | `weapon:${string}`;
+export type HeldKind = 'bowl' | 'clean' | 'dirty' | 'mop' | 'lostItem' | 'trash' | 'phone' | 'cigarette' | 'tvcamera' | 'handcuffs' | 'flute' | 'tray' | `weapon:${string}`;
 
 type Parts = { geo: THREE.BufferGeometry; mat: THREE.Material }[];
 
@@ -166,6 +166,32 @@ function handcuffParts(): Parts {
   });
 }
 
+/** シャンパンのグラス（細い脚のフルート。原点は脚の底。高さ 0.2m。統合カジノ G9 の VIP のラウンジ） */
+function fluteParts(): Parts {
+  return cached('flute', () => {
+    const b = new GeoBuilder();
+    const glass = std('flute-glass', { color: '#e8f0f4', roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.42 });
+    const wine = std('flute-wine', { color: '#f2d27a', emissive: '#8a6a1a', emissiveIntensity: 0.35, roughness: 0.2, transparent: true, opacity: 0.85 });
+    b.add(glass, new THREE.CylinderGeometry(0.03, 0.032, 0.005, 14), { y: 0.0025 });
+    b.add(glass, new THREE.CylinderGeometry(0.0035, 0.0035, 0.085, 6), { y: 0.045 });
+    b.add(glass, new THREE.CylinderGeometry(0.024, 0.012, 0.115, 14, 1, true), { y: 0.145 });
+    b.add(wine, new THREE.CylinderGeometry(0.021, 0.011, 0.08, 14), { y: 0.13 });
+    return b.merged();
+  });
+}
+
+/** 銀のトレーにシャンパンのグラス 2 つ（ウェイター。原点はトレーの底の中心） */
+function trayParts(): Parts {
+  return cached('tray', () => {
+    const b = new GeoBuilder();
+    const silver = std('tray-silver', { color: '#d8dce2', metalness: 0.75, roughness: 0.22 });
+    b.add(silver, new THREE.CylinderGeometry(0.17, 0.165, 0.012, 28), { y: 0.006 });
+    b.add(silver, new THREE.TorusGeometry(0.168, 0.006, 6, 28), { y: 0.013, rx: Math.PI / 2 });
+    for (const p of fluteParts()) for (const [x, z] of [[-0.055, 0.02], [0.05, -0.03]] as const) b.add(p.mat, p.geo.clone(), { x, y: 0.012, z });
+    return b.merged();
+  });
+}
+
 function phoneParts(): Parts {
   return cached('phone', () => {
     const b = new GeoBuilder();
@@ -211,6 +237,10 @@ export function createHeldItem(kind: HeldKind): THREE.Object3D {
       g.rotation.x = -1.1;
       return g;
     }
+    case 'flute':
+      return instantiate(fluteParts(), false);
+    case 'tray':
+      return instantiate(trayParts(), false);
     case 'cigarette': {
       const g = instantiate(cigaretteParts(), false);
       g.rotation.set(0.4, 0.3, 0);

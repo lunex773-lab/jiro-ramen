@@ -90,9 +90,11 @@ describe('地下 2 階の地図', () => {
     expect(ugAreaAt(ugGate('liftB2')!.to)).toBe('market');
   });
 
-  it('高級カジノは広く（30m × 22m）、VIP は 16m × 10m。地下 1 階の広さはそのまま', () => {
+  it('高級カジノは広く（30m × 22m）、VIP は 24m × 14m（統合カジノ G9 で広げた）。地下 1 階の広さはそのまま', () => {
     expect(b2.size * 0.04).toBeGreaterThan(550);
-    expect(vip.size * 0.04).toBeGreaterThan(110);
+    expect(vip.size * 0.04).toBeGreaterThan(200);
+    const vf = UG_MAP.floors.find((f) => f.id === 'vip')!;
+    expect([vf.x1 - vf.x0, vf.z1 - vf.z0]).toEqual([24, 14]);
     expect(b1.size * 0.04).toBeGreaterThan(600);
     // かごと部屋のつなぎ目（開いた扉）には壁がない。闇取引所の東の壁は扉の所だけ開いている
     const walls = ugWalls();

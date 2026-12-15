@@ -344,6 +344,98 @@ describe('地下', () => {
     expect(w.queue.some((x) => x.t === 'res' && x.rid === 'x1')).toBe(false);
   });
 
+  it('VIP（統合カジノ G9）: ラウンジの席に座る・立つ（ほかの人の席には座れない・遠いと座れない・歩くと立つ）。VIP の BJ（¥1億〜）の結果は地下 2 階の人にだけ届く', async () => {
+    const a = await newPlayer('び');
+    const b = await newPlayer('ぷ');
+    const m = await market(a);
+    expect((await callJson(`/api/v1/market/join`, { token: b.token, body: { code: m.code, companyName: '二号店' } })).status).toBe(200);
+    const mstub = env.MARKETS.get(env.MARKETS.idFromName(m.marketId));
+    await runInDurableObject(mstub, (x: MarketRoom) => {
+      const mm = (x as unknown as { market: Parameters<typeof playerCompany>[0] }).market;
+      playerCompany(mm, a.playerId)!.state.money = 1_000_000_000;
+    });
+    const ea = await enter(a, m.marketId);
+    const w = await UgClient.open(m.marketId, ea.body.token);
+    w.send({ t: 'hello', v: UG_PROTOCOL });
+    const wel = await w.next('welcome');
+    const eb = await enter(b, m.marketId);
+    const wb = await UgClient.open(m.marketId, eb.body.token);
+    wb.send({ t: 'hello', v: UG_PROTOCOL });
+    const welB = await wb.next('welcome');
+    const ug = env.UNDERGROUND.get(env.UNDERGROUND.idFromName(m.marketId));
+    type Mem = { x: number; z: number; g: string | null };
+    const place = (pid: string, x: number, z: number) =>
+      runInDurableObject(ug, (o: unknown) => {
+        const me = (o as { members: Map<string, Mem> }).members.get(pid)!;
+        me.x = x;
+        me.z = z;
+        me.g = null;
+      });
+    const mem = (pid: string) => runInDurableObject(ug, (o: unknown) => ({ ...(o as { members: Map<string, Mem> }).members.get(pid)! }));
+    const L = UG_MAP.vip.lounge;
+    // VIP の外（地下 1 階）からは座れない
+    w.send({ t: 'lounge', rid: 'l0', seat: 0 });
+    const out = await w.next('res', (x) => x.rid === 'l0');
+    expect([out.ok, out.reason]).toEqual([false, 'VIP のラウンジの席です']);
+    // VIP の中の、席の前へ。座ると席へ移り、座った姿になる
+    await place(wel.you, L[0]!.stand.x, L[0]!.stand.z);
+    w.send({ t: 'lounge', rid: 'l1', seat: 0 });
+    expect((await w.next('res', (x) => x.rid === 'l1')).ok).toBe(true);
+    const c1 = await w.next('correct');
+    expect([c1.x, c1.z]).toEqual([L[0]!.x, L[0]!.z]);
+    expect(await mem(wel.you)).toMatchObject({ x: L[0]!.x, z: L[0]!.z, g: 'sit' });
+    // ほかの人は同じ席に座れない。遠い席にも座れない
+    await place(welB.you, L[0]!.stand.x, L[0]!.stand.z + 0.4);
+    wb.send({ t: 'lounge', rid: 'm1', seat: 0 });
+    expect((await wb.next('res', (x) => x.rid === 'm1')).reason).toBe('ほかの方が座っています');
+    wb.send({ t: 'lounge', rid: 'm2', seat: 6 });
+    expect((await wb.next('res', (x) => x.rid === 'm2')).reason).toBe('席に近づいてください');
+    wb.send({ t: 'lounge', rid: 'm3', seat: 1 });
+    expect((await wb.next('res', (x) => x.rid === 'm3')).ok).toBe(true);
+    // 座っている間のジェスチャーは座ったまま（立つ動きにしない）
+    w.send({ t: 'gesture', g: 'clap' });
+    await sleep(150);
+    expect((await mem(wel.you)).g).toBe('sit');
+    // 歩こうとすると、席の前の立つ所へ出る
+    w.send({ t: 'pos', x: L[0]!.x + 0.2, z: L[0]!.z, yaw: 0, mv: true });
+    const c2 = await w.next('correct');
+    expect([c2.x, c2.z]).toEqual([L[0]!.stand.x, L[0]!.stand.z]);
+    expect(await mem(wel.you)).toMatchObject({ x: L[0]!.stand.x, z: L[0]!.stand.z, g: null });
+    // 立つ（-1）: 座っていない人は何も起きない。座っている人は立つ所へ
+    wb.send({ t: 'lounge', rid: 'm4', seat: -1 });
+    expect((await wb.next('res', (x) => x.rid === 'm4')).ok).toBe(true);
+    const c3 = await wb.next('correct', (x) => x.x === L[1]!.stand.x);
+    expect(c3.z).toBe(L[1]!.stand.z);
+    // 形の不正な操作は無視する（答えない）
+    w.send({ t: 'lounge', rid: 'x1', seat: 7 });
+    w.send({ t: 'lounge', rid: 'x2', seat: 0.5 });
+    // VIP の BJ（¥1億〜）: 勝負の結果は、地下 2 階にいる人だけに届く（地下 1 階の人には届かない）
+    await place(welB.you, 0, 5);
+    await runInDurableObject(ug, (x: unknown) => {
+      const r = x as { members: Map<string, Mem>; casino: { recs: Map<string, { t: { shoe: number[]; shoeSize: number } }> } };
+      const t = r.casino.recs.get('vbj1')!.t;
+      t.shoe = [...new Array(100).fill(6), 6, 8, 9, 9];
+      t.shoeSize = 312;
+    });
+    const seat = UG_MAP.tables.find((t) => t.id === 'vbj1')!.seats[1]!;
+    await place(wel.you, seat.x - 0.6, seat.z);
+    w.send({ t: 'table', rid: 's1', table: 'vbj1', op: { k: 'sit' } });
+    expect((await w.next('res', (x) => x.rid === 's1')).ok).toBe(true);
+    w.send({ t: 'table', rid: 'b0', table: 'vbj1', op: { k: 'bet', amount: 99_000_000 } });
+    expect((await w.next('res', (x) => x.rid === 'b0')).ok).toBe(false);
+    w.send({ t: 'table', rid: 'b1', table: 'vbj1', op: { k: 'bet', amount: 100_000_000 } });
+    expect((await w.next('res', (x) => x.rid === 'b1')).ok).toBe(true);
+    await w.next('table', (x) => x.view.id === 'vbj1' && x.view.phase === 'playing', 8000);
+    w.send({ t: 'table', rid: 'a1', table: 'vbj1', op: { k: 'act', action: 'stand' } });
+    expect((await w.next('res', (x) => x.rid === 'a1')).ok).toBe(true);
+    const vr = await w.next('vres', () => true, 8000);
+    expect(vr).toEqual({ t: 'vres', tb: 'vbj1', r: [{ pid: a.playerId, name: ea.body.companyName, net: 100_000_000 }] });
+    await w.next('money', (x) => x.money === 1_100_000_000, 8000);
+    await sleep(300);
+    expect(wb.queue.filter((x) => x.t === 'vres')).toHaveLength(0);
+    expect(w.queue.some((x) => x.t === 'res' && (x.rid === 'x1' || x.rid === 'x2'))).toBe(false);
+  });
+
   it('ブラックジャック: 台に座って賭け、配られ、スタンドすると精算され、配当が会社のお金に入る（賭け金・配当は市場の会社の取引に残る）', async () => {
     const a = await newPlayer('か');
     const m = await market(a);

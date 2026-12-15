@@ -103,7 +103,8 @@ describe('地下の地図', () => {
   });
 
   it('高級カジノの高額テーブル（統合カジノ G4・オーナーの決定 Q11）: BJ ¥100,000・¥1,000,000、ポーカー ¥1,000,000/2,000,000、1 コイン ¥10,000 のスロット 3 機種 × 1 台。どれも地下 2 階の高級カジノの中', () => {
-    const b2 = UG_MAP.tables.filter((t) => ugLevelOf(t.pos) === 2);
+    // VIP の専用の台（G9）は別のテスト
+    const b2 = UG_MAP.tables.filter((t) => ugLevelOf(t.pos) === 2 && ugAreaAt(t.pos) === 'grand');
     expect(b2.filter((t) => t.game === 'blackjack').map((t) => [t.id, t.minBet, t.seats.length])).toEqual([
       ['gbj1', 100_000, 4],
       ['gbj2', 1_000_000, 4],
@@ -129,7 +130,7 @@ describe('地下の地図', () => {
   });
 
   it('高級カジノのルーレット（統合カジノ G5・オーナーの決定 2026-12-11）: 1 台・最低 ¥1,000,000・4 席。中央の手前の西（BJ の側）で、赤い通路（x −1.5〜1.5）をふさがない。席には歩いて行ける', () => {
-    const rl = UG_MAP.tables.filter((t) => t.game === 'roulette');
+    const rl = UG_MAP.tables.filter((t) => t.game === 'roulette' && ugAreaAt(t.pos) !== 'vip');
     expect(rl.map((t) => [t.id, t.minBet, t.seats.length, t.pos])).toEqual([['grl1', 1_000_000, 4, { x: -4.5, z: UG_B2_Z + 9.5 }]]);
     const t = rl[0]!;
     expect(ugLevelOf(t.pos)).toBe(2);
@@ -152,7 +153,7 @@ describe('地下の地図', () => {
   });
 
   it('高級カジノのバカラ（統合カジノ G6・オーナーの決定 2026-12-11）: 1 台・最低 ¥1,000,000・4 席。中央の手前の東（ルーレットの向かい）で、赤い通路をふさがない。席には歩いて行ける', () => {
-    const bc = UG_MAP.tables.filter((t) => t.game === 'baccarat');
+    const bc = UG_MAP.tables.filter((t) => t.game === 'baccarat' && ugAreaAt(t.pos) !== 'vip');
     expect(bc.map((t) => [t.id, t.minBet, t.seats.length, t.pos])).toEqual([['gbc1', 1_000_000, 4, { x: 4.5, z: UG_B2_Z + 9.5 }]]);
     const t = bc[0]!;
     const rl = UG_MAP.tables.find((x) => x.id === 'grl1')!;
@@ -175,7 +176,7 @@ describe('地下の地図', () => {
   });
 
   it('高級カジノのシックボー（統合カジノ G7・オーナーの決定 2026-12-15）: 1 台・最低 ¥1,000,000・4 席。中央の 2 段目の西（ルーレットの奥）で、赤い通路をふさがない。2 段目の東は空けておく。席には歩いて行ける', () => {
-    const sb = UG_MAP.tables.filter((t) => t.game === 'sicbo');
+    const sb = UG_MAP.tables.filter((t) => t.game === 'sicbo' && ugAreaAt(t.pos) !== 'vip');
     expect(sb.map((t) => [t.id, t.minBet, t.seats.length, t.pos])).toEqual([['gsb1', 1_000_000, 4, { x: -4.5, z: UG_B2_Z + 16.5 }]]);
     const t = sb[0]!;
     const rl = UG_MAP.tables.find((x) => x.id === 'grl1')!;
@@ -206,7 +207,7 @@ describe('地下の地図', () => {
   });
 
   it('高級カジノのクラップス（統合カジノ G8・オーナーの決定 2026-12-15）: 1 台・最低 ¥1,000,000・4 席。中央の 2 段目の東（シックボーの向かい）で、赤い通路をふさがない。席には歩いて行ける', () => {
-    const cr = UG_MAP.tables.filter((t) => t.game === 'craps');
+    const cr = UG_MAP.tables.filter((t) => t.game === 'craps' && ugAreaAt(t.pos) !== 'vip');
     expect(cr.map((t) => [t.id, t.minBet, t.seats.length, t.pos])).toEqual([['gcr1', 1_000_000, 4, { x: 4.5, z: UG_B2_Z + 16.5 }]]);
     const t = cr[0]!;
     const sb = UG_MAP.tables.find((x) => x.id === 'gsb1')!;
@@ -232,5 +233,83 @@ describe('地下の地図', () => {
     const ok = reachable(ugGate('liftB1')!.to);
     const G = 0.2;
     for (const p of t.seats) expect(ok.has(`${Math.round(p.x / G)},${Math.round(p.z / G)}`), `${p.x},${p.z}`).toBe(true);
+  });
+
+  it('VIP の専用の台（統合カジノ G9・オーナーの決定 2026-12-15）: BJ・ルーレットは最低 ¥1億、ポーカーはブラインド ¥5,000万/1億。台ごとに名前のある専属ディーラー。どの席にも VIP の入口から歩いて行ける', () => {
+    const vip = UG_MAP.tables.filter((t) => ugAreaAt(t.pos) === 'vip');
+    expect(vip.map((t) => [t.id, t.game, t.minBet ?? null, t.blinds ?? null, t.seats.length])).toEqual([
+      ['vrl1', 'roulette', 100_000_000, null, 4],
+      ['vbj1', 'blackjack', 100_000_000, null, 4],
+      ['vpk1', 'holdem', null, [50_000_000, 100_000_000], 6],
+    ]);
+    // 名前は台ごとに違い、ディーラーの NPC の名前にもなる。地下 1 階・高級カジノの台には専属ディーラーはいない
+    expect(new Set(vip.map((t) => t.host?.name)).size).toBe(3);
+    for (const t of vip) expect(UG_MAP.npcs.find((n) => n.id === `dealer:${t.id}`)?.name).toBe(t.host!.name);
+    expect(UG_MAP.tables.filter((t) => ugAreaAt(t.pos) !== 'vip' && t.host)).toEqual([]);
+    const ok = reachable(ugGate('vipIn')!.to);
+    const G = 0.2;
+    const boxes = vip.map((t) => tableRect(t));
+    for (const t of vip) {
+      expect(ugLevelOf(t.pos)).toBe(2);
+      // 台・ディーラー・席は VIP の部屋の中で、壁・ラウンジの家具にかからない
+      for (const p of [...t.seats, t.dealer!]) expect(ugAreaAt(p), t.id).toBe('vip');
+      for (const p of t.seats) expect(near(ok, p, 0.9), `${t.id} ${p.x},${p.z}`).toBe(true);
+      // ディーラーは台の向こうに立てる（人の半径だけ空いている）
+      expect(UG_MAP.obstacles.filter((o) => o !== tableRect(t) && t.dealer!.x > o.x0 - R && t.dealer!.x < o.x1 + R && t.dealer!.z > o.z0 - R && t.dealer!.z < o.z1 + R).length, t.id).toBe(0);
+    }
+    // 台どうしは重ならず、入口からまっすぐ北の紋章までの通路（x −1.5〜1.5）をふさがない
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i]!;
+        const b = boxes[j]!;
+        expect(a.x1 < b.x0 || b.x1 < a.x0 || a.z1 < b.z0 || b.z1 < a.z0).toBe(true);
+      }
+      expect(boxes[i]!.x1 < -1.5 || boxes[i]!.x0 > 1.5).toBe(true);
+    }
+    // 後で決める台の場所（敷物だけ）も、ほかの台・家具とは離れている
+    for (const p of UG_MAP.vip.spots) {
+      expect(ugAreaAt(p)).toBe('vip');
+      for (const b of boxes) expect(p.x < b.x0 - 1.6 || p.x > b.x1 + 1.6 || p.z < b.z0 - 1.6 || p.z > b.z1 + 1.6).toBe(true);
+      expect(ugWalkable(p, 1.2)).toBe(true);
+    }
+  });
+
+  it('VIP のラウンジ（統合カジノ G9）: 7 席。座る所はソファ・椅子の上で、立つ所は歩ける所（VIP の入口から行ける）。ウェイターの道は家具を通らない', () => {
+    const seats = UG_MAP.vip.lounge;
+    expect(seats.length).toBe(7);
+    const furniture = [...UG_MAP.vip.sofas, ...UG_MAP.vip.armchairs];
+    const inRect = (p: Vec2, r: { x0: number; z0: number; x1: number; z1: number }, pad = 0) => p.x > r.x0 - pad && p.x < r.x1 + pad && p.z > r.z0 - pad && p.z < r.z1 + pad;
+    const ok = reachable(ugGate('vipIn')!.to);
+    const G = 0.2;
+    for (const [i, s] of seats.entries()) {
+      // 座る所はどれかのソファ・椅子の上（ほかの席と 0.8m 以上離れている）
+      expect(furniture.some((r) => inRect(s, r)), `${i}`).toBe(true);
+      for (const [j, o] of seats.entries()) if (j !== i) expect(Math.hypot(o.x - s.x, o.z - s.z)).toBeGreaterThan(0.8);
+      // 正面（yaw の向き）に立つ所がある（座る所から 0.5〜1.3m）
+      const d = Math.hypot(s.stand.x - s.x, s.stand.z - s.z);
+      expect(d).toBeGreaterThan(0.5);
+      expect(d).toBeLessThan(1.3);
+      const dot = (Math.sin(s.yaw) * (s.stand.x - s.x) + Math.cos(s.yaw) * (s.stand.z - s.z)) / d;
+      expect(dot, `${i}`).toBeGreaterThan(0.9);
+      expect(ugWalkable(s.stand, R), `${i}`).toBe(true);
+      expect(ok.has(`${Math.round(s.stand.x / G)},${Math.round(s.stand.z / G)}`), `${i}`).toBe(true);
+      // ウェイターの道: 待つ所から始まり、席の立つ所で終わる。どの区間も家具・台・壁を通らない（体の半径 0.2m）
+      expect(s.route[0]).toEqual(UG_MAP.vip.waiter.home);
+      expect(s.route[s.route.length - 1]).toEqual(s.stand);
+      for (let k = 0; k + 1 < s.route.length; k++) {
+        const a = s.route[k]!;
+        const b = s.route[k + 1]!;
+        const n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.05);
+        for (let m = 0; m <= n; m++) {
+          const p = { x: a.x + ((b.x - a.x) * m) / n, z: a.z + ((b.z - a.z) * m) / n };
+          expect(ugWalkable(p, 0.2), `${i} ${p.x.toFixed(2)},${p.z.toFixed(2)}`).toBe(true);
+        }
+      }
+    }
+    // ウェイターは VIP のラウンジに立っている
+    const w = UG_MAP.npcs.find((n) => n.role === 'waiter')!;
+    expect(w.pos).toEqual(UG_MAP.vip.waiter.home);
+    expect(ugAreaAt(w.pos)).toBe('vip');
+    expect(ugWalkable(w.pos, 0.2)).toBe(true);
   });
 });

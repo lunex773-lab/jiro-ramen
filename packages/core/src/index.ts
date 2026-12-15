@@ -80,6 +80,7 @@ export * from './market-missile';
 export * from './net';
 export * from './underground/map';
 export * from './underground/protocol';
+export * from './underground/vip';
 export * from './underground/market-link';
 export * from './underground/blackmarket';
 export * from './underground/blackjack';

@@ -60,7 +60,9 @@ export interface CharacterOpts {
   seed: number;
   color?: string;
   /** 見た目の指定（珍しい客）。なければ seed から決まる */
-  look?: 'blonde_woman' | 'boyfriend' | 'police' | 'alien' | 'bear' | 'bartender' | 'croupier' | 'merchant' | null;
+  look?: 'blonde_woman' | 'boyfriend' | 'police' | 'alien' | 'bear' | 'bartender' | 'croupier' | 'vip_dealer' | 'waiter' | 'merchant' | null;
+  /** 体つき（女性か）の指定。なければ seed から決まる（VIP の専属ディーラー。統合カジノ G9） */
+  female?: boolean;
 }
 // 従業員（kind 'employee'）の制服・小物は seed から staffLook で決まる（経営メニューの説明と同じ）
 
@@ -238,7 +240,7 @@ function chooseLook(o: CharacterOpts): Look {
   const r = makeRng(o.seed * 7 + 13 + (o.kind === 'customer' ? 0 : 1000));
   const sl = o.kind === 'employee' ? staffLook(o.seed) : null;
   const female0 = o.kind === 'customer' ? r() < 0.2 : r() < 0.25;
-  const female = sl ? sl.female : female0;
+  const female = o.female ?? (sl ? sl.female : female0);
   const s = female ? rr(r, 0.9, 0.98) : rr(r, 0.95, 1.07);
   const w = rr(r, 0.88, 1.22);
   const skin = weighted(r, SKIN, SKIN_W);
@@ -344,6 +346,32 @@ function chooseLook(o: CharacterOpts): Look {
       look.shoes = '#060606';
       look.hair = female ? 'bob' : 'side';
       look.hairColor = '#16100c';
+      look.glasses = false;
+      look.backpack = null;
+      look.longSleeve = true;
+    } else if (o.look === 'vip_dealer') {
+      // VIP の専属ディーラー（統合カジノ G9）: アイボリーのディナージャケット、白いシャツ、黒の蝶ネクタイ。女性は長い髪をまとめずに
+      look.outfit = 'suit';
+      look.top = '#ece4d2';
+      look.top2 = '#fbfaf6';
+      look.tie = '#0e0e10';
+      look.pants = '#0b0b0f';
+      look.shoes = '#050505';
+      look.hair = female ? 'long' : 'side';
+      look.hairColor = female ? '#3a2416' : '#17110c';
+      look.glasses = false;
+      look.backpack = null;
+      look.longSleeve = true;
+    } else if (o.look === 'waiter') {
+      // VIP のウェイター（統合カジノ G9）: 黒のジャケット、白いシャツ、ボルドーの蝶ネクタイ
+      look.outfit = 'suit';
+      look.top = '#16161a';
+      look.top2 = '#f4f2ec';
+      look.tie = '#6e1022';
+      look.pants = '#101014';
+      look.shoes = '#070707';
+      look.hair = female ? 'bob' : 'side';
+      look.hairColor = '#1d140e';
       look.glasses = false;
       look.backpack = null;
       look.longSleeve = true;
@@ -1075,7 +1103,7 @@ export function createCharacter(opts: CharacterOpts): CharacterModel {
     const headYaw = pose === 'chat' ? Math.sin(t * 0.35 + opts.seed * 5) * 0.7 : Math.sin(t * 0.5 + opts.seed * 3) * (pose === 'stand' ? 0.25 : 0.05);
     setRot(target, B.head, headX, headYaw, 0);
     // 腕
-    const holding = heldKind === 'bowl' || heldKind === 'clean' || heldKind === 'dirty';
+    const holding = heldKind === 'bowl' || heldKind === 'clean' || heldKind === 'dirty' || heldKind === 'tray';
     if (pose === 'eat' && eatM) {
       // 右手（箸）の高さと、左手で丼を持ち上げる量。食べ終わったら箸を置いて手を膝へ
       const r = eatM.handR;
@@ -1103,6 +1131,14 @@ export function createCharacter(opts: CharacterOpts): CharacterModel {
       setRot(target, B.foreL, -0.75, 0, 0);
       setRot(target, B.armR, -0.75 - lift * 0.35, 0, 0.25);
       setRot(target, B.foreR, -1.25 - lift * 0.55, 0, 0);
+    } else if (pose === 'sit' && heldKind === 'flute') {
+      // VIP のラウンジ（統合カジノ G9）: 右手でシャンパンのグラスを胸の前に持ち、ときどき口元へ運ぶ
+      const sip = Math.max(0, Math.sin(t * 0.45 + opts.seed)) ** 6;
+      setRot(target, B.armL, -0.5, 0, -0.18);
+      setRot(target, B.foreL, -0.9, 0, 0);
+      setRot(target, B.armR, -0.55 - sip * 0.5, 0, 0.16 + sip * 0.12);
+      setRot(target, B.foreR, -1.25 - sip * 0.85, 0, 0);
+      if (sip > 0.3) setRot(target, B.head, headX - sip * 0.25, 0, 0);
     } else if (pose === 'sit') {
       setRot(target, B.armL, -0.55, 0, -0.18);
       setRot(target, B.foreL, -0.95, 0, 0);
@@ -1467,6 +1503,15 @@ export function createCharacter(opts: CharacterOpts): CharacterModel {
       if (kind === 'clean' || kind === 'dirty') {
         obj.position.set(0, 0, 0);
         heldAnchor.add(obj);
+      } else if (kind === 'tray') {
+        // 銀のトレー（両手で胸の前に。ウェイター）
+        obj.position.set(0, -0.06 * s, 0.02);
+        heldAnchor.add(obj);
+      } else if (kind === 'flute') {
+        // シャンパンのグラス（右手。手の向きに合わせて立てる: 座って胸の前に持った形で上を向く）
+        obj.position.set(0, -0.03, 0.02);
+        obj.rotation.x = 1.8;
+        handR.add(obj);
       } else if (kind === 'handcuffs') {
         // 手錠は胸の前（両手を前に出した姿勢で使う）
         obj.position.set(0, -0.08 * s, 0.06);

@@ -30,7 +30,8 @@ import type { TradeGive } from './trade';
 // 9: 高級カジノのバカラ（台 gbc1・賭けをまとめて送る・開けた合図の操作 baccarat・台の画面。統合カジノ G6 2026-12-11）
 // 10: 高級カジノのシックボー（台 gsb1・賭けをまとめて送る操作 sicbo・台の画面。統合カジノ G7 2026-12-15）
 // 11: 高級カジノのクラップス（台 gcr1・賭けをまとめて送る・下げる・投げる操作 craps・台の画面。統合カジノ G8 2026-12-15）
-export const UG_PROTOCOL = 11;
+// 12: VIP の専用の台（vrl1・vbj1・vpk1）・ラウンジの席に座る／立つ（lounge）・VIP の台の勝負の結果（vres。専属ディーラーの拍手）（統合カジノ G9 2026-12-15）
+export const UG_PROTOCOL = 12;
 /** 地下に同時にいられる人数（オーナーの設計書 4-1） */
 export const UG_MAX_MEMBERS = 16;
 /** 位置を送る・配る間隔（秒） */
@@ -97,6 +98,8 @@ export type UgClientMsg =
   | { t: 'menu'; q: 'me' }
   /** ☰ メニュー（統合カジノ G3）: 最近の大当たり */
   | { t: 'menu'; q: 'wins' }
+  /** VIP のラウンジの席（UG_MAP.vip.lounge の番号）に座る。-1 で立つ（統合カジノ G9）。座れたかは res で返す */
+  | { t: 'lounge'; rid: string; seat: number }
   | { t: 'leave' };
 
 export type UgServerMsg =
@@ -125,7 +128,16 @@ export type UgServerMsg =
   | { t: 'menu'; q: 'me'; me: CsMe }
   | { t: 'menu'; q: 'wins'; wins: BigWin[] }
   /** 大当たり（統合カジノ G3。地下にいる全員に一度だけ。スロットの JP は今までどおり jackpot で知らせる） */
-  | { t: 'bigwin'; w: BigWin };
+  | { t: 'bigwin'; w: BigWin }
+  /** VIP の台の 1 回の勝負の結果（統合カジノ G9。地下 2 階にいる人だけに。専属ディーラーが大きな勝ちに拍手する。net は戻った額 − 賭けた額） */
+  | { t: 'vres'; tb: string; r: UgVipResult[] };
+
+/** VIP の台の勝負の結果（人ごと） */
+export interface UgVipResult {
+  pid: string;
+  name: string;
+  net: number;
+}
 
 export type UgByeCode = 'full' | 'replaced' | 'version' | 'left' | 'closed' | 'idle';
 

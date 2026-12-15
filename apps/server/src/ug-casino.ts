@@ -31,6 +31,7 @@ import {
   bigWinList,
   bigWinPush,
   ugLevelOf,
+  ugIsVipTable,
   bjRoundResults,
   chRoundResults,
   csFee,
@@ -209,6 +210,7 @@ import {
   type UgTableOp,
   type UgTableView,
   type BigWin,
+  type UgVipResult,
 } from '@jiro/core';
 import { log } from './util';
 
@@ -310,6 +312,8 @@ export interface CasinoHooks {
   onJackpot?(name: string, coins: number, machine: string, at: number, yen: number): void;
   /** 大当たり（統合カジノ G3。地下の全員に一度だけ。MEGA WIN 以上は地上の市場にも） */
   onBigWin?(w: BigWin): void;
+  /** VIP の台の 1 回の勝負の結果（統合カジノ G9。専属ディーラーの拍手の合図。記録と同じく確定した時に 1 回だけ） */
+  onVipResult?(table: string, results: UgVipResult[]): void;
 }
 
 export type TableOpResult = { ok: boolean; reason?: string; money?: number; seat?: number };
@@ -1493,6 +1497,7 @@ export class UgCasino {
     if (results.length > 0) this.dirty = true;
     const def = ugTable(table);
     const lv = def ? ugLevelOf(def.pos) : 1;
+    if (results.length > 0 && ugIsVipTable(def)) this.hooks.onVipResult?.(table, results.map((r) => ({ pid: r.pid, name: r.name, net: Math.floor(r.net) })));
     for (const r of results) {
       const k = bigWinFor(lv, r.net, game);
       if (!k) continue;

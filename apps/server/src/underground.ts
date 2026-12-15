@@ -34,6 +34,9 @@ import {
   ugTable,
   ugLevelOf,
   ugWalkable,
+  ugAreaAt,
+  ugLoungeNear,
+  ugLoungeSeatAt,
   UG_IDLE_MS,
   type UgGateCode,
   type UgGateId,
@@ -168,6 +171,14 @@ export class UndergroundRoom extends DurableObject<Env> {
         this.broadcast({ t: 'bigwin', w });
         if (w.k !== 'jp' && bigWinToMarket(w)) void this.marketJackpot(w.name, w.yen, w.at, { k: w.k === 'jackpot' ? 'jackpot' : 'mega', game: UG_GAME_NAME[w.game], lv: w.lv });
       },
+      // VIP の台の勝負の結果（統合カジノ G9）: 専属ディーラーの拍手の合図。地下 2 階にいる人にだけ（地下 1 階には VIP のことを出さない）
+      onVipResult: (tb, r) => {
+        for (const ws of this.ctx.getWebSockets()) {
+          const a = this.att(ws);
+          const m = a?.hello ? this.members.get(a.pid) : undefined;
+          if (m && ugLevelOf(m) === 2) this.send(ws, { t: 'vres', tb, r });
+        }
+      },
       onUnseat: (pid, cid) => {
         const m = this.members.get(pid);
         if (m && m.g === 'sit') {
@@ -275,6 +286,22 @@ export class UndergroundRoom extends DurableObject<Env> {
     if (msg.t === 'hb') return;
     switch (msg.t) {
       case 'pos': {
+        // VIP のラウンジの席に座ったまま歩こうとした: 立つ所へ出してから動かす（席はソファの中なので、そのままでは動けない）
+        if (msg.mv && me.g === 'sit' && ugLoungeSeatAt(me) >= 0) {
+          this.loungeStand(ws, a, me);
+          return;
+        }
+        // 同じ所のまま向きだけ変えた（座って見回す。ラウンジ・台の席はソファ・台の箱の中なので、歩ける所の確かめをすると戻し続けてしまう）
+        if (!msg.mv && Math.abs(msg.x - me.x) < 0.02 && Math.abs(msg.z - me.z) < 0.02) {
+          me.yaw = msg.yaw;
+          me.mv = false;
+          me.posAt = now;
+          me.dirty = true;
+          a.yaw = msg.yaw;
+          ws.serializeAttachment(a);
+          this.startLoop();
+          return;
+        }
         // 通信の揺れで位置がまとめて届くこともあるので、送る間隔（0.25 秒）より短くは見ない
         const dt = Math.min(1, Math.max(UG_POS_INTERVAL, (now - me.posAt) / 1000));
         const maxD = BALANCE.player.walkSpeed * BALANCE.player.speedTolerance * dt + 0.2;
@@ -301,6 +328,8 @@ export class UndergroundRoom extends DurableObject<Env> {
         return;
       }
       case 'gesture': {
+        // ラウンジの席に座っている間は、座ったまま（立つ動きにするとソファの中に立ってしまう）
+        if (me.g === 'sit' && ugLoungeSeatAt(me) >= 0) return;
         me.g = msg.g;
         me.gs = ++this.gestureSeq;
         const sec = UG_GESTURES[msg.g].sec;
@@ -342,6 +371,44 @@ export class UndergroundRoom extends DurableObject<Env> {
           me.dirty = true;
         }
         this.send(ws, { t: 'res', rid: msg.rid, ok: r.ok, reason: r.reason, money: r.money });
+        this.startLoop();
+        return;
+      }
+      case 'lounge': {
+        // VIP のラウンジの席（統合カジノ G9）: 座る（-1 は立つ）。席はサーバーが決める（ほかの人が座っている席には座れない）
+        if (msg.seat < 0) {
+          if (me.g === 'sit' && ugLoungeSeatAt(me) >= 0) this.loungeStand(ws, a, me);
+          this.send(ws, { t: 'res', rid: msg.rid, ok: true });
+          return;
+        }
+        const seat = UG_MAP.vip.lounge[msg.seat];
+        let reason: string | null = null;
+        if (!seat) reason = 'その席はありません';
+        else if (ugAreaAt(me) !== 'vip') reason = 'VIP のラウンジの席です';
+        else if (this.casino.isSeated(a.pid)) reason = '台の席を立ってから座ってください';
+        else if (!ugLoungeNear(msg.seat, me, 0.6)) reason = '席に近づいてください';
+        else if ([...this.members.values()].some((m) => m !== me && m.g === 'sit' && ugLoungeSeatAt(m) === msg.seat)) reason = 'ほかの方が座っています';
+        if (reason || !seat) {
+          this.send(ws, { t: 'res', rid: msg.rid, ok: false, reason: reason ?? undefined });
+          return;
+        }
+        me.x = seat.x;
+        me.z = seat.z;
+        me.yaw = seat.yaw;
+        me.mv = false;
+        me.g = 'sit';
+        me.gUntil = 0;
+        me.gs = ++this.gestureSeq;
+        me.posAt = now;
+        me.dirty = true;
+        a.x = seat.x;
+        a.z = seat.z;
+        a.yaw = seat.yaw;
+        a.g = 'sit';
+        a.gs = me.gs;
+        ws.serializeAttachment(a);
+        this.send(ws, { t: 'correct', x: seat.x, z: seat.z });
+        this.send(ws, { t: 'res', rid: msg.rid, ok: true });
         this.startLoop();
         return;
       }
@@ -484,6 +551,25 @@ export class UndergroundRoom extends DurableObject<Env> {
    * 扉を使う: 扉の近くにいて席に着いていなければ、条件（隠しエレベーター: 総資産 1 億円以上、VIP: 100 億円以上と今日の入場料）を
    * 市場の DO で確かめ、通れれば向こう側へ位置を移す（端末が勝手に移っても、位置の確かめで戻される）
    */
+  /** VIP のラウンジの席を立つ: 席の前の立つ所へ出す（統合カジノ G9） */
+  private loungeStand(ws: WebSocket, a: Attachment, me: Member): void {
+    const seat = UG_MAP.vip.lounge[ugLoungeSeatAt(me)];
+    if (!seat) return;
+    me.x = seat.stand.x;
+    me.z = seat.stand.z;
+    me.mv = false;
+    me.g = null;
+    me.gUntil = 0;
+    me.posAt = Date.now();
+    me.dirty = true;
+    a.x = me.x;
+    a.z = me.z;
+    a.g = null;
+    ws.serializeAttachment(a);
+    this.send(ws, { t: 'correct', x: me.x, z: me.z });
+    this.startLoop();
+  }
+
   private async useGate(ws: WebSocket, a: Attachment, id: UgGateId, pay: boolean): Promise<{ ok: boolean; reason?: string; money?: number; gate?: UgGateInfo & { code?: UgGateCode } }> {
     const g = ugGate(id);
     const me = this.members.get(a.pid);
@@ -840,6 +926,10 @@ export function parseUgMsg(v: unknown): UgClientMsg | null {
       if (v.q === 'me') return { t: 'menu', q: 'me' };
       if (v.q === 'wins') return { t: 'menu', q: 'wins' };
       return v.q === 'rank' && (v.period === 'week' || v.period === 'last' || v.period === 'life') ? { t: 'menu', q: 'rank', period: v.period } : null;
+    case 'lounge':
+      return typeof v.rid === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v.rid) && typeof v.seat === 'number' && Number.isInteger(v.seat) && v.seat >= -1 && v.seat < UG_MAP.vip.lounge.length
+        ? { t: 'lounge', rid: v.rid, seat: v.seat }
+        : null;
     case 'leave':
       return { t: 'leave' };
     default:
