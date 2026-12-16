@@ -231,7 +231,8 @@ export class PitfallCorner {
   }
 
   private startMat(): THREE.MeshStandardMaterial {
-    const m = (this.start ??= new THREE.MeshStandardMaterial({ color: '#6f8fb0', emissive: '#2a5a90', emissiveIntensity: 0.45, roughness: 0.6 }));
+    // スタートの行は緑の石（台の画面と同じ。ほんのり緑に光って消えるをくり返す）
+    const m = (this.start ??= new THREE.MeshStandardMaterial({ color: '#7fa486', emissive: '#2fd06a', emissiveIntensity: 0, roughness: 0.6 }));
     return m;
   }
   private start: THREE.MeshStandardMaterial | null = null;
@@ -250,6 +251,7 @@ export class PitfallCorner {
   update(dt: number): void {
     this.time += dt;
     const now = this.time;
+    if (this.start) this.start.emissiveIntensity = (0.5 - 0.5 * Math.cos((now / 2.6) * Math.PI * 2)) ** 1.6 * 0.55;
     for (const e of this.tables.values()) {
       const play = e.phase === 'placing' || e.phase === 'countdown' || e.phase === 'attack';
       for (const tc of e.torches) {

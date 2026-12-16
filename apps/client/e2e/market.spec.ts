@@ -4164,8 +4164,15 @@ test('ピットフォール（2026-12-15・盤は横 8・縦 10 に 2026-12-16�
   await expect(pf.locator('[data-pf-banner]')).toContainText(/[123]/);
   await shot(page, 'pf-5-countdown');
   await page.waitForTimeout(Math.max(0, t.deadline - Date.now()) + 50);
+  // 効果音の記録を空にしておく（スタートのマスの光の音を数える）
+  const pfSfx = () => page.evaluate(() => [...((window as unknown as { __jiro: { ug: { sfx: { log: string[] } } | null } }).__jiro.ug?.sfx.log ?? [])]);
+  const pfSfxClear = () => page.evaluate(() => void (window as unknown as { __jiro: { ug: { sfx: { log: string[] } } | null } }).__jiro.ug?.sfx.log.splice(0));
+  await pfSfxClear();
   pfTick(t, Date.now(), rand, uid);
   expect(t.phase).toBe('attack');
+  // 1 回目の盤は A1（スタートのマスの上）に罠がないので、スタートのマスは光らない
+  expect(t.runs[me]!.last).toMatchObject({ cell: PF.start, glow: false });
+  expect(t.runs[me]!.warnings).toBe(0);
   view();
   await expect(pf.locator('[data-pf-phase]')).toHaveText('ゴールを目指してください');
   await expect(pf.locator('[data-pf-pos]')).toHaveText('スタート');
@@ -4173,6 +4180,7 @@ test('ピットフォール（2026-12-15・盤は横 8・縦 10 に 2026-12-16�
   await expect(pf.locator('[data-pf-stats]')).toHaveCount(0);
   await expect(pf.locator('[data-pf-attack]')).not.toContainText(/歩数|光った|フェイク|時間/);
   await page.waitForTimeout(700);
+  expect(await pfSfx()).not.toContain('pfGlow');
   await shot(page, 'pf-6-attack-start');
   // 攻略の途中で席を立つのは 2 回押す（1 回目は知らせだけ）
   await pf.locator('[data-pf-leave]').click();
@@ -4244,10 +4252,21 @@ test('ピットフォール（2026-12-15・盤は横 8・縦 10 に 2026-12-16�
   expect(pfConfirm(t, 'u2', { normal: [8, 18, 27, 36, 45], stealth: 10, fake: 11 }, Date.now())).toBeNull();
   view();
   await page.waitForTimeout(Math.max(0, t.deadline - Date.now()) + 50);
+  await pfSfxClear();
   pfTick(t, Date.now(), rand, uid);
+  // スタートのマスでも光る（オーナーの確認 2026-12-16）: スタートのマスのとなりは右どなりのスタートの行のマス（B 列の手前）と上の A1。A1 が通常の穴なので、
+  // 攻略が始まった瞬間（まだ 1 歩も動いていない）にスタートのマスが光り、光った数は 1
+  expect(t.runs[me]!.last).toMatchObject({ seq: 0, cell: PF.start, glow: true });
+  expect(t.runs[me]!.warnings).toBe(1);
+  expect(t.runs[me]!.moves).toBe(0);
   view();
   await expect(pf.locator('[data-pf-phase]')).toHaveText('ゴールを目指してください');
-  await page.waitForTimeout(500);
+  await expect(pf.locator('[data-pf-pos]')).toHaveText('スタート');
+  // 画面でも光る（光の音が鳴る。光がいちばん大きい所で撮る）
+  await expect.poll(pfSfx).toContain('pfGlow');
+  await page.waitForTimeout(450);
+  await shot(page, 'pf-12a-start-glow');
+  await page.waitForTimeout(50);
   await page.keyboard.press('ArrowUp');
   await expect.poll(() => t.runs[me]!.status).toBe('fell');
   await expect(pf.locator('[data-pf-phase]')).toHaveText('相手の結果を待っています');

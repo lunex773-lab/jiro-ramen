@@ -1,8 +1,10 @@
 // ピットフォールの台に座った人の 3D（2026-12-15。docs/PITFALL_PLAN.md。オーナーの決定: 洞窟を斜め上から・盤の全体がいつも見える）。
 // 地下の部屋の代わりにこの小さな場面だけを描く（ほかの台と同じ。端末を重くしない）。
 //   ・岩の床と壁・つらら・4 本のたいまつ（炎はゆらぐ。時間が少ないほど赤く速く）・ときどき落ちる水のしずく（波紋と音）
-//   ・横 8・縦 10 の石の盤（2026-12-16）: 手前の 1 行はスタートの行（緑がかった石・こまは左端から）、間の 8×8 は罠の場所
-//     （縁に A〜H・1〜8）、奥の 1 行はゴールの行（金色の石。どのマスに入ってもゴール）とその奥の金色の出口
+//   ・横 8・縦 10 の石の盤（2026-12-16）: 手前の 1 行はスタートの行（緑がかった石・こまは左端から。ほんのり緑に光って消えるを
+//     くり返す）、間の 8×8 は罠の場所（縁に A〜H・1〜8）、奥の 1 行はゴールの行（金色の石。どのマスに入ってもゴール）
+//   ・ゴールの出口は宝物庫（2026-12-16）: 岩のアーチの中に金貨の山・王冠・開いた宝箱・金の延べ棒・宝石・杯。きらめきが瞬き、
+//     ゴールするとこまのまわりから金貨が噴き上がる
 //   ・探検家のこま（ランタンの明かりを持つ。1 マスずつ跳ねて動く）
 //   ・警告の光（0.6 秒でふくらみ、ゆっくり消える。印は残さない）・落ちる（ひび → 崩れて落ちる → 穴）・フェイク（沈んで戻る）・ゴール（金の光）
 //   ・置いている間は自分の置いた罠の印、結果では罠の正体（穴・ステルス・フェイク）と歩いた道を見せる
@@ -10,7 +12,8 @@
 
 import * as THREE from 'three';
 import { PF, PF_CELLS, pfCell, pfTrapAt, pfX, pfY, type PfPlacement } from '@jiro/core';
-import { PFM, pfCrackTex, pfGlowTex, pfHoleTex, pfLabelTex, pfMarkTex, pfRockTex } from './pitfall-art';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { PFM, pfCrackTex, pfGlowTex, pfHoleTex, pfLabelTex, pfMarkTex, pfRockTex, pfStarTex } from './pitfall-art';
 
 export interface FocusRect {
   x: number;
@@ -62,6 +65,10 @@ interface Bit {
   m: THREE.Mesh;
   v: THREE.Vector3;
   life: number;
+  /** 大きさ（消える前に小さくする） */
+  s: number;
+  /** 床の高さ（金貨は床で跳ねる。石のかけらは穴へ落ちるのでなし） */
+  floor?: number;
 }
 
 interface Drop {
@@ -83,6 +90,68 @@ interface Cam {
   lz: number;
 }
 
+/** スタートの行が緑に脈打つ周期（秒） */
+const START_PULSE = 2.6;
+const EM_START = new THREE.Color('#3be27a');
+const EM_WARN = new THREE.Color('#ff8a24');
+/** 宝物庫の奥の壁の前の面の z（盤の奥の縁から 1.15 m 奥） */
+const VAULT_BACK = -HALF_Z - 1.15;
+/** 宝石の色（赤・青・緑・紫） */
+const VAULT_GEMS = ['#ff2a4a', '#2f7dff', '#22e07c', '#b44cff'];
+/** きらめく所（x・床からの高さ・奥の壁からの距離） */
+const VAULT_SPARKS: [number, number, number][] = [
+  [0.02, 0.5, 0.46],
+  [-0.22, 0.27, 0.36],
+  [0.27, 0.25, 0.34],
+  [-0.12, 0.33, 0.58],
+  [0.4, 0.14, 0.62],
+  [-0.62, 0.2, 0.52],
+  [0.7, 0.17, 0.55],
+  [-0.98, 0.33, 0.66],
+  [1.0, 0.33, 0.6],
+  [0.5, 0.16, 0.98],
+  [-0.5, 0.12, 0.98],
+  [-0.34, 0.16, 0.86],
+  [0.2, 0.05, 0.95],
+  [-0.8, 0.04, 1.02],
+  [0.85, 0.04, 1.05],
+  [0.0, 0.08, 0.8],
+];
+/** 画面に入れる宝物庫の高さ（王冠の上） */
+const VAULT_FIT_Y = 0.36;
+/** 崩れた岩 */
+const VAULT_ROCK = new THREE.DodecahedronGeometry(1, 0);
+
+/** 決まった種の乱数（宝物庫の並びがいつも同じになる） */
+function vaultRng(seed: number): () => number {
+  let a = seed >>> 0 || 1;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** 金貨の山（半球をでこぼこにした形。底は平ら） */
+function moundGeo(r: () => number): THREE.BufferGeometry {
+  const g = new THREE.SphereGeometry(1, 24, 9, 0, Math.PI * 2, 0, Math.PI / 2);
+  const p = g.attributes.position as THREE.BufferAttribute;
+  const ph = r() * 10;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i);
+    const y = p.getY(i);
+    const z = p.getZ(i);
+    const n = Math.sin(x * 9 + z * 7 + ph) * 0.045 + Math.sin(x * 17 - z * 13 + y * 5) * 0.025;
+    // 山の裾は広く（積もった金貨が流れる）、てっぺんは少しとがる
+    const k = 1 + n * Math.min(1, y * 4);
+    p.setXYZ(i, x * k, y > 0.001 ? y ** 0.85 * k : 0, z * k);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
 /** 画面に必ず入れる所（盤・縁の 1〜8 と A〜H・START・GOAL）。カメラの向きを決めてから、これを全部フォーカスの四角に写して収める */
 const FIT_PTS: THREE.Vector3[] = (() => {
   const out: THREE.Vector3[] = [];
@@ -90,6 +159,8 @@ const FIT_PTS: THREE.Vector3[] = (() => {
   return out;
 })();
 const FIT_V = new THREE.Vector3();
+/** 攻略と結果の間は、宝物庫の金貨の山のてっぺん（王冠）まで収める（罠を置く間は盤を大きく見せるために収めない。なめらかに切り替える） */
+const FIT_VAULT = new THREE.Vector3();
 
 const TILE_GEO = new THREE.BoxGeometry(TS, TH, TS);
 const FLAT_GEO = new THREE.PlaneGeometry(TS * 0.94, TS * 0.94).rotateX(-Math.PI / 2);
@@ -125,6 +196,12 @@ export class PitfallStage {
   private goalGlow: THREE.Mesh;
   private goalLight: THREE.PointLight;
   private goalT = -1;
+  /** 0: 盤だけを収める（置く間）〜 1: 宝物庫まで収める（攻略・結果） */
+  private fitK = 0;
+  private vaultBack: THREE.Mesh | null = null;
+  private startLine: THREE.MeshBasicMaterial | null = null;
+  private startHalo: THREE.MeshBasicMaterial | null = null;
+  private sparks: THREE.Points | null = null;
   private raycaster = new THREE.Raycaster();
   private look = new THREE.Vector3();
   /** 水のしずくが落ちた（pan: −1 左〜1 右。台の画面が音を鳴らす） */
@@ -151,9 +228,9 @@ export class PitfallStage {
       sc.add(l);
       this.lights.push(l);
     }
-    // ゴールの行と出口の金の光（行の全体）
-    this.goalLight = new THREE.PointLight('#ffd27a', 1.6, 3.2, 1.5);
-    this.goalLight.position.set(0, 0.5, GOAL_Z - 0.3);
+    // ゴールの行と宝物庫の金の光（宝物庫の前から、ゴールの行と宝を照らす）
+    this.goalLight = new THREE.PointLight('#ffc860', 2.4, 3.6, 1.5);
+    this.goalLight.position.set(0, 0.6, VAULT_BACK + 0.75);
     sc.add(this.goalLight);
     const glowMat = new THREE.MeshBasicMaterial({ map: pfGlowTex(), color: '#ffd77a', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
     this.owned.push(glowMat);
@@ -310,12 +387,15 @@ export class PitfallStage {
       [START_Z - T / 2, '#7fe08c'],
       [GOAL_Z + T / 2, '#ffc94a'],
     ] as const) {
-      const line = new THREE.Mesh(lineGeo, this.own(new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.75 })));
+      const lm = this.own(new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.75 }));
+      const line = new THREE.Mesh(lineGeo, lm);
       line.position.set(0, -0.02, z);
       sc.add(line);
+      if (z > 0) this.startLine = lm;
     }
-    // スタートのマス（こまが始まる左端）の下の緑の光
-    const startGlow = new THREE.Mesh(HALO_GEO, this.own(new THREE.MeshBasicMaterial({ map: pfGlowTex(), color: '#7fe08c', transparent: true, opacity: 0.38, depthWrite: false, blending: THREE.AdditiveBlending })));
+    // スタートのマス（こまが始まる左端）の下の緑の光（スタートの行といっしょに脈打つ）
+    this.startHalo = this.own(new THREE.MeshBasicMaterial({ map: pfGlowTex(), color: '#7fe08c', transparent: true, opacity: 0.38, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const startGlow = new THREE.Mesh(HALO_GEO, this.startHalo);
     const sp = pfCellPos(PF.start);
     startGlow.position.set(sp.x, 0.006, sp.z);
     startGlow.scale.setScalar(0.62);
@@ -332,25 +412,176 @@ export class PitfallStage {
     for (let i = 0; i < PF.w; i++) label('ABCDEFGH'[i]!, pfCellPos(pfCell(i, 0)).x, HALF_Z + 0.09, '#e9d4a8', 0.62);
     for (let y = 1; y <= PF.h - 2; y++) label(String(y), -HALF_X - 0.09, pfCellPos(pfCell(0, y)).z, '#e9d4a8', 0.62);
     label('START', 0, HALF_Z + 0.26, '#9ff0a6', 1.25);
-    label('GOAL', 0, -HALF_Z - 0.18, '#ffd77a', 1.05);
-    // ゴールの出口（盤の奥の真ん中の岩の門。中が金色に光る）
-    const archMat = PFM.rock();
-    const boxGeo = this.own(new THREE.BoxGeometry(1, 1, 1));
-    const gz = -HALF_Z - 0.5;
-    for (const [x, y, w, h] of [
-      [-0.62, 0.1, 0.18, 0.9],
-      [0.62, 0.1, 0.18, 0.9],
-      [0, 0.6, 1.42, 0.2],
-    ] as const) {
-      const m = new THREE.Mesh(boxGeo, archMat);
-      m.scale.set(w, h, 0.22);
-      m.position.set(x, y - 0.1, gz);
-      sc.add(m);
+    label('GOAL', 0, -HALF_Z - 0.085, '#ffd77a', 0.9);
+    this.buildVault();
+  }
+
+  /**
+   * ゴールの出口の宝物庫（2026-12-16。オーナーの決定: 宝の宝庫のように）: 盤の奥の岩のアーチの中に金貨の山・王冠・
+   * 開いた宝箱 2 つ・金の延べ棒・宝石・杯。こぼれた金貨が盤の手前まで散らばり、きらめきが瞬く。
+   * 端末を重くしないように、同じ素材の物は 1 つの形にまとめる（描く回数は 10 回ほど）
+   */
+  private buildVault(): void {
+    const sc = this.scene;
+    const r = vaultRng(17);
+    const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    const tmp = new THREE.Object3D();
+    const put = (mat: THREE.Material, geo: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx, parent?: THREE.Matrix4) => {
+      tmp.position.set(x, y, z);
+      tmp.rotation.set(rx, ry, rz);
+      tmp.scale.set(sx, sy, sz);
+      tmp.updateMatrix();
+      const g = (geo.index ? geo.toNonIndexed() : geo.clone()).applyMatrix4(parent ? new THREE.Matrix4().multiplyMatrices(parent, tmp.matrix) : tmp.matrix);
+      // 形をまとめるので、どの形も同じ属性（位置・向き・UV）にそろえる
+      for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k);
+      let list = buckets.get(mat);
+      if (!list) buckets.set(mat, (list = []));
+      list.push(g);
+    };
+    const rock = PFM.rockDark();
+    const gold = PFM.gold();
+    const pile = PFM.goldPile();
+    const wood = PFM.chest();
+    const box = new THREE.BoxGeometry(1, 1, 1);
+    const floorY = -0.1;
+    const zf = -HALF_Z - 0.17;
+    // 床（盤の土台の続き）と奥の壁・岩の柱・アーチ
+    put(rock, box, 0, floorY - 0.18, zf - 0.55, 0, 0, 0, HALF_X * 2 + 0.34, 0.36, 1.1);
+    put(rock, box, 0, 0.3, VAULT_BACK - 0.12, 0, 0, 0, 3.0, 0.8, 0.24);
+    for (const sx of [-1, 1]) {
+      put(rock, box, sx * 1.22, 0.16, VAULT_BACK + 0.08, 0, sx * 0.12, 0, 0.3, 0.52, 0.34);
+      // 柱のまわりの崩れた岩
+      put(rock, VAULT_ROCK, sx * 1.42, floorY + 0.05, VAULT_BACK + 0.32, 0.4, sx, 0.3, 0.11, 0.08, 0.1);
     }
-    const doorMat = this.own(new THREE.MeshStandardMaterial({ color: '#6b4510', emissive: '#ffa31a', emissiveIntensity: 0.95, roughness: 1 }));
-    const door = new THREE.Mesh(this.own(new THREE.PlaneGeometry(1.08, 0.68)), doorMat);
-    door.position.set(0, 0.18, gz + 0.02);
-    sc.add(door);
+    const arch = new THREE.TorusGeometry(1.22, 0.15, 7, 22, Math.PI);
+    put(rock, arch, 0, 0.42, VAULT_BACK + 0.08, 0, 0, 0, 1, 0.3, 1.15);
+    // 金貨の山（真ん中の大きな山と左右の小さな山・手前へ広がる金貨のじゅうたん）
+    const mound = moundGeo(r);
+    put(pile, mound, 0, floorY, VAULT_BACK + 0.42, 0, 0.3, 0, 0.78, 0.36, 0.42);
+    put(pile, mound, -0.64, floorY, VAULT_BACK + 0.5, 0, 1.1, 0, 0.36, 0.19, 0.3);
+    put(pile, mound, 0.68, floorY, VAULT_BACK + 0.52, 0, 2.2, 0, 0.32, 0.16, 0.27);
+    put(pile, mound, 0, floorY, zf - 0.4, 0, 0, 0, 1.08, 0.055, 0.28);
+    // 王冠（山のてっぺん。ふちがぎざぎざの金の輪）
+    const crown = new THREE.CylinderGeometry(0.085, 0.072, 0.075, 16, 1, true);
+    const cp = crown.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < cp.count; i++) if (cp.getY(i) > 0 && i % 2 === 0) cp.setY(i, cp.getY(i) + 0.05);
+    crown.computeVertexNormals();
+    put(gold, crown, 0.02, floorY + 0.38, VAULT_BACK + 0.44, 0.12, 0.4, -0.16, 1.3);
+    put(gold, new THREE.CylinderGeometry(0.075, 0.075, 0.012, 16), 0.02, floorY + 0.336, VAULT_BACK + 0.44, 0.12, 0.4, -0.16, 1.3);
+    // 宝箱（左右に 1 つずつ。ふたが開いて中から金があふれる）
+    const lidGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.36, 12, 1, false, 0, Math.PI);
+    const fill = moundGeo(r);
+    for (const [x, z, ry] of [
+      [-0.98, zf - 0.5, 0.55],
+      [1.0, zf - 0.55, -0.5],
+    ] as const) {
+      tmp.position.set(x, floorY, z);
+      tmp.rotation.set(0, ry, 0);
+      tmp.scale.setScalar(1);
+      tmp.updateMatrix();
+      const m = tmp.matrix.clone();
+      put(wood, box, 0, 0.1, 0, 0, 0, 0, 0.36, 0.2, 0.24, m);
+      // 金具（縦の帯 2 本・上の縁・下の縁・前の錠前）
+      for (const bx of [-0.13, 0.13]) put(gold, box, bx, 0.1, 0, 0, 0, 0, 0.034, 0.206, 0.246, m);
+      put(gold, box, 0, 0.19, 0, 0, 0, 0, 0.366, 0.026, 0.248, m);
+      put(gold, box, 0, 0.012, 0, 0, 0, 0, 0.366, 0.024, 0.248, m);
+      put(gold, box, 0, 0.15, 0.122, 0, 0, 0, 0.06, 0.075, 0.012, m);
+      // ふた（後ろの縁で開いて、後ろへ倒れる。縁にも金具）
+      const lid = new THREE.Matrix4().multiplyMatrices(m, new THREE.Matrix4().makeTranslation(0, 0.2, -0.12).multiply(new THREE.Matrix4().makeRotationX(-1.75)));
+      put(wood, lidGeo, 0, 0, 0.12, 0, 0, Math.PI / 2, 1, 1.06, 1.09, lid);
+      for (const bx of [-0.13, 0.13]) put(gold, lidGeo, bx, 0, 0.12, 0, 0, Math.PI / 2, 1.06, 0.1, 1.13, lid);
+      // 中の金（箱からあふれて盛り上がる）
+      put(pile, fill, 0, 0.19, 0.0, 0, 0, 0, 0.175, 0.12, 0.118, m);
+    }
+    // 金の延べ棒（山の左右の手前に積む）
+    const bar = new THREE.BoxGeometry(0.13, 0.042, 0.062);
+    const bp = bar.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < bp.count; i++) if (bp.getY(i) > 0) bp.setXYZ(i, bp.getX(i) * 0.78, bp.getY(i), bp.getZ(i) * 0.7);
+    bar.computeVertexNormals();
+    const stack = (x: number, z: number, ry: number, rows: number[]) => {
+      tmp.position.set(x, floorY, z);
+      tmp.rotation.set(0, ry, 0);
+      tmp.scale.setScalar(1);
+      tmp.updateMatrix();
+      const m = tmp.matrix.clone();
+      rows.forEach((n, layer) => {
+        for (let i = 0; i < n; i++) put(gold, bar, (i - (n - 1) / 2) * 0.076, 0.021 + layer * 0.042, 0, 0, 0, 0, 1, 1, 1, m);
+      });
+    };
+    stack(0.5, zf - 0.22, -0.35, [3, 2, 1]);
+    stack(-0.5, zf - 0.2, 0.45, [2, 1]);
+    // 杯（金貨の山の左の前）
+    const cup = new THREE.LatheGeometry(
+      [
+        [0, 0],
+        [0.04, 0],
+        [0.035, 0.01],
+        [0.008, 0.02],
+        [0.008, 0.07],
+        [0.035, 0.085],
+        [0.045, 0.13],
+        [0.04, 0.13],
+        [0.03, 0.09],
+        [0, 0.085],
+      ].map(([a, b]) => new THREE.Vector2(a, b)),
+      12,
+    );
+    put(gold, cup, -0.34, floorY, zf - 0.33, 0, 0, 0.1);
+    // こぼれた金貨（手前ほどまばら。盤の縁の先まで）
+    const coin = new THREE.CylinderGeometry(0.032, 0.032, 0.007, 12);
+    for (let i = 0; i < 70; i++) {
+      const fr = r();
+      const x = (r() * 2 - 1) * (1.35 - fr * 0.5);
+      const z = zf - 0.02 - (1 - fr) * 0.55 - r() * 0.12;
+      const lean = r() < 0.3 ? 0.4 + r() * 0.5 : r() * 0.15;
+      put(gold, coin, x, floorY + 0.004 + lean * 0.03, z, lean, r() * Math.PI, 0);
+    }
+    // 宝石（赤・青・緑・紫。山と宝箱の上に）
+    const gem = new THREE.OctahedronGeometry(0.042, 0);
+    const spots: [number, number, number][] = [
+      [-0.2, 0.2, 0.34],
+      [0.25, 0.18, 0.32],
+      [0.05, 0.28, 0.3],
+      [-0.45, 0.07, 0.48],
+      [0.5, 0.06, 0.47],
+      [-0.6, 0.12, 0.62],
+      [0.7, 0.1, 0.62],
+      [0.3, 0.02, 0.72],
+      [-0.15, 0.02, 0.75],
+      [0.85, 0.02, 0.85],
+      [-0.85, 0.02, 0.86],
+      [0.1, 0.03, 0.88],
+    ];
+    const gemMats = VAULT_GEMS.map((c) => this.own(new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.55, roughness: 0.15, metalness: 0.2, flatShading: true })));
+    spots.forEach(([x, y, dz], i) => put(gemMats[i % gemMats.length]!, gem, x, floorY + y + 0.03, VAULT_BACK + dz, r() * 3, r() * 3, 0, 1, 1.35, 1));
+    put(gemMats[0]!, gem, 0.03, floorY + 0.385, VAULT_BACK + 0.55, 0, 0.4, 0, 0.6, 0.8, 0.6);
+    // 箱の中の宝石
+    put(gemMats[1]!, gem, -0.95, floorY + 0.27, zf - 0.47, 0.3, 0.5, 0);
+    put(gemMats[2]!, gem, 0.97, floorY + 0.27, zf - 0.53, 0.2, 1.2, 0);
+    // まとめて置く
+    for (const [mat, list] of buckets) {
+      const merged = mergeGeometries(list, false);
+      for (const g of list) g.dispose();
+      if (!merged) continue;
+      sc.add(new THREE.Mesh(this.own(merged), mat));
+    }
+    for (const g of [box, arch, mound, crown, lidGeo, fill, bar, cup, coin, gem]) g.dispose();
+    // アーチの奥の金色の光（暗い洞窟の中で宝物庫だけが明るい）
+    const back = new THREE.Mesh(
+      this.own(new THREE.PlaneGeometry(2.6, 1.3)),
+      this.own(new THREE.MeshBasicMaterial({ map: pfGlowTex(), color: '#ffb54a', transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })),
+    );
+    back.position.set(0, 0.32, VAULT_BACK + 0.02);
+    sc.add(back);
+    this.vaultBack = back;
+    // きらめき（星が瞬く。1 回で描く点の集まり。色を明るくしたり暗くしたりする）
+    const n = VAULT_SPARKS.length;
+    const sg = this.own(new THREE.BufferGeometry());
+    sg.setAttribute('position', new THREE.Float32BufferAttribute(VAULT_SPARKS.flatMap(([x, y, dz]) => [x, floorY + y, VAULT_BACK + dz]), 3));
+    sg.setAttribute('color', new THREE.Float32BufferAttribute(new Array(n * 3).fill(0), 3));
+    this.sparks = new THREE.Points(sg, this.own(new THREE.PointsMaterial({ map: pfStarTex(), size: 0.3, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })));
+    this.sparks.renderOrder = 5;
+    sc.add(this.sparks);
   }
 
   private buildToken(): void {
@@ -543,7 +774,10 @@ export class PitfallStage {
       t.fallT = this.time;
       this.fallTok = { t: this.time };
     }
-    if (ev.goal) this.goalT = this.time;
+    if (ev.goal) {
+      this.goalT = this.time;
+      this.coinBurst(ev.cell);
+    }
     this.onFx?.(ev);
   }
 
@@ -596,8 +830,13 @@ export class PitfallStage {
       l.color.setRGB(1, 0.6 - d * 0.22, 0.28 - d * 0.14);
     }
     this.lantern.intensity = 0.9 + Math.sin(now * 13) * 0.08;
+    // スタートの行: 緑にほんのり光って消えるをくり返す（2.6 秒ごと。消えている間を少し長く）
+    const pulse = (0.5 - 0.5 * Math.cos((now / START_PULSE) * Math.PI * 2)) ** 1.6;
+    if (this.startLine) this.startLine.opacity = 0.35 + pulse * 0.6;
+    if (this.startHalo) this.startHalo.opacity = 0.12 + pulse * 0.4;
     // 石: 警告の光（0.6 秒でふくらみ、0.25 秒おいて 1.2 秒で消える）・フェイクが沈んで戻る・落ちる
-    for (const t of this.tiles) {
+    for (let c = 0; c < this.tiles.length; c++) {
+      const t = this.tiles[c]!;
       let e = 0;
       if (t.glowT >= 0) {
         const x = now - t.glowT;
@@ -615,7 +854,14 @@ export class PitfallStage {
         (t.halo.material as THREE.MeshBasicMaterial).opacity = e * 0.85;
         t.halo.scale.setScalar(0.7 + e * 0.35);
       } else if (t.halo) t.halo.visible = false;
-      t.mat.emissiveIntensity = e * 1.6;
+      // 警告の光は橙。スタートの行の石は光っていない間だけ緑に脈打つ
+      if (c < PF.w && e <= 0.01) {
+        t.mat.emissive.copy(EM_START);
+        t.mat.emissiveIntensity = pulse * 0.12;
+      } else {
+        if (c < PF.w) t.mat.emissive.copy(EM_WARN);
+        t.mat.emissiveIntensity = e * 1.6;
+      }
       let y = -TH / 2;
       if (t.sinkT >= 0) {
         const x = now - t.sinkT;
@@ -688,10 +934,22 @@ export class PitfallStage {
     const gx = this.goalT >= 0 ? Math.max(0, 1 - (now - this.goalT) / 2.4) : 0;
     (this.goalGlow.material as THREE.MeshBasicMaterial).opacity = 0.3 + Math.sin(now * 2.2) * 0.08 + gx * 0.6;
     this.goalGlow.scale.set(1 + gx * 0.15, 1, 1 + gx * 1.2);
-    this.goalLight.intensity = 1.6 + Math.sin(now * 2.2) * 0.25 + gx * 5;
+    this.goalLight.intensity = 2.4 + Math.sin(now * 2.2) * 0.3 + gx * 5;
+    // 宝物庫: 奥の光がゆっくり息をし、きらめきが順に瞬く（ゴールしたら一斉に強く）
+    if (this.vaultBack) (this.vaultBack.material as THREE.MeshBasicMaterial).opacity = 0.42 + Math.sin(now * 1.3) * 0.07 + gx * 0.45;
+    if (this.sparks) {
+      const col = this.sparks.geometry.attributes.color as THREE.BufferAttribute;
+      for (let i = 0; i < col.count; i++) {
+        const k = Math.max(0, Math.sin(now * (1.1 + (i % 5) * 0.31 + gx * 4) + i * 2.399)) ** 10 * (1 + gx) + gx * 0.35;
+        col.setXYZ(i, k, k * 0.9, k * 0.62);
+      }
+      col.needsUpdate = true;
+    }
     this.updateBits(dt);
     this.updateDrips(dt);
     // カメラ
+    const wantK = this.mode === 'place' ? 0 : 1;
+    this.fitK = this.cur ? this.fitK + (wantK - this.fitK) * Math.min(1, dt * 2.4) : wantK;
     const tg = this.target();
     if (!this.cur) this.cur = { ...tg };
     else {
@@ -716,7 +974,23 @@ export class PitfallStage {
       m.position.set(p.x + Math.cos(a) * 0.12, 0.01, p.z + Math.sin(a) * 0.12);
       m.scale.setScalar(0.6 + ((i * 7) % 5) / 6);
       this.scene.add(m);
-      this.bits.push({ m, v: new THREE.Vector3(Math.cos(a) * 0.35, 0.6 + ((i * 3) % 4) * 0.2, Math.sin(a) * 0.35), life: 1.4 });
+      this.bits.push({ m, v: new THREE.Vector3(Math.cos(a) * 0.35, 0.6 + ((i * 3) % 4) * 0.2, Math.sin(a) * 0.35), life: 1.4, s: m.scale.x });
+    }
+  }
+
+  /** ゴール: こまのまわりから金貨が噴き上がって、まわりの石に散らばる */
+  private coinGeo: THREE.BufferGeometry | null = null;
+  private coinBurst(cell: number): void {
+    this.coinGeo ??= this.own(new THREE.CylinderGeometry(0.036, 0.036, 0.008, 12));
+    const p = pfCellPos(cell);
+    for (let i = 0; i < 32; i++) {
+      const m = new THREE.Mesh(this.coinGeo, PFM.gold());
+      const a = (i / 32) * Math.PI * 2 + Math.random() * 0.3;
+      const sp = 0.35 + Math.random() * 0.55;
+      m.position.set(p.x, 0.12, p.z);
+      m.rotation.set(Math.random() * 3, Math.random() * 3, 0);
+      this.scene.add(m);
+      this.bits.push({ m, v: new THREE.Vector3(Math.cos(a) * sp, 1.9 + Math.random() * 1.1, Math.sin(a) * sp * 0.8), life: 1.5 + Math.random() * 0.5, s: 1, floor: 0.004 });
     }
   }
 
@@ -725,8 +999,17 @@ export class PitfallStage {
       b.life -= dt;
       b.v.y -= 9.8 * dt;
       b.m.position.addScaledVector(b.v, dt);
-      b.m.rotation.x += dt * 6;
-      b.m.rotation.y += dt * 4;
+      if (b.floor !== undefined && b.m.position.y < b.floor && b.v.y < 0) {
+        // 床で跳ねて、だんだん止まる
+        b.m.position.y = b.floor;
+        b.v.y *= -0.32;
+        b.v.x *= 0.5;
+        b.v.z *= 0.5;
+      }
+      const spin = b.floor !== undefined && b.v.lengthSq() < 0.04 ? 0 : 1;
+      b.m.rotation.x += dt * 6 * spin;
+      b.m.rotation.y += dt * 4 * spin;
+      if (b.life < 0.3) b.m.scale.setScalar(Math.max(0.01, b.life / 0.3) * b.s);
     }
     const gone = this.bits.filter((b) => b.life <= 0);
     for (const b of gone) this.scene.remove(b.m);
@@ -797,8 +1080,11 @@ export class PitfallStage {
     let x1 = -Infinity;
     let y0 = Infinity;
     let y1 = -Infinity;
-    for (const p of FIT_PTS) {
-      FIT_V.copy(p).applyMatrix4(cam.matrixWorldInverse);
+    // 宝物庫の点は、置く間は盤の奥の縁（収める範囲の中）に重ね、攻略・結果では王冠の上へ動かす
+    const k = this.fitK;
+    FIT_VAULT.set(0, THREE.MathUtils.lerp(0.12, VAULT_FIT_Y, k), THREE.MathUtils.lerp(-HALF_Z - 0.3, VAULT_BACK + 0.4, k));
+    for (let i = 0; i <= FIT_PTS.length; i++) {
+      FIT_V.copy(FIT_PTS[i] ?? FIT_VAULT).applyMatrix4(cam.matrixWorldInverse);
       const d = Math.max(0.05, -FIT_V.z);
       x0 = Math.min(x0, FIT_V.x / d);
       x1 = Math.max(x1, FIT_V.x / d);
