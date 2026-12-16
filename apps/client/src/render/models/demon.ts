@@ -115,7 +115,8 @@ function mergeGeos(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
 }
 
 function robeMat(): THREE.MeshStandardMaterial {
-  return cached('demon:robeMat', () => new THREE.MeshStandardMaterial({ color: ROBE, roughness: 0.92, metalness: 0, side: THREE.DoubleSide }));
+  // ほんの少し緑に光らせ、暗い所（VIP の隅）でも形が分かるように（2026-12-16）
+  return cached('demon:robeMat', () => new THREE.MeshStandardMaterial({ color: ROBE, emissive: '#10200b', emissiveIntensity: 1, roughness: 0.92, metalness: 0, side: THREE.DoubleSide }));
 }
 function robeInMat(): THREE.MeshStandardMaterial {
   return cached('demon:robeInMat', () => new THREE.MeshStandardMaterial({ color: ROBE_IN, roughness: 1, metalness: 0, side: THREE.BackSide }));

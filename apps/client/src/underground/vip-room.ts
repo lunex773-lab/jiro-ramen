@@ -155,7 +155,57 @@ export const V_MAT = {
     return std('vipRack', { map: tex, emissiveMap: tex, emissive: '#ffffff', emissiveIntensity: 0.45, roughness: 0.6 });
   },
   candle: () => std('vipCandle', { color: '#fff1d0', emissive: '#ffb860', emissiveIntensity: 2.2, roughness: 0.5 }),
+  // 魔人の隅（北東の角）: 黒い鉄の燭台と緑の炎・床の緑の光（2026-12-16。点光源を増やさずに隅を見えるようにする）
+  iron: () => std('vipIron', { color: '#1c1d1a', roughness: 0.45, metalness: 0.7 }),
+  greenFlame: () => std('vipGreenFlame', { color: '#5cff1e', emissive: '#38ff0c', emissiveIntensity: 1.5, roughness: 0.4 }),
+  demonEye: () => std('vipDemonEye', { color: '#0e2a08', emissive: '#46e01c', emissiveIntensity: 1.1, roughness: 0.6 }),
+  greenWax: () => std('vipGreenWax', { color: '#2e3a22', emissive: '#16300c', emissiveIntensity: 0.6, roughness: 0.7 }),
+  demonGlow: () =>
+    cached(
+      'vipDemonGlow',
+      () =>
+        new THREE.MeshBasicMaterial({
+          map: demonGlowTex(),
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          toneMapped: false,
+        }),
+    ),
 };
+
+/** 魔人の隅の床の光（まん中が明るい緑の丸いぼかし） */
+function demonGlowTex(): THREE.Texture {
+  return cached('vipDemonGlowTex', () => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d')!;
+    const grd = g.createRadialGradient(32, 32, 1, 32, 32, 31);
+    grd.addColorStop(0, 'rgba(120,255,80,0.55)');
+    grd.addColorStop(0.4, 'rgba(60,180,40,0.28)');
+    grd.addColorStop(1, 'rgba(10,40,10,0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, 64, 64);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  });
+}
+
+/** 黒い鉄の燭台（床置き。3 本の緑のろうそく）。x・z は足元 */
+function candelabra(b: GeoBuilder, x: number, z: number): void {
+  b.cyl(V_MAT.iron(), 0.16, 0.2, 0.05, 12, { x, y: 0, z });
+  b.cyl(V_MAT.iron(), 0.025, 0.035, 1.45, 8, { x, y: 0.05, z });
+  b.box(V_MAT.iron(), 0.5, 0.03, 0.03, { x, y: 1.42, z });
+  for (const dx of [-0.24, 0, 0.24]) {
+    const h = dx === 0 ? 0.2 : 0.14;
+    const y0 = 1.44 + (dx === 0 ? 0.08 : 0);
+    if (dx === 0) b.cyl(V_MAT.iron(), 0.012, 0.012, 0.08, 6, { x, y: 1.44, z });
+    b.cyl(V_MAT.iron(), 0.05, 0.035, 0.03, 10, { x: x + dx, y: y0, z });
+    b.cyl(V_MAT.greenWax(), 0.026, 0.026, h, 8, { x: x + dx, y: y0 + 0.03, z });
+    b.add(V_MAT.greenFlame(), cached('vipFlameGeo', () => new THREE.ConeGeometry(0.02, 0.07, 8).translate(0, 0.035, 0)), { x: x + dx, y: y0 + 0.03 + h + 0.005, z });
+  }
+}
 
 /**
  * ソファ・ひじ掛け椅子（r は床の上の範囲、yaw は座った人の向き、n は座る所の数）。背もたれは後ろ、両わきにひじ掛け。
@@ -369,6 +419,17 @@ export function buildVipRoom(b: GeoBuilder): void {
   b.box(G.gold(), 0.07, 0.06, sh.d + 0.1, { x: sh.x - sh.w / 2 - 0.03, y: rackH + 0.08, z: sh.z });
   b.box(G.gold(), 0.07, 0.06, sh.d + 0.1, { x: sh.x - sh.w / 2 - 0.03, y: 0.28, z: sh.z });
   b.box(G.goldGlow(), 0.03, 0.02, sh.d - 0.1, { x: sh.x - sh.w / 2 - 0.05, y: rackH + 0.02, z: sh.z });
+
+  // ── 魔人の隅（北東の角。ローブ姿の客が立つ）: 燭台 2 つの緑の炎・床の緑の光・北の壁の鉄の飾り ──
+  const dm = UG_MAP.npcs.find((n) => n.guest === 'demon');
+  if (dm) {
+    candelabra(b, dm.pos.x - 1.05, vf.z1 - 0.35);
+    candelabra(b, vf.x1 - 0.35, dm.pos.z - 1.15);
+    b.add(V_MAT.demonGlow(), cached('vipDemonGlowGeo', () => new THREE.PlaneGeometry(2.6, 2.6)), { x: dm.pos.x, y: 0.015, z: dm.pos.z, rx: -Math.PI / 2 });
+    // 北の壁: 鉄の円の飾りと、その中の緑の光
+    b.add(V_MAT.iron(), cached('vipDemonRingGeo', () => new THREE.TorusGeometry(0.32, 0.025, 6, 28)), { x: dm.pos.x, y: 2.35, z: vf.z1 - 0.03 });
+    b.add(V_MAT.demonEye(), cached('vipDemonEyeGeo', () => new THREE.CircleGeometry(0.07, 16)), { x: dm.pos.x, y: 2.35, z: vf.z1 - 0.035, ry: Math.PI });
+  }
 
   // ── 絵と壁付け灯・鉢植え ──
   painting(b, vf.x0 + 0.01, (vip.sofas[0]!.z0 + vip.sofas[0]!.z1) / 2, 2.35, 2.2, 1.25, Math.PI / 2, 1);

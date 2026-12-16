@@ -4,6 +4,7 @@
 import type { GameEvent } from '@jiro/core';
 import { DanceMusic } from './dance';
 import { unlockAudio } from './context';
+import { renderDemonVoice, type DemonVoiceKind } from './demon-voice';
 
 export class Sfx {
   private ctx: AudioContext | null = null;
@@ -60,6 +61,27 @@ export class Sfx {
     o.connect(g).connect(this.master);
     o.start(t0);
     o.stop(t0 + dur + 0.02);
+  }
+
+  /** 緑色の魔人の声の波形（種類ごとに 1 回だけ作る） */
+  private demonBufs = new Map<DemonVoiceKind, AudioBuffer>();
+  /** 緑色の魔人の声（笑い・うなり・怒鳴り・うめき。言葉は話さない合成の声。2026-12-16） */
+  private demonVoice(kind: DemonVoiceKind, delay = 0, gain = 0.9): void {
+    if (!this.ctx || !this.master || !this.enabled) return;
+    let buf = this.demonBufs.get(kind);
+    if (!buf) {
+      const sr = 22050;
+      const d = renderDemonVoice(kind, sr, 0.6);
+      buf = this.ctx.createBuffer(1, d.length, sr);
+      buf.getChannelData(0).set(d);
+      this.demonBufs.set(kind, buf);
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const g = this.ctx.createGain();
+    g.gain.value = gain;
+    src.connect(g).connect(this.master);
+    src.start(this.now() + delay);
   }
 
   private noise(dur: number, freq: number, q = 1, gain = 0.15, type: BiquadFilterType = 'bandpass', delay = 0): void {
@@ -409,30 +431,34 @@ export class Sfx {
           break;
         // 緑色の魔人（統合修正 v2.0 VIP-006）: 店に入ってくる（低いうなりと風）→ 正体を見せて高笑い → 工作（叫ぶ・お金をつかむ・打ち壊す）か、追い返される
         case 'demon':
-          this.tone(73, 2.6, 'sawtooth', 0.045, -12);
-          this.tone(110, 2.2, 'triangle', 0.03, -20, 0.3);
-          this.noise(2.4, 700, 0.5, 0.05, 'bandpass');
+          this.tone(73, 2.6, 'sawtooth', 0.03, -12);
+          this.noise(2.4, 700, 0.5, 0.04, 'bandpass');
+          // 低いうなり声「グルルル……」
+          this.demonVoice('growl', 0.5, 0.8);
           break;
         case 'demonReveal':
-          // ローブを脱ぎ捨てる音と、高笑い（低い声が上下に揺れる）
+          // ローブを脱ぎ捨てる音と、高笑い「フハハハハ……」
           this.noise(0.5, 1400, 0.8, 0.1, 'bandpass');
-          for (let i = 0; i < 6; i++) this.tone(i % 2 ? 150 : 190, 0.16, 'sawtooth', 0.08, -30, 0.55 + i * 0.2);
+          this.demonVoice('laugh', 0.45);
           break;
         case 'demonHit':
           if ((ev.value ?? 0) === 0) {
-            // 追い返された: しぼむ音
-            this.tone(260, 1.2, 'sawtooth', 0.06, -200);
+            // 追い返された: しぼむ音と、うめき声「グワァァ……」
+            this.tone(260, 1.2, 'sawtooth', 0.04, -200);
             this.noise(1.2, 900, 0.6, 0.04, 'lowpass');
+            this.demonVoice('groan', 0.05);
           } else if (ev.value === 1) {
-            // 営業妨害: 怒鳴り声のようなうなり
-            for (let i = 0; i < 4; i++) this.tone(120 + i * 12, 0.35, 'square', 0.05, -25, i * 0.4);
+            // 営業妨害: 怒鳴り声「ドケェ！ドケェ！」
+            this.demonVoice('shout', 0, 1);
           } else if (ev.value === 2) {
-            // 強盗: レジが開く音と警報
+            // 強盗: レジが開く音と警報、つかんだ笑い「ヒャハハハ！」
+            this.demonVoice('cackle', 0.35);
             this.tone(2400, 0.08, 'triangle', 0.08);
             this.tone(1800, 0.12, 'triangle', 0.08, 0, 0.08);
             for (let i = 0; i < 8; i++) this.tone(i % 2 ? 700 : 940, 0.22, 'square', 0.04, 0, 0.3 + i * 0.25);
           } else {
-            // 店舗破壊: 打ち壊す音が続く
+            // 店舗破壊: 雄たけび「ウオォォー！」と、打ち壊す音が続く
+            this.demonVoice('roar', 0, 1);
             for (let i = 0; i < 8; i++) setTimeout(() => this.noise(0.25, 400, 1, 0.3, 'lowpass'), i * 550);
             this.explosion();
           }

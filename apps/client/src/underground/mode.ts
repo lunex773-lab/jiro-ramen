@@ -1539,10 +1539,11 @@ export class UndergroundMode {
     if (this.sabotage) return;
     this.o.controls.releaseAll();
     this.sfx.play('uiOpen');
+    this.sfx.play('dmChuckle', { delay: 0.15 });
     this.scene.vip.guestSay(id, '……ククク。誰を泣かせたい？', 'nod');
     const ui: SabotageUi = new SabotageUi(
       this.o.root,
-      { send: (op) => this.requestSabotage(op), sfx: (k) => this.sfx.play(k === 'cash' ? 'cash' : k === 'laugh' ? 'uiConfirm' : 'uiOpen') },
+      { send: (op) => this.requestSabotage(op), sfx: (k) => this.sfx.play(k === 'cash' ? 'cash' : k === 'laugh' ? 'dmLaugh' : 'uiOpen') },
       () => {
         if (this.sabotage === ui) this.sabotage = null;
       },

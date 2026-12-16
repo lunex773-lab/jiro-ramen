@@ -2,6 +2,8 @@
 // 統合演出設計書の方針: 上品・控えめ・安っぽい電子音にしない。カードは紙、チップは粘土、牌は樹脂の当たる音、勝ちは柔らかい鐘。
 // 鳴らすたびに作らず、種類ごとに 1 回だけ作ってしまっておく（casino-sfx.ts）。よく鳴る音は 3 通り作り、続けても同じに聞こえないようにする
 
+import { renderDemonVoice } from './demon-voice';
+
 export type SfxId =
   // カード・チップ（ブラックジャック・ポーカー）
   | 'card'
@@ -76,6 +78,9 @@ export type SfxId =
   | 'uiConfirm'
   | 'cash'
   | 'gesture'
+  // VIP の緑色の魔人の声（話しかけたときの含み笑い・依頼を引き受けたときの高笑い。2026-12-16）
+  | 'dmChuckle'
+  | 'dmLaugh'
   // 大当たり（統合カジノ G3）: BIG WIN・MEGA WIN 以上・館内放送のチャイム
   | 'bigWin'
   | 'megaWin'
@@ -98,6 +103,7 @@ export const SFX_IDS: readonly SfxId[] = [
   'crShake', 'crFelt', 'crWall', 'crPuck',
   'pfStep', 'pfGlow', 'pfCrack', 'pfFall', 'pfSink', 'pfGoal', 'pfPlace', 'pfDrip', 'pfWind', 'pfHeart',
   'elevDing', 'door', 'elevHum', 'uiTick', 'uiOpen', 'uiConfirm', 'cash', 'gesture',
+  'dmChuckle', 'dmLaugh',
   'bigWin', 'megaWin', 'chime',
   'glass', 'ice', 'pour', 'cup', 'page',
 ];
@@ -827,6 +833,10 @@ export function renderSfx(id: SfxId, variant = 0, sr = SFX_SR): Float32Array {
       b.noise(0.22, 0.2, 2200, 2600, 1, 0.3, swell, r);
       return b.done(0.32);
     }
+    case 'dmChuckle':
+      return renderDemonVoice('chuckle', sr, 0.45);
+    case 'dmLaugh':
+      return renderDemonVoice('laugh', sr, 0.5);
     case 'gesture':
       b = new Buf(sr, 0.25);
       b.noise(0, 0.2, 700, 1600, 1.2, 0.6, swell, r);
@@ -884,6 +894,7 @@ export const SFX_PRIORITY: Record<SfxId, 0 | 1 | 2 | 3 | 4> = {
   crShake: 2, crFelt: 2, crWall: 2, crPuck: 2,
   pfStep: 2, pfGlow: 1, pfCrack: 1, pfFall: 0, pfSink: 1, pfGoal: 0, pfPlace: 3, pfDrip: 4, pfWind: 4, pfHeart: 2,
   elevDing: 3, door: 3, elevHum: 3, uiTick: 3, uiOpen: 3, uiConfirm: 3, cash: 3, gesture: 3,
+  dmChuckle: 1, dmLaugh: 1,
   bigWin: 0, megaWin: 0, chime: 1,
   glass: 4, ice: 4, pour: 4, cup: 4, page: 4,
 };
