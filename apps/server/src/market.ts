@@ -47,6 +47,10 @@ import {
   parseIntelOp,
   refreshIntel,
   type IntelBook,
+  parseSabotageOp,
+  refreshSabotage,
+  sabotageOp,
+  type SabotageBook,
   casinoMoney,
   giveShapeProblem,
   tradeExecute,
@@ -147,8 +151,11 @@ async function bodyText(req: Request): Promise<string | Response> {
   }
 }
 
-/** 企業の状態と株式・探偵の記録を除いた市場（共通部分として保存する形）。株式は別の塊（'stocks'）、探偵の報告と店の秘匿は 'intel' に保存する */
-type MarketShell = Omit<MarketState, 'companies' | 'stocks' | 'intel'> & { companies: Omit<MarketCompany, 'state'>[] };
+/**
+ * 企業の状態と株式・探偵の記録を除いた市場（共通部分として保存する形）。株式は別の塊（'stocks'）、探偵の報告と店の秘匿は 'intel'、
+ * 緑色の魔人の工作の依頼は 'sabotage' に保存する
+ */
+type MarketShell = Omit<MarketState, 'companies' | 'stocks' | 'intel' | 'sabotage'> & { companies: Omit<MarketCompany, 'state'>[] };
 
 export class MarketRoom extends DurableObject<Env> {
   private sql: SqlStorage;
@@ -252,6 +259,16 @@ export class MarketRoom extends DurableObject<Env> {
         return;
       }
       this.market.intel = ib as unknown as IntelBook;
+    }
+    // 緑色の魔人の工作の依頼（統合修正 v2.0 VIP-005・006）。古い市場にはない（初めて頼んだときに作る）
+    const sabText = this.readBlob('sabotage');
+    if (sabText !== null) {
+      const sb = safeJsonParse(sabText);
+      if (!isObj(sb) || !Array.isArray(sb.jobs) || !isObj(sb.robbed)) {
+        this.fail('market_sabotage_corrupt');
+        return;
+      }
+      this.market.sabotage = sb as unknown as SabotageBook;
     }
     const cids = this.readBlob('cids');
     const raw = cids === null ? {} : safeJsonParse(cids);
@@ -456,7 +473,8 @@ export class MarketRoom extends DurableObject<Env> {
     // サーバーが会社の状態を動かした差分の記録（m.journals。company-money.ts）は共通部分の最後に入る。差分を足すと会社の版も変わるので
     // 共通部分はどのみち書き直す。最後に足すので、書き直す断片は増えない（別の塊にすると、お金を動かすたびに 2〜3 行増えた）
     // 探偵の報告・店の秘匿（統合修正 v2.0 VIP-001〜003）も別の塊（頼んだときだけ変わる。共通部分に入れると 0 時のたびに書き直す断片が増える）
-    const { stocks, intel, ...rest } = m;
+    // 緑色の魔人の工作の依頼（統合修正 v2.0 VIP-005・006）も別の塊（頼んだとき・実行したときだけ変わる）
+    const { stocks, intel, sabotage, ...rest } = m;
     const shell: MarketShell = { ...rest, companies: m.companies.map(({ state: _s, ...r }) => r) };
     const shellText = JSON.stringify(shell);
     // 株式は別の塊（変わっていなければ書かない。売買のたびに共通部分を書き直さない）。注文のたびに変わる所と、
@@ -479,6 +497,7 @@ export class MarketRoom extends DurableObject<Env> {
       if (stockLogText !== null) this.writeBlob('stockLog', stockLogText);
       if (candlesText !== null) this.writeBlob('stockCandles', candlesText);
       if (intel) this.writeBlob('intel', JSON.stringify(intel));
+      if (sabotage) this.writeBlob('sabotage', JSON.stringify(sabotage));
       this.writeBlob('cids', JSON.stringify(Object.fromEntries([...this.cids.entries()].map(([k, c]) => [k, c.entries()]))));
       this.kvPut('meta', JSON.stringify(this.meta));
     });
@@ -901,6 +920,25 @@ export class MarketRoom extends DurableObject<Env> {
       const c = playerCompany(m, body.ownerId);
       const paid = r.ok && op.k !== 'view' && !r.duplicate;
       if (paid && c) this.dirtyCompanies.add(c.id);
+      if (paid || changed) this.save();
+      return json(r);
+    }
+    // VIP の緑色の魔人への工作の依頼（統合修正 v2.0 VIP-005・006。地下の DO から。魔人のそばかは地下の DO が確かめる）:
+    // 様子を見る・頼む。会社は地下にいて今日の VIP の入場料を払った会社。key で二重に払わない。成功するかはここで暗号の乱数で決める（Q15）
+    if (url.pathname === '/internal/underground/sabotage' && req.method === 'POST') {
+      const body = safeJsonParse(await req.text());
+      const op = isObj(body) ? parseSabotageOp(body.op) : null;
+      if (!isObj(body) || typeof body.ownerId !== 'string' || typeof body.key !== 'string' || body.key.length > 120 || !op) return json({ error: 'bad_request', message: '形式が不正です' }, 400);
+      if (op.k !== 'view' && this.syncBusy) return json({ ok: false, reason: '0時の計算中です。少しあとでもう一度お試しください' });
+      const before = this.versions();
+      // 実行の前に店・会社がなくなった依頼を取り消す（料金を返す。変わったら保存する）
+      const changed = refreshSabotage(m, now);
+      const rand = crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32;
+      const r = sabotageOp(m, body.ownerId, op, body.key, now, rand);
+      const paid = r.ok && op.k !== 'view' && !r.duplicate;
+      const me = playerCompany(m, body.ownerId);
+      if (paid && me) this.dirtyCompanies.add(me.id);
+      this.markChanged(before);
       if (paid || changed) this.save();
       return json(r);
     }

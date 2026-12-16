@@ -89,6 +89,15 @@ export function ugNearDetective(p: Vec2, slack = 0): boolean {
   return !!d && ugAreaAt(p) === 'vip' && Math.hypot(d.pos.x - p.x, d.pos.z - p.z) <= VIP_DETECTIVE_REACH + slack;
 }
 
+/** 緑色の魔人（VIP の北東の角のローブ姿。統合修正 v2.0 VIP-005）。その近さでだけ工作を頼める（サーバーは少し甘く見る） */
+export const VIP_DEMON_REACH = 3;
+
+/** 緑色の魔人のそばか */
+export function ugNearDemon(p: Vec2, slack = 0): boolean {
+  const d = UG_MAP.npcs.find((n) => n.guest === 'demon');
+  return !!d && ugAreaAt(p) === 'vip' && Math.hypot(d.pos.x - p.x, d.pos.z - p.z) <= VIP_DEMON_REACH + slack;
+}
+
 /** その位置がラウンジのどの席か（座っている人の位置。なければ -1） */
 export function ugLoungeSeatAt(p: Vec2): number {
   return UG_MAP.vip.lounge.findIndex((s) => Math.abs(s.x - p.x) < 0.05 && Math.abs(s.z - p.z) < 0.05);

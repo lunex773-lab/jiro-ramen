@@ -2,7 +2,7 @@
 // 共通市場の会社だけが閉店後に入れ、同じ市場の人の位置とジェスチャーが届き、壁抜けや速すぎる動きは戻され、
 // 地下にいる間は次の日を始められない（出れば始められる）
 import { GRAND, MJ, playerCompany, SLOT, UG_MAP, UG_PROTOCOL, WEAPONS, enterpriseValue, jstDateKey, marketView, ugGate, type BjView, type HeView, type MjTable, type MjView, type SlotMachine, type SlotView, type UgServerMsg } from '@jiro/core';
-import { runDurableObjectAlarm, runInDurableObject, SELF } from 'cloudflare:test';
+import { evictDurableObject, runDurableObjectAlarm, runInDurableObject, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import type { MarketRoom } from '../src/market';
 import { describe, expect, it } from 'vitest';
@@ -518,6 +518,94 @@ describe('地下', () => {
     // 形の不正な依頼は無視する（答えない）
     w.send({ t: 'intel', rid: 'x1', op: { k: 'probe', target: target.id, level: 5 } });
     w.send({ t: 'intel', rid: 'x2', op: { k: 'hide', store: home.id, days: 91 } });
+    await sleep(200);
+    expect(w.queue.some((x) => x.t === 'res' && (x.rid === 'x1' || x.rid === 'x2'))).toBe(false);
+  });
+
+  it('VIP の緑色の魔人（統合修正 v2.0 VIP-005・006）: ローブ姿の客のそばでだけ頼め、料金を払うと相手の次の営業日に実行が決まり（同じ rid は一度だけ払う）、1店につき1件まで。相手の日の始まりの券に入り、記録は別の塊 sabotage に残り読み直せる', async () => {
+    const a = await newPlayer('ま');
+    const b = await newPlayer('ぎ');
+    const m = await market(a);
+    expect((await callJson(`/api/v1/market/join`, { token: b.token, body: { code: m.code, companyName: '狙われ亭' } })).status).toBe(200);
+    const mstub = env.MARKETS.get(env.MARKETS.idFromName(m.marketId));
+    type MM = Parameters<typeof playerCompany>[0];
+    const ea = await enter(a, m.marketId);
+    // 今日の VIP の入場料は払ってある。会社のお金は 20 億円
+    await runInDurableObject(mstub, (x: MarketRoom) => {
+      const mm = (x as unknown as { market: MM }).market;
+      const c = playerCompany(mm, a.playerId)!;
+      c.state.money = 2_000_000_000;
+      c.ugVipDay = jstDateKey(Date.now());
+    });
+    const w = await UgClient.open(m.marketId, ea.body.token);
+    w.send({ t: 'hello', v: UG_PROTOCOL });
+    const wel = await w.next('welcome');
+    const ug = env.UNDERGROUND.get(env.UNDERGROUND.idFromName(m.marketId));
+    const place = (x: number, z: number) =>
+      runInDurableObject(ug, (o: unknown) => {
+        const me = (o as { members: Map<string, { x: number; z: number }> }).members.get(wel.you)!;
+        me.x = x;
+        me.z = z;
+      });
+    // 魔人のそばでないと頼めない（探偵のそばでも頼めない）
+    const det = UG_MAP.npcs.find((n) => n.guest === 'detective')!;
+    await place(det.pos.x, det.pos.z - 1.2);
+    w.send({ t: 'sabotage', rid: 's0', op: { k: 'view' } });
+    expect((await w.next('res', (x) => x.rid === 's0')).reason).toBe('緑色の魔人のそばで話してください');
+    const demon = UG_MAP.npcs.find((n) => n.guest === 'demon')!;
+    expect(demon.name).toBe('緑色の魔人');
+    await place(demon.pos.x - 1.2, demon.pos.z - 0.6);
+    w.send({ t: 'sabotage', rid: 's1', op: { k: 'view' } });
+    const v1 = await w.next('res', (x) => x.rid === 's1');
+    expect(v1.ok, JSON.stringify(v1)).toBe(true);
+    const target = v1.sabotage!.targets.find((x) => x.name === '狙われ亭')!;
+    expect(target.stores).toHaveLength(1);
+    expect(target.stores[0]).toMatchObject({ label: '本店', busy: null });
+    expect(v1.sabotage!.minFee).toEqual({ 1: 1_000_000_000, 2: 5_000_000_000, 3: 30_000_000_000 });
+    // 店の id そのものは見せない（店の鍵の印だけ）
+    const bStore = await runInDurableObject(mstub, (x: MarketRoom) => playerCompany((x as unknown as { market: MM }).market, b.playerId)!.state.company.activeStoreId);
+    expect(target.stores[0]!.token).not.toBe(bStore);
+    // L1 営業妨害（10 億円・成功率 30%）を頼む: お金が減り、依頼が実行待ちになる
+    w.send({ t: 'sabotage', rid: 'o1', op: { k: 'order', target: target.id, store: target.stores[0]!.token, level: 1, mult: 1 } });
+    const o1 = await w.next('res', (x) => x.rid === 'o1');
+    expect(o1.ok, JSON.stringify(o1)).toBe(true);
+    expect(o1.money).toBe(1_000_000_000);
+    expect(o1.text).toContain('緑色の魔人が引き受けました');
+    expect(o1.sabotage!.jobs[0]).toMatchObject({ targetName: '狙われ亭', storeLabel: '本店', level: 1, fee: 1_000_000_000, rate: 0.3, status: 'pending', daysLeft: 0 });
+    expect(o1.sabotage!.jobs[0]!.success).toBeUndefined();
+    // 同じ rid（届き直し）は二度払わない
+    w.send({ t: 'sabotage', rid: 'o1', op: { k: 'order', target: target.id, store: target.stores[0]!.token, level: 1, mult: 1 } });
+    const o1b = await w.next('res', (x) => x.rid === 'o1');
+    expect([o1b.ok, o1b.money, o1b.sabotage!.jobs.length]).toEqual([true, 1_000_000_000, 1]);
+    // 同じ店に 2 件目は頼めない（実行待ちは 1 店 1 件）。足りないお金でも頼めない
+    w.send({ t: 'sabotage', rid: 'o2', op: { k: 'order', target: target.id, store: target.stores[0]!.token, level: 1, mult: 1 } });
+    expect((await w.next('res', (x) => x.rid === 'o2')).reason).toContain('1店につき1件まで');
+    // 市場: 料金は会社の取引に残り（端末からはできない種類）、依頼は別の塊に保存してある。DO を読み直しても残る
+    const got = await runInDurableObject(mstub, (x: MarketRoom) => {
+      const mm = (x as unknown as { market: MM }).market;
+      const c = playerCompany(mm, a.playerId)!;
+      const blob = (x as unknown as { readBlob(k: string): string | null }).readBlob('sabotage');
+      return {
+        fees: c.state.transactions.filter((t) => t.type === 'sabotage').map((t) => t.amount),
+        blob: blob ? (JSON.parse(blob) as { jobs: { status: string; storeId: string; success: boolean }[] }) : null,
+      };
+    });
+    expect(got.fees).toEqual([-1_000_000_000]);
+    expect(got.blob?.jobs.map((j) => [j.status, j.storeId])).toEqual([['pending', bStore]]);
+    await evictDurableObject(mstub);
+    // 相手が次の日を始めると、券に工作が入る（成功かどうかは市場が決めたまま）
+    const vb = await callJson<{ mine: { progress: { stateVersion: number } } }>(`/api/v1/market/${m.marketId}`, { token: b.token });
+    const st = await callJson<{ ok: boolean; ticket: { sabotage?: { storeId: string; level: number; success: boolean; at: number }[] } }>(`/api/v1/market/${m.marketId}/day/start`, {
+      token: b.token,
+      body: { token: `tok-sab-${Date.now().toString(36)}`, baseVersion: vb.body.mine.progress.stateVersion },
+    });
+    expect(st.status, JSON.stringify(st.body)).toBe(200);
+    expect(st.body.ticket.sabotage).toHaveLength(1);
+    expect(st.body.ticket.sabotage![0]).toMatchObject({ storeId: bStore, level: 1, success: got.blob!.jobs[0]!.success });
+    expect(st.body.ticket.sabotage![0]!.at).toBeGreaterThanOrEqual(0.2);
+    // 形の不正な依頼は無視する（答えない）
+    w.send({ t: 'sabotage', rid: 'x1', op: { k: 'order', target: target.id, store: target.stores[0]!.token, level: 4, mult: 1 } });
+    w.send({ t: 'sabotage', rid: 'x2', op: { k: 'order', target: target.id, store: target.stores[0]!.token, level: 1, mult: 11 } });
     await sleep(200);
     expect(w.queue.some((x) => x.t === 'res' && (x.rid === 'x1' || x.rid === 'x2'))).toBe(false);
   });

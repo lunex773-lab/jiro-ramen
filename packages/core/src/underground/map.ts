@@ -100,13 +100,13 @@ export interface UgTableDef {
   coinYen?: number;
 }
 
-export type VipGuestKind = 'tycoon' | 'socialite' | 'investor' | 'executive' | 'detective' | 'broker';
+export type VipGuestKind = 'tycoon' | 'socialite' | 'investor' | 'executive' | 'detective' | 'broker' | 'demon';
 
 export interface UgNpcDef {
   id: string;
   /** concierge: 高級カジノの VIP の受付（立っているだけ）。waiter: VIP のラウンジのウェイター（統合カジノ G9。座った人にシャンパンを運ぶ） */
   role: 'bartender' | 'merchant' | 'dealer' | 'concierge' | 'waiter' | 'guest';
-  /** VIP の客の種類（統合修正 v2.0 VIP-004。富豪・社交界の婦人・投資家・実業家・探偵〔客に紛れている〕・闇商人） */
+  /** VIP の客の種類（統合修正 v2.0 VIP-004。富豪・社交界の婦人・投資家・実業家・探偵〔客に紛れている〕・闇商人・緑色の魔人〔ローブ姿。VIP-005〕） */
   guest?: VipGuestKind;
   /** 立ち話をしている（向かい合って話す動き） */
   chat?: boolean;
@@ -118,6 +118,9 @@ export interface UgNpcDef {
 }
 
 const yawTo = (from: Vec2, to: Vec2) => Math.atan2(to.x - from.x, to.z - from.z);
+
+/** 緑色の魔人の立つ所（VIP の部屋の北東の角） */
+const DEMON_AT = (V: number): Vec2 => ({ x: 10.2, z: V + 12.9 });
 
 /** VIP の客の位置（V は VIP の部屋の南の壁の z） */
 function vipGuests(V: number): UgNpcDef[] {
@@ -134,6 +137,8 @@ function vipGuests(V: number): UgNpcDef[] {
     { id: 'vipExecutive', role: 'guest', guest: 'executive', name: '実業家', pos: executive, yaw: yawTo(executive, { x: -9.4, z: V + 6.5 }) },
     { id: 'vipDetective', role: 'guest', guest: 'detective', name: '紳士', pos: { x: -1.5, z: V + 12.9 }, yaw: Math.PI },
     { id: 'vipBroker', role: 'guest', guest: 'broker', name: '闇商人', pos: { x: 9.9, z: V + 1.5 }, yaw: -Math.PI / 2 },
+    // 緑色の魔人（統合修正 v2.0 VIP-005・Q24）: 北東の角の鉢植えのそばに、ローブで顔を隠して立っている。話しかけると工作を引き受ける
+    { id: 'vipDemon', role: 'guest', guest: 'demon', name: '緑色の魔人', pos: DEMON_AT(V), yaw: yawTo(DEMON_AT(V), { x: 6, z: V + 8.4 }) },
   ];
 }
 

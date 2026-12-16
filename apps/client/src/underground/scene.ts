@@ -25,6 +25,7 @@ import {
   type BigWin,
 } from '@jiro/core';
 import { createCharacter, type CharacterAct, type CharacterModel } from '../render/models/character';
+import { createDemon } from '../render/models/demon';
 import { createHeldItem } from '../render/models/props';
 import { cached, GeoBuilder, meshesFromMerged } from '../render/models/common';
 import { canvasTexture } from '../render/models/textures';
@@ -837,7 +838,7 @@ const VIP_LIGHTS: (readonly [number, number, number, string, number, number])[] 
 })();
 
 /** VIP の客の見た目（統合修正 v2.0 VIP-004。闇商人は闇取引所の商人と同じ服） */
-const GUEST_LOOK = { tycoon: 'tycoon', socialite: 'socialite', investor: 'investor', executive: 'executive', detective: 'detective', broker: 'merchant' } as const;
+const GUEST_LOOK = { tycoon: 'tycoon', socialite: 'socialite', investor: 'investor', executive: 'executive', detective: 'detective', broker: 'merchant', demon: 'demon' } as const;
 
 const GESTURE_ACT: Record<UgGesture, CharacterAct | null> = { greet: 'bow', wave: 'wave', clap: 'clap', yes: 'nod', no: 'shake', sit: null };
 
@@ -975,7 +976,8 @@ export class UgScene {
       // 高級カジノのディーラーはタキシード（統合カジノ G4）。VIP の専属ディーラーは白のジャケットで、名札は名前（G9）
       const host = def.role === 'dealer' ? UG_MAP.tables.find((t) => t.id === def.tableId && t.host) : undefined;
       const look = def.role === 'guest' && def.guest ? GUEST_LOOK[def.guest] : def.role === 'merchant' ? 'merchant' : host ? 'vip_dealer' : def.role === 'waiter' ? 'waiter' : def.role === 'dealer' && ugLevelOf(def.pos) === 2 ? 'croupier' : 'bartender';
-      const model = createCharacter({ kind: 'customer', seed: hashId(def.id), look, ...(host?.host ? { female: host.host.female } : {}) });
+      // 緑色の魔人（統合修正 v2.0 VIP-005）: ローブを着て立っているだけ（フードの影に光る目）
+      const model = def.guest === 'demon' ? createDemon(hashId(def.id)).character : createCharacter({ kind: 'customer', seed: hashId(def.id), look, ...(host?.host ? { female: host.host.female } : {}) });
       model.setLabel(def.role === 'guest' ? def.name : def.role === 'merchant' ? '商人' : def.role === 'bartender' ? 'バーテンダー' : def.role === 'concierge' ? 'VIP 受付' : def.role === 'waiter' ? 'ウェイター' : host ? host.host!.name : null);
       if (host) this.vip.addHost(host, model);
       if (def.role === 'guest') this.vip.addGuest(def, model);

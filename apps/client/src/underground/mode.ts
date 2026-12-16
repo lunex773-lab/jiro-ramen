@@ -23,6 +23,7 @@ import {
   vipGuestLine,
   type BigWin,
   type IntelOp,
+  type SabotageOp,
   type VipGuestKind,
   type UgArea,
   type UgGateDef,
@@ -60,6 +61,7 @@ import { CasinoMenu } from './casino-menu';
 import { BigWinFx, bigWinPlace, bigWinStyleFor } from './bigwin-fx';
 import { SlotUi } from './slot-ui';
 import { IntelUi } from './intel-ui';
+import { SabotageUi } from './sabotage-ui';
 import { SlotSound } from './slot-sound';
 import { UgBgm, bgmSpaceFor } from '../audio/bgm/engine';
 import { CasinoSfx } from '../audio/casino-sfx';
@@ -68,7 +70,7 @@ import { bjCues, DISTANT_OK, heCues, mjCues, type Cue } from './casino-cues';
 import type { FxLevel } from './casino-anim';
 import { TRACKS } from '../audio/bgm/tracks';
 
-type TargetKind = 'elevator' | 'table' | 'merchant' | 'bartender' | 'player' | 'gate' | 'npc' | 'lounge' | 'detective';
+type TargetKind = 'elevator' | 'table' | 'merchant' | 'bartender' | 'player' | 'gate' | 'npc' | 'lounge' | 'detective' | 'demon';
 
 interface UgTarget {
   id: string;
@@ -154,7 +156,7 @@ function targets(): UgTarget[] {
     const p = n.pos;
     out.push({
       id: n.id,
-      kind: n.guest === 'detective' ? 'detective' : n.guest === 'broker' ? 'merchant' : 'npc',
+      kind: n.guest === 'detective' ? 'detective' : n.guest === 'demon' ? 'demon' : n.guest === 'broker' ? 'merchant' : 'npc',
       name: n.guest === 'broker' ? '闇商人（闇取引所）' : n.name,
       box: { id: n.id, min: [p.x - 0.3, 0, p.z - 0.3], max: [p.x + 0.3, 1.85, p.z + 0.3] },
       reach: 1.4,
@@ -227,6 +229,7 @@ export class UndergroundMode {
   private shop: HTMLElement | null = null;
   /** VIP の探偵の画面（統合修正 v2.0 VIP-001〜003） */
   private intel: IntelUi | null = null;
+  private sabotage: SabotageUi | null = null;
   /** VIP の客に話しかけた回数（話すたびに次の話題） */
   private guestTalk: Partial<Record<VipGuestKind, number>> = {};
   private pending = new Map<string, (r: Extract<UgServerMsg, { t: 'res' }>) => void>();
@@ -1088,13 +1091,16 @@ export class UndergroundMode {
       case 'detective':
         this.openIntel(t.id);
         return;
+      case 'demon':
+        this.openSabotage(t.id);
+        return;
       case 'bartender':
         this.sfx.playAt('glass', UG_MAP.bar.center, this.ear(), { gain: 1.2 });
         toast(this.o.root, 'バーテンダー「いらっしゃいませ。ごゆっくりどうぞ」', 'info', 2600);
         return;
       case 'npc':
         this.sfx.play('uiOpen');
-        if (t.guest && t.guest !== 'detective' && t.guest !== 'broker') {
+        if (t.guest && t.guest !== 'detective' && t.guest !== 'broker' && t.guest !== 'demon') {
           // VIP の客: 話しかけるたびに次の話題。頭の上に吹き出し、うなずく・手を振る
           const n = this.guestTalk[t.guest] ?? 0;
           this.guestTalk[t.guest] = n + 1;
@@ -1301,7 +1307,7 @@ export class UndergroundMode {
 
   frame(dt: number, t: number): void {
     const c = this.o.controls;
-    c.enabled = this.welcomed && !this.leaving && !this.traveling && !this.shop && !this.intel && !this.trade?.ui;
+    c.enabled = this.welcomed && !this.leaving && !this.traveling && !this.shop && !this.intel && !this.sabotage && !this.trade?.ui;
     c.update();
     let moving = false;
     // 席を立った・台にめり込んだ: いちばん近い歩ける所へ出す（椅子にめり込んで動けなくなっていた。オーナーの指摘 2026-12-02）
@@ -1433,7 +1439,7 @@ export class UndergroundMode {
                 ? ['💼', '取引']
                 : f.kind === 'player'
                   ? ['🤝', '取引を申し込む']
-                  : f.kind === 'npc' || f.kind === 'detective'
+                  : f.kind === 'npc' || f.kind === 'detective' || f.kind === 'demon'
                     ? ['💬', '話す']
                     : f.kind === 'lounge'
                       ? ['🛋️', '座る']
@@ -1507,6 +1513,41 @@ export class UndergroundMode {
       },
     );
     this.intel = ui;
+    this.el.append(ui.el);
+    void ui.load();
+  }
+
+  // ───────────── VIP の緑色の魔人（統合修正 v2.0 VIP-005・006） ─────────────
+
+  private requestSabotage(op: SabotageOp): Promise<Extract<UgServerMsg, { t: 'res' }>> {
+    const rid = `s${Date.now().toString(36)}${(++this.ridSeq).toString(36)}`;
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        this.pending.delete(rid);
+        resolve({ t: 'res', rid, ok: false, reason: '応答がありません。通信を確かめてください（頼めていれば、もう一度話しかけると依頼の記録に出ます）' });
+      }, 10_000);
+      this.pending.set(rid, (r) => {
+        window.clearTimeout(timer);
+        resolve(r);
+      });
+      this.conn.sabotage(rid, op);
+    });
+  }
+
+  /** 緑色の魔人（ローブ姿の客）に話しかける: 依頼の画面を開く。お金・成功・実行はサーバーが決める */
+  private openSabotage(id: string): void {
+    if (this.sabotage) return;
+    this.o.controls.releaseAll();
+    this.sfx.play('uiOpen');
+    this.scene.vip.guestSay(id, '……ククク。誰を泣かせたい？', 'nod');
+    const ui: SabotageUi = new SabotageUi(
+      this.o.root,
+      { send: (op) => this.requestSabotage(op), sfx: (k) => this.sfx.play(k === 'cash' ? 'cash' : k === 'laugh' ? 'uiConfirm' : 'uiOpen') },
+      () => {
+        if (this.sabotage === ui) this.sabotage = null;
+      },
+    );
+    this.sabotage = ui;
     this.el.append(ui.el);
     void ui.load();
   }

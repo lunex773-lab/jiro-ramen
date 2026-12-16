@@ -327,6 +327,9 @@ export function resetAccident(s: GameState, actorId: Id, accidentId: unknown, ct
     strikesTaken: s.strikesTaken ?? [],
     strikeAlerts: s.strikeAlerts ?? [],
     strikeFx: s.strikeFx ?? null,
+    // 緑色の魔人の工作（統合修正 v2.0 VIP-005・006）: 指示は戻さない。今いる店で今日受けた工作は、被害（お金・従業員・設備）が
+    // 戻るので記録からも外し、もう一度その時刻に来る（記録だけ残すと、奪われたお金のない強盗になりサーバーが日を受け取らない）
+    ...sabotageKeep(s),
   };
   const kept = { rng: ev.rng, stats: ev.stats, resets: ev.resets + 1, log: ev.log, chaosRng: ev.chaos?.rng };
   if (acc.eventId) restoreEvent(s, acc.eventId, s.day, s.t);
@@ -368,3 +371,18 @@ export function resetAccident(s: GameState, actorId: Id, accidentId: unknown, ct
   return { ok: true };
 }
 
+
+/** 爆発事故のリセットで残す、緑色の魔人の工作の記録（今いる店で今日受けたものは外し、店の印も戻す） */
+function sabotageKeep(s: GameState): Pick<GameState, 'sabotageOrders' | 'sabotageLog' | 'sabotageFx'> {
+  const activeId = s.company?.activeStoreId;
+  const undo = new Set((s.sabotageLog ?? []).filter((x) => x.day === s.day && x.storeId === activeId).map((x) => x.id));
+  for (const e of s.company?.stores ?? []) {
+    if (e.wreck && undo.has(e.wreck.id)) delete e.wreck;
+    if (e.harass && undo.has(e.harass.id)) delete e.harass;
+  }
+  return {
+    sabotageOrders: s.sabotageOrders ?? [],
+    sabotageLog: (s.sabotageLog ?? []).filter((x) => !undo.has(x.id)),
+    sabotageFx: null,
+  };
+}

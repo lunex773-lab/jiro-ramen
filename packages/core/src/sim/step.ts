@@ -18,6 +18,7 @@ import { receiveDeliveries, stockOf } from './inventory';
 import { managerExpressCheck } from './store-manager';
 import { incidentHoldsDay, incidentStopsArrivals, updateArmory } from './armory';
 import { strikeActive, updateStrike } from './missile';
+import { sabotageActive, updateSabotage } from './sabotage';
 import { clearNotice, emit, notify, type SimCtx } from './notices';
 import { updateTutorial } from './tutorial';
 import { accidentHalted } from './events';
@@ -79,8 +80,10 @@ function stepOnce(s: GameState, dt: number, ctx: SimCtx): void {
   updateArmory(s, dt, ctx, endDay);
   // 共通市場の核ミサイル（じろ8）: 決まった時刻に着弾し、店が吹き飛んだらその日の営業は終わる
   updateStrike(s, ctx, endDay);
-  // 火事の間は新しいお客さんは来ない（店の中の人は騒ぐが残る）。客を襲った日も・核ミサイルの演出の間も来ない
-  if (s.phase === 'open' && !s.events?.accident && !incidentStopsArrivals(s) && !strikeActive(s)) {
+  // 緑色の魔人の工作（統合修正 v2.0 VIP-005・006）: 決まった時刻に店に現れ、工作をする。店舗破壊ならその日の営業は終わる
+  updateSabotage(s, ctx, endDay);
+  // 火事の間は新しいお客さんは来ない（店の中の人は騒ぐが残る）。客を襲った日も・核ミサイルと魔人の演出の間も来ない
+  if (s.phase === 'open' && !s.events?.accident && !incidentStopsArrivals(s) && !strikeActive(s) && !sabotageActive(s)) {
     updateArrivals(s, dt, ctx);
     spawnLostItemOwners(s, ctx);
   }

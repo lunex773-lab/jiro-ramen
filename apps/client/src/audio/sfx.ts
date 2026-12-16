@@ -407,6 +407,36 @@ export class Sfx {
             this.explosion();
           }, 3900);
           break;
+        // 緑色の魔人（統合修正 v2.0 VIP-006）: 店に入ってくる（低いうなりと風）→ 正体を見せて高笑い → 工作（叫ぶ・お金をつかむ・打ち壊す）か、追い返される
+        case 'demon':
+          this.tone(73, 2.6, 'sawtooth', 0.045, -12);
+          this.tone(110, 2.2, 'triangle', 0.03, -20, 0.3);
+          this.noise(2.4, 700, 0.5, 0.05, 'bandpass');
+          break;
+        case 'demonReveal':
+          // ローブを脱ぎ捨てる音と、高笑い（低い声が上下に揺れる）
+          this.noise(0.5, 1400, 0.8, 0.1, 'bandpass');
+          for (let i = 0; i < 6; i++) this.tone(i % 2 ? 150 : 190, 0.16, 'sawtooth', 0.08, -30, 0.55 + i * 0.2);
+          break;
+        case 'demonHit':
+          if ((ev.value ?? 0) === 0) {
+            // 追い返された: しぼむ音
+            this.tone(260, 1.2, 'sawtooth', 0.06, -200);
+            this.noise(1.2, 900, 0.6, 0.04, 'lowpass');
+          } else if (ev.value === 1) {
+            // 営業妨害: 怒鳴り声のようなうなり
+            for (let i = 0; i < 4; i++) this.tone(120 + i * 12, 0.35, 'square', 0.05, -25, i * 0.4);
+          } else if (ev.value === 2) {
+            // 強盗: レジが開く音と警報
+            this.tone(2400, 0.08, 'triangle', 0.08);
+            this.tone(1800, 0.12, 'triangle', 0.08, 0, 0.08);
+            for (let i = 0; i < 8; i++) this.tone(i % 2 ? 700 : 940, 0.22, 'square', 0.04, 0, 0.3 + i * 0.25);
+          } else {
+            // 店舗破壊: 打ち壊す音が続く
+            for (let i = 0; i < 8; i++) setTimeout(() => this.noise(0.25, 400, 1, 0.3, 'lowpass'), i * 550);
+            this.explosion();
+          }
+          break;
         case 'hurt':
           if (this.throttle('hurt', 0.3)) this.tone(880, 0.35, 'sawtooth', 0.06, 500);
           break;

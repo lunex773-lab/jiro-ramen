@@ -42,6 +42,10 @@ import {
   parseIntelOp,
   type IntelOp,
   type IntelView,
+  ugNearDemon,
+  parseSabotageOp,
+  type SabotageOp,
+  type SabotageView,
   ugLoungeNear,
   ugLoungeSeatAt,
   UG_IDLE_MS,
@@ -400,6 +404,17 @@ export class UndergroundRoom extends DurableObject<Env> {
           return;
         }
         const r = await this.marketIntel(a.pid, msg.op, `${a.pid}:${msg.rid}`);
+        this.send(ws, { t: 'res', rid: msg.rid, ...r });
+        return;
+      }
+      case 'sabotage': {
+        // VIP の緑色の魔人（統合修正 v2.0 VIP-005・006）: VIP の部屋の北東の角のローブ姿の客のそばでだけ。
+        // お金・成功・実行は市場の DO が決める（同じ rid は一度だけ払う）
+        if (!ugNearDemon(me, 0.6)) {
+          this.send(ws, { t: 'res', rid: msg.rid, ok: false, reason: '緑色の魔人のそばで話してください' });
+          return;
+        }
+        const r = await this.marketSabotage(a.pid, msg.op, `${a.pid}:${msg.rid}`);
         this.send(ws, { t: 'res', rid: msg.rid, ...r });
         return;
       }
@@ -951,6 +966,24 @@ export class UndergroundRoom extends DurableObject<Env> {
     }
   }
 
+  private async marketSabotage(ownerId: string, op: SabotageOp, key: string): Promise<{ ok: boolean; reason?: string; money?: number; sabotage?: SabotageView; text?: string }> {
+    const st = this.market();
+    if (!st) return { ok: false, reason: '市場につながりません' };
+    try {
+      const res = await st.fetch('https://market/internal/underground/sabotage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [MARKET_IDENTITY.playerId]: 'underground' },
+        body: JSON.stringify({ ownerId, op, key }),
+      });
+      const b = (await res.json()) as { ok?: boolean; reason?: string; message?: string; money?: number; view?: SabotageView; text?: string };
+      if (b.ok === true) return { ok: true, money: b.money, sabotage: b.view, ...(b.text ? { text: b.text } : {}) };
+      return { ok: false, reason: b.reason ?? b.message ?? '頼めませんでした', ...(b.view ? { sabotage: b.view } : {}) };
+    } catch (e) {
+      log('warn', 'ug_sabotage_failed', { error: String(e) });
+      return { ok: false, reason: '市場につながりませんでした。もう一度お試しください' };
+    }
+  }
+
   private async marketMoney(ownerId: string, delta: number, key: string, memo: string, ifKey?: string, partial?: boolean, tsuke?: boolean): Promise<{ ok: boolean; reason?: string; money?: number; paid?: number; owed?: number; duplicate?: boolean }> {
     const st = this.market();
     if (!st) return { ok: false, reason: '市場につながりません' };
@@ -1109,6 +1142,12 @@ export function parseUgMsg(v: unknown): UgClientMsg | null {
       if (typeof v.rid !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(v.rid)) return null;
       const op = parseIntelOp(v.op);
       return op ? { t: 'intel', rid: v.rid, op } : null;
+    }
+    case 'sabotage': {
+      // VIP の緑色の魔人への依頼（統合修正 v2.0 VIP-005・006）
+      if (typeof v.rid !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(v.rid)) return null;
+      const op = parseSabotageOp(v.op);
+      return op ? { t: 'sabotage', rid: v.rid, op } : null;
     }
     case 'leave':
       return { t: 'leave' };

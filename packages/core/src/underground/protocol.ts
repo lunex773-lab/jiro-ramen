@@ -19,6 +19,7 @@ import type { PfDir, PfPlacement, PfView } from './pitfall';
 import type { SlotView } from './slot';
 import type { TradeGive } from './trade';
 import type { IntelOp, IntelView } from '../intel';
+import type { SabotageOp, SabotageView } from '../sabotage';
 
 /** 地下の通信の版（合わない端末は入れない） */
 // 2: 生きている知らせ（hb）・カジノの台の画面の作り直し（2026-12-02）。古い端末は「アプリを最新にしてください」で入れない
@@ -38,7 +39,8 @@ import type { IntelOp, IntelView } from '../intel';
 // 15: 地下 2 階のピットフォール（台 gpf1・置く／確定／動く／もう一度の操作 pitfall・台の画面。2026-12-15）
 // 16: ピットフォールの盤を横 8・縦 10 に（スタートの行・罠の 8×8・ゴールの行。マスの番号が変わる）・通常の穴を 5 に（2026-12-16）
 // 17: VIP の客（富豪・投資家・実業家・探偵・闇商人）と探偵への依頼 intel（調査・店の秘匿。統合修正 v2.0 VIP-001〜004。2026-12-16）
-export const UG_PROTOCOL = 17;
+// 18: VIP の緑色の魔人（ローブ姿の客）と工作の依頼 sabotage（営業妨害・強盗・店舗破壊。統合修正 v2.0 VIP-005・006。2026-12-16）
+export const UG_PROTOCOL = 18;
 /** 地下に同時にいられる人数（オーナーの設計書 4-1） */
 export const UG_MAX_MEMBERS = 16;
 /** 位置を送る・配る間隔（秒） */
@@ -111,6 +113,8 @@ export type UgClientMsg =
   | { t: 'lounge'; rid: string; seat: number }
   /** VIP の探偵への依頼（統合修正 v2.0 VIP-001〜003）: 様子を見る・調査を頼む・店を秘匿する。探偵のそばでだけ。お金と結果は市場が決める */
   | { t: 'intel'; rid: string; op: IntelOp }
+  /** VIP の緑色の魔人への工作の依頼（統合修正 v2.0 VIP-005・006）: 様子を見る・頼む。魔人のそばでだけ。お金と成功は市場が決める */
+  | { t: 'sabotage'; rid: string; op: SabotageOp }
   | { t: 'leave' };
 
 export type UgServerMsg =
@@ -139,6 +143,8 @@ export type UgServerMsg =
       gate?: UgGateInfo & { code?: UgGateCode };
       /** 探偵の画面（依頼の答え。統合修正 v2.0 VIP-001〜003）・知らせの言葉・届いた報告の id */
       intel?: IntelView;
+      /** 緑色の魔人の画面（依頼の答え。統合修正 v2.0 VIP-005・006） */
+      sabotage?: SabotageView;
       text?: string;
       report?: string;
     }

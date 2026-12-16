@@ -16,8 +16,10 @@ import { addDays, jstDateKey, jstMidnight, nextJstMidnight, type DateKey } from 
 import { createGame } from './state';
 import { contestView, ensureContests, withAward, type ContestView, type RamenContest } from './contest';
 import { hideEnds, hiddenStoreIds, publicStoreCount, refreshIntel, type IntelBook } from './intel';
+import { applyAutoSabotage, finishSabotage, refreshSabotage, sabotageOrdersFor, type SabotageBook } from './sabotage';
+import { harassMult } from './sim/sabotage';
 import { applyAutoStrike, logStrikeLanded, markStrikesDone, strikeAlertsFor, strikeOrderFor, strikeView, type MissileStrike, type StrikeView } from './market-missile';
-import type { StrikeAlert, StrikeOrder } from './types';
+import type { SabotageOrder, StrikeAlert, StrikeOrder } from './types';
 import type { GameState, Id, MarketScope, StoreEntry } from './types';
 import { hashString } from './util';
 import { lastCompanyDay, verifyCommit } from './verify';
@@ -78,6 +80,8 @@ export interface OpenDay {
   /** その日に着弾する核ミサイル（じろ8）と、向かっている核ミサイルの知らせ */
   strike?: StrikeOrder | null;
   alerts?: StrikeAlert[];
+  /** その日に来る緑色の魔人の工作（統合修正 v2.0 VIP-005・006。依頼者は入れない） */
+  sabotage?: SabotageOrder[];
 }
 
 /** 確定した1日の記録（ランキングの集計のもと。サーバーが受け取った値・自動営業の値だけ） */
@@ -300,6 +304,8 @@ export interface MarketState {
   journals?: Record<string, ServerOp[]>;
   /** VIP の探偵の報告と店の秘匿の契約（統合修正 v2.0 VIP-001〜003。intel.ts。保存は別の塊 'intel'。古い市場にはない） */
   intel?: IntelBook;
+  /** 緑色の魔人の工作の依頼（統合修正 v2.0 VIP-005・006。保存の別の塊 'sabotage'） */
+  sabotage?: SabotageBook;
 }
 
 /** 地下のスロットのジャックポット・大当たり（MEGA WIN 以上。統合カジノ G3）の知らせ */
@@ -802,6 +808,11 @@ export function demandFor(m: MarketState, c: MarketCompany, day: number): Record
     }
     out[x.id] = x.d / (x.d + k * rivals);
   }
+  // 緑色の魔人の営業妨害（統合修正 v2.0 VIP-005。Q18）: その営業日の来客 ×0.7
+  for (const entry of c.state.company.stores) {
+    const h = harassMult(entry, day);
+    if (h < 1) out[entry.id] = (out[entry.id] ?? 1) * h;
+  }
   return out;
 }
 
@@ -850,6 +861,8 @@ export interface DayTicket {
   strike?: StrikeOrder | null;
   /** 向かっている核ミサイルの知らせ */
   alerts?: StrikeAlert[];
+  /** その日に来る緑色の魔人の工作（端末が営業中の決まった時刻に魔人を出す） */
+  sabotage?: SabotageOrder[];
 }
 
 export type StartDayCode = 'not_member' | 'inactive' | 'syncing' | 'sync_pending' | 'stale' | 'underground';
@@ -917,7 +930,8 @@ export function startDay(
   // 月間ラーメン大賞の会社は、その月の間 全店の来客 +5%（じろ8）
   ensureContests(m, now);
   const demand = withAward(m, c.id, demandFor(m, c, day), periodId);
-  c.openDay = { token, gameDate: day, periodId, startedAt: now, baseVersion, demand, strike: strikeOrderFor(m, c, day), alerts: strikeAlertsFor(m, c) };
+  const sabotage = sabotageOrdersFor(m, c, day);
+  c.openDay = { token, gameDate: day, periodId, startedAt: now, baseVersion, demand, strike: strikeOrderFor(m, c, day), alerts: strikeAlertsFor(m, c), ...(sabotage.length > 0 ? { sabotage } : {}) };
   c.progress.synchronizationStatus = 'playing';
   // 競争期間が終わった市場は、0時の同期をしない（営業は続けられる。オーナーの判断 16）
   if (!isEnded(m, now) && !m.pendingPeriods.includes(periodId)) {
@@ -928,7 +942,7 @@ export function startDay(
 }
 
 function ticketOf(c: MarketCompany, o: OpenDay, resumed: boolean): DayTicket {
-  return { token: o.token, companyId: c.id, gameDate: o.gameDate, periodId: o.periodId, startedAt: o.startedAt, baseVersion: o.baseVersion, demand: { ...o.demand }, resumed, strike: o.strike ?? null, alerts: o.alerts ?? [] };
+  return { token: o.token, companyId: c.id, gameDate: o.gameDate, periodId: o.periodId, startedAt: o.startedAt, baseVersion: o.baseVersion, demand: { ...o.demand }, resumed, strike: o.strike ?? null, alerts: o.alerts ?? [], ...(o.sabotage && o.sabotage.length > 0 ? { sabotage: o.sabotage.map((x) => ({ ...x })) } : {}) };
 }
 
 /** 端末の状態を、サーバーに置く形に整える（爆発事故の控えは端末で作り直すので置かない） */
@@ -937,6 +951,9 @@ function sanitize(next: GameState, demand: Record<string, number>): GameState {
   // 核ミサイルの指示と知らせは日の条件で届ける（置かない）
   next.strikeOrder = null;
   delete next.strikeAlerts;
+  // 緑色の魔人の工作の指示と演出も日の条件で届ける（受けた記録 sabotageLog は残す）
+  delete next.sabotageOrders;
+  next.sabotageFx = null;
   next.marketDemand = { ...demand };
   next.company.ownerStoreId = next.company.activeStoreId;
   return next;
@@ -1003,7 +1020,7 @@ export function commitDay(m: MarketState, ownerId: string, now: number, token: s
   }
   // 営業中に届けた企業間の貸し借りのお金（端末が入れた入金はこれと合えば受け取る）
   const credits = (m.creditDeliveries ?? []).filter((d) => d.companyId === c.id && d.status !== 'refused').map((d) => ({ key: d.id, amount: d.amount }));
-  const v = verifyCommit(c.state, next, { gameDate: o.gameDate, demand: o.demand, credits, strike: o.strike ?? null });
+  const v = verifyCommit(c.state, next, { gameDate: o.gameDate, demand: o.demand, credits, strike: o.strike ?? null, sabotage: o.sabotage ?? [] });
   if (v.reject.length > 0) {
     c.openDay = null;
     c.progress.synchronizationStatus = 'idle';
@@ -1044,6 +1061,8 @@ export function commitDay(m: MarketState, ownerId: string, now: number, token: s
   markStrikesDone(m, c, o.gameDate);
   // 着弾の被害を市場の記録に残す（統合修正 v2.0。0時の自動営業の日は applyAutoStrike が残す）
   if (o.strike && (c.state.strikesTaken ?? []).includes(o.strike.id)) logStrikeLanded(m, c, o.strike, c.state, o.gameDate);
+  // 緑色の魔人の工作が済んだ（結果の記録と、強盗で奪った売上の依頼者への入金。統合修正 v2.0 VIP-005・006）
+  if (o.sabotage && o.sabotage.length > 0) finishSabotage(m, c, o.sabotage, c.state, o.gameDate, now);
   c.progress.totalManualDays += 1;
   c.days.push(dayRecord(c.state, o.gameDate, o.periodId, 'manual', v.flags, valueStart));
   refreshMarketRange(m, c, o.gameDate);
@@ -1133,7 +1152,9 @@ export function autoPlayDay(s: GameState, day: number, demand: Record<string, nu
     // プレイヤーがいる店の手動の値段・発注の設定は残す（自動営業の日は方針の値段で営業する）
     const keepPrices = { ...s.prices };
     const keepMode = s.autoOrderMode;
-    if (active.openedDay < day) runManagerDay(s, active, day, ctx, { demandMult: demand[active.id] ?? 1 });
+    // 朝のこと（緑色の魔人の営業妨害など）で変わった今日の倍率（s.marketDemand）を使う
+    const md = s.marketDemand?.[active.id];
+    if (active.openedDay < day) runManagerDay(s, active, day, ctx, { demandMult: typeof md === 'number' && Number.isFinite(md) && md >= 0 ? md : (demand[active.id] ?? 1) });
     s.prices = keepPrices;
     s.autoOrderMode = keepMode;
     // 翌朝便の自動発注（手動の営業の精算と同じ。プレイヤーの発注の設定で）。以前は自動営業の日に発注しなかったため、
@@ -1181,7 +1202,7 @@ function payBeforeNextDay(s: GameState, ctx: SimCtx, allowLoan: boolean): { bank
  * 同じ日付の遅れた企業を自動営業する（limit 社まで。残りは次の呼び出しで）。客の取り合いの倍率は、その日付の最初の呼び出しで
  * 全社分を計算して同期の状態に置き、続きの呼び出しでも同じ値を使う（一度に計算したときと同じ結果）。営業した社数を返す
  */
-function autoPlayDate(m: MarketState, day: number, group: MarketCompany[], periodId: DateKey, limit = Infinity): number {
+function autoPlayDate(m: MarketState, day: number, group: MarketCompany[], periodId: DateKey, limit = Infinity, now = Date.now()): number {
   const run = m.sync;
   let demand = run?.dayDemand && run.dayDemand.day === day ? run.dayDemand.demand : null;
   if (!demand) {
@@ -1198,7 +1219,15 @@ function autoPlayDate(m: MarketState, day: number, group: MarketCompany[], perio
     // 閉店後の判断: AI 企業の判断、プレイヤー企業は方針で許可していれば本店の拡張（AI 企業と同じ条件）
     const evening = c.kind === 'ai' ? () => aiDecide(m, c, day) : pol.allowExpansion ? () => autoExpand(m, c, '自動経営の方針で') : undefined;
     const valueStart = enterpriseValue(c.state);
-    const r = autoPlayDay(c.state, day, demands.get(c.id)!, { allowLoan: c.kind === 'ai' || pol.allowLoan, evening, morning: (s) => void applyAutoStrike(m, c, s, day) });
+    const r = autoPlayDay(c.state, day, demands.get(c.id)!, {
+      allowLoan: c.kind === 'ai' || pol.allowLoan,
+      evening,
+      morning: (s) => {
+        applyAutoStrike(m, c, s, day);
+        // 緑色の魔人の工作（統合修正 v2.0 VIP-005・006）: 自動営業の日は朝に被害を入れる
+        applyAutoSabotage(m, c, s, day, now);
+      },
+    });
     markStrikesDone(m, c, day);
     c.progress.stateVersion += 1;
     dropJournal(m, c);
@@ -1280,7 +1309,7 @@ export function runSync(m: MarketState, now: number, budget: number = B().syncBu
       const day = Math.min(...lag.map((c) => c.progress.lastProcessedGameDate)) + 1;
       const group = lag.filter((c) => c.progress.lastProcessedGameDate === day - 1);
       // 1回の呼び出しで budget 社・日まで（25社の市場でも1回の CPU 時間が増えないように、同じ日付の会社も分ける）
-      const n = autoPlayDate(m, day, group, periodId, budget - used);
+      const n = autoPlayDate(m, day, group, periodId, budget - used, now);
       used += n;
       run.autoDays += n;
       if (used >= budget) return { status: 'more', periodId };
@@ -1294,6 +1323,8 @@ export function runSync(m: MarketState, now: number, budget: number = B().syncBu
     settleCredits(m, now, isEnded(m, now));
     // 店の秘匿（統合修正 v2.0 VIP-003）: 期限の切れた契約・閉めた店の契約を閉じる（見せ方は時刻で決まるので、ここは記録の整理）
     refreshIntel(m, now);
+    // 緑色の魔人の工作: 実行の前に店・会社がなくなった依頼を取り消し、古い記録を捨てる
+    refreshSabotage(m, now);
     delete run.dayDemand;
     run.status = 'ranking';
   }
@@ -1668,6 +1699,8 @@ export const MARKET_ACTIONS: ReadonlySet<Action['type']> = new Set<Action['type'
   'removeAmenity',
   'closeStore',
   'buyShelter',
+  // 緑色の魔人に壊された店の再建（統合修正 v2.0 VIP-006）
+  'rebuildStore',
 ]);
 
 /** プレイヤー企業の操作を適用する（市場の規則の確認のあと、ひとりプレイと同じ core の操作で）。状態の版を上げる */

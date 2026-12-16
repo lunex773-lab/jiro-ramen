@@ -132,7 +132,21 @@ function applyPolicyPrices(s: GameState, entry: StoreEntry): void {
 export function planManagerDay(s: GameState, entry: StoreEntry, opts: ManagerDayOptions = {}): ManagerDayPlan {
   const lead = storeLead(s, entry);
   const hours = entry.hours ?? DEFAULT_HOURS;
-  const closedReason = s.closedForConstruction > 0 ? (entry.strikeHit ? 'ミサイルの被害の復旧工事で休業' : '工事・準備のため休業') : isClosedDay(hours, s.day) ? '定休日' : !lead ? '店長（店長代理のシフトリーダー）がいないため休業' : null;
+  // 緑色の魔人に壊された店（統合修正 v2.0 VIP-006）: 再建費を払うまでは休業。払ったあとは再建の工事
+  const wrecked = !!entry.wreck && entry.wreck.paidDay === undefined;
+  const closedReason = wrecked
+    ? '緑色の魔人に壊されて休業（再建費が未払い）'
+    : s.closedForConstruction > 0
+      ? entry.wreck
+        ? '緑色の魔人の被害の再建工事で休業'
+        : entry.strikeHit
+          ? 'ミサイルの被害の復旧工事で休業'
+          : '工事・準備のため休業'
+      : isClosedDay(hours, s.day)
+        ? '定休日'
+        : !lead
+          ? '店長（店長代理のシフトリーダー）がいないため休業'
+          : null;
   const capacity = storeCapacity(s, lead, opts.temps ?? 0, hours);
   const ticket = expectedTicket(s) * M().ticketFactor;
   if (closedReason) return { open: false, closedReason, arrivals: 0, capacity, served: 0, ticket };
@@ -259,10 +273,15 @@ function runInStore(s: GameState, entry: StoreEntry, day: number, ctx: SimCtx, o
     t.wages = s.employees.reduce((a, e) => a + expectedPay(e, day, hours), 0) + temps * Math.round(tempHourly() * (openMinutesOf(hours) / 60 + BALANCE.staff.employment.prepPaidHours));
   } else {
     const construction = s.closedForConstruction > 0;
-    // 核ミサイルの被害の復旧工事は、休業でも社員の日給はかかる（じろ8）
-    const nuked = construction && !!entry.strikeHit;
-    if (construction) s.closedForConstruction -= 1;
-    if (nuked && s.closedForConstruction === 0) delete entry.strikeHit;
+    // 核ミサイルの被害の復旧工事・緑色の魔人の被害の再建は、休業でも社員の日給はかかる（じろ8・統合修正 v2.0 VIP-006）
+    const nuked = construction && (!!entry.strikeHit || !!entry.wreck);
+    const wreckHold = !!entry.wreck && entry.wreck.paidDay === undefined;
+    if (construction && !wreckHold) s.closedForConstruction -= 1;
+    if (nuked && s.closedForConstruction === 0) {
+      delete entry.strikeHit;
+      // 再建の工事が終わった（次の営業日から再開）
+      if (entry.wreck) delete entry.wreck;
+    }
     t.utilities = utilitiesBaseOf(hours, false);
     // 工事（拡張）・出店の準備の休業日は給与なし（オーナーの指示 2026-11-12）。
     // ほかの休み（店長がいない日など）は社員の日給はかかる（アルバイトは来ない。社員の休みの曜日・定休日はかからない）

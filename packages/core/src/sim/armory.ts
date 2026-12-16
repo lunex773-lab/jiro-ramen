@@ -10,6 +10,7 @@
 import { BALANCE } from '../data/balance';
 import { WEAPONS, type WeaponDef } from '../data/weapons';
 import { strikeActive } from './missile';
+import { sabotageActive } from './sabotage';
 import { alleyRect, policeCarDoor, policeCarPos, policeCarSeat, policeDoorFront, policeSpawn, seatKitchenPoint, seatPos, stageOf, zoneAt } from '../geometry';
 import type { ArmoryState, ArrestState, Customer, GameState, IncidentState, Officer, Player, Employee, Seat, Vec2 } from '../types';
 import { dist, newId } from '../util';
@@ -349,10 +350,11 @@ function kill(s: GameState, ctx: SimCtx, c: Customer, fall: number, seatAt?: Sea
 
 /**
  * 当たった店員: けがをして、その場に倒れる（その日の営業が終わるまで動かない）。翌日から1週間療養する
+ * （緑色の魔人の強盗でも使う。why: 日誌の理由と療養の日数。統合修正 v2.0 VIP-006）
  * （シフトがあっても出勤しない。staff.ts の shiftFor）。オーナーの判断 2026-11-13「店員は怪我をして倒れる」
  */
-function hurtStaff(s: GameState, ctx: SimCtx, e: Employee, fall: number): void {
-  const until = s.day + BALANCE.armory.injuryDays;
+export function hurtStaff(s: GameState, ctx: SimCtx, e: Employee, fall: number, why?: { log: string; days?: number }): void {
+  const until = s.day + (why?.days ?? BALANCE.armory.injuryDays);
   e.injury = { day: s.day, until };
   e.say = { text: SCREAMS[(s.nextId + e.profile.name.length) % SCREAMS.length]!, until: s.t + 3, kind: 'event' };
   addDirt(s, { x: e.pos.x, z: e.pos.z }, 'blood', zoneAt(s, e.pos) === 'kitchen' ? 'kitchen' : 'dining');
@@ -371,7 +373,7 @@ function hurtStaff(s: GameState, ctx: SimCtx, e: Employee, fall: number): void {
   e.ai.state = 'off';
   e.ai.note = 'けがをして倒れている';
   e.down = { t: s.t, yaw: fall };
-  logStaff(s, e, 'injured', `武器で撃たれてけがをした（${until}日目まで療養）`);
+  logStaff(s, e, 'injured', `${why?.log ?? '武器で撃たれて'}けがをした（${until}日目まで療養）`);
   notify(s, ctx, `injured:${e.id}`, 'danger', `${e.profile.name}さんがけがをして倒れました。${until}日目まで（1週間）療養して休みます`);
 }
 
@@ -456,7 +458,7 @@ export function isArrested(s: GameState, id: string): boolean {
 
 /** 倍速にできないか（事故の間・人を襲った日の事件の間は等速。オーナーの指示 2026-11-11） */
 export function speedLocked(s: GameState): boolean {
-  return !!s.events?.accident || (incidentToday(s) !== null && s.phase !== 'closed') || strikeActive(s);
+  return !!s.events?.accident || (incidentToday(s) !== null && s.phase !== 'closed') || strikeActive(s) || sabotageActive(s);
 }
 
 function officerSay(s: GameState, o: Officer | undefined, text: string, sec = 3): void {

@@ -18,7 +18,7 @@ import { expectedDailyArrivals, priceDemandFactor } from './sim/customers';
 import { fameDemandFactor } from './sim/fame';
 import { finalProfit, netSales, operatingProfit } from './sim/economy';
 import { repaymentCapacity } from './sim/day';
-import type { DayReport, Employee, GameState, StoreEntry, StrikeOrder, Txn, TxnLedger, TxnLedgerRow } from './types';
+import type { DayReport, Employee, GameState, SabotageOrder, StoreEntry, StrikeOrder, Txn, TxnLedger, TxnLedgerRow } from './types';
 
 const V = () => BALANCE.market.verify;
 
@@ -31,6 +31,8 @@ export interface VerifyTicket {
   credits?: { key: string; amount: number }[];
   /** その日に着弾した核ミサイル（じろ8。端末が当てたか確かめる） */
   strike?: StrikeOrder | null;
+  /** その日に来た緑色の魔人の工作（統合修正 v2.0 VIP-005・006。端末が受けたか・被害の額が合うか確かめる） */
+  sabotage?: SabotageOrder[];
 }
 
 export interface VerifyResult {
@@ -94,7 +96,8 @@ const POSITIVE_TYPES: ReadonlySet<Txn['type']> = new Set<Txn['type']>(['sale', '
 const REFUND_TYPES: ReadonlySet<Txn['type']> = new Set<Txn['type']>(['purchase']);
 /** サーバーが営業中の端末へ届ける入金の種類（企業間の貸し借り・株式）。届けた額までしか入らない */
 // カジノ: 地下の勝負が終わる前に地上で次の日を始めたときの配当（company-money.ts。ふだんは営業していない間にサーバーが入れる）
-const DELIVERED_TYPES: ReadonlySet<Txn['type']> = new Set<Txn['type']>(['companyLoan', 'companyCollect', 'stock', 'dividend', 'mgmtFee', 'shareIssue', 'casino']);
+// 緑色の魔人: 強盗で奪ってきた売上・取り消した依頼の返金（統合修正 v2.0 VIP-005・006。依頼者が営業中ならサーバーが届ける）
+const DELIVERED_TYPES: ReadonlySet<Txn['type']> = new Set<Txn['type']>(['companyLoan', 'companyCollect', 'stock', 'dividend', 'mgmtFee', 'shareIssue', 'casino', 'sabotage']);
 
 /** 前の状態から次の状態までのお金の動き（取引の種類ごと） */
 export interface MoneyFlows {
@@ -234,6 +237,8 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
     if (flows.count('blackmarket') > 0) reject.push('闇取引所の取引は端末ではできません');
     // 探偵の調査・店の秘匿の料金（統合修正 v2.0 VIP-001〜003）は地下の VIP で市場のサーバーだけが動かす
     if (flows.count('intel') > 0) reject.push('探偵・秘匿の料金は端末ではできません');
+    // 緑色の魔人への依頼の料金（統合修正 v2.0 VIP-005・006）も地下の VIP で市場のサーバーだけが動かす（入金は上の届け物だけ）
+    if (flows.out('sabotage') < 0) reject.push('緑色の魔人への依頼は端末ではできません');
     // カジノの取引は、サーバーが届けた配当（届けた額まで。上の DELIVERED_TYPES）と払い（減るだけ）のほかは端末では起きない
     if (flows.count('trade') > 0) reject.push('プレイヤー間取引は端末ではできません');
     const pa = prev.armory;
@@ -275,6 +280,7 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
       }
     }
   }
+  checkSabotage(prev, next, ticket, flows, reject);
   // 融資: 新しい融資は、融資の入金と同じ額
   const prevLoans = new Set(prev.loans.map((l) => l.id));
   const loanIn = flows.in('loan');
@@ -481,4 +487,62 @@ function buzzAllowance(next: GameState, day: number): number {
   if (next.events?.stats.sns_buzz?.lastDay !== day) return 1;
   const dayMin = openMinutesOf(todayHours(next));
   return 1 + (B.arrivalMult - 1) * Math.min(1, B.durationMinTo / dayMin);
+}
+
+/**
+ * 緑色の魔人の工作（統合修正 v2.0 VIP-005・006）: その日の工作をすべて受けたか、奪われた額・壊された店・営業妨害が
+ * 日の条件と合うか、壊された店がお金を払わずに直っていないか・営業していないか、再建費の支払いが合うか
+ */
+function checkSabotage(prev: GameState, next: GameState, ticket: VerifyTicket, flows: MoneyFlows, reject: string[]): void {
+  const orders = ticket.sabotage ?? [];
+  const eps = V().moneyEps;
+  const log = new Map((next.sabotageLog ?? []).map((x) => [x.id, x]));
+  let robbed = 0;
+  for (const o of orders) {
+    const card = log.get(o.id);
+    if (!card) {
+      reject.push('緑色の魔人の工作が入っていない');
+      continue;
+    }
+    if (card.storeId !== o.storeId || card.level !== o.level || (card.success && !o.success)) reject.push('緑色の魔人の工作の中身が違う');
+    const r = card.robbed ?? 0;
+    if (r < 0 || !Number.isFinite(r) || r > (o.level === 2 && o.success ? (o.loot?.amount ?? 0) : 0) + eps) reject.push('緑色の魔人に奪われた額が合わない');
+    robbed += Math.max(0, r);
+  }
+  if (Math.abs(-flows.out('robbery') - robbed) > eps) reject.push('緑色の魔人に奪われたお金が記録と合わない');
+  if (flows.in('robbery') > 0) reject.push('入金にならない取引の種類（robbery）');
+  const d = ticket.gameDate;
+  let paid = 0;
+  for (const e of next.company.stores) {
+    const p = prev.company.stores.find((x) => x.id === e.id);
+    const w = e.wreck;
+    const pw = p?.wreck;
+    if (w) {
+      if (!pw || pw.id !== w.id) {
+        // 新しく壊された: その日の店舗破壊の成功と同じ id・店・再建費
+        const o = orders.find((x) => x.id === w.id);
+        if (!o || o.level !== 3 || !o.success || o.storeId !== e.id || (o.rebuild !== undefined && o.rebuild !== w.cost)) reject.push('工作の記録のない壊された店がある');
+        if (w.paidDay !== undefined) paid += w.cost;
+      } else {
+        if (w.cost !== pw.cost) reject.push('再建費が変わっている');
+        if (pw.paidDay !== undefined && w.paidDay !== pw.paidDay) reject.push('再建の工事の日が変わっている');
+        if (pw.paidDay === undefined && w.paidDay !== undefined) paid += w.cost;
+      }
+    }
+    if (pw && pw.paidDay === undefined) {
+      // 前の日から壊れたまま（再建費が未払い）: 払わずに直っていない・その日は営業していない
+      if (!w || w.id !== pw.id) reject.push('再建費を払わずに直った店がある');
+      const r = storeReport(next, e, d);
+      if (r && r.sales > 0) reject.push('壊された店が営業している');
+    }
+    const h = e.harass;
+    const ph = p?.harass;
+    // 次の日の朝まで進めて送った日（前の版の端末）は、前の日で終わった営業妨害が朝に消えている
+    if (ph && ph.untilDay >= next.day && (!h || h.untilDay < ph.untilDay || h.mult > ph.mult)) reject.push('営業妨害が途中で消えている');
+    if (h && (!ph || ph.id !== h.id)) {
+      const o = orders.find((x) => x.id === h.id);
+      if (!o || o.level !== 1 || !o.success || o.storeId !== e.id) reject.push('工作の記録のない営業妨害がある');
+    }
+  }
+  if (Math.abs(-flows.out('rebuild') - paid) > eps) reject.push('再建費の支払いが合わない');
 }

@@ -1010,6 +1010,9 @@ input, select { font: inherit; }
 }
 .bubble.event::after { border-top-color: #e2a400; bottom: -8px; }
 .bubble.event.whisper { border-style: dashed; }
+/* 緑色の魔人のセリフ（統合修正 v2.0 VIP-006） */
+.bubble.event.demon { background: #102a0c; color: #d8ff4a; border-color: #6fcf3a; font-weight: 900; box-shadow: 0 0 0 2px rgba(20, 40, 10, 0.9), 0 0 14px rgba(150, 255, 80, 0.55); }
+.bubble.event.demon::after { border-top-color: #6fcf3a; }
 /* 覆面調査員の記事 */
 .modal.critic { max-height: calc(100% - 16px); overflow-y: auto; }
 .critic-stars { font-size: 20px; color: var(--yellow); font-weight: 800; }
@@ -2074,6 +2077,76 @@ details.amenities:not([open]) > :not(summary) { display: none; }
   .intel-hide-buy { flex: 1 1 100%; flex-direction: row; align-items: center; justify-content: flex-end; }
   .intel-days input { width: 110px; }
 }
+/* VIP の緑色の魔人の依頼画面（統合修正 v2.0 VIP-005・006） */
+.demon-portrait { display: inline-grid; place-items: center; line-height: 0; }
+.demon-portrait svg { display: block; }
+.sab-portrait { background: radial-gradient(circle at 45% 35%, #2f4a22, #0a1208); border-color: rgba(150, 230, 90, 0.6); overflow: hidden; }
+.ug-shop.sab { border-color: rgba(120, 200, 80, 0.45); }
+.sab .intel-who h3 { color: #c9f27a; }
+.sab-greet { color: #d6f0b8; }
+.sab .intel-tab.on { background: rgba(120, 200, 80, 0.16); color: #e2ffb0; box-shadow: inset 0 -2px 0 #8fd04a; }
+.sab-stores { display: flex; flex-wrap: wrap; gap: 6px; }
+.sab-store { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 10px; border-radius: 10px; border: 1px solid rgba(140, 200, 100, 0.3); background: rgba(24, 34, 18, 0.75); color: #e6f2d6; cursor: pointer; min-width: 92px; text-align: left; }
+.sab-store.on { border-color: #b6f06a; background: rgba(70, 110, 30, 0.5); box-shadow: 0 0 0 1px rgba(182, 240, 106, 0.45) inset; }
+.sab-store small { font-size: 11px; color: #a9c48e; }
+.sab-store.busy { opacity: 0.55; cursor: not-allowed; }
+.sab-busy { color: #ffb27a !important; font-weight: 700; }
+.sab-nostore { margin: 0; }
+.sab-level { border-color: rgba(140, 200, 100, 0.28); background: rgba(22, 32, 16, 0.75); }
+.sab-level.on { border-color: #b6f06a; background: rgba(60, 96, 26, 0.5); box-shadow: 0 0 0 1px rgba(182, 240, 106, 0.45) inset; }
+.sab-level .intel-level-head b { color: #e2ffb0; }
+.sab-levels { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.sab-pay { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 10px; background: rgba(10, 16, 8, 0.6); border: 1px solid rgba(140, 200, 100, 0.25); }
+.sab-pay-row { display: flex; align-items: center; gap: 10px; font-size: 13px; color: #d8ecc4; }
+.sab-pay-row > span:first-child { flex: 0 0 auto; width: 48px; }
+.sab-pay-row input { flex: 1 1 auto; min-width: 0; accent-color: #8fd04a; }
+.sab-fee, .sab-rate { flex: 0 0 auto; min-width: 74px; text-align: right; color: #fff; font-size: 15px; }
+.sab-meter { flex: 1 1 auto; height: 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+.sab-meter i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #4f8a2a, #c9f27a); transition: width 0.15s; }
+.sab-go { background: linear-gradient(180deg, #5e9a2c, #2f5a14); border-color: #a8e060; }
+.sab-working { background: rgba(6, 12, 4, 0.94); color: #e2f6c8; }
+.sab-laugh { animation: sab-laugh 0.32s ease-in-out infinite alternate; filter: drop-shadow(0 0 12px rgba(190, 255, 80, 0.55)); }
+@keyframes sab-laugh { from { transform: rotate(-6deg) translateY(0); } to { transform: rotate(6deg) translateY(-4px); } }
+.sab-jobs { gap: 5px; }
+.sab-job { display: flex; gap: 8px; align-items: flex-start; padding: 7px 8px; border-radius: 10px; border: 1px solid rgba(140, 200, 100, 0.22); background: rgba(22, 30, 16, 0.65); color: #e6f2d6; }
+.sab-job-icon { font-size: 20px; flex: 0 0 auto; }
+.sab-job-main { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.sab-job-main small { font-size: 11px; color: #a9c48e; }
+.sab-job-state { font-weight: 800; }
+.sab-job-state.wait { color: #ffe08a !important; }
+.sab-job-state.ok { color: #b6f06a !important; }
+.sab-job-state.ng { color: #ff9a8a !important; }
+.sab-job-state.void { color: #b8b8b8 !important; }
+@container (max-width: 520px) {
+  .sab-levels { grid-template-columns: minmax(0, 1fr); }
+  .sab-store { flex: 1 1 calc(50% - 6px); }
+}
+/* 緑色の魔人による工作の知らせのカード（統合修正 v2.0 VIP-006） */
+.sab-card-overlay { z-index: 60; }
+.modal.sab-card { position: relative; max-width: min(440px, 94cqw); display: flex; flex-direction: column; gap: 10px; padding: 16px 16px 14px; background: linear-gradient(170deg, #17260f, #0b1307 70%); border: 2px solid #6fcf3a; color: #e6f5d2; box-shadow: 0 0 0 3px rgba(10, 20, 6, 0.8), 0 0 30px rgba(120, 230, 60, 0.35), 0 10px 30px rgba(0, 0, 0, 0.6); animation: sab-card-in 0.45s cubic-bezier(0.2, 1.4, 0.4, 1); }
+.modal.sab-card.miss { border-color: #8aa070; box-shadow: 0 0 0 3px rgba(10, 20, 6, 0.8), 0 10px 30px rgba(0, 0, 0, 0.6); }
+@keyframes sab-card-in { from { transform: scale(0.6) rotate(-4deg); opacity: 0; } to { transform: none; opacity: 1; } }
+.sab-card-x { position: absolute; top: 6px; right: 8px; width: 32px; height: 32px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.08); color: #e6f5d2; font-size: 16px; cursor: pointer; }
+.sab-card-head { display: flex; align-items: center; gap: 12px; padding-right: 30px; }
+.sab-card-face { flex: 0 0 auto; width: 96px; height: 96px; display: grid; place-items: center; border-radius: 50%; background: radial-gradient(circle at 50% 40%, #3c6a24, #08100a 75%); box-shadow: 0 0 18px rgba(160, 255, 80, 0.45); animation: sab-face 1.6s ease-in-out infinite; }
+.sab-card.miss .sab-card-face { animation: none; box-shadow: none; filter: saturate(0.6); }
+@keyframes sab-face { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-3px) rotate(2deg); } }
+.sab-card-title { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.sab-card-title small { color: #a9c48e; font-size: 12px; }
+.sab-card-title h3 { margin: 0; color: #d8ff4a; font-size: 18px; line-height: 1.25; text-shadow: 0 0 10px rgba(180, 255, 60, 0.45); }
+.sab-card-kind { align-self: flex-start; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 800; background: rgba(216, 255, 74, 0.14); color: #e2ffb0; border: 1px solid rgba(216, 255, 74, 0.4); }
+.sab-card-kind.lv3 { background: rgba(255, 90, 60, 0.18); color: #ffc2b0; border-color: rgba(255, 120, 80, 0.5); }
+.sab-card-body { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 10px; background: rgba(0, 0, 0, 0.32); }
+.sab-card-body p { margin: 0; font-size: 14px; line-height: 1.5; }
+.sab-card-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+/* 会社のタブ: 緑色の魔人の被害（統合修正 v2.0 VIP-006） */
+.store-sab { display: inline-block; align-self: flex-start; width: fit-content; margin: 2px 0 0 6px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 800; vertical-align: middle; }
+.store-sab.wreck { background: rgba(255, 80, 60, 0.2); color: #ffb8a8; }
+.store-sab.build { background: rgba(255, 200, 60, 0.18); color: #ffe08a; }
+.store-sab.harass { background: rgba(120, 200, 80, 0.18); color: #c9f27a; }
+.wreck-box { display: flex; flex-direction: column; gap: 8px; margin: 6px 0; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255, 110, 80, 0.55); background: rgba(70, 14, 8, 0.4); }
+.wreck-box p { margin: 0; font-size: 13px; line-height: 1.5; }
+.wreck-box .btn { align-self: flex-start; }
 /* 会社のタブ: 秘匿中の店 */
 .store-hidden { display: inline-block; align-self: flex-start; width: fit-content; margin: 2px 0 0 6px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 800; background: rgba(120, 90, 220, 0.22); color: #d3c6ff; vertical-align: middle; }
 .armory-missiles[hidden] { display: none; }

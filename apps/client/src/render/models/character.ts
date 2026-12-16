@@ -53,6 +53,8 @@ export interface CharacterModel extends Disposable {
   attack(kind: AttackMotion): void;
   /** 手に持つ物を自前で付けたいとき用の取り付け点（胸の前, 高さ約1.0m） */
   heldAnchor: THREE.Object3D;
+  /** 頭の中心（頭の骨に付く。+Z が顔の前）。角・光る目・フードなどを付ける（統合修正 v2.0 VIP-005 緑色の魔人） */
+  headAnchor: THREE.Object3D;
 }
 
 export interface CharacterOpts {
@@ -60,7 +62,7 @@ export interface CharacterOpts {
   seed: number;
   color?: string;
   /** 見た目の指定（珍しい客）。なければ seed から決まる */
-  look?: 'blonde_woman' | 'boyfriend' | 'police' | 'alien' | 'bear' | 'bartender' | 'croupier' | 'vip_dealer' | 'waiter' | 'merchant' | 'tycoon' | 'socialite' | 'investor' | 'executive' | 'detective' | null;
+  look?: 'blonde_woman' | 'boyfriend' | 'police' | 'alien' | 'bear' | 'bartender' | 'croupier' | 'vip_dealer' | 'waiter' | 'merchant' | 'tycoon' | 'socialite' | 'investor' | 'executive' | 'detective' | 'demon' | null;
   /** 体つき（女性か）の指定。なければ seed から決まる（VIP の専属ディーラー。統合カジノ G9） */
   female?: boolean;
 }
@@ -207,8 +209,8 @@ type Outfit = 'hoodie' | 'suit' | 'work' | 'tshirt' | 'jacket' | 'staff';
 type Hair = 'short' | 'buzz' | 'side' | 'long' | 'bob' | 'bald' | 'cap' | 'spiky';
 
 interface Look {
-  /** 人・宇宙人・クマ（じろ7 6-5。宇宙人とクマはオリジナルの見た目） */
-  species: 'human' | 'alien' | 'bear';
+  /** 人・宇宙人・クマ（じろ7 6-5。宇宙人とクマはオリジナルの見た目）・魔人（統合修正 v2.0 VIP-005。オリジナル） */
+  species: 'human' | 'alien' | 'bear' | 'demon';
   body: Body;
   skin: string;
   hairColor: string;
@@ -464,6 +466,24 @@ function chooseLook(o: CharacterOpts): Look {
       look.glasses = false;
       look.backpack = null;
       look.longSleeve = true;
+    } else if (o.look === 'demon') {
+      // 緑色の魔人（統合修正 v2.0 VIP-005・オリジナル）: 背の高い緑の肌、とがった耳と牙、黒紫のスーツに深い赤のシャツと金のネクタイ。
+      // 角と光る目は頭に付ける別の部品（ローブのフードを被っている間は角を隠す。render/models/demon.ts）
+      look.species = 'demon';
+      look.body = { s: 1.12, w: 1.08, female: false };
+      look.skin = '#3f8a35';
+      look.hair = 'bald';
+      look.hairColor = '#16300f';
+      look.outfit = 'suit';
+      look.top = '#1b1022';
+      look.top2 = '#4a0c16';
+      look.tie = '#c9a24a';
+      look.pants = '#140b18';
+      look.shoes = '#0a0608';
+      look.beard = 'none';
+      look.glasses = false;
+      look.backpack = null;
+      look.longSleeve = true;
     } else if (o.look === 'boyfriend') {
       look.body = { s: rr(r, 1.0, 1.06), w: rr(r, 0.95, 1.1), female: false };
       look.hair = 'side';
@@ -566,6 +586,7 @@ function buildBody(look: Look): { geo: THREE.BufferGeometry; J: ReturnType<typeo
   // ── 頭 ──
   if (look.species === 'alien') alienHead(sb, look, headY, s);
   else if (look.species === 'bear') bearHead(sb, look, headY, s);
+  else if (look.species === 'demon') demonHead(sb, look, headY, s);
   else {
     const hr = 0.108 * s;
     sb.add(G.sphere(12, 9), skin, B.head, { y: headY, sx: hr * 0.94, sy: hr * 1.08, sz: hr });
@@ -804,6 +825,37 @@ function alienHead(sb: SkinBuilder, look: Look, headY: number, s: number): void 
     sb.add(G.sphere(6, 4), look.top2, B.head, { x: sx * hr * 0.55, y: y + hr * 1.8, z: -hr * 0.1, sx: 0.024 * s, sy: 0.024 * s, sz: 0.024 * s });
   }
   sb.add(G.box(), '#5c8a62', B.head, { y: y - hr * 0.62, z: hr * 0.62, sx: 0.03 * s, sy: 0.005 * s, sz: 0.01 * s });
+}
+
+/**
+ * 魔人の頭: 少し面長の緑の頭・後ろへ長くとがった耳・張り出した眉・黒い目のくぼみ（光る目は別の部品）・
+ * 鷲鼻・への字の口と 2 本の牙・とがったあごひげ
+ */
+function demonHead(sb: SkinBuilder, look: Look, headY: number, s: number): void {
+  const hr = 0.108 * s;
+  const skin = look.skin;
+  const dark = new THREE.Color(skin).multiplyScalar(0.62);
+  sb.add(G.sphere(12, 9), skin, B.head, { y: headY, sx: hr * 0.9, sy: hr * 1.14, sz: hr });
+  // あご（少し前に出て角ばる）
+  sb.add(G.sphere(8, 6), skin, B.head, { y: headY - hr * 0.62, z: hr * 0.22, sx: hr * 0.56, sy: hr * 0.42, sz: hr * 0.62 });
+  for (const sx of [1, -1]) {
+    // とがった耳（後ろ上へ長く）
+    sb.add(G.sphere(6, 4), skin, B.head, { x: sx * hr * 0.98, y: headY + hr * 0.12, z: -hr * 0.12, sx: 0.014 * s, sy: 0.06 * s, sz: 0.026 * s, rx: 0.55, rz: sx * -0.55 });
+    // 眉の張り出し（太く、内側が下がる）
+    sb.add(G.box(), dark, B.head, { x: sx * 0.038 * s, y: headY + 0.034 * s, z: hr * 0.9, sx: 0.044 * s, sy: 0.014 * s, sz: 0.022 * s, rz: sx * 0.32 });
+    // 目のくぼみ（黒。光る目はこの前に付ける）
+    sb.add(G.sphere(6, 4), '#050806', B.head, { x: sx * 0.037 * s, y: headY + 0.012 * s, z: hr * 0.86, sx: 0.017 * s, sy: 0.012 * s, sz: 0.01 * s, rz: sx * -0.25 });
+    // ほお骨
+    sb.add(G.sphere(6, 4), dark, B.head, { x: sx * hr * 0.55, y: headY - hr * 0.18, z: hr * 0.62, sx: 0.022 * s, sy: 0.012 * s, sz: 0.02 * s });
+    // 牙（口の端から下へ）
+    sb.add(G.box(), '#f2eedc', B.head, { x: sx * 0.014 * s, y: headY - 0.056 * s, z: hr * 0.93, sx: 0.006 * s, sy: 0.016 * s, sz: 0.006 * s });
+  }
+  // 鷲鼻
+  sb.add(G.box(), dark, B.head, { y: headY - 0.01 * s, z: hr * 0.98, sx: 0.022 * s, sy: 0.04 * s, sz: 0.026 * s, rx: -0.3 });
+  // への字の口
+  sb.add(G.box(), '#1a0a08', B.head, { y: headY - 0.048 * s, z: hr * 0.92, sx: 0.044 * s, sy: 0.006 * s, sz: 0.01 * s });
+  // とがったあごひげ
+  sb.add(G.box(), look.hairColor, B.head, { y: headY - hr * 0.98, z: hr * 0.56, sx: 0.022 * s, sy: 0.05 * s, sz: 0.018 * s, rx: 0.35 });
 }
 
 /** クマの頭: 丸い頭・丸い耳・明るい口元・黒い鼻と目 */
@@ -1054,6 +1106,9 @@ export function createCharacter(opts: CharacterOpts): CharacterModel {
   const handR = new THREE.Object3D();
   handR.position.set(0, -J.forearm - 0.04 * s, 0);
   bones[B.foreR]!.add(handR);
+  const headAnchor = new THREE.Object3D();
+  headAnchor.position.set(0, 0.13 * s, 0);
+  bones[B.head]!.add(headAnchor);
   let heldKind: HeldKind | null = null;
   let heldObj: THREE.Object3D | null = null;
   // 食事中の箸
@@ -1533,6 +1588,7 @@ export function createCharacter(opts: CharacterOpts): CharacterModel {
   const model: CharacterModel = {
     group,
     heldAnchor,
+    headAnchor,
     update(pose, t, dt, speed = 1) {
       computePose(pose, t, speed);
       // 武器を使う動きは速いので、なめらかにする量を減らす

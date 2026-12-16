@@ -238,6 +238,8 @@ export function expansionInfo(s: GameState): ExpansionInfo {
   let reason: string | null = null;
   if (next.unlock && !s.career.unlocked.includes(next.unlock)) reason = 'キャリア目標を達成すると解放されます';
   else if (s.phase !== 'closed') reason = '閉店後にだけ工事を依頼できます';
+  // 緑色の魔人に壊された店（統合修正 v2.0 VIP-006）: 拡張の工事は再建が終わってから（拡張の休業で再建の休業を上書きしない）
+  else if (s.company?.stores.find((x) => x.id === s.company.activeStoreId)?.wreck) reason = '緑色の魔人に壊された店は、再建が終わってから拡張できます';
   else if (s.arrears.length > 0) reason = '未払いがあると工事できません';
   else if (s.money < need) reason = `資金が足りません（${expansionFundsText({ next, relocation, minFundsAfter: next.minFundsAfter, need }, s.money)}）`;
   return { next, cost, relocation, minFundsAfter: next.minFundsAfter, need, canExpand: reason === null, reason };

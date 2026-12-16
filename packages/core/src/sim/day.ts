@@ -14,6 +14,7 @@ import { storeRentMult } from './location';
 import { payAds } from './ads';
 import { runAbsentStores } from './stores';
 import { applyPendingStrike, strikeMorning } from './missile';
+import { applyPendingSabotage, sabotageMorning, wreckUnpaid } from './sabotage';
 import { cash, emptyDayStats, finalProfit, foldIntoLastReport, netSales, operatingProfit, pushHistory, recordPL, STAT_MONEY, totalDebt } from './economy';
 import { finishRepair, resaleValue, runMaintenance, upkeepTotal, useEquipment } from './equipment';
 import { dropHand } from './interact';
@@ -456,6 +457,8 @@ export function nextDay(s: GameState, ctx: SimCtx): { ok: boolean; reason?: stri
 function closeOutDay(s: GameState, ctx: SimCtx): void {
   // 共通市場: 今日の核ミサイルがまだ当たっていなければ、ここで当てる（開かなかった日など。じろ8）
   applyPendingStrike(s, ctx);
+  // 緑色の魔人の工作（統合修正 v2.0 VIP-005・006）: 今日まだ受けていない工作（今いない店・開かなかった日）をここで入れる
+  applyPendingSabotage(s, ctx);
   foldIntoLastReport(s);
   runAbsentStores(s, ctx, s.day);
   recordCompanyDay(s, s.day);
@@ -501,6 +504,8 @@ export function startNextDay(s: GameState, ctx: SimCtx, takeSnapshot = true): { 
   if (carry) for (const [k, v] of Object.entries(carry)) (s.today as unknown as Record<string, number>)[k] = v;
   // 核ミサイルが当たった店の休業（復旧工事）を始め、起動の終わったシェルターを片付ける（じろ8）
   strikeMorning(s, ctx);
+  // 緑色の魔人に壊された店の休業（再建費の未払い）を続け、再建が終わった店を再開する
+  sabotageMorning(s, ctx);
   s.cashAtDayStart = cashStart;
   s.regularsVisitedToday = [];
   // 今日の営業時間（店の設定。変えた設定は次の営業日から。じろ1 5.1）
@@ -542,8 +547,11 @@ export function startNextDay(s: GameState, ctx: SimCtx, takeSnapshot = true): { 
   if (s.closedForConstruction > 0) {
     // 工事で休業: 営業せずに精算だけ行う
     s.closedForConstruction -= 1;
-    const nuked = s.company ? activeStore(s).strikeHit : undefined;
-    notify(s, ctx, 'construction', nuked ? 'warn' : 'info', `${nuked ? 'ミサイルの被害の復旧工事' : '工事'}のため休業日です（残り${s.closedForConstruction}日）`);
+    const here = s.company ? activeStore(s) : undefined;
+    const nuked = here?.strikeHit;
+    if (here && wreckUnpaid(here)) notify(s, ctx, 'construction', 'danger', `緑色の魔人に壊された店は、再建費（¥${here.wreck!.cost.toLocaleString('ja-JP')}）を払うまで営業できません（会社のタブの店の詳細から払えます）`);
+    else if (here?.wreck) notify(s, ctx, 'construction', 'warn', `緑色の魔人の被害の再建工事のため休業日です（残り${s.closedForConstruction}日）`);
+    else notify(s, ctx, 'construction', nuked ? 'warn' : 'info', `${nuked ? 'ミサイルの被害の復旧工事' : '工事'}のため休業日です（残り${s.closedForConstruction}日）`);
     s.phase = 'closing';
     settleDay(s, ctx);
     return { ok: true };

@@ -15,6 +15,7 @@ import { lookSeedOf } from './staff-look';
 import { createUfo, type UfoModel } from './models/chaos-fx';
 import { createAmenities } from './models/amenities';
 import { MissileFx } from './missile-fx';
+import { createDemon, type DemonModel } from './models/demon';
 
 import {
   activeStore,
@@ -22,6 +23,7 @@ import {
   BLOCK_WALK,
   blockRect,
   CELL,
+  demonPose,
   BALANCE,
   EQUIPMENT,
   equipmentCenter,
@@ -166,6 +168,8 @@ export class World {
   private nightMats: THREE.MeshStandardMaterial[] = [];
   /** 店の前に降りてくる UFO（じろ7 6-5） */
   private ufo: UfoModel | null = null;
+  /** 緑色の魔人（統合修正 v2.0 VIP-006。被害の店に現れる。演出の id ごとに作り直す） */
+  private demon: { id: string; model: DemonModel; yaw: number; say: string | null } | null = null;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -1085,6 +1089,7 @@ export class World {
     this.syncStools(s);
     this.tipStools();
     this.syncCharacters(s, myId, t, dt, smooth);
+    this.syncDemon(s, t, dt);
     this.syncUfo(s, t);
     this.syncBowls(s, myId);
     this.syncDirtAndLost(s);
@@ -1100,6 +1105,42 @@ export class World {
       this.updateOverlay(s);
       this.updateTutorialEdge();
     }
+  }
+
+  /**
+   * 緑色の魔人（統合修正 v2.0 VIP-006）: 被害の店に、ローブ姿で歩いて入ってきて、ローブを脱ぎ捨て（飛んでいく）、
+   * 高笑いしてから自分で工作をする（叫ぶ・券売機のお金をつかむ・打ち壊す）か、追い返されて床へ沈んで消える。
+   * 見え方は core の demonPose（演出の時刻から決まる）。演出が終わったら片付ける
+   */
+  private syncDemon(s: GameState, t: number, dt: number): void {
+    const fx = s.sabotageFx && s.sabotageFx.day === s.day && s.phase !== 'closed' ? s.sabotageFx : null;
+    const pose = fx ? demonPose(fx, s.t) : null;
+    if (!fx || !pose) {
+      if (this.demon) {
+        this.demon.model.dispose();
+        this.demon = null;
+      }
+      return;
+    }
+    if (this.demon && this.demon.id !== fx.id) {
+      this.demon.model.dispose();
+      this.demon = null;
+    }
+    if (!this.demon) {
+      const model = createDemon(hashId(fx.id));
+      this.scene.add(model.character.group);
+      this.demon = { id: fx.id, model, yaw: pose.yaw, say: null };
+      model.character.group.rotation.y = pose.yaw;
+    }
+    const d = this.demon;
+    const g = d.model.character.group;
+    g.position.set(pose.pos.x, 0, pose.pos.z);
+    // 向きはなめらかに
+    let diff = pose.yaw - g.rotation.y;
+    diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+    g.rotation.y += diff * Math.min(1, dt * 8);
+    d.say = pose.say;
+    d.model.update(pose.act, pose.robe, pose.alpha, t, dt);
   }
 
   /** 爆発事故: 予兆の火花・ガス、焼け跡への切り替えと戻し */
@@ -1243,6 +1284,12 @@ export class World {
       const cls = e.say.kind === 'greet' ? 'bubble staff greet' : e.say.kind === 'event' ? 'bubble staff event' : 'bubble angry staff event';
       show(`say:${e.id}`, e.say.text, head, cls, e.say.kind === 'greet' ? 1 : 2);
     }
+    // 緑色の魔人のセリフ（いちばん前に出す）
+    if (this.demon?.say) {
+      const head = this.demon.model.character.group.position.clone();
+      head.y += 2.25;
+      show('say:demon', this.demon.say, head, 'bubble angry event demon', 4);
+    }
     // 警察官のセリフ
     for (const o of arrestOf(s)?.officers ?? []) {
       if (!o.say || o.say.until <= s.t) continue;
@@ -1293,6 +1340,7 @@ export class World {
 
   dispose(): void {
     this.ufo?.dispose();
+    this.demon?.model.dispose();
     this.after.dispose();
     for (const e of this.equip.values()) e.model.dispose();
     for (const c of this.chars.values()) c.model.dispose();

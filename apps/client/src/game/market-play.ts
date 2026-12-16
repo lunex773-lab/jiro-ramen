@@ -351,6 +351,9 @@ export function prepareState(s: GameState, t: DayTicket): void {
   // 核ミサイル（じろ8）: その日に着弾する指示（もう当たっていれば入れない）と、向かっている知らせ
   s.strikeOrder = t.strike && t.strike.gameDate === (s.phase === 'closed' ? s.day + 1 : s.day) && !(s.strikesTaken ?? []).includes(t.strike.id) ? t.strike : null;
   s.strikeAlerts = t.alerts ?? [];
+  // 緑色の魔人の工作（統合修正 v2.0 VIP-006）: その日に受ける工作の予定（成功かどうかは市場が決めてある）。受けたものは記録の id で二度入れない
+  if (t.sabotage && t.sabotage.length > 0) s.sabotageOrders = t.sabotage.map((o) => ({ ...o }));
+  else delete s.sabotageOrders;
   s.tutorial = null;
   // 市場の会社には従業員のチュートリアルの案内を出さない（案内済みにしておく）
   s.career.staffTutorialOffered = true;

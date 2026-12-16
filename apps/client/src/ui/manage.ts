@@ -4,6 +4,10 @@ import {
   cleanStoreName,
   staffCap,
   shelterState,
+  wreckUnpaid,
+  harassMult,
+  rebuildProblem,
+  SABOTAGE,
   countPlaced,
   placeLimit,
   warehouseItems,
@@ -142,10 +146,11 @@ import type { GameHost } from '../game/host';
 import { MarketHost } from '../game/market-play';
 import { creditCard } from './market-credit';
 
-/** 「会社」のタブを出すか: 店を2つ以上持っている、または出店の条件（12席以上・評判★4.0以上の店）を満たしている */
+/** 「会社」のタブを出すか: 店を2つ以上持っている、または出店の条件（12席以上・評判★4.0以上の店）を満たしている。
+ *  緑色の魔人に壊された店がある（再建費は会社のタブの店の詳細で払う）ときも出す */
 function companyTabVisible(s: GameState): boolean {
   if (!s.company || s.tutorial) return false;
-  if (s.company.stores.length > 1) return true;
+  if (s.company.stores.length > 1 || s.company.stores.some((e) => !!e.wreck)) return true;
   const B = BALANCE.company;
   return s.career.stage >= B.unlockStage && reputationReaches(s.reputation, B.unlockReputation);
 }
@@ -604,6 +609,8 @@ export class ManageMenu {
     if (entry.id === s.company.activeStoreId) return 'あなた';
     // 休業にした店は、工事の準備中でも「休業」（準備が終わっても営業しない）
     if (entry.suspended) return '休業';
+    // 緑色の魔人に壊された店（統合修正 v2.0 VIP-006）: 再建費を払うまで休業
+    if (wreckUnpaid(entry)) return '壊されて休業';
     if (entry.snapshot && entry.snapshot.closedForConstruction > 0) return '準備中';
     const st = storeStatus(s, entry);
     if (entry.managerId && st.employees.some((e) => e.id === entry.managerId)) return '店長';
@@ -903,6 +910,7 @@ export class ManageMenu {
               (hides[entry.id] ?? 0) > Date.now()
                 ? h('span', { class: 'store-hidden', 'data-store-hidden': entry.id, title: 'ほかの会社の画面と探偵の調査（LEVEL 1〜3）に出ません' }, `🕶 秘匿中（あと${Math.ceil((hides[entry.id]! - Date.now()) / 86_400_000)}日）`)
                 : null,
+              this.sabotageBadge(s, entry),
               h('small', null, [STAGES[st.stage]?.name ?? '', `${stars(st.reputation)} ${st.reputation.toFixed(2)}`, `従業員${st.employees.length}人`, who].filter(Boolean).join('・')),
               r ? h('small', { class: r.operatingProfit < 0 ? 'tone-bad' : '' }, `${r.day}日目 純売上 ${yenStr(r.netSales ?? r.sales - r.refunds)}・営業利益 ${yenSigned(r.operatingProfit, true)}・${r.served}杯`) : null,
             ),
@@ -1007,6 +1015,7 @@ export class ManageMenu {
       row('立地', `${prop.area}（来客 ×${storeDemandMult(entry).toFixed(2)}・家賃 ×${storeRentMult(entry).toFixed(2)}）`),
       amenitiesCard(s, entry, { act: (a, m) => this.act(a, m), canEdit: this.host.isHost, root: this.root, compact: true }),
       this.shelterRow(s, entry),
+      this.wreckRow(s, entry),
       !entry.location && this.host.isHost
         ? h('button', { class: 'btn ghost', 'data-set-location': entry.id, onclick: () => this.openLocationMap(entry.id) }, '🗾 この店の場所を決める（1回だけ）')
         : null,
@@ -2173,6 +2182,57 @@ export class ManageMenu {
         }),
       ),
       this.warehouseCard(s, stock),
+    );
+  }
+
+  /** 緑色の魔人の被害の印（店の一覧。統合修正 v2.0 VIP-006）: 壊された（再建費が未払い）・再建の工事中・営業妨害の間 */
+  private sabotageBadge(s: GameState, entry: StoreEntry): HTMLElement | null {
+    if (entry.wreck) {
+      const st = entry.id === s.company.activeStoreId ? s : entry.snapshot;
+      const left = st?.closedForConstruction ?? 0;
+      return wreckUnpaid(entry)
+        ? h('span', { class: 'store-sab wreck', 'data-store-wreck': entry.id }, `👹 壊された（再建費 ${yenStr(entry.wreck.cost)} 未払い）`)
+        : h('span', { class: 'store-sab build', 'data-store-wreck': entry.id }, `🏗 再建工事中${left > 0 && left < 9999 ? `（あと${left}日）` : ''}`);
+    }
+    if (harassMult(entry, s.day) < 1 || (entry.harass && entry.harass.fromDay > s.day)) {
+      return h('span', { class: 'store-sab harass', 'data-store-harass': entry.id }, `🌫 営業妨害（${entry.harass!.untilDay}日目まで 来客 −${Math.round((1 - entry.harass!.mult) * 100)}%）`);
+    }
+    return null;
+  }
+
+  /** 壊された店の再建（店の詳細。統合修正 v2.0 VIP-006）: 再建費を払うと、次の日から工事が始まり、終わると再開する */
+  private wreckRow(s: GameState, entry: StoreEntry): HTMLElement | null {
+    const w = entry.wreck;
+    if (!w) return null;
+    const name = storeDisplayName(s, entry);
+    if (!wreckUnpaid(entry)) {
+      const st = entry.id === s.company.activeStoreId ? s : entry.snapshot;
+      const left = st?.closedForConstruction ?? 0;
+      return h('div', { class: 'kv wreck-row', 'data-wreck': entry.id }, h('span', null, '🏗 再建'), h('b', null, `工事中${left > 0 && left < 9999 ? `（あと${left}営業日で再開）` : ''}・再建費 ${yenStr(w.cost)} 支払い済み`));
+    }
+    const bad = rebuildProblem(s, entry.id);
+    const canAct = this.host.isHost && (s.phase === 'prep' || s.phase === 'closed');
+    return h(
+      'div',
+      { class: 'wreck-box', 'data-wreck': entry.id },
+      h('p', null, h('b', null, `👹 緑色の魔人に壊されました（${w.day}日目）`), h('br'), `設備は壊れ、在庫は燃えました。再建費 ${yenStr(w.cost)}（物件の初期費用と、この広さまでの改装費）を払うまで営業できません。払うと ${SABOTAGE.wreck.rebuildDays}営業日の工事のあと再開します。`),
+      canAct
+        ? h(
+            'button',
+            {
+              class: 'btn primary',
+              'data-rebuild': entry.id,
+              disabled: !!bad,
+              title: bad ?? '',
+              onclick: async () => {
+                if (await confirmDialog(this.root, '店を再建する', `${name}の再建費 ${yenStr(w.cost)} を払います。次の日から ${SABOTAGE.wreck.rebuildDays}営業日の工事のあと再開します。`, '払う')) {
+                  await this.act({ type: 'rebuildStore', storeId: entry.id }, `${name}の再建を始めました`);
+                }
+              },
+            },
+            bad && s.money < w.cost ? `資金が足りません（${yenStr(w.cost)}）` : `再建費 ${yenStr(w.cost)} を払う`,
+          )
+        : h('small', { class: 'note' }, '開店前か閉店後に払えます'),
     );
   }
 

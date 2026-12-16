@@ -954,7 +954,13 @@ export type TxnType =
   | 'mgmtFee'
   | 'shareIssue'
   /** VIP の探偵の調査・店の秘匿の料金（統合修正 v2.0 VIP-001〜003。市場のサーバーだけが動かす） */
-  | 'intel';
+  | 'intel'
+  /** 緑色の魔人への工作の依頼の料金と、強盗で奪った売上の入金（統合修正 v2.0 VIP-005・006。市場のサーバーだけが動かす） */
+  | 'sabotage'
+  /** 緑色の魔人の強盗で奪われた売上（狙われた会社の端末の 1 日。額はサーバーが日の条件で決める） */
+  | 'robbery'
+  /** 緑色の魔人に壊された店の再建費（統合修正 v2.0 VIP-006） */
+  | 'rebuild';
 
 /** 取引の台帳の1行: [入金の合計, 出金の合計（0以下）, 件数] */
 export type TxnLedgerRow = [number, number, number];
@@ -1753,6 +1759,12 @@ export interface GameState {
   strikeFx?: StrikeFx | null;
   /** 受けた核ミサイルの id（サーバーが着弾を確かめる。直近だけ） */
   strikesTaken?: string[];
+  /** 共通市場: 今日この会社の店に来る緑色の魔人の工作（日の条件でサーバーから届く。依頼者は入っていない。統合修正 v2.0 VIP-005・006） */
+  sabotageOrders?: SabotageOrder[];
+  /** 店の中の緑色の魔人の演出（今いる店に来たとき） */
+  sabotageFx?: SabotageFx | null;
+  /** 受けた工作の記録（知らせのカード・サーバーの確かめ。新しい 30 件） */
+  sabotageLog?: SabotageCard[];
   /** 厨房全体の汚れ 0..1 */
   kitchenGrime: number;
   lostItems: LostItem[];
@@ -1926,6 +1938,13 @@ export interface StoreEntry {
   /** 核ミサイルが当たった（復旧工事で休業。pendingClose: 今いる店で、次の日から休業を始める） */
   strikeHit?: { strikeId: Id; day: number; pendingClose?: boolean; /** 休業の日数（核ミサイル超をシェルターで半分にした。ないときは BALANCE.missile.closeDays） */ closeDays?: number };
   /**
+   * 緑色の魔人に壊された（統合修正 v2.0 VIP-006・オーナーの判断 Q20）。再建費（cost）を払うまで営業できない。
+   * 払った日（paidDay）から SABOTAGE.wreck.rebuildDays 営業日の工事のあと再開し、そのとき消える
+   */
+  wreck?: { id: Id; day: number; cost: number; paidDay?: number };
+  /** 緑色の魔人の営業妨害（fromDay〜untilDay の営業日の来客 × mult。Q18） */
+  harass?: { id: Id; fromDay: number; untilDay: number; mult: number };
+  /**
    * 休業にした（オーナーの判断 2026-12-08: 会社のタブで「自分・店長・休業」から選ぶ）。店長がいても営業しない。家賃などはかかる。
    * プレイヤーが入ると外れる。プレイヤーがいる店は休業にできない
    */
@@ -1958,6 +1977,65 @@ export interface StrikeAlert {
   daysLeft: number;
   /** 対象になっている自分の店の名前 */
   stores: string[];
+}
+
+/** 緑色の魔人の工作の指示（その会社のその営業日。統合修正 v2.0 VIP-005・006。依頼者は入れない: オーナーの判断 Q12） */
+export interface SabotageOrder {
+  id: Id;
+  gameDate: number;
+  /** 魔人が現れる時刻（営業時間の中の割合） */
+  at: number;
+  storeId: Id;
+  /** 1 営業妨害・2 強盗・3 店舗破壊 */
+  level: 1 | 2 | 3;
+  /** 成功するか（サーバーが依頼のときに決めた） */
+  success: boolean;
+  /** 強盗の成功: 奪う日と額（直近に確定した営業日の売上。サーバーが決める。0 なら奪うものがない） */
+  loot?: { day: number; amount: number };
+  /** 店舗破壊の成功: 再建費 */
+  rebuild?: number;
+}
+
+/** 店の中の緑色の魔人の演出（今いる店に来た日。動きは sim/sabotage.ts の demonPose で時刻から決める） */
+export interface SabotageFx {
+  id: Id;
+  level: 1 | 2 | 3;
+  success: boolean;
+  day: number;
+  /** 現れた時刻（s.t） */
+  t0: number;
+  /** 入ってくる道（歩道 → 入口 → 店の中の立つ所）と出ていく道 */
+  pathIn: Vec2[];
+  pathOut: Vec2[];
+  /** 着いた時刻と、工作をする時刻（t0 からの秒） */
+  arriveSec: number;
+  impactSec: number;
+  /** 被害を入れた */
+  applied?: boolean;
+  /** 工作をするときに向く方向（強盗: 券売機。なければ店の奥） */
+  actYaw?: number;
+  /** 着いてローブを脱いだ（端末の音の合図を 1 回だけ出す） */
+  revealed?: boolean;
+  /** 営業を終える時刻（店舗破壊の成功。s.t） */
+  endAt: number | null;
+}
+
+/** 受けた工作の記録（知らせのカード。依頼者は入れない） */
+export interface SabotageCard {
+  id: Id;
+  day: number;
+  storeId: Id;
+  storeName: string;
+  level: 1 | 2 | 3;
+  success: boolean;
+  /** 奪われた額（強盗） */
+  robbed?: number;
+  /** けがをした従業員の数（強盗） */
+  injured?: number;
+  /** 再建費（店舗破壊） */
+  rebuild?: number;
+  /** 営業妨害が続く最後の営業日 */
+  harassUntil?: number;
 }
 
 /** 核ミサイルの演出の状態（今いる店に来た日） */

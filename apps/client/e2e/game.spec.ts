@@ -2364,3 +2364,231 @@ test('統合修正 v2.0 HR-001: 会社のタブで店ごとに社員・アルバ
   await expect(page.locator('.manage [data-move-closed-note]')).toBeVisible();
   await expect(page.locator(`.manage [data-move="${setup.part.id}"]`)).toBeDisabled();
 });
+
+// ───────────────── 緑色の魔人（統合修正 v2.0 VIP-006・オーナーの判断 Q18〜Q24） ─────────────────
+// 共通市場のサーバーが届ける「今日の工作」（SabotageOrder）を、ここではひとりプレイの今日の店に直接入れて、店の中の演出・被害・知らせのカード・再建を見る
+// （届く流れはサーバーの試験・市場の E2E で見る）。描画の毎フレームの時間は止め、試験の側で演出の段階ごとに進めて撮る
+
+type DemonApp = {
+  host: { state: Record<string, any>; tick(dt: number): void; __tick?: (dt: number) => void; act(a: Record<string, unknown>): Promise<{ ok: boolean; reason?: string }> };
+  debugFace(id: string): boolean;
+  controls: { yaw: number; pitch: number };
+  localPos: { x: number; z: number };
+  world: { demon: { model: { character: { group: { position: { x: number; z: number } } } } } | null } | null;
+};
+
+/** 今日の店に工作を入れて開店し、魔人が現れるまで進める。厨房の側（席をカウンター越しに見る所）に立つ */
+async function demonOpen(page: Page, level: 1 | 2 | 3, success: boolean, money: number) {
+  const id = await page.evaluate(
+    ([lv, ok, yen]) => {
+      const h = (window as unknown as { __jiro: DemonApp }).__jiro.host;
+      const s = h.state;
+      h.__tick = h.tick.bind(h);
+      h.tick = () => {};
+      s.money = yen;
+      const id = `sab-e2e-${lv}-${ok ? 'hit' : 'miss'}`;
+      s.sabotageOrders = [
+        {
+          id,
+          gameDate: s.day,
+          at: 0.01,
+          storeId: s.company.activeStoreId,
+          level: lv,
+          success: ok,
+          ...(lv === 2 ? { loot: { day: s.day - 1, amount: 120_000 } } : {}),
+          ...(lv === 3 ? { rebuild: 2_500_000 } : {}),
+        },
+      ];
+      return id;
+    },
+    [level, success, money] as const,
+  );
+  await page.getByRole('button', { name: /開店する/ }).click();
+  const fx = await page.evaluate(() => {
+    const h = (window as unknown as { __jiro: DemonApp }).__jiro.host;
+    for (let i = 0; i < 40_000; i++) {
+      const f = h.state.sabotageFx;
+      if (f) return { arrive: f.arriveSec as number, impact: f.impactSec as number, rep: h.state.reputation as number };
+      h.__tick!(0.05);
+    }
+    return null;
+  });
+  expect(fx).not.toBeNull();
+  const seat = await page.evaluate(() => (window as unknown as { __jiro: DemonApp }).__jiro.host.state.seats[1]?.id as string);
+  expect(await page.evaluate((x) => (window as unknown as { __jiro: DemonApp }).__jiro.debugFace(x), seat)).toBe(true);
+  return { id, ...fx! };
+}
+
+/** 演出の時刻（現れてからの秒）まで進める */
+async function demonAdvance(page: Page, el: number): Promise<number> {
+  return page.evaluate((el) => {
+    const h = (window as unknown as { __jiro: DemonApp }).__jiro.host;
+    const s = h.state;
+    const f = s.sabotageFx;
+    for (let i = 0; i < 6000 && f && s.phase !== 'closed' && s.t - f.t0 < el; i++) h.__tick!(0.05);
+    return f ? s.t - f.t0 : -1;
+  }, el);
+}
+
+/** 魔人のほうを向く（y = 見る高さ） */
+async function demonLook(page: Page, y = 1.2) {
+  await expect.poll(() => page.evaluate(() => !!(window as unknown as { __jiro: DemonApp }).__jiro.world?.demon)).toBe(true);
+  await page.evaluate((y) => {
+    const app = (window as unknown as { __jiro: DemonApp }).__jiro;
+    const p = app.world!.demon!.model.character.group.position;
+    const me = app.localPos;
+    app.controls.yaw = Math.atan2(p.x - me.x, p.z - me.z);
+    app.controls.pitch = Math.atan2(y - 1.58, Math.hypot(p.x - me.x, p.z - me.z));
+  }, y);
+  await page.waitForTimeout(500);
+}
+
+test('緑色の魔人 L1 営業妨害（統合修正 v2.0 VIP-006）: ローブ姿で入口から歩いて来て、ローブを脱ぎ捨て（飛んでいく）、正体を見せて高笑いし、店で叫んで客を脅す。来客 −30%・7営業日・評判 −0.3 が入り、演出のあと知らせのカード（魔人の絵・被害の中身）が出て、✕で閉じると二度出ない', async ({ page }) => {
+  test.setTimeout(150_000);
+  await startNewGame(page);
+  const d = await demonOpen(page, 1, true, 500_000);
+  await expect(page.locator('.toast, .notice').filter({ hasText: 'ローブ姿のあやしい客' }).first()).toBeVisible();
+  await demonAdvance(page, d.arrive * 0.8);
+  await demonLook(page, 1.1);
+  await shot(page, 'demon-1-robe-walk');
+  await demonAdvance(page, d.arrive + 0.55);
+  await demonLook(page, 1.3);
+  await shot(page, 'demon-2-disrobe');
+  await demonAdvance(page, d.arrive + 1.3 + 0.6);
+  await demonLook(page, 1.3);
+  await expect(page.locator('.bubble.demon')).toBeVisible();
+  await shot(page, 'demon-3-reveal');
+  // 工作の時刻: 被害が入る
+  await demonAdvance(page, d.impact + 1.6);
+  await demonLook(page, 1.3);
+  await expect(page.locator('.bubble.demon')).toBeVisible();
+  await shot(page, 'demon-4-harass');
+  const after = await page.evaluate(() => {
+    const s = (window as unknown as { __jiro: DemonApp }).__jiro.host.state;
+    return { log: s.sabotageLog, harass: s.company.stores[0].harass, day: s.day, rep: s.reputation, demand: s.marketDemand?.[s.company.activeStoreId] };
+  });
+  expect(after.log).toHaveLength(1);
+  expect(after.log[0]).toMatchObject({ id: d.id, level: 1, success: true, harassUntil: after.day + 6 });
+  expect(after.harass).toMatchObject({ fromDay: after.day, untilDay: after.day + 6, mult: 0.7 });
+  expect(after.rep).toBeLessThanOrEqual(d.rep - 0.3 + 1e-6);
+  expect(after.demand).toBeCloseTo(0.7, 5);
+  // 演出が終わると知らせのカード（依頼した会社の名前は出さない）
+  await demonAdvance(page, d.impact + 30);
+  const card = page.locator(`[data-sab-card="${d.id}"]`);
+  await expect(card).toBeVisible();
+  await expect(card).toHaveAttribute('data-sab-card-success', '1');
+  await expect(card).toContainText('緑色の魔人による工作');
+  await expect(card).toContainText('営業妨害');
+  await expect(card).toContainText('30% 減り');
+  await expect(card.locator('.demon-portrait svg')).toHaveCount(1);
+  await expect(card.locator('[data-sab-card-company]')).toHaveCount(0);
+  await shot(page, 'demon-5-card');
+  await card.locator('[data-sab-card-close]').click();
+  await expect(card).toHaveCount(0);
+  await page.waitForTimeout(800);
+  await expect(page.locator('[data-sab-card]')).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('jiro.sabotageSeen'))).toContain(d.id);
+});
+
+test('緑色の魔人 L2 強盗（統合修正 v2.0 VIP-006）: 券売機の前でローブを脱ぎ、売上をつかんで走って逃げる。直近の売上（サーバーが決めた額）が奪われ、知らせのカードに奪われた額が出る', async ({ page }) => {
+  test.setTimeout(150_000);
+  await startNewGame(page);
+  const d = await demonOpen(page, 2, true, 500_000);
+  await demonAdvance(page, d.impact + 1.2);
+  await demonLook(page, 1.2);
+  await expect(page.locator('.bubble.demon')).toBeVisible();
+  await shot(page, 'demon-6-rob');
+  const s1 = await page.evaluate(() => {
+    const s = (window as unknown as { __jiro: DemonApp }).__jiro.host.state;
+    return { log: s.sabotageLog, robbery: s.transactions.filter((t: { type: string }) => t.type === 'robbery').map((t: { amount: number }) => t.amount) };
+  });
+  expect(s1.log[0]).toMatchObject({ id: d.id, level: 2, success: true, robbed: 120_000 });
+  expect(s1.robbery).toEqual([-120_000]);
+  // 走って出ていく
+  await demonAdvance(page, d.impact + 3.2 + 1.0);
+  await demonLook(page, 1.1);
+  await shot(page, 'demon-7-rob-run');
+  await demonAdvance(page, d.impact + 40);
+  const card = page.locator(`[data-sab-card="${d.id}"]`);
+  await expect(card).toBeVisible();
+  await expect(card).toContainText('強盗');
+  await expect(card).toContainText('奪われた額: ¥120,000');
+  await shot(page, 'demon-8-rob-card');
+  await card.locator('.sab-card-actions .btn', { hasText: '閉じる' }).click();
+  await expect(card).toHaveCount(0);
+});
+
+test('緑色の魔人 L3 店舗破壊（統合修正 v2.0 VIP-006）: 客席の真ん中で打ち壊し、焼け跡になって営業が終わる。設備は全部壊れ、在庫は燃え、カードの「会社のタブで再建する」から店の詳細の再建費を払うと 7 営業日の工事', async ({ page }) => {
+  test.setTimeout(180_000);
+  await startNewGame(page);
+  const d = await demonOpen(page, 3, true, 3_000_000);
+  await demonAdvance(page, d.impact + 1.4);
+  await demonLook(page, 1.2);
+  await expect(page.locator('.bubble.demon')).toBeVisible();
+  await shot(page, 'demon-9-smash');
+  // 打ち壊したあと（2.2秒から焼け跡）
+  await demonAdvance(page, d.impact + 3.6);
+  await demonLook(page, 1.0);
+  await shot(page, 'demon-10-wreck');
+  const s1 = await page.evaluate(() => {
+    const s = (window as unknown as { __jiro: DemonApp }).__jiro.host.state;
+    return { broken: s.equipment.every((e: { status: string }) => e.status === 'broken'), stock: s.inventory.length, wreck: s.company.stores[0].wreck, log: s.sabotageLog };
+  });
+  expect(s1.broken).toBe(true);
+  expect(s1.stock).toBe(0);
+  expect(s1.wreck).toMatchObject({ id: d.id, cost: 2_500_000 });
+  expect(s1.log[0]).toMatchObject({ level: 3, success: true, rebuild: 2_500_000 });
+  // 9 秒でその日の営業が終わる
+  await demonAdvance(page, d.impact + 12);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: DemonApp }).__jiro.host.state.phase)).toBe('closed');
+  const card = page.locator(`[data-sab-card="${d.id}"]`);
+  await expect(card).toBeVisible();
+  await expect(card).toContainText('店舗破壊');
+  await expect(card).toContainText('再建費 ¥2,500,000');
+  await shot(page, 'demon-11-wreck-card');
+  await card.locator('[data-sab-card-company]').click();
+  await expect(card).toHaveCount(0);
+  const store = await page.evaluate(() => (window as unknown as { __jiro: DemonApp }).__jiro.host.state.company.stores[0].id as string);
+  const body = page.locator('.manage-body');
+  await expect(body.locator(`[data-store-wreck="${store}"]`)).toContainText('未払い');
+  await shot(page, 'demon-12-company-wreck');
+  await body.locator(`[data-store-open="${store}"]`).click();
+  const pay = page.locator(`[data-rebuild="${store}"]`);
+  await expect(pay).toBeEnabled();
+  await expect(pay).toContainText('¥2,500,000');
+  await shot(page, 'demon-13-rebuild');
+  await pay.click();
+  await expect(page.locator('.modal').last()).toContainText('7営業日');
+  await page.locator('.modal').last().getByRole('button', { name: '払う' }).click();
+  await expect
+    .poll(() => page.evaluate(() => { const s = (window as unknown as { __jiro: DemonApp }).__jiro.host.state; return [s.company.stores[0].wreck?.paidDay === s.day, s.closedForConstruction, s.transactions.filter((t: { type: string }) => t.type === 'rebuild').map((t: { amount: number }) => t.amount)]; }))
+    .toEqual([true, 7, [-2_500_000]]);
+  await expect(page.locator(`[data-wreck="${store}"]`)).toContainText('支払い済み');
+  await shot(page, 'demon-14-rebuilding');
+});
+
+test('緑色の魔人の失敗（統合修正 v2.0 VIP-006・Q23）: ローブを脱いで正体を見せたあと追い返され、床へ沈んで消える。被害はなく、失敗の知らせのカードが出る', async ({ page }) => {
+  test.setTimeout(150_000);
+  await startNewGame(page);
+  const d = await demonOpen(page, 1, false, 500_000);
+  await demonAdvance(page, d.impact + 0.9);
+  await demonLook(page, 1.3);
+  await expect(page.locator('.bubble.demon')).toBeVisible();
+  await shot(page, 'demon-15-repelled');
+  await demonAdvance(page, d.impact + 2.4 + 0.45);
+  await demonLook(page, 0.9);
+  await shot(page, 'demon-16-sink');
+  const s1 = await page.evaluate(() => {
+    const s = (window as unknown as { __jiro: DemonApp }).__jiro.host.state;
+    return { log: s.sabotageLog, harass: s.company.stores[0].harass ?? null };
+  });
+  expect(s1.log[0]).toMatchObject({ id: d.id, level: 1, success: false });
+  expect(s1.harass).toBeNull();
+  await demonAdvance(page, d.impact + 10);
+  const card = page.locator(`[data-sab-card="${d.id}"]`);
+  await expect(card).toBeVisible();
+  await expect(card).toHaveAttribute('data-sab-card-success', '0');
+  await expect(card).toContainText('（失敗）');
+  await expect(card).toContainText('被害はありませんでした');
+  await shot(page, 'demon-17-fail-card');
+});

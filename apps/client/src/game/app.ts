@@ -2,6 +2,8 @@
 
 import {
   arrestOf,
+  SABOTAGE,
+  sabotageActive,
   playerDowned,
   WEAPONS,
   BALANCE,
@@ -40,6 +42,7 @@ import {
 import { Sfx } from '../audio/sfx';
 import { World } from '../render/world';
 import { MISSILE_IMPACT_SEC } from '../render/missile-fx';
+import { markSabotageSeen, sabotageCardEl, sabotageSeen } from '../ui/sabotage-card';
 import { alertDialog, choiceDialog, confirmDialog, h, replace, toast } from '../ui/dom';
 import { UndergroundMode } from '../underground/mode';
 import { Hud } from '../ui/hud';
@@ -643,6 +646,36 @@ export class App {
     const w = strikeWeaponName(a.weapon);
     const guard = a.weapon === 'super' ? '核シェルターでは防げず、被害が半分になります' : '核シェルターで守れます';
     toast(this.uiLayer, `☢ ミサイル警報: ${a.attackerName}が${a.prefName}に撃った${w}が、${when}に${a.stores.join('・')}に着弾します。${guard}`, 'danger', 9000);
+  }
+
+  private sabCardEl: HTMLElement | null = null;
+  /** 知らせのカードを最後に調べたときの記録の形（同じなら調べ直さない） */
+  private sabKey = '';
+  /** 緑色の魔人による工作の知らせ（被害の店の会社だけ）: まだ見ていない記録を 1 枚ずつカードで出す */
+  private sabotageCard(s: GameState): void {
+    if (this.sabCardEl) return;
+    const log = s.sabotageLog;
+    if (!log || log.length === 0 || sabotageActive(s) || this.manage?.isOpen || this.editor) return;
+    const scope = this.marketPlay?.marketId ?? 'local';
+    const key = `${scope}:${s.day}:${log.length}:${log[log.length - 1]!.id}`;
+    if (key === this.sabKey) return;
+    const next = log.find((c) => c.day >= s.day - 3 && !sabotageSeen(scope, c));
+    if (!next) {
+      this.sabKey = key;
+      return;
+    }
+    this.controls?.releaseAll();
+    const el = sabotageCardEl(next, {
+      onClose: () => {
+        markSabotageSeen(scope, next);
+        this.sabCardEl = null;
+        this.sabKey = '';
+      },
+      onCompany: () => this.openManage('company'),
+    });
+    el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.sabCardEl = el;
+    this.uiLayer.appendChild(el);
   }
 
   private strikeFlashEl: HTMLElement | null = null;
@@ -1372,12 +1405,19 @@ export class App {
     }
     // 横バウンスの客が店にいる間は、オリジナルのダンス曲を流す（じろ7 6-5）
     this.guard('dance', () => this.sfx.setDance(s.phase !== 'closed' && s.customers.some((x) => x.special?.kind === 'dancer' && x.state !== 'leaving' && x.state !== 'left' && x.state !== 'abandoned')));
+    // 緑色の魔人による工作の知らせのカード（統合修正 v2.0 VIP-006。店の中の演出が終わってから）
+    this.guard('sabotageCard', () => this.sabotageCard(s));
     // 核ミサイル（じろ8）: 店に当たったあとは焼け跡の見た目（爆発事故と同じ）。着弾で画面が揺れ、白く光る
     const strike = s.strikeFx && s.strikeFx.day === s.day ? s.strikeFx : null;
     const se = strike ? s.t - strike.t0 : -1;
     const wreck = !acc && strike && !strike.shelter && se >= MISSILE_IMPACT_SEC ? strikeWreck(s, strike.id, se) : null;
-    world.setAccident(acc ?? wreck);
-    const strikeShake = strike && se >= MISSILE_IMPACT_SEC && se < MISSILE_IMPACT_SEC + 3 ? (strike.shelter ? 0.08 : 0.3) * (1 - (se - MISSILE_IMPACT_SEC) / 3) : 0;
+    // 緑色の魔人の店舗破壊（統合修正 v2.0 VIP-006）: 打ち壊すたびに揺れ、途中から焼け跡の見た目（壊れた店）
+    const sab = s.sabotageFx && s.sabotageFx.day === s.day && s.sabotageFx.success && s.sabotageFx.level === 3 ? s.sabotageFx : null;
+    const sabK = sab ? s.t - sab.t0 - sab.impactSec : -1;
+    const sabWreck = !acc && !wreck && sab && sabK >= SAB_WRECK_AFTER ? strikeWreck(s, sab.id, sabK - SAB_WRECK_AFTER) : null;
+    world.setAccident(acc ?? wreck ?? sabWreck);
+    const sabShake = sab && sabK >= 0 && sabK < SABOTAGE.fx.actSec[3] ? 0.2 * Math.max(0, 1 - (sabK % 0.55) / 0.3) : 0;
+    const strikeShake = Math.max(sabShake, strike && se >= MISSILE_IMPACT_SEC && se < MISSILE_IMPACT_SEC + 3 ? (strike.shelter ? 0.08 : 0.3) * (1 - (se - MISSILE_IMPACT_SEC) / 3) : 0);
     this.setStrikeFlash(strike && se >= MISSILE_IMPACT_SEC && se < MISSILE_IMPACT_SEC + 1.6 ? (1 - (se - MISSILE_IMPACT_SEC) / 1.6) * (strike.shelter ? 0.6 : 1) : 0);
     // 倒れている間は床から見上げる
     if (downedMe) world.setCameraFx(0, 0.32, 0.55);
@@ -1908,6 +1948,9 @@ export class App {
     if (!r.ok && reason === 'dayEnd') toast(this.uiLayer, `自動保存に失敗: ${r.error}`, 'danger', 5000);
   }
 }
+
+/** 魔人が打ち壊しはじめてから、店が壊れた見た目にするまで（秒） */
+const SAB_WRECK_AFTER = 2.2;
 
 /** 核ミサイルが当たった店の焼け跡の見た目（爆発事故の焼け跡を使う。じろ8） */
 function strikeWreck(s: GameState, id: string, sinceStrike: number): AccidentState {
