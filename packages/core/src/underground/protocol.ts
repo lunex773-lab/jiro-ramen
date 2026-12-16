@@ -200,8 +200,8 @@ export type SbAction = { k: 'bet'; bets: SbBets } | { k: 'clear' };
  */
 export type CrAction = { k: 'bet'; bets: CrBets } | { k: 'clear' } | { k: 'down'; spots: string[] } | { k: 'throw'; fx: CrFx | null; bets?: CrBets };
 
-/** スロットの操作 */
-export type SlotAction = { k: 'spin' } | { k: 'stop'; reel: number; press: number };
+/** スロットの操作（spin の mult は BET の倍率 1〜3。ない = 1BET。統合修正 v2.0 SLOT-003） */
+export type SlotAction = { k: 'spin'; mult?: number } | { k: 'stop'; reel: number; press: number };
 
 /** ゲーム台の様子（ホールデム・麻雀は見る人ごと。手は本人だけ。スロットの台の中のコインは本人だけ） */
 export type UgTableView = BjView | HeView | MjView | SlotView | ChView | RlView | BcView | SbView | CrView | PfView;

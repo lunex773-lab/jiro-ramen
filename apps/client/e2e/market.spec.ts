@@ -1270,7 +1270,7 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
         return;
       }
       if (m.t === 'table' && (m as { table?: string }).table === 'sl1') {
-        const o = m as unknown as { rid: string; op: { k: string; amount?: number; action?: { k: string; reel?: number; press?: number } } };
+        const o = m as unknown as { rid: string; op: { k: string; amount?: number; action?: { k: string; reel?: number; press?: number; mult?: number } } };
         const res = (r: Record<string, unknown>) => ws.send(JSON.stringify({ t: 'res', rid: o.rid, ...r }));
         const send = () => ws.send(JSON.stringify({ t: 'table', view: slotView(sl, slJp, 'u1') }));
         if (o.op.k === 'sit') {
@@ -1281,7 +1281,7 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
           send();
         } else if (o.op.k === 'slot' && o.op.action?.k === 'spin') {
           slNow += SLOT.waitMs;
-          const r = slotSpin(sl, slJp, slNow, slRand);
+          const r = slotSpin(sl, slJp, slNow, slRand, o.op.action.mult ?? 1);
           res(r.ok ? { ok: true } : { ok: false, reason: r.reason });
           send();
         } else if (o.op.k === 'slot' && o.op.action?.k === 'stop') {
@@ -1726,6 +1726,37 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await expect(slp.locator('[data-slot-credit]')).toHaveText(sl.seat!.credits.toLocaleString('ja-JP'));
   await expect(slp.locator('[data-slot-data]')).toContainText('ゲーム数');
   await shot(page, '85-ug-slot');
+  // 統合修正 v2.0 SLOT-002/003: 窓に 3 本のライン。1〜3BET を選ぶと、賭ける枚数と円を先に出し、3BET は 30 枚払う
+  await expect(slp.locator('[data-slot-lines] line')).toHaveCount(3);
+  await expect(slp.locator('[data-slot-mult="1"]')).toHaveClass(/on/);
+  await expect(slp.locator('[data-slot-betinfo]')).toContainText('1BET');
+  await expect(slp.locator('[data-slot-betinfo]')).toContainText('10枚');
+  // （この試験の乱数はいつもはずれなので、リプレイ・ボーナスで倍率が決まることはない）。ウェイトが明けてから
+  await page.waitForTimeout(SLOT.waitMs);
+  await slp.locator('[data-slot-mult="3"]').click();
+  await expect(slp.locator('[data-slot-mult="3"]')).toHaveClass(/on/);
+  await expect(slp.locator('[data-slot-betinfo]')).toContainText('3BET');
+  await expect(slp.locator('[data-slot-betinfo]')).toContainText('30枚');
+  await expect(slp.locator('[data-slot-betinfo]')).toContainText('¥3,000');
+  await expect(slp.locator('.slx-title')).toContainText('1ゲーム 30枚');
+  const c3 = sl.seat!.credits;
+  await slp.locator('[data-slot-bet]').click();
+  await slp.locator('[data-slot-lever]').click();
+  await expect(slp.locator('[data-slot-credit]')).toHaveText((c3 - 30).toLocaleString('ja-JP'));
+  expect(sl.spin?.mult).toBe(3);
+  // 回っている間は倍率を変えられない
+  await expect(slp.locator('[data-slot-mult="1"]')).toBeDisabled();
+  for (const r of [0, 1, 2]) {
+    await expect(slp.locator(`[data-slot-stop="${r}"]`)).toBeEnabled();
+    await slp.locator(`[data-slot-stop="${r}"]`).click();
+  }
+  await expect.poll(() => sl.spin).toBeNull();
+  // 最近のゲーム: 新しい順に、BET の倍率と結果
+  await slp.locator('[data-slot-tab="log"]').click();
+  await expect(slp.locator('[data-slot-log-entry]')).toHaveCount(sl.log!.length);
+  await expect(slp.locator('[data-slot-log-entry]').first()).toContainText(sl.log![0]!.b === 0 ? '3BET R' : '3BET');
+  await shot(page, '85b-ug-slot-3bet');
+  await slp.locator('[data-slot-tab="cur"]').click();
   const credits = sl.seat!.credits;
   await slp.locator('[data-slot-leave]').click();
   await expect(slp).toHaveCount(0);
@@ -2661,7 +2692,7 @@ test('高級カジノの高額台（統合カジノ G4 2026-12-11）: 西に BJ�
         ws.send(JSON.stringify({ t: 'welcome', you: 'u1', name: '大富豪亭', spawn: { x: 0, z: -3.8, yaw: 0 }, members: [{ pid: 'u1', name: '大富豪亭', x: 0, z: -3.8, yaw: 0, mv: false, g: null, gs: 0 }] }));
       }
       if (m.t === 'table' && m.table === 'gsl1') {
-        const o = m as unknown as { rid: string; op: { k: string; amount?: number; action?: { k: string; reel?: number; press?: number } } };
+        const o = m as unknown as { rid: string; op: { k: string; amount?: number; action?: { k: string; reel?: number; press?: number; mult?: number } } };
         const res = (r: Record<string, unknown>) => ws.send(JSON.stringify({ t: 'res', rid: o.rid, ...r }));
         const send = () => ws.send(JSON.stringify({ t: 'table', view: slotView(sl, jp2, 'u1') }));
         if (o.op.k === 'sit') {
@@ -2674,7 +2705,7 @@ test('高級カジノの高額台（統合カジノ G4 2026-12-11）: 西に BJ�
           send();
         } else if (o.op.k === 'slot' && o.op.action?.k === 'spin') {
           slNow += SLOT.waitMs;
-          const r = slotSpin(sl, jp2, slNow, slRand);
+          const r = slotSpin(sl, jp2, slNow, slRand, o.op.action.mult ?? 1);
           res(r.ok ? { ok: true } : { ok: false, reason: r.reason });
           send();
         } else if (o.op.k === 'slot' && o.op.action?.k === 'stop') {

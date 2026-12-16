@@ -264,7 +264,10 @@ function slotView(kind: string): any {
   return {
     id: 'sl7', game: 'slot', model: 'high_roller', phase: kind === 'bonus' ? 'bonus' : 'idle', name: 'HIGH ROLLER', bet: 50, bigCap: 9000, regCap: 2000, note: '',
     seat: { pid: 'me', name: long[5], credits: 1_234_567, away: false },
-    lamp: kind === 'lamp', bonus: kind === 'bonus' ? { kind: 'big', cap: 9000, paid: 4200, games: 18 } : null, replay: false,
+    lamp: kind === 'lamp', bonus: kind === 'bonus' ? { kind: 'big', cap: 27000, paid: 12600, games: 18, mult: 3 } : null, replay: false,
+    // 統合修正 v2.0 PHASE 3: 1〜3BET・最近のゲーム（長い数字）
+    replayMult: 1, mults: [1, 2, 3],
+    log: Array.from({ length: 10 }, (_, i) => ({ at: i, m: 1 + (i % 3), b: i === 3 ? 0 : 50 * (1 + (i % 3)), p: [0, 390, 0, 0, 105, 0, 705, 0, 0, 27000][i]!, k: [null, 'bell', null, 'replay', 'cherry', null, 'melon', 'big', null, 'bell'][i], l: [0, 1, 0, 6, 1, 0, 4, 7, 0, 2][i]!, ...(i === 9 ? { bn: 'big' } : {}), ...(i === 8 ? { j: 1_234_567 } : {}) })),
     spin: null, reels: [0, 5, 12], lastPay: 130, lastLever: 0,
     cur: data(12345), prev: kind === 'prev' ? data(800) : null, jp: { coins: 1_234_567, last: null },
   };
@@ -275,6 +278,7 @@ for (const [label, kind] of [
   ['スロット JIRO! ランプ', 'lamp'],
   ['スロット BIG ボーナス', 'bonus'],
   ['スロット ジャックポット', 'jp'],
+  ['スロット 最近のゲーム', 'log'],
 ] as const) {
   test(`カジノの画面が重ならない: ${label}`, async ({ page }) => {
     await page.goto('/');
@@ -293,8 +297,9 @@ for (const [label, kind] of [
         ui.update(view);
         ui.tick();
         if (kind === 'jp') ui.jackpot(54_321);
+        if (kind === 'log') (ui.el as HTMLElement).querySelector<HTMLElement>('[data-slot-tab="log"]')!.click();
         await new Promise((r) => setTimeout(r, 200));
-        const sel = '.slx-left, .slx-machine, .slx-right, .slx-topbar > *, .slx-bet, .slx-lever, .slx-stop, .slx-lamp, .slx-disp, .slx-lcd, .slx-window, .slx-data, .slx-buy, .cas-right, .slx-jp-box';
+        const sel = '.slx-left, .slx-machine, .slx-right, .slx-topbar > *, .slx-bet, .slx-mults, .slx-betinfo, .slx-lever, .slx-stop, .slx-lamp, .slx-disp, .slx-lcd, .slx-window, .slx-data, .slx-buy, .cas-right, .slx-jp-box';
         const els = [...(ui.el as HTMLElement).querySelectorAll<HTMLElement>(sel)].filter((e) => {
           const r = e.getBoundingClientRect();
           // ジャックポットの画面が出ているときは、その下の台は数えない（重ねて出す）

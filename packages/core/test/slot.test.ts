@@ -90,9 +90,10 @@ describe('停止制御（押す位置 21×21×21・押す順 6 通りの全部�
 
   it('小役（ベル・リプレイ・スイカ・チェリー）は、どこで押しても必ずそろう', () => {
     for (const role of ['bell', 'replay', 'melon'] as const) run(role, null, false, (_s, _p, line) => expect(line?.kind).toBe(role));
+    // チェリーは左のリールの見える 3 段のどこか（3 段とも、どれかのラインに乗る。統合修正 v2.0 SLOT-002）
     run('cherry', null, false, (s, _p, line) => {
       expect(line?.kind).toBe('cherry');
-      expect(SLOT_REELS[0]![s[0]!]).toBe('CHERRY');
+      expect([-1, 0, 1].some((d) => SLOT_REELS[0]![(s[0]! + d + 21) % 21] === 'CHERRY')).toBe(true);
     });
   });
 

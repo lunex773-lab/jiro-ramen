@@ -1,5 +1,5 @@
 // 地下カジノのスロット（オーナーの指示 2026-12-02・スロットシステム詳細設計書 v1.0）。
-// 日本のパチスロの A タイプ風の 3 リール・中段 1 ライン。名前・図柄・ランプ・音はオリジナル（実在機種のものは使わない）。
+// 日本のパチスロの A タイプ風の 3 リール・中段 1 ライン（統合修正 v2.0 で中段＋斜め 2 ライン・1〜3BET。下の PHASE 3）。名前・図柄・ランプ・音はオリジナル（実在機種のものは使わない）。
 //
 // ■ 決まったこと（オーナーの判断）
 //   - 1 コイン = ¥100。機種は STANDARD（BET 10）・PREMIUM（30）・HIGH ROLLER（50）。座るときにコインを買い、立つときに精算
@@ -13,6 +13,12 @@
 //     当たると基金をまるごと払い、カジノが出す初期基金（1 万コイン）に戻す
 //   - 統合カジノ G4（2026-12-11）: 地下 2 階の高額台は 1 コイン ¥10,000（台ごとの coin）。確率・設定・配当の枚数は同じ。
 //     ジャックポットの基金は地下 2 階だけの別の基金（初期 1 万コイン = ¥1億）。どちらの基金も BET の 1% を積む決まりは同じ
+//
+//   - 統合修正 v2.0 PHASE 3（2026-12-16・オーナーの判断 Q5〜Q7）: 中段＋斜め 2 ライン（右下がり・右上がり）が 1〜3BET のどれでも有効。
+//     BET は機種の基本の BET × 1〜3。役の抽選は 1 ゲーム 1 回で、停止制御は抽選した役だけを 3 ラインのどこかにそろえ、ほかの役はどのラインにもそろえない。
+//     同じ役が複数のラインにそろっても払い出しは 1 回で、払い出しに BET の倍率を掛ける（機械割は変わらない。BIG・REG・機械割は今の値のまま）。
+//     ボーナスの大きさ（上限・ボーナス中の BET と払い出し）は、当たりを引いたゲームの倍率で決まる（当たったあとに BET を上げても増えない）。
+//     リプレイは当たったゲームと同じ倍率で次の 1 ゲームを回す。最近 10 ゲームの記録（BET・払い出し・そろった役とライン）を台に残す
 //
 // ■ 確率はすべて 65536 分の重み（実機と同じ形）。機械割は slotRtp で理論値を計算し、テストで大量の試行と比べる
 import type { Rand } from './blackjack';
@@ -54,6 +60,10 @@ export const SLOT = {
   blockHours: 6,
   /** データカウンターの履歴（新しい順） */
   histMax: 20,
+  /** BET の倍率（1〜3BET。統合修正 v2.0 SLOT-003） */
+  mults: [1, 2, 3],
+  /** 最近のゲームの記録（新しい順） */
+  logMax: 10,
 } as const;
 
 const W = 65536;
@@ -64,6 +74,16 @@ export const SLOT_REELS: readonly (readonly SlotSym[])[] = [
   ['R7', 'BELL', 'REPLAY', 'CHERRY', 'BELL', 'MELON', 'REPLAY', 'BAR', 'BELL', 'REPLAY', 'CHERRY', 'BELL', 'B7', 'REPLAY', 'BELL', 'MELON', 'CHERRY', 'BELL', 'REPLAY', 'BAR', 'BELL'],
   ['R7', 'REPLAY', 'BELL', 'MELON', 'REPLAY', 'BELL', 'BAR', 'REPLAY', 'BELL', 'CHERRY', 'REPLAY', 'BELL', 'B7', 'REPLAY', 'BELL', 'MELON', 'REPLAY', 'BELL', 'BAR', 'BELL', 'REPLAY'],
   ['R7', 'BELL', 'REPLAY', 'BELL', 'MELON', 'REPLAY', 'BELL', 'BAR', 'REPLAY', 'BELL', 'CHERRY', 'REPLAY', 'B7', 'BELL', 'REPLAY', 'BELL', 'MELON', 'REPLAY', 'BAR', 'BELL', 'REPLAY'],
+];
+
+/**
+ * 有効ライン（統合修正 v2.0 SLOT-002。オーナーの判断 Q7: 1〜3BET のどれでも 3 本とも有効）。
+ * rows は左・中・右のリールの段（+1 = 上段・0 = 中段・−1 = 下段。止まった位置のコマが中段）
+ */
+export const SLOT_LINES: readonly { id: 'mid' | 'down' | 'up'; name: string; rows: readonly [number, number, number] }[] = [
+  { id: 'mid', name: '中段', rows: [0, 0, 0] },
+  { id: 'down', name: '右下がり', rows: [1, 0, -1] },
+  { id: 'up', name: '右上がり', rows: [-1, 0, 1] },
 ];
 
 export interface SlotModel {
@@ -210,56 +230,193 @@ export function slotBlockLabel(block: number): string {
 const mod = (n: number) => ((n % SLOT.reelLen) + SLOT.reelLen) % SLOT.reelLen;
 export const slotSym = (reel: number, pos: number): SlotSym => SLOT_REELS[reel]![mod(pos)]!;
 
-/** 中段にそろったもの（なければ null） */
-export function slotLine(stops: readonly number[]): { kind: 'big' | 'reg' | 'bell' | 'replay' | 'melon' | 'cherry'; sym: SlotSym } | null {
-  const [a, b, c] = [slotSym(0, stops[0]!), slotSym(1, stops[1]!), slotSym(2, stops[2]!)];
+export type SlotKind = 'big' | 'reg' | 'bell' | 'replay' | 'melon' | 'cherry';
+const KIND_BIT: Record<SlotKind, number> = { big: 1, reg: 2, bell: 4, replay: 8, melon: 16, cherry: 32 };
+/** 抽選した役がそろえるもの（はずれ・BIG・REG の抽選のゲームは小役をそろえない） */
+const ROLE_GOAL: Partial<Record<SlotRole, number>> = { bell: KIND_BIT.bell, replay: KIND_BIT.replay, melon: KIND_BIT.melon, cherry: KIND_BIT.cherry };
+
+/** 1 本のラインの図柄（左・中・右）でそろったもの */
+function lineKind(a: SlotSym, b: SlotSym, c: SlotSym): SlotKind | null {
   if (a === b && b === c) {
-    if (a === 'R7' || a === 'B7') return { kind: 'big', sym: a };
-    if (a === 'BAR') return { kind: 'reg', sym: a };
-    if (a === 'BELL') return { kind: 'bell', sym: a };
-    if (a === 'REPLAY') return { kind: 'replay', sym: a };
-    if (a === 'MELON') return { kind: 'melon', sym: a };
+    if (a === 'R7' || a === 'B7') return 'big';
+    if (a === 'BAR') return 'reg';
+    if (a === 'BELL') return 'bell';
+    if (a === 'REPLAY') return 'replay';
+    if (a === 'MELON') return 'melon';
   }
-  if (a === 'CHERRY') return { kind: 'cherry', sym: a };
+  // チェリーは左のリールだけで成立（左のリールの 3 段は、どれもどれかのラインに乗る）
+  if (a === 'CHERRY') return 'cherry';
   return null;
 }
 
-const SMALL_SYM: Partial<Record<SlotRole, SlotSym>> = { bell: 'BELL', replay: 'REPLAY', melon: 'MELON' };
-const ALIGN_SYMS: Record<SlotBonusKind, readonly SlotSym[]> = { big: ['R7', 'B7'], reg: ['BAR'] };
+/** そろったもの（3 本のラインのビットの和。どのラインかは問わない） */
+function maskOf(s0: number, s1: number, s2: number): number {
+  let m = 0;
+  for (const L of SLOT_LINES) {
+    const k = lineKind(slotSym(0, s0 + L.rows[0]), slotSym(1, s1 + L.rows[1]), slotSym(2, s2 + L.rows[2]));
+    if (k) m |= KIND_BIT[k];
+  }
+  return m;
+}
+
+/** 1 本のラインだけのそろったもの */
+function lineMaskOf(line: number, s0: number, s1: number, s2: number): number {
+  const L = SLOT_LINES[line]!;
+  const k = lineKind(slotSym(0, s0 + L.rows[0]), slotSym(1, s1 + L.rows[1]), slotSym(2, s2 + L.rows[2]));
+  return k ? KIND_BIT[k] : 0;
+}
 
 /**
- * 1 本のリールの止まる位置（停止制御）。press は押したときに中段にあったコマ。
- * - 小役が当たっていれば、その図柄を中段に引き込む（必ずそろう。4 コマで届かなければ、もっと滑る）
- * - 7・BAR は、当たり（align）があり、押した位置から 4 コマ以内にあればそろえる（目押し）。auto（自動停止）は狙わない
- * - それ以外は、そろわないように止める（蹴飛ばす）。左のリールは、チェリーの当たりのとき以外はチェリーを中段に止めない
+ * 止まった位置で 3 本のラインにそろったもの（なければ null）。lines はそろったライン（0 = 中段・1 = 右下がり・2 = 右上がり）。
+ * 停止制御で 1 ゲームにそろうのは抽選した 1 つの役だけ。同じ役が複数のラインにそろっても払い出しは 1 回
+ */
+export function slotLine(stops: readonly number[]): { kind: SlotKind; sym: SlotSym; lines: number[] } | null {
+  let hit: { kind: SlotKind; sym: SlotSym; lines: number[] } | null = null;
+  for (let i = 0; i < SLOT_LINES.length; i++) {
+    const L = SLOT_LINES[i]!;
+    const syms = [0, 1, 2].map((r) => slotSym(r, stops[r]! + L.rows[r]!)) as [SlotSym, SlotSym, SlotSym];
+    const kind = lineKind(...syms);
+    if (!kind) continue;
+    if (hit === null || KIND_BIT[kind] < KIND_BIT[hit.kind]) hit = { kind, sym: kind === 'cherry' ? 'CHERRY' : syms[0], lines: [i] };
+    else if (hit.kind === kind) hit.lines.push(i);
+  }
+  return hit;
+}
+
+// 停止制御の表: 3 本のリールの止まる位置の全部（21×21×21）で、3 ラインにそろうもの。
+// 「ここで止めたら、残りのリールをどこかで止めて、そろうものをちょうど goal にできるか」を、止まったリールの数ごとに先に数えておく
+const NN = 21;
+let OUT: Uint8Array | null = null;
+function outTable(): Uint8Array {
+  if (OUT) return OUT;
+  const o = new Uint8Array(NN * NN * NN);
+  for (let a = 0; a < NN; a++) for (let b = 0; b < NN; b++) for (let c = 0; c < NN; c++) o[(a * NN + b) * NN + c] = maskOf(a, b, c);
+  return (OUT = o);
+}
+interface Feas {
+  any: boolean;
+  /** 1 本だけ止まっている: [reel * NN + pos] */
+  one: Uint8Array;
+  /** 2 本止まっている: [pair * NN * NN + posA * NN + posB]（pair: 0 = 左と中・1 = 左と右・2 = 中と右） */
+  two: Uint8Array;
+}
+const FEAS = new Map<string, Feas>();
+/** goal: そろうものの全体。line: そのうえで、このラインに goal の役がそろうこと（目押しで中段を先に狙う） */
+function feasOf(goal: number, line: number | null): Feas {
+  const key = `${goal}:${line ?? '-'}`;
+  const hit = FEAS.get(key);
+  if (hit) return hit;
+  const out = outTable();
+  const f: Feas = { any: false, one: new Uint8Array(3 * NN), two: new Uint8Array(3 * NN * NN) };
+  for (let a = 0; a < NN; a++)
+    for (let b = 0; b < NN; b++)
+      for (let c = 0; c < NN; c++) {
+        if (out[(a * NN + b) * NN + c] !== goal) continue;
+        if (line !== null && lineMaskOf(line, a, b, c) !== goal) continue;
+        f.any = true;
+        f.one[a] = 1;
+        f.one[NN + b] = 1;
+        f.one[2 * NN + c] = 1;
+        f.two[a * NN + b] = 1;
+        f.two[NN * NN + a * NN + c] = 1;
+        f.two[2 * NN * NN + b * NN + c] = 1;
+      }
+  FEAS.set(key, f);
+  return f;
+}
+/** 止まった位置（null はまだ回っている）から、そろうものをちょうど goal にできるか */
+function feasible(goal: number, stops: readonly (number | null)[], line: number | null = null): boolean {
+  const known = [0, 1, 2].filter((r) => stops[r] !== null && stops[r] !== undefined);
+  if (known.length === 3) {
+    const [a, b, c] = stops as number[];
+    return outTable()[(a! * NN + b!) * NN + c!] === goal && (line === null || lineMaskOf(line, a!, b!, c!) === goal);
+  }
+  const f = feasOf(goal, line);
+  if (known.length === 0) return f.any;
+  if (known.length === 1) return f.one[known[0]! * NN + stops[known[0]!]!] === 1;
+  const [r1, r2] = known as [number, number];
+  const pair = r1 === 0 ? (r2 === 1 ? 0 : 1) : 2;
+  return f.two[pair * NN * NN + stops[r1]! * NN + stops[r2]!] === 1;
+}
+
+// すべり 4 コマ以内で止める表（敵対的に数える）。止まった位置（各リール 0〜20、まだ回っているリールは 21）ごとに、
+// 「残りのリールを、どの順で・どこで押されても、4 コマ以内のすべりで最後にそろうものを accept にできるか」を 1 にする。
+// はずれ（何もそろえない）と目押し（何もそろえないか 7・BAR だけ）は、この表の 1 の位置だけを渡り歩くので、すべりが 4 コマを超えない
+const NS = NN + 1;
+const SAFE = new Map<number, Uint8Array>();
+/** accept: 3 本とも止まったときに許す、そろうもののビット（0 = 何もそろわない。7・BAR の目押しは 0 か当たりのビット） */
+function safeOf(alt: number): Uint8Array {
+  const hit = SAFE.get(alt);
+  if (hit) return hit;
+  const out = outTable();
+  const ok = new Uint8Array(NS * NS * NS);
+  const idx = (a: number, b: number, c: number) => (a * NS + b) * NS + c;
+  for (let a = 0; a < NN; a++)
+    for (let b = 0; b < NN; b++)
+      for (let c = 0; c < NN; c++) {
+        const m = out[(a * NN + b) * NN + c]!;
+        ok[idx(a, b, c)] = m === 0 || (alt !== 0 && m === alt) ? 1 : 0;
+      }
+  // 止まっている本数の多い順（2 本 → 1 本 → 0 本）に、残りのどのリールをどこで押しても 4 コマ以内に 1 の位置があるか
+  for (const stoppedCount of [2, 1, 0])
+    for (let a = 0; a < NS; a++)
+      for (let b = 0; b < NS; b++)
+        for (let c = 0; c < NS; c++) {
+          const st = [a, b, c];
+          if (st.filter((x) => x < NN).length !== stoppedCount) continue;
+          let good = true;
+          for (let r = 0; r < 3 && good; r++) {
+            if (st[r]! < NN) continue;
+            for (let pr = 0; pr < NN && good; pr++) {
+              let any = false;
+              for (let s = 0; s <= SLOT.slide && !any; s++) {
+                const nx = [...st];
+                nx[r] = (pr + s) % NN;
+                if (ok[idx(nx[0]!, nx[1]!, nx[2]!)]) any = true;
+              }
+              if (!any) good = false;
+            }
+          }
+          ok[idx(a, b, c)] = good ? 1 : 0;
+        }
+  SAFE.set(alt, ok);
+  return ok;
+}
+function safe(alt: number, stops: readonly (number | null)[]): boolean {
+  const v = [0, 1, 2].map((r) => (stops[r] === null || stops[r] === undefined ? NN : stops[r]!));
+  return safeOf(alt)[(v[0]! * NS + v[1]!) * NS + v[2]!] === 1;
+}
+
+/**
+ * 1 本のリールの止まる位置（停止制御）。press は押したときに中段にあったコマ。3 ライン（中段・右下がり・右上がり）を見る。
+ * - 小役が当たっていれば、その役を 3 ラインのどれかにそろえる（必ずそろう。4 コマで届かなければ、もっと滑る）。ほかの役はどのラインにもそろえない
+ * - 7・BAR は、当たり（align）があり、押した位置から 4 コマ以内でそろえられるならそろえる（目押し。中段を先に狙い、届かなければ斜め）。auto（自動停止）は狙わない
+ * - それ以外は、どのラインにも何もそろわないように止める（蹴飛ばす。左のリールの見える 3 段にチェリーも出さない）。
+ *   はずれと目押しは、残りのリールをどの順・どこで押されても 4 コマ以内で止められる位置だけを選ぶ（すべりは 4 コマを超えない）
  */
 export function slotStopPos(reel: number, press: number, role: SlotRole, align: SlotBonusKind | null, stopped: readonly (number | null)[], auto = false): number {
   const p = mod(press);
-  const target = SMALL_SYM[role];
-  if (target) {
-    for (let s = 0; s < SLOT.reelLen; s++) if (slotSym(reel, p + s) === target) return mod(p + s);
-  }
-  if (role === 'cherry' && reel === 0) {
-    for (let s = 0; s < SLOT.reelLen; s++) if (slotSym(0, p + s) === 'CHERRY') return mod(p + s);
-  }
-  const others = [0, 1, 2].filter((r) => r !== reel && stopped[r] !== null && stopped[r] !== undefined).map((r) => slotSym(r, stopped[r]!));
-  // 目押し: 当たりの図柄が 4 コマ以内にあり、止まっているリールと同じ図柄なら引き込む
-  if (align && !auto && !target && role !== 'cherry') {
-    const syms = ALIGN_SYMS[align];
-    for (let s = 0; s <= SLOT.slide; s++) {
-      const sym = slotSym(reel, p + s);
-      if (syms.includes(sym) && others.every((o) => o === sym)) return mod(p + s);
-    }
-  }
-  // そろわないように止める
-  const safe = (pos: number) => {
-    const sym = slotSym(reel, pos);
-    if (reel === 0 && sym === 'CHERRY' && role !== 'cherry') return false;
-    if (others.length === 2 && others[0] === others[1] && others[0] === sym) return false;
-    return true;
+  const goal = ROLE_GOAL[role] ?? 0;
+  const at = (pos: number) => {
+    const s = [...stopped] as (number | null)[];
+    while (s.length < 3) s.push(null);
+    s[reel] = pos;
+    return s;
   };
-  for (let s = 0; s <= SLOT.slide; s++) if (safe(p + s)) return mod(p + s);
-  for (let s = SLOT.slide + 1; s < SLOT.reelLen; s++) if (safe(p + s)) return mod(p + s);
+  if (goal === 0) {
+    const alt = align && !auto ? KIND_BIT[align] : 0;
+    // 目押し: 当たりがあれば、ラインは中段から順に、4 コマ以内でそろえられる位置を探す
+    if (alt !== 0)
+      for (let line = 0; line < SLOT_LINES.length; line++)
+        for (let s = 0; s <= SLOT.slide; s++) {
+          const st = at(mod(p + s));
+          if (safe(alt, st) && feasible(alt, st, line)) return mod(p + s);
+        }
+    // 何もそろえない（すべり 4 コマ以内）
+    for (let s = 0; s <= SLOT.slide; s++) if (safe(alt, at(mod(p + s)))) return mod(p + s);
+  }
+  // 小役はその役だけ、はずれ（表の外に出たときだけ）は何もそろわない位置（近い順）
+  for (let s = 0; s < SLOT.reelLen; s++) if (feasible(goal, at(mod(p + s)))) return mod(p + s);
   return p;
 }
 
@@ -301,6 +458,8 @@ export interface SlotSpin {
   at: number;
   /** 回し始めたときのリールの位置（自動停止の位置を出すのに使う） */
   from: [number, number, number];
+  /** BET の倍率（1〜3。リプレイ・ボーナス中は決まった倍率。前の保存にはない） */
+  mult?: number;
   stops: [number | null, number | null, number | null];
   /** そのゲームで当たったボーナス（ランプの光り方） */
   won: SlotBonusKind | null;
@@ -320,12 +479,19 @@ export interface SlotMachine {
   seat: SlotSeat | null;
   /** 持ち越している当たり（非公開。ランプが光っていれば、見えるのはランプだけ） */
   flag: SlotBonusKind | null;
+  /** 当たりを引いたゲームの BET の倍率（非公開。ボーナスの大きさ。前の保存にはない = 1） */
+  flagMult?: number;
   lamp: boolean;
   /** ランプが遅れて光るゲーム数（data.games がこれになったら光る） */
   lampAt: number | null;
-  bonus: { kind: SlotBonusKind; cap: number; paid: number; games: number } | null;
+  /** ボーナス中（mult: ボーナスの BET の倍率。前の保存にはない = 1） */
+  bonus: { kind: SlotBonusKind; cap: number; paid: number; games: number; mult?: number } | null;
   /** 次のゲームはリプレイ（BET なし） */
   replay: boolean;
+  /** リプレイの BET の倍率（当たったゲームと同じ。前の保存にはない = 1） */
+  replayMult?: number;
+  /** 最近のゲームの記録（新しい順に logMax 件。統合修正 v2.0 SLOT-003） */
+  log?: SlotLogEntry[];
   spin: SlotSpin | null;
   lastLever: number;
   /** 最後に止まった位置（観ている人にも見える） */
@@ -338,6 +504,25 @@ export interface SlotMachine {
   ck: number;
   ckGames: number;
   ckAt: number;
+}
+
+/** 1 ゲームの記録（短い名前で保存を小さく） */
+export interface SlotLogEntry {
+  at: number;
+  /** BET の倍率 */
+  m: number;
+  /** 払った BET（コイン。リプレイは 0） */
+  b: number;
+  /** 払い出し（コイン。ジャックポットを除く） */
+  p: number;
+  /** そろった役（なければ null） */
+  k: SlotKind | null;
+  /** そろったライン（ビット: 1 = 中段・2 = 右下がり・4 = 右上がり） */
+  l: number;
+  /** ボーナス中のゲーム */
+  bn?: SlotBonusKind;
+  /** ジャックポット（コイン） */
+  j?: number;
 }
 
 export interface SlotJackpot {
@@ -419,6 +604,8 @@ export function slotSit(m: SlotMachine, pid: string, name: string, coins: number
   if (m.seat) return { ok: false, reason: 'ほかの人が座っています' };
   m.seat = { pid, name, credits: coins, lastAct: now, awaySince: null, bought: coins, spins: 0 };
   m.lastLever = 0;
+  // 最近のゲームの記録は座った人ごと（前の人の記録は消す）
+  delete m.log;
   m.ck += 1;
   return { ok: true };
 }
@@ -448,18 +635,34 @@ export function slotReelAt(from: number, ms: number): number {
 }
 
 /**
+ * 次のゲームの BET（統合修正 v2.0 SLOT-003）。mult は選んだ倍率（1〜3）。
+ * ボーナス中はボーナスの倍率、リプレイは当たったゲームの倍率（BET なし）で決まり、選んだ倍率は使わない（locked）
+ */
+export function slotNextBet(m: Pick<SlotMachine, 'model' | 'bonus' | 'replay' | 'replayMult'>, mult: number): { mult: number; coins: number; locked: 'bonus' | 'replay' | null } {
+  const bet = SLOT_MODELS[m.model].bet;
+  if (m.bonus) {
+    const k = m.bonus.mult ?? 1;
+    return { mult: k, coins: bet * k, locked: 'bonus' };
+  }
+  if (m.replay) return { mult: m.replayMult ?? 1, coins: 0, locked: 'replay' };
+  const k = (SLOT.mults as readonly number[]).includes(mult) ? mult : 1;
+  return { mult: k, coins: bet * k, locked: null };
+}
+
+/**
  * レバー: BET を払い（リプレイなら払わない）、ジャックポットと内部の当たりを抽選してリールを回す。
  * lampNow はレバーで光ったとき true（当たりのゲームの先の告知・遅れていた告知）
  */
-export function slotSpin(m: SlotMachine, jp: SlotJackpot, now: number, rand: Rand): SlotResult<{ lampNow: boolean }> {
+export function slotSpin(m: SlotMachine, jp: SlotJackpot, now: number, rand: Rand, mult = 1): SlotResult<{ lampNow: boolean }> {
   const seat = m.seat;
   if (!seat) return { ok: false, reason: '座っていません' };
   if (m.spin) return { ok: false, reason: 'リールが回っています' };
   if (now - m.lastLever < SLOT.waitMs - 50) return { ok: false, reason: 'wait' };
+  if (!(SLOT.mults as readonly number[]).includes(mult)) return { ok: false, reason: 'BET は 1〜3BET から選びます' };
   const model = SLOT_MODELS[m.model];
-  const free = m.replay && !m.bonus;
-  const paid = free ? 0 : model.bet;
-  if (seat.credits < paid) return { ok: false, reason: 'コインが足りません' };
+  const next = slotNextBet(m, mult);
+  const paid = next.coins;
+  if (seat.credits < paid) return { ok: false, reason: `コインが足りません（${next.mult}BET は ${paid}枚）` };
   seat.credits -= paid;
   seat.lastAct = now;
   seat.spins = (seat.spins ?? 0) + 1;
@@ -494,6 +697,9 @@ export function slotSpin(m: SlotMachine, jp: SlotJackpot, now: number, rand: Ran
       else {
         won = role;
         m.flag = role;
+        // ボーナスの大きさは、当たりを引いたこのゲームの倍率で決まる
+        if (next.mult !== 1) m.flagMult = next.mult;
+        else delete m.flagMult;
         // 告知: 3 割は遅れて光る。残りは第 3 停止（8 割）かレバー（2 割）
         if (rand(1000) < SLOT.lateRatio * 1000) {
           lamp = 'late';
@@ -512,7 +718,7 @@ export function slotSpin(m: SlotMachine, jp: SlotJackpot, now: number, rand: Ran
       lampNow = true;
     }
   }
-  m.spin = { role, paid, bonusGame: !!m.bonus, at: now, from: [...m.reels], stops: [null, null, null], won, lamp, jp: jpCoins };
+  m.spin = { role, paid, bonusGame: !!m.bonus, at: now, from: [...m.reels], stops: [null, null, null], won, lamp, jp: jpCoins, ...(next.mult !== 1 ? { mult: next.mult } : {}) };
   checkpoint(m, now, won !== null || jpCoins > 0 || lampNow);
   return { ok: true, lampNow };
 }
@@ -549,6 +755,8 @@ function finishGame(m: SlotMachine, now: number): SlotGameEnd {
   const stops = sp.stops as [number, number, number];
   m.reels = [...stops];
   const line = slotLine(stops);
+  // 払い出しは 1 回 × BET の倍率（同じ役が複数のラインにそろっても 1 回）
+  const k = sp.mult ?? 1;
   let pay = 0;
   let bonusStart: SlotBonusKind | null = null;
   let bonusEnd: SlotBonusKind | null = null;
@@ -557,7 +765,7 @@ function finishGame(m: SlotMachine, now: number): SlotGameEnd {
   if (sp.bonusGame && m.bonus) {
     const b = m.bonus;
     b.games += 1;
-    if (line?.kind === 'bell') pay = Math.min(model.bonusPay, b.cap - b.paid);
+    if (line?.kind === 'bell') pay = Math.min(model.bonusPay * k, b.cap - b.paid);
     b.paid += pay;
     if (b.paid >= b.cap) {
       bonusEnd = b.kind;
@@ -567,19 +775,39 @@ function finishGame(m: SlotMachine, now: number): SlotGameEnd {
     // そろった: ボーナスへ（ランプは消え、データに記録）
     const kind = line.kind;
     bonusStart = kind;
+    // ボーナスの大きさは、当たりを引いたゲームの倍率（そろえたゲームの倍率ではない）
+    const bk = m.flagMult ?? 1;
     m.flag = null;
+    delete m.flagMult;
     m.lamp = false;
     m.lampAt = null;
-    m.bonus = { kind, cap: kind === 'big' ? model.bigCap : model.regCap, paid: 0, games: 0 };
+    m.bonus = { kind, cap: (kind === 'big' ? model.bigCap : model.regCap) * bk, paid: 0, games: 0, ...(bk !== 1 ? { mult: bk } : {}) };
     m.cur[kind] += 1;
     m.cur.hist.unshift({ kind, g: m.cur.since });
     m.cur.hist = m.cur.hist.slice(0, SLOT.histMax);
     m.cur.since = 0;
   } else if (line) {
     if (line.kind === 'replay') replay = true;
-    else pay = model.pay[line.kind as 'bell' | 'cherry' | 'melon'];
+    else pay = model.pay[line.kind as 'bell' | 'cherry' | 'melon'] * k;
   }
-  if (replay) m.replay = true;
+  if (replay) {
+    m.replay = true;
+    if (k !== 1) m.replayMult = k;
+    else delete m.replayMult;
+  }
+  // 最近のゲームの記録
+  const log = (m.log ??= []);
+  log.unshift({
+    at: now,
+    m: k,
+    b: sp.paid,
+    p: pay,
+    k: line?.kind ?? null,
+    l: line ? line.lines.reduce((a, i) => a | (1 << i), 0) : 0,
+    ...(sp.bonusGame && m.bonus ? { bn: m.bonus.kind } : sp.bonusGame && bonusEnd ? { bn: bonusEnd } : {}),
+    ...(sp.jp > 0 ? { j: sp.jp } : {}),
+  });
+  if (log.length > SLOT.logMax) log.length = SLOT.logMax;
   // 第 3 停止で光る告知（そろわなかったとき）
   if (sp.lamp === 'post' && m.flag && !m.lamp) {
     m.lamp = true;
@@ -631,8 +859,14 @@ export interface SlotView {
   /** credits は座っている本人にだけ出す（ほかの人には null） */
   seat: { pid: string; name: string; credits: number | null; away: boolean } | null;
   lamp: boolean;
-  bonus: { kind: SlotBonusKind; cap: number; paid: number; games: number } | null;
+  bonus: { kind: SlotBonusKind; cap: number; paid: number; games: number; mult?: number } | null;
   replay: boolean;
+  /** リプレイの BET の倍率（リプレイでないときは 1） */
+  replayMult: number;
+  /** 選べる BET の倍率（1〜3BET） */
+  mults: number[];
+  /** 最近のゲームの記録（新しい順。座っている本人にだけ。ほかの人には空） */
+  log: SlotLogEntry[];
   /** 回っているゲーム（止まったリールの位置だけ。内部の当たりは出さない） */
   spin: { at: number; from: [number, number, number]; stops: (number | null)[]; bonusGame: boolean } | null;
   reels: [number, number, number];
@@ -662,6 +896,10 @@ export function slotView(m: SlotMachine, jp: SlotJackpot, viewer: string | null 
     lamp: m.lamp,
     bonus: m.bonus ? { ...m.bonus } : null,
     replay: m.replay && !m.bonus,
+    replayMult: m.replay && !m.bonus ? (m.replayMult ?? 1) : 1,
+    mults: [...SLOT.mults],
+    // 最近のゲームの記録は座っている本人にだけ出す
+    log: viewer !== null && m.seat?.pid === viewer ? (m.log ?? []).map((x) => ({ ...x })) : [],
     spin: m.spin ? { at: m.spin.at, from: [...m.spin.from], stops: [...m.spin.stops], bonusGame: m.spin.bonusGame } : null,
     reels: [...m.reels],
     lastPay: m.lastPay,

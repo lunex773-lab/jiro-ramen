@@ -1231,8 +1231,8 @@ export function tableInfo(t: UgTableDef): { title: string; lines: string[] } {
     return {
       title: `スロット ${t.name}`,
       lines: [
-        `1ゲーム ${m.bet}枚（¥${(m.bet * coin).toLocaleString('ja-JP')}）・1枚 = ¥${coin.toLocaleString('ja-JP')}・${m.note}`,
-        `BIG ${m.bigCap.toLocaleString('ja-JP')}枚・REG ${m.regCap.toLocaleString('ja-JP')}枚まで（ボーナス中もBETを使う）・JIRO! が光ったら 7・BAR を目押し`,
+        `1ゲーム ${m.bet}〜${m.bet * 3}枚（1〜3BET・¥${(m.bet * coin).toLocaleString('ja-JP')}〜）・3ライン・1枚 = ¥${coin.toLocaleString('ja-JP')}・${m.note}`,
+        `BIG ${m.bigCap.toLocaleString('ja-JP')}枚・REG ${m.regCap.toLocaleString('ja-JP')}枚まで（1BET。当てたゲームが 2・3BET なら 2・3 倍。ボーナス中もBETを使う）・JIRO! が光ったら 7・BAR を目押し`,
         grand ? '座るときにコインを買い、立つときに残りを円に戻す・この階だけのジャックポットあり' : '座るときにコインを買い、立つときに残りを円に戻す・共通のジャックポットあり',
       ],
     };

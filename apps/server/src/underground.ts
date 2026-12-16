@@ -1211,8 +1211,12 @@ export function parseTableOp(o: Record<string, unknown>): UgTableOp | null {
     case 'slot': {
       if (!isObj(o.action)) return null;
       const a = o.action;
-      if (a.k === 'spin') return { k: 'slot', action: { k: 'spin' } };
       const int = (v: unknown, max: number) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max;
+      // BET の倍率（1〜3。ない = 1BET。前の画面は送らない）
+      if (a.k === 'spin') {
+        if (a.mult === undefined) return { k: 'slot', action: { k: 'spin' } };
+        return int(a.mult, 3) && (a.mult as number) >= 1 ? { k: 'slot', action: { k: 'spin', mult: a.mult as number } } : null;
+      }
       if (a.k === 'stop' && int(a.reel, 2) && int(a.press, 20)) return { k: 'slot', action: { k: 'stop', reel: a.reel as number, press: a.press as number } };
       return null;
     }

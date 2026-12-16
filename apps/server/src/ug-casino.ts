@@ -1377,7 +1377,7 @@ export class UgCasino {
         const t = now();
         if (a.k === 'spin') {
           if (slotRotate(m, t, cryptoRand)) this.changed(rec);
-          const r = slotSpin(m, this.jpOf(m.id), t, cryptoRand);
+          const r = slotSpin(m, this.jpOf(m.id), t, cryptoRand, a.mult ?? 1);
           if (!r.ok) return { ok: false, reason: r.reason === 'wait' ? '少し待ってください' : r.reason };
         } else {
           const r = slotStop(m, a.reel, a.press, t);

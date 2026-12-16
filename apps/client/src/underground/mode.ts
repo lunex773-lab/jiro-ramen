@@ -599,7 +599,7 @@ export class UndergroundMode {
       const model = SLOT_MODELS[t.slotModel ?? 'standard'];
       const coin = t.coinYen ?? SLOT.coinYen;
       const min = model.bet * SLOT.minBuyBets * coin;
-      const pick = await coinDialog(this.o.root, `スロット ${t.name}`, min, coin, this.money, `1枚 = ${yenStr(coin)}・1ゲーム ${model.bet}枚（${yenStr(model.bet * coin)}）。座るときにコインを買い、立つときに残りを円に戻します（精算）。`);
+      const pick = await coinDialog(this.o.root, `スロット ${t.name}`, min, coin, this.money, `1枚 = ${yenStr(coin)}・1ゲーム ${model.bet}〜${model.bet * 3}枚（1〜3BET・${yenStr(model.bet * coin)}〜${yenStr(model.bet * 3 * coin)}）。中段＋斜め 2 ラインが有効。座るときにコインを買い、立つときに残りを円に戻します（精算）。`);
       if (pick === null) return;
       const r = await this.requestTable(t.id, { k: 'sit', amount: pick });
       if (r.ok && typeof r.money === 'number') this.setMoney(r.money);
@@ -733,8 +733,8 @@ export class UndergroundMode {
       const ui = new SlotUi(
         this.myId,
         {
-          spin: async () => {
-            const r = await this.requestTable(id, { k: 'slot', action: { k: 'spin' } });
+          spin: async (mult) => {
+            const r = await this.requestTable(id, { k: 'slot', action: mult === 1 ? { k: 'spin' } : { k: 'spin', mult } });
             if (!r.ok) toast(this.o.root, r.reason ?? '回せませんでした', 'warn', 2500);
             return r.ok;
           },

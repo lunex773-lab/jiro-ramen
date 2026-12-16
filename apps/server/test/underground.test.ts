@@ -7,6 +7,7 @@ import { env } from 'cloudflare:workers';
 import type { MarketRoom } from '../src/market';
 import { describe, expect, it } from 'vitest';
 import { BASE, callJson, freshIp, newPlayer, sleep, type TestPlayer } from './helpers';
+import { parseTableOp } from '../src/underground';
 
 type Msg = UgServerMsg;
 
@@ -846,11 +847,14 @@ describe('地下', () => {
       b1Pool = (x as { casino: { jp: { poolYen: number } } }).casino.jp.poolYen;
     });
     let jpWon = false;
-    for (let g = 0; g < 60 && !jpWon; g++) {
+    // 1 ゲーム 10% で当たる。コイン 200 枚（20 ゲーム分）では外れ続けることがある（約 7%）ので、足りなくなったら足して回し続ける
+    for (let g = 0; g < 90 && !jpWon; g++) {
       await sleep(340);
       await runInDurableObject(ug, (x: unknown) => {
         const c = (x as { casino: { recs: Map<string, { t: SlotMachine }>; jp2: { poolYen: number } } }).casino;
-        c.recs.get('gsl1')!.t.lastLever = 0;
+        const t = c.recs.get('gsl1')!.t;
+        t.lastLever = 0;
+        if (t.seat && t.seat.credits < 20) t.seat.credits += 100;
         c.jp2.poolYen = 9_000;
       });
       await op('gsl1', { k: 'slot', action: { k: 'spin' } });
@@ -978,6 +982,26 @@ describe('地下', () => {
     const mine = views[views.length - 1]!.view as SlotView;
     expect(mine.seat!.credits).not.toBeNull();
     expect(mine.cur.games).toBeGreaterThan(0);
+    // 3BET（統合修正 v2.0 SLOT-003）: 3 倍の BET を払う。倍率は 1〜3 の整数だけ（ほかは操作として読まない）
+    expect(parseTableOp({ k: 'slot', action: { k: 'spin', mult: 3 } })).toEqual({ k: 'slot', action: { k: 'spin', mult: 3 } });
+    expect(parseTableOp({ k: 'slot', action: { k: 'spin' } })).toEqual({ k: 'slot', action: { k: 'spin' } });
+    for (const bad of [0, 4, 1.5, '2', -1]) expect(parseTableOp({ k: 'slot', action: { k: 'spin', mult: bad } })).toBeNull();
+    await sleep(340);
+    const c3 = await runInDurableObject(ug, (x: unknown) => {
+      const t = (x as { casino: { recs: Map<string, { t: SlotMachine }> } }).casino.recs.get('sl1')!.t;
+      t.lastLever = 0;
+      // リプレイ・ボーナス中は倍率が決まっているので、ふつうのゲームから
+      t.replay = false;
+      t.bonus = null;
+      return t.seat!.credits;
+    });
+    expect((await op({ k: 'slot', action: { k: 'spin', mult: 3 } })).ok).toBe(true);
+    const after3 = await runInDurableObject(ug, (x: unknown) => {
+      const t = (x as { casino: { recs: Map<string, { t: SlotMachine }> } }).casino.recs.get('sl1')!.t;
+      return { credits: t.seat!.credits, mult: t.spin?.mult };
+    });
+    expect(after3).toEqual({ credits: c3 - 30, mult: 3 });
+    for (const reel of [0, 1, 2]) expect((await op({ k: 'slot', action: { k: 'stop', reel, press: reel * 5 } })).ok).toBe(true);
     // ジャックポット: 基金を小さくして当てる（確率 = 積み立て ÷ 基金 = 10 ÷ 100）。地下の全員と地上の市場の画面に知らせる
     let jpWon = false;
     for (let g = 0; g < 80 && !jpWon; g++) {
