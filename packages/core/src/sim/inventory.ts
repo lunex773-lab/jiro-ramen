@@ -138,11 +138,60 @@ export function consume(s: GameState, itemId: string, qty: number): Consumed {
 }
 
 /**
+ * 自動発注の目安の初期値（8席の店の一人営業の量）。卵は生卵のメニュー（解放してから）の分。
+ * 前は卵がなく、卵は自動で仕入れられなかった（統合修正 v2.0 FIX-001。オーナーの報告 2026-12-16）
+ */
+export const DEFAULT_AUTO_ORDER: Readonly<Record<string, number>> = {
+  noodle: 20_000,
+  pork_raw: 8,
+  bones: 10_000,
+  backfat_raw: 2_000,
+  moyashi: 12_000,
+  cabbage: 3_000,
+  garlic_raw: 1_000,
+  soy: 5_400,
+  ichimi: 300,
+  egg: 30,
+};
+
+/**
+ * 自動発注の目安の量（設定した量。設定していない食材は初期値）。前の版の店（目安に卵がない店）も、卵を初期値の量で仕入れる。
+ * 「なし」（0）にした食材は 0（FIX-001）
+ */
+export function autoOrderGoal(s: GameState, itemId: string): number {
+  return s.autoOrder[itemId] ?? DEFAULT_AUTO_ORDER[itemId] ?? 0;
+}
+
+/** 自動発注で見る食材（設定した食材と、初期値のある食材） */
+export function autoOrderItems(s: GameState): string[] {
+  const out = Object.keys(s.autoOrder);
+  for (const k of Object.keys(DEFAULT_AUTO_ORDER)) if (!(k in s.autoOrder)) out.push(k);
+  return out;
+}
+
+/**
+ * 仕入れて在庫に入った量を、その日の日報に数える（翌朝便・当日便の納品と、店長の営業の朝の仕入れ）。
+ * 在庫の式「最終在庫 = 初期在庫 + 納品 − 使用 − 処分」を確かめるのに使う（FIX-001）
+ */
+export function noteReceived(s: GameState, itemId: string, qty: number): void {
+  if (qty <= 0 || !INGREDIENTS[itemId]?.purchasable) return;
+  const r = (s.today.receivedItems ??= {});
+  r[itemId] = (r[itemId] ?? 0) + qty;
+}
+
+/** 使わずに在庫から出た量を、その日の日報に数える（期限切れ・手動の処分・被害。FIX-001） */
+export function noteDisposed(s: GameState, itemId: string, qty: number): void {
+  if (qty <= 0) return;
+  const r = (s.today.disposedItems ??= {});
+  r[itemId] = (r[itemId] ?? 0) + qty;
+}
+
+/**
  * 自動発注の目安の量。「売れ行きに合わせる」なら、今日と最近の日報の使用量の平均 × 余裕（品切れした食材はさらに多め）。
  * 手動なら設定した目安のまま
  */
 export function autoOrderTarget(s: GameState, itemId: string): number {
-  const manual = s.autoOrder[itemId] ?? 0;
+  const manual = autoOrderGoal(s, itemId);
   if (s.autoOrderMode !== 'sales' || manual <= 0) return manual;
   const A = BALANCE.autoOrderSales;
   const days: number[] = s.today.served > 0 ? [s.today.usedItems?.[itemId] ?? 0] : [];
@@ -225,7 +274,7 @@ export function forecastDay(s: GameState, day: number): ManagerForecast | null {
  * 売れ行きに合わせる自動発注の目安。発注をしない設定（目安0）の食材は発注しない
  */
 export function managerOrderTarget(s: GameState, itemId: string, forecast: ManagerForecast | null = forecastNextDay(s)): number {
-  const manual = s.autoOrder[itemId] ?? 0;
+  const manual = autoOrderGoal(s, itemId);
   if (manual <= 0) return 0;
   if (forecast?.closed) return 0;
   if (!forecast || s.tutorial) {
@@ -295,12 +344,13 @@ export function addTrash(s: GameState, amount: number): void {
 }
 
 /** 期限切れのロットを廃棄する（日の終わりに呼ぶ） */
-export function expireLots(s: GameState, ctx: SimCtx): void {
+export function expireLots(s: GameState, ctx: SimCtx, uptoDay = s.day): void {
   const keep: Lot[] = [];
   for (const l of s.inventory) {
-    // expiresDay の営業日の終わりまで使える（保存期間0の仕込み品はその日の閉店で廃棄）
-    if (l.expiresDay <= s.day) {
+    // expiresDay の営業日の終わりまで使える（保存期間0の仕込み品はその日の閉店で廃棄）。uptoDay の日までに切れるものを捨てる
+    if (l.expiresDay <= uptoDay) {
       discardWaste(s, ctx, l.itemId, l.qty, l.qty * l.unitCost, '期限切れ');
+      noteDisposed(s, l.itemId, l.qty);
     } else {
       keep.push(l);
     }
@@ -417,6 +467,7 @@ export function receiveDeliveries(s: GameState, ctx: SimCtx, morning: boolean): 
     const overdue = d.arriveDay < s.day;
     if (due || overdue) {
       addLot(s, d.itemId, d.qty, d.unitCost, 1);
+      noteReceived(s, d.itemId, d.qty);
       emit(ctx, { type: 'delivery', text: `${INGREDIENTS[d.itemId]?.name ?? d.itemId}が届いた` });
       notify(s, ctx, `delivery:${d.itemId}`, 'info', `${INGREDIENTS[d.itemId]?.name ?? d.itemId}が納品されました`);
     } else {
@@ -441,7 +492,7 @@ export function runAutoOrder(s: GameState, ctx: SimCtx): void {
   const mgr = managerOrders(s);
   const forecast = mgr ? forecastNextDay(s) : null;
   const shelfCut: string[] = [];
-  for (const itemId of Object.keys(s.autoOrder)) {
+  for (const itemId of autoOrderItems(s)) {
     if (!autoOrderEnabled(s, itemId)) continue;
     let target = mgr ? managerOrderTarget(s, itemId, forecast) : autoOrderTarget(s, itemId);
     const def = INGREDIENTS[itemId];

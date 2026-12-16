@@ -1010,6 +1010,13 @@ export interface DayStats {
   stockoutItems?: Record<string, number>;
   /** 仕入れる食材の使用量（その日に使った分。「売れ行きに合わせる」自動発注に使う）。古い日報にはない */
   usedItems?: Record<string, number>;
+  /** 仕入れて在庫に入った量（納品・店長の朝の仕入れ。在庫の式の確かめに使う。FIX-001）。古い日報にはない */
+  receivedItems?: Record<string, number>;
+  /**
+   * 使わずに在庫から出た量（期限切れ・手動の処分・核ミサイルの被害）。在庫の式「最終在庫 = 初期在庫 + 納品 − 使用 − 処分」の処分（FIX-001）。
+   * 廃棄の内訳（wasteItems）は、ゆですぎの麺など使ったあとの廃棄も入るので別に数える。古い日報にはない
+   */
+  disposedItems?: Record<string, number>;
   /** 閉店の時刻のあと、並んだ客に提供していた時間（営業の sim 秒。人件費・光熱費に入る。じろ1 5.3） */
   afterHoursSec?: number;
   /**

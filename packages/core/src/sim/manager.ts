@@ -16,7 +16,7 @@ import { storeRentMult } from './location';
 import { expectedDailyArrivals, expectedTicket } from './customers';
 import { cash, emptyDayStats, finalProfit, netSales, operatingProfit, pushHistory } from './economy';
 import { upkeepTotal } from './equipment';
-import { addLot, consume, expireLots, fridgeCapacity, packPriceOf, stockOf } from './inventory';
+import { addLot, consume, expireLots, fridgeCapacity, noteReceived, packPriceOf, stockOf } from './inventory';
 import { makeCtx, type SimCtx } from './notices';
 import { payAds, withPlannedAds } from './ads';
 import { attendanceChances, checkQuits, endOfDayWellbeing, expectedPay, fatigueSpeed, isPartTime, shiftFor, weekdayOf } from './staff';
@@ -153,7 +153,8 @@ function restock(s: GameState, bowls: number, key: (k: string) => string, safety
     const def = INGREDIENTS[itemId];
     if (!def || !def.purchasable || def.packQty <= 0) continue;
     if (def.unlock && !s.career.unlocked.includes(def.unlock)) continue;
-    const want = per * bowls * (1 + M().wasteShare) * M().stockSafety * safety;
+    const waste = M().optionalItems.includes(itemId) ? 0 : M().wasteShare;
+    const want = per * bowls * (1 + waste) * M().stockSafety * safety;
     const have = stockOf(s, itemId);
     if (have >= want) continue;
     const packs = Math.ceil((want - have) / def.packQty);
@@ -162,6 +163,7 @@ function restock(s: GameState, bowls: number, key: (k: string) => string, safety
     if (cost <= 0 || !cash(s, 'purchase', -cost, `${def.name}の仕入れ`, key(`buy:${itemId}`))) continue;
     addLot(s, itemId, packs * def.packQty, cost / (packs * def.packQty));
     s.today.purchases += cost;
+    noteReceived(s, itemId, packs * def.packQty);
     paid += cost;
   }
   return paid;
@@ -173,6 +175,7 @@ function stockLimit(s: GameState): number {
   for (const [itemId, per] of Object.entries(M().usePerBowl)) {
     const def = INGREDIENTS[itemId];
     if (!def || per <= 0 || (def.unlock && !s.career.unlocked.includes(def.unlock))) continue;
+    if (M().optionalItems.includes(itemId)) continue;
     lim = Math.min(lim, stockOf(s, itemId) / (per * (1 + M().wasteShare)));
   }
   return Number.isFinite(lim) ? Math.floor(lim) : 0;
@@ -198,10 +201,16 @@ function runInStore(s: GameState, entry: StoreEntry, day: number, ctx: SimCtx, o
   const hours = entry.hours ?? DEFAULT_HOURS;
   s.autoOrderMode = entry.policy.orderMode;
   applyPolicyPrices(s, entry);
-  // 届いた分を受け取り、期限切れを捨てる（廃棄は損益に入る）
-  for (const d of s.deliveries) addLot(s, d.itemId, d.qty, d.unitCost);
+  // 届いた分を受け取り、前の日までに期限が切れていたものを捨てる（廃棄は損益に入る）。
+  // 細かいシミュレーションは閉店後の精算でその日に切れるものを捨てる（その日の営業中は使える）ので、店長の営業も同じにする:
+  // 朝は前の日までに切れたものだけ、その日に切れるものは営業のあとで捨てる。前は朝に捨てていたため、自動営業の日だけ
+  // 卵などが1日早く消えた（FIX-001）
+  for (const d of s.deliveries) {
+    addLot(s, d.itemId, d.qty, d.unitCost);
+    noteReceived(s, d.itemId, d.qty);
+  }
   s.deliveries = [];
-  expireLots(s, ctx);
+  expireLots(s, ctx, day - 1);
   // 赤字が続いているとき（方針「赤字のときは経費を減らす」）は、広告と短期バイトを止める
   const austerity = companyPolicyOf(s).deficit === 'cutCosts' && inDeficit(s);
   // その日の広告費（営業する日だけ。払えなければ出さない）。来客の見込みに入る
@@ -222,21 +231,21 @@ function runInStore(s: GameState, entry: StoreEntry, day: number, ctx: SimCtx, o
     s.closedForConstruction = 0;
     restock(s, plan.served, key, entry.policy.safetyStock ?? 1);
     served = Math.min(plan.served, stockLimit(s));
-    // 食材を使う（原価）。使う量の一部は廃棄（ゆですぎ・こぼし）
+    // 食材を使う（原価）。使う量の一部は廃棄（ゆですぎ・こぼし）。使った量（usedItems）は consume が数える
+    // （前はここでも足していて、店長の営業の日の使用量が2倍以上に数えられ、売れ行きに合わせる発注が多すぎた。FIX-001）
     for (const [itemId, per] of Object.entries(m.usePerBowl)) {
       const def = INGREDIENTS[itemId];
       if (!def || (def.unlock && !s.career.unlocked.includes(def.unlock))) continue;
-      const q = per * served;
+      const q = Math.min(per * served, stockOf(s, itemId));
       if (q <= 0) continue;
-      const used = consume(s, itemId, Math.min(q, stockOf(s, itemId)));
+      const used = consume(s, itemId, q);
       if (used.ok) t.cogs += Math.round(used.cost);
+      if (m.optionalItems.includes(itemId)) continue;
       const w = Math.min(q * m.wasteShare, stockOf(s, itemId));
       if (w > 0) {
         const wasted = consume(s, itemId, w);
         if (wasted.ok) t.waste += Math.round(wasted.cost);
       }
-      const u = (t.usedItems ??= {});
-      u[itemId] = (u[itemId] ?? 0) + q;
     }
     const arrivals = Math.round(plan.arrivals);
     t.served = served;
@@ -296,11 +305,15 @@ function runInStore(s: GameState, entry: StoreEntry, day: number, ctx: SimCtx, o
     for (const r of s.regulars) if (day - r.lastVisitDay > 5) r.loyalty = Math.max(0, r.loyalty - 0.03);
     s.regulars = s.regulars.filter((r) => r.loyalty > 0.02);
   }
+  // その日に期限が切れるものは、営業のあとで捨てる（細かいシミュレーションの閉店後の精算と同じ）
+  expireLots(s, ctx, day);
   const report: DayReport = {
     ...t,
     wasteItems: { ...t.wasteItems },
     stockoutItems: { ...(t.stockoutItems ?? {}) },
     usedItems: { ...(t.usedItems ?? {}) },
+    ...(t.receivedItems ? { receivedItems: { ...t.receivedItems } } : {}),
+    ...(t.disposedItems ? { disposedItems: { ...t.disposedItems } } : {}),
     day,
     operatingProfit: operatingProfit(t),
     netSales: netSales(t),
@@ -335,7 +348,10 @@ export function runManagerDay(s: GameState, entry: StoreEntry, day: number, _ctx
   const quiet = makeCtx();
   const absent = entry.id !== s.company.activeStoreId;
   return withStore(s, entry, () => {
+    // 今いる店の朝に受け取った納品（次の日の朝の準備で受け取る翌朝便）は、その日の入荷として残す（在庫の式の確かめ。FIX-001）
+    const received = !absent ? s.today.receivedItems : undefined;
     s.today = emptyDayStats();
+    if (received) s.today.receivedItems = { ...received };
     // プレイヤーがいない店の朝: 不満がたまった人は辞めることがある（プレイヤーがいる店は朝の出勤確認で）
     if (absent) {
       checkQuits(s, null);

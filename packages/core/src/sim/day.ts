@@ -19,7 +19,7 @@ import { finishRepair, resaleValue, runMaintenance, upkeepTotal, useEquipment } 
 import { dropHand } from './interact';
 import { ensureStartingUnlocks, morningRollCall, refreshCandidates, releaseTemps, wagesDue } from './employees';
 import { closeStaffDay, expectedWages } from './staff';
-import { expireLots, receiveDeliveries, runAutoOrder, STOCKOUT_SOURCE } from './inventory';
+import { autoOrderGoal, expireLots, receiveDeliveries, runAutoOrder, STOCKOUT_SOURCE } from './inventory';
 import { managerWeeklyShifts } from './shift-plan';
 import { clearNotice, emit, notify, type SimCtx } from './notices';
 import { drawAccident, takePrepSnapshot } from './accident';
@@ -225,6 +225,8 @@ export function settleDay(s: GameState, ctx: SimCtx): DayReport {
     wasteItems: { ...s.today.wasteItems },
     stockoutItems: { ...(s.today.stockoutItems ?? {}) },
     usedItems: { ...(s.today.usedItems ?? {}) },
+    ...(s.today.receivedItems ? { receivedItems: { ...s.today.receivedItems } } : {}),
+    ...(s.today.disposedItems ? { disposedItems: { ...s.today.disposedItems } } : {}),
     day: s.day,
     operatingProfit: op,
     netSales: netSales(s.today),
@@ -275,7 +277,7 @@ export function explainStockouts(s: GameState, ctx: SimCtx): void {
     return;
   }
   const src = STOCKOUT_SOURCE[worst]!;
-  const raws = src.raw.map((id) => `${INGREDIENTS[id]?.name ?? id}（今の目安 ${(s.autoOrder[id] ?? 0).toLocaleString('ja-JP')}）`).join('・');
+  const raws = src.raw.map((id) => `${INGREDIENTS[id]?.name ?? id}（今の目安 ${autoOrderGoal(s, id).toLocaleString('ja-JP')}）`).join('・');
   notify(s, ctx, 'stockout:cause', 'warn', `今日は${src.label}の品切れが${items[worst]}回ありました。在庫・発注で ${raws} の自動発注を増やすか、仕込みを早めにしましょう`);
 }
 

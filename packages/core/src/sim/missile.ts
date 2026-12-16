@@ -11,6 +11,7 @@ import { flee } from './armory';
 import { activeStore } from './company';
 import { cash, recordPL } from './economy';
 import { openDurationOf } from './hours';
+import { noteDisposed } from './inventory';
 import { emit, notify, type SimCtx } from './notices';
 import { storeDisplayName } from './stores';
 
@@ -88,6 +89,7 @@ export function applyStrike(s: GameState, ctx: SimCtx, order: StrikeOrder, mode:
       e.maintenanceBooked = false;
     }
     const stock = Math.round(st.inventory.reduce((a, l) => a + l.qty * l.unitCost, 0));
+    if (active) for (const l of st.inventory) noteDisposed(s, l.itemId, l.qty);
     st.inventory = [];
     if (active && stock > 0) recordPL(s, 'waste', stock);
     // 休業（復旧工事）: 今いる店で営業中なら次の日から、ほかの店・自動営業の朝はその日から

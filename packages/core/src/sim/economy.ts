@@ -99,6 +99,8 @@ export function pushHistory(hist: DayReport[], report: DayReport): void {
 /** 日報から食材ごとの内訳と予測の中身を省く（何度呼んでも同じ） */
 export function compactReport(r: DayReport): void {
   if (r.usedItems !== undefined) delete r.usedItems;
+  if (r.receivedItems !== undefined) delete r.receivedItems;
+  if (r.disposedItems !== undefined) delete r.disposedItems;
   if (r.stockoutItems !== undefined) delete r.stockoutItems;
   if (r.wasteItems && Object.keys(r.wasteItems).length > 0) r.wasteItems = {};
   if (r.managerOrder?.forecast) delete r.managerOrder.forecast;

@@ -70,6 +70,7 @@ import {
   shiftsOf,
   autoOrderTarget,
   autoOrderEnabled,
+  autoOrderGoal,
   siteStats,
   isClosedDay,
   inProcessOutput,
@@ -1239,7 +1240,7 @@ export class ManageMenu {
     const used = fridgeUsage(s, true);
     const fill = used / Math.max(1, cap);
     // 在庫が少ない: 自動発注の目安の3割より少ない（届く予定を入れる）
-    const low = purch.filter((d) => (s.autoOrder[d.id] ?? 0) > 0 && stockOf(s, d.id) + pendingOf(s, d.id) < (s.autoOrder[d.id] ?? 0) * 0.3);
+    const low = purch.filter((d) => autoOrderGoal(s, d.id) > 0 && stockOf(s, d.id) + pendingOf(s, d.id) < autoOrderGoal(s, d.id) * 0.3);
     const last = s.history.at(-1);
     const express = s.deliveries.filter((d) => d.arriveAt !== null).length;
     return h(
@@ -1275,7 +1276,7 @@ export class ManageMenu {
           purch.map((d) => {
             // 店の場所の物価を入れた1パックの値段（じろ1 5.5）
             const pack = packPriceOf(s, d.id);
-            const target = s.autoOrder[d.id] ?? 0;
+            const target = autoOrderGoal(s, d.id);
             const have = stockOf(s, d.id);
             const coming = pendingOf(s, d.id);
             const per = avgDailyUse(s, d.id);

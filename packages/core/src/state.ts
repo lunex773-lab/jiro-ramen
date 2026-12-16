@@ -5,7 +5,7 @@ import { MENU } from './data/menu';
 import { STAGES, STARTING_BOWLS, STARTING_LAYOUT, STARTING_SEATS } from './data/stages';
 import { makeEquipment } from './sim/equipment';
 import { emptyDayStats } from './sim/economy';
-import { addLot } from './sim/inventory';
+import { addLot, DEFAULT_AUTO_ORDER } from './sim/inventory';
 import type { GameState, Player, Seat } from './types';
 import { newTutorial } from './sim/tutorial';
 import { newEvents } from './sim/events';
@@ -49,18 +49,8 @@ export function makePlayer(s: GameState, id: string, name: string, isHost: boole
   };
 }
 
-/** 自動発注の目安の初期値（8席の店の一人営業の量） */
-export const DEFAULT_AUTO_ORDER: Readonly<Record<string, number>> = {
-  noodle: 20_000,
-  pork_raw: 8,
-  bones: 10_000,
-  backfat_raw: 2_000,
-  moyashi: 12_000,
-  cabbage: 3_000,
-  garlic_raw: 1_000,
-  soy: 5_400,
-  ichimi: 300,
-};
+/** 自動発注の目安の初期値（sim/inventory.ts。卵を入れた。FIX-001） */
+export { DEFAULT_AUTO_ORDER };
 
 /**
  * GameState の店の部分を、新しく開く店の中身にする（新しいキャリアの1店舗目と、出店した店）。

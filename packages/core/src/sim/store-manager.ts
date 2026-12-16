@@ -12,7 +12,7 @@ import type { Employee, GameState, ManagerForecast } from '../types';
 import { dateLabel } from './calendar';
 import { activeStore } from './company';
 import { hourDemand, sessionSpans, todayHours } from './hours';
-import { autoOrderEnabled, managerOrderBudget, managerOrders, packPriceOf, pendingOf, placeOrder, stockOf } from './inventory';
+import { autoOrderEnabled, autoOrderGoal, autoOrderItems, managerOrderBudget, managerOrders, packPriceOf, pendingOf, placeOrder, stockOf } from './inventory';
 import { clearNotice, notify, type SimCtx } from './notices';
 import { activeDeputy } from './deputy';
 import { hasDuty, type StaffAuthority } from '../data/staff-roles';
@@ -135,9 +135,9 @@ export function managerExpressCheck(s: GameState, dt: number, ctx: SimCtx): void
   if (!mgr) return;
   const title = actingManager(s)?.deputy ? '店長代理' : '店長';
   let budget = managerOrderBudget(s);
-  for (const itemId of Object.keys(s.autoOrder)) {
+  for (const itemId of autoOrderItems(s)) {
     const def = INGREDIENTS[itemId];
-    if (!def || !def.purchasable || def.packQty <= 0 || (s.autoOrder[itemId] ?? 0) <= 0 || !autoOrderEnabled(s, itemId)) continue;
+    if (!def || !def.purchasable || def.packQty <= 0 || autoOrderGoal(s, itemId) <= 0 || !autoOrderEnabled(s, itemId)) continue;
     if (def.unlock && !s.career.unlocked.includes(def.unlock)) continue;
     const short = shortageBeforeClose(s, itemId);
     if (short <= 0) continue;
