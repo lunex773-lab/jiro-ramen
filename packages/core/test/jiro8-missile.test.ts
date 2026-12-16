@@ -76,7 +76,7 @@ describe('核ミサイル', () => {
     // 撃った会社も巻き込まれる・AI 企業も対象
     expect(Object.keys(r.strike.schedule)).toEqual(expect.arrayContaining([a.id, b.id]));
     expect(r.strike.schedule[b.id]!.day).toBe(b.progress.lastProcessedGameDate + X.delayDays);
-    const v = strikeView(m, 'u2');
+    const v = strikeView(m, 'u2', T0);
     expect(v.incoming[0]).toMatchObject({ attackerName: '撃つ亭', prefName: '東京都', daysLeft: X.delayDays - 1 });
     expect(v.news[0]?.attackerName).toBe('撃つ亭');
     // 店のない都道府県へも撃てる（誰にも当たらない）

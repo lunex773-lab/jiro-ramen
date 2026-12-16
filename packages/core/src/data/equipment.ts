@@ -162,12 +162,12 @@ export const EQUIPMENT: Record<string, EquipmentDef> = {
   fridge: {
     ...base, id: 'fridge', name: '冷蔵庫', role: 'fridge', zone: 'kitchen', w: 2, d: 2, h: 1.9,
     price: 150_000, upkeep: 300, capacity: 100, wearPerUse: 0.009, failureBase: 0.0004,
-    repairCost: 18_000, repairTime: 60, maxCount: 3, description: '生鮮食材を保管する（容量100kg）。', color: '#e3e7ea',
+    repairCost: 18_000, repairTime: 60, maxCount: 6, description: '生鮮食材を保管する（容量100kg）。', color: '#e3e7ea',
   },
   fridge_l: {
     ...base, id: 'fridge_l', name: '業務用冷蔵庫', role: 'fridge', zone: 'kitchen', w: 3, d: 2, h: 1.9,
     price: 320_000, upkeep: 500, capacity: 150, wearPerUse: 0.007, failureBase: 0.0003,
-    repairCost: 24_000, repairTime: 60, maxCount: 3, unlock: 'fridge_l', description: '容量150kg。', color: '#e9edf0',
+    repairCost: 24_000, repairTime: 60, maxCount: 6, unlock: 'fridge_l', description: '容量150kg。', color: '#e9edf0',
   },
   freezer: {
     ...base, id: 'freezer', name: '冷凍庫', role: 'freezer', zone: 'kitchen', w: 2, d: 2, h: 1.0,

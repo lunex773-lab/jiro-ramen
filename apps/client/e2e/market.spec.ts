@@ -1135,6 +1135,25 @@ test('共通市場: 核ミサイルの知らせ（地下の計画 2026-12-01）:
   await expect(banner.locator('[data-missile-news]')).toContainText('核の亭が東京都に核ミサイルを発射');
   await expect(banner.locator('[data-strike-alerts]')).toContainText('核の亭が東京都に撃った核ミサイル');
   await shot(page, '62-missile-banner');
+  // 発射の知らせは ✕ で閉じられる（自分の店への警報は着弾まで残る。オーナーの判断 2026-12-16）。読み直しても閉じたまま
+  await expect(banner.locator('[data-strike-alerts] button')).toHaveCount(0);
+  await banner.locator(`[data-strike-close="${r.ok ? r.strike.id : ''}"]`).click();
+  await expect(banner.locator('[data-missile-news]')).toHaveCount(0);
+  await expect(banner.locator('[data-strike-alerts]')).toBeVisible();
+  await page.waitForTimeout(8300);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(screen.locator('[data-strike-alerts]')).toBeVisible();
+  await expect(screen.locator('[data-missile-news]')).toHaveCount(0);
+  // 着弾が済んだら、知らせも警報も消える（もう 1 発撃って、閉じていない知らせも着弾で消えることを確かめる）
+  me.state.armory = { doorOpen: false, bombs: [], missiles: 1 };
+  expect(launchMissile(mock.market!, 'u1', '13', mock.now()).ok).toBe(true);
+  await page.waitForTimeout(8300);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(screen.locator('[data-missile-news] .strike-news')).toHaveCount(1);
+  for (const st of mock.market!.strikes ?? []) for (const sc of Object.values(st.schedule)) sc.status = 'done';
+  await page.waitForTimeout(8300);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(screen.locator('[data-strike-banner]')).toHaveCount(0);
 });
 
 test('地下（地下の計画 2026-12-01）: その日を送ったあとエレベーターで地下へ降り、ほかの会社が見え、歩いて位置を送り、ジェスチャーをし、台の案内が出て、エレベーターで地上へ戻る', async ({ page }) => {

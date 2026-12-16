@@ -91,6 +91,7 @@ import {
   isDeputyToday,
   enterStoreProblem,
   openStoreProblem,
+  reputationReaches,
   PROPERTIES,
   PROPERTY_CANDIDATES,
   storeDisplayName,
@@ -138,7 +139,7 @@ function companyTabVisible(s: GameState): boolean {
   if (!s.company || s.tutorial) return false;
   if (s.company.stores.length > 1) return true;
   const B = BALANCE.company;
-  return s.career.stage >= B.unlockStage && s.reputation >= B.unlockReputation;
+  return s.career.stage >= B.unlockStage && reputationReaches(s.reputation, B.unlockReputation);
 }
 import { confirmDialog, confirmNode, h, replace, stars, toast, toastUndo, yenStr } from './dom';
 import { openStoreMap } from './store-map';
@@ -1222,7 +1223,8 @@ export class ManageMenu {
             'section',
             { class: 'card wide' },
             h('h4', null, 'お知らせ'),
-            s.notices.slice(-8).reverse().map((n) => h('div', { class: `notice ${n.level}` }, n.text)),
+            // 前の日の知らせは日付をつけて履歴として見せる（店内の画面の知らせは今日の分だけ。2026-12-16）
+            s.notices.slice(-8).reverse().map((n) => h('div', { class: `notice ${n.level}` }, n.day !== s.day ? `（${n.day}日目）${n.text}` : n.text)),
           )
         : null,
       ),
@@ -2885,6 +2887,9 @@ export class ManageMenu {
               h('div', { class: 'kv' }, h('span', null, '家賃'), h('b', null, `${yenStr(st.rent)} → ${yenStr(info.next.rent)}/日`)),
               h('div', { class: 'kv' }, h('span', null, '工事による休業'), h('b', null, `${info.next.closureDays}日`)),
               h('div', { class: 'kv' }, h('span', null, '工事後に必要な手元資金'), h('b', null, yenStr(info.next.minFundsAfter))),
+              // 工事の条件になる合計（工事費＋移設費＋手元資金）と今の資金（オーナーの判断 2026-12-16: 運転資金の条件は残して内訳を出す）
+              h('div', { class: 'kv' }, h('span', null, '工事に必要な資金（合計）'), h('b', { 'data-exp-need': '' }, yenStr(info.need))),
+              h('div', { class: 'kv' }, h('span', null, '今の資金'), h('b', { class: s.money >= info.need ? 'good' : 'bad' }, `${yenStr(s.money)}${s.money >= info.need ? '' : `（あと ${yenStr(info.need - s.money)}）`}`)),
               adv
                 ? h(
                     'div',

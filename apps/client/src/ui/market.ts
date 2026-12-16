@@ -1300,7 +1300,10 @@ export class MarketScreen {
     const missingSeats = s.seats.filter((x) => !x.installed && x.index < st.seats.length);
     const fridges = s.equipment.filter((e) => e.type === 'fridge' || e.type === 'fridge_l').length;
     const homeFull = s.employees.filter((e) => e.profile.employment === 'full');
-    const props = PROPERTY_CANDIDATES.filter((p) => !s.company.stores.some((x) => x.propertyId === p));
+    // 下の一覧から出す店は市場の街に出る（サーバーが場所を市場の街にする）。前はほかの市区町村に同じ種類の物件の店があるだけで
+    // 一覧から消えていた（オーナーの報告 2026-12-16）。市場の街に同じ種類の店があるときだけ消す
+    const city = v.settings.cityCode ?? undefined;
+    const props = PROPERTY_CANDIDATES.filter((p) => !s.company.stores.some((x) => x.propertyId === p && (city === undefined || (x.location ?? city) === city)));
     return h(
       'section',
       { class: 'card wide market-growth' },
@@ -1310,6 +1313,7 @@ export class MarketScreen {
             'div',
             null,
             h('div', { class: 'kv' }, h('span', null, `本店を${info.next.name}に`), h('b', null, `工事費 ${yenStr(info.cost)}${adv ? `（席・冷蔵庫・手元資金を含めた目安 ${yenStr(adv.total)}）` : ''}`)),
+            h('div', { class: 'kv' }, h('span', null, '工事に必要な資金（工事費＋移設費＋残す運転資金）'), h('b', { class: s.money >= info.need ? 'good' : 'bad' }, `${yenStr(info.need)}${s.money >= info.need ? '' : `（あと ${yenStr(info.need - s.money)}）`}`)),
             info.reason ? h('p', { class: 'note' }, info.reason) : null,
             h('p', { class: 'note' }, '拡張の工事は、営業の画面で閉店後に「経営」から決めます（工事の日は休業します）。'),
           )
@@ -1327,7 +1331,7 @@ export class MarketScreen {
           const p = PROPERTIES[pid]!;
           const free = v.freeSlots[pid] ?? 0;
           const sel = h('select', null, homeFull.map((e) => h('option', { value: e.id }, `${e.profile.name}（${ROLE_LABEL[e.profile.role]}）`))) as HTMLSelectElement;
-          const reason = free <= 0 ? '物件が空いていません' : homeFull.length === 0 ? '店長にする社員がいません' : openStoreProblem(s, pid, homeFull[0]!.id);
+          const reason = free <= 0 ? '物件が空いていません' : homeFull.length === 0 ? '店長にする社員がいません' : (city ? (locationProblem(city) ?? openStoreProblem(s, pid, homeFull[0]!.id, city)) : openStoreProblem(s, pid, homeFull[0]!.id));
           return h(
             'div',
             { class: 'trow', 'data-market-property': pid },

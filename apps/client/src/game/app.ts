@@ -58,7 +58,7 @@ import { findFocus, interactableBoxes } from './targeting';
 import { openLobby } from '../ui/lobby';
 import { MarketScreen, openMarketLobby } from '../ui/market';
 import { openStockScreen } from '../ui/stocks';
-import { MarketHost, MarketSession, prepareState } from './market-play';
+import { applyCommitRange, MarketHost, MarketSession, prepareState } from './market-play';
 import { RankingScreen } from '../ui/ranking';
 import type { Api, Auth } from '../net/api';
 import { installRotatedScroll } from '../ui/rotated-scroll';
@@ -578,6 +578,7 @@ export class App {
         await this.startMarketPlay(mp.api, mp.auth, mp.marketId);
         return false;
       }
+      applyCommitRange(host.state, r);
       this.setSendStatus('done', `確定済み: ${r.gameDate ?? s.day}日目の営業データを市場に送りました${r.duplicate ? '（送信済みでした）' : ''}`);
       if (r.flags && r.flags.length > 0) toast(this.uiLayer, 'この日は上限を超える値があったため、順位には数えられません', 'warn', 6000);
       // 次の日の条件をもらう（0時の計算中なら、開店するときにもう一度もらう）。
@@ -714,6 +715,7 @@ export class App {
       await this.startMarketPlay(mp.api, mp.auth, mp.marketId);
       return;
     }
+    applyCommitRange(host.state, r);
     if (r.bankrupt) {
       await alertDialog(this.uiLayer, '破産しました', '資金が尽きて、この企業は市場から消えました。', '市場の画面へ');
       this.backToMarket();

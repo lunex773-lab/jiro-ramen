@@ -8,18 +8,71 @@ import { h } from './dom';
 /** 最近の発射の知らせを出す期間（これより古いものは出さない） */
 const NEWS_MS = 7 * 86_400_000;
 
+/**
+ * ✕で閉じた発射の知らせ（この端末だけ。オーナーの判断 2026-12-16）。着弾が済んだ知らせはサーバーが送らない。
+ * 保存できない端末（プライベートの窓など）では、閉じたのはその画面の間だけ
+ */
+const HIDDEN_KEY = 'jiro.strikeNewsHidden';
+const hiddenMem = new Set<string>();
+const newsKey = (x: { id: string; launchedAt: number }) => `${x.id}@${x.launchedAt}`;
+function hiddenNews(): Set<string> {
+  const out = new Set(hiddenMem);
+  try {
+    const raw = localStorage.getItem(HIDDEN_KEY);
+    const list: unknown = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(list)) for (const k of list) if (typeof k === 'string') out.add(k);
+  } catch {
+    // 読めなくても、画面の間だけ閉じたものは覚えている
+  }
+  return out;
+}
+function hideNews(key: string): void {
+  hiddenMem.add(key);
+  try {
+    const list = [...hiddenNews()].slice(-40);
+    localStorage.setItem(HIDDEN_KEY, JSON.stringify(list));
+  } catch {
+    // 保存できなくても閉じる
+  }
+}
+
 export function strikeBanner(v: StrikeView | undefined, now: number): HTMLElement | null {
   if (!v) return null;
-  const news = v.news.filter((x) => now - x.launchedAt <= NEWS_MS).slice(0, 3);
+  const hidden = hiddenNews();
+  const news = v.news.filter((x) => now - x.launchedAt <= NEWS_MS && !hidden.has(newsKey(x))).slice(0, 3);
   if (news.length === 0 && v.incoming.length === 0) return null;
-  return h(
+  const banner: HTMLElement = h(
     'section',
     { class: 'strike-banner', 'data-strike-banner': '', role: 'alert' },
     news.length > 0
       ? h(
           'div',
           { 'data-missile-news': '' },
-          news.map((x) => h('p', { class: 'strike-news' }, `☢ ${x.attackerName}が${x.prefName}に核ミサイルを発射しました（${x.prefName}に店がある会社すべてに、各社の${v.delayDays}営業日後に着弾）`)),
+          news.map((x) => {
+            const row: HTMLElement = h(
+              'p',
+              { class: 'strike-news', 'data-strike-news': x.id },
+              h('span', null, `☢ ${x.attackerName}が${x.prefName}に核ミサイルを発射しました（${x.prefName}に店がある会社すべてに、各社の${v.delayDays}営業日後に着弾）`),
+              h(
+                'button',
+                {
+                  class: 'strike-close',
+                  'data-strike-close': x.id,
+                  'aria-label': 'この知らせを閉じる',
+                  title: '閉じる',
+                  onclick: () => {
+                    hideNews(newsKey(x));
+                    const box = row.parentElement;
+                    row.remove();
+                    if (box && box.childElementCount === 0) box.remove();
+                    if (banner.childElementCount === 0) banner.remove();
+                  },
+                },
+                '✕',
+              ),
+            );
+            return row;
+          }),
         )
       : null,
     v.incoming.length > 0
@@ -36,6 +89,7 @@ export function strikeBanner(v: StrikeView | undefined, now: number): HTMLElemen
         )
       : null,
   );
+  return banner;
 }
 
 /** 地下のスロットのジャックポットの知らせ（オーナーの指示 2026-12-02: 地上の市場の画面にも。最近 3 件）。

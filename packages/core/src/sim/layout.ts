@@ -210,21 +210,37 @@ export interface ExpansionInfo {
   next: (typeof STAGES)[number] | null;
   cost: number;
   relocation: number;
+  /** 工事のあとに手元に残す運転資金（条件。オーナーの判断 2026-12-16: 残して内訳を出す） */
+  minFundsAfter: number;
+  /** 必要な資金の合計（工事費＋移設費＋運転資金） */
+  need: number;
   canExpand: boolean;
   reason: string | null;
 }
 
+const yenText = (v: number) => `¥${Math.round(v).toLocaleString('ja-JP')}`;
+
+/** 拡張に必要な資金の内訳の文（足りないときの理由・画面の説明） */
+export function expansionFundsText(info: Pick<ExpansionInfo, 'next' | 'relocation' | 'minFundsAfter' | 'need'>, money: number): string {
+  if (!info.next) return '';
+  const parts = [`工事費 ${yenText(info.next.constructionCost)}`];
+  if (info.relocation > 0) parts.push(`設備の移設費 ${yenText(info.relocation)}`);
+  if (info.minFundsAfter > 0) parts.push(`工事のあとに残す運転資金 ${yenText(info.minFundsAfter)}`);
+  return `${parts.join('＋')} ＝ ${yenText(info.need)} が必要（今の資金 ${yenText(money)}・あと ${yenText(Math.max(0, info.need - money))}）`;
+}
+
 export function expansionInfo(s: GameState): ExpansionInfo {
   const next = STAGES[s.career.stage + 1] ?? null;
-  if (!next) return { next: null, cost: 0, relocation: 0, canExpand: false, reason: 'これ以上は拡張できません' };
+  if (!next) return { next: null, cost: 0, relocation: 0, minFundsAfter: 0, need: 0, canExpand: false, reason: 'これ以上は拡張できません' };
   const relocation = s.equipment.filter((e) => e.placed && (EQUIPMENT[e.type]?.w ?? 0) > 0).length * next.relocationPerItem;
   const cost = next.constructionCost + relocation;
+  const need = cost + next.minFundsAfter;
   let reason: string | null = null;
   if (next.unlock && !s.career.unlocked.includes(next.unlock)) reason = 'キャリア目標を達成すると解放されます';
   else if (s.phase !== 'closed') reason = '閉店後にだけ工事を依頼できます';
   else if (s.arrears.length > 0) reason = '未払いがあると工事できません';
-  else if (s.money < cost + next.minFundsAfter) reason = `資金が足りません（工事費＋運転資金 ¥${(cost + next.minFundsAfter).toLocaleString('ja-JP')} が必要）`;
-  return { next, cost, relocation, canExpand: reason === null, reason };
+  else if (s.money < need) reason = `資金が足りません（${expansionFundsText({ next, relocation, minFundsAfter: next.minFundsAfter, need }, s.money)}）`;
+  return { next, cost, relocation, minFundsAfter: next.minFundsAfter, need, canExpand: reason === null, reason };
 }
 
 export interface ExpansionAdvice {
@@ -257,12 +273,16 @@ export function expansionAdvice(s: GameState): ExpansionAdvice | null {
 export function expand(s: GameState, ctx: SimCtx): { ok: boolean; reason?: string } {
   const info = expansionInfo(s);
   if (!info.canExpand || !info.next) return { ok: false, reason: info.reason ?? '拡張できません' };
-  if (!cash(s, 'expansion', -info.next.constructionCost, `店舗拡張工事（${info.next.name}）`, `expand:${info.next.id}`)) {
-    return { ok: false, reason: '資金が足りません' };
+  // 取引の鍵は店ごと・日ごと（前は「expand:段階」だけで会社で共通だったため、A店を拡張した2日以内に B 店を同じ段階へ
+  // 拡張すると鍵が重なって支払いが断られ、資金があるのに「資金が足りません」になった。オーナーの報告 2026-12-16）
+  const where = s.company?.activeStoreId ?? 'home';
+  const key = `${where}:${info.next.id}:${s.day}`;
+  if (!cash(s, 'expansion', -info.next.constructionCost, `店舗拡張工事（${info.next.name}）`, `expand:${key}`)) {
+    return { ok: false, reason: `資金が足りません（${expansionFundsText(info, s.money)}）` };
   }
   recordPL(s, 'capex', info.next.constructionCost);
   if (info.relocation > 0) {
-    cash(s, 'relocation', -info.relocation, '設備移設費', `reloc:${info.next.id}`);
+    cash(s, 'relocation', -info.relocation, '設備移設費', `reloc:${key}`);
     recordPL(s, 'capex', info.relocation);
   }
   s.career.stage = info.next.id;

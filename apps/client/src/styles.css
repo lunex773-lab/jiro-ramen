@@ -1993,6 +1993,9 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .strike-banner { margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: linear-gradient(90deg, rgba(120, 16, 10, 0.9), rgba(60, 8, 6, 0.9)); border: 1px solid #e74c3c; color: #ffe9e4; font-weight: 700; }
 .strike-banner p { margin: 2px 0; font-size: 13px; line-height: 1.45; }
 .strike-banner .strike-alert { color: #ffd54a; }
+.strike-banner .strike-news { display: flex; align-items: flex-start; gap: 8px; }
+.strike-banner .strike-news > span { flex: 1; min-width: 0; }
+.strike-banner .strike-close { flex: none; min-width: 32px; min-height: 32px; margin: -4px -4px 0 0; border: 1px solid rgba(255, 233, 228, 0.4); border-radius: 8px; background: rgba(0, 0, 0, 0.25); color: #ffe9e4; font-size: 14px; line-height: 1; cursor: pointer; }
 /* ブラックジャック（地下の計画 2026-12-01） */
 .ug-ui.ug-seated .crosshair, .ug-ui.ug-seated .focus-label, .ug-ui.ug-seated .ug-gest-btn { display: none; }
 .ug-ui.ug-stage .ug-top, .ug-ui.ug-stage .ug-bgm-btn, .ug-ui.ug-stage .ug-bgm-panel { display: none; }

@@ -81,6 +81,16 @@ interface PendingCommit {
 
 export type CommitOutcome = CommitResult | { ok: false; code: 'network'; reason: string };
 
+/**
+ * 確定の返事に入っていた出店の範囲を、端末の会社の状態に入れる。範囲はサーバーが確定のあとに広げるので、
+ * 入れないと店内の経営画面が広がる前の範囲で判定して、条件を満たしていても出店できなかった（オーナーの報告 2026-12-16）
+ */
+export function applyCommitRange(state: GameState, r: CommitOutcome): void {
+  if (!r.ok || !('range' in r) || r.range === undefined) return;
+  if (r.range) state.company.marketRange = { city: r.range.city, scope: r.range.scope };
+  else delete state.company.marketRange;
+}
+
 export class MarketSession {
   ticket: DayTicket | null = null;
   version = 0;

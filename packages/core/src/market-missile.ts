@@ -165,7 +165,7 @@ export interface StrikeView {
   shelterPrice: number;
   delayDays: number;
   closeDays: number;
-  /** 最近の発射（新しい順。撃った会社と都道府県） */
+  /** 最近の発射（新しい順。撃った会社と都道府県）。着弾が済んだものは入れない（オーナーの判断 2026-12-16） */
   news: { id: Id; attackerName: string; prefName: string; launchedAt: number }[];
   /** 自分の会社に向かっているもの */
   incoming: StrikeAlert[];
@@ -175,14 +175,37 @@ export interface StrikeView {
   missiles: number;
 }
 
-export function strikeView(m: MarketState, ownerId: string | null): StrikeView {
+/**
+ * 着弾が済んだか（知らせを消す目安）。営業している会社の予定がすべて済んだら済み。どの会社にも当たらない発射
+ * （店のない都道府県）と、途中で破産・退出した会社の予定は、撃ってから着弾までの日数がたてば済みとみなす
+ * （前は 7 日間ずっと出たままで、着弾のあとも消えなかった。オーナーの報告 2026-12-16）
+ */
+export function strikeLanded(m: MarketState, st: MissileStrike, now: number): boolean {
+  if (now - st.launchedAt >= (X().delayDays + 2) * 86_400_000) return true;
+  let waiting = false;
+  for (const [cid, sc] of Object.entries(st.schedule)) {
+    if (sc.status === 'done') continue;
+    const c = m.companies.find((x) => x.id === cid);
+    if (!c || c.status !== 'active') continue;
+    waiting = true;
+  }
+  if (waiting) return false;
+  // 予定が1つもない（誰にも当たらない）: 着弾の日数がたつまでは知らせる
+  return Object.keys(st.schedule).length > 0 || now - st.launchedAt >= X().delayDays * 86_400_000;
+}
+
+export function strikeView(m: MarketState, ownerId: string | null, now = Date.now()): StrikeView {
   const me = ownerId ? playerCompany(m, ownerId) : null;
   return {
     price: X().price,
     shelterPrice: X().shelterPrice,
     delayDays: X().delayDays,
     closeDays: X().closeDays,
-    news: [...(m.strikes ?? [])].reverse().slice(0, 10).map((x) => ({ id: x.id, attackerName: x.attackerName, prefName: x.prefName, launchedAt: x.launchedAt })),
+    news: [...(m.strikes ?? [])]
+      .reverse()
+      .filter((x) => !strikeLanded(m, x, now))
+      .slice(0, 10)
+      .map((x) => ({ id: x.id, attackerName: x.attackerName, prefName: x.prefName, launchedAt: x.launchedAt })),
     incoming: me ? strikeAlertsFor(m, me) : [],
     myPrefs: me ? [...new Set(me.state.company.stores.map((e) => storeLocationIn(m, e).slice(0, 2)))] : [],
     missiles: me?.state.armory?.missiles ?? 0,

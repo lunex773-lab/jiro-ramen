@@ -100,6 +100,14 @@ export function storeStatus(s: GameState, entry: StoreEntry): { stage: number; r
 
 // ───────────────────────── 出店 ─────────────────────────
 
+/**
+ * 評判が出店の条件（★4.0 など）に届いているか。画面は評判を小数第1位で見せる（★3.95 → ★4.0）ので、判定も見せている値で行う。
+ * 前は ★4.0 と見えているのに 3.95〜3.99 だと出店できなかった（オーナーの報告・判断 2026-12-16）
+ */
+export function reputationReaches(reputation: number, need: number): boolean {
+  return Number(reputation.toFixed(1)) >= need;
+}
+
 /** 出店できない理由（できるなら null） */
 export function openStoreProblem(s: GameState, propertyId: string, managerId: Id, location?: string | null): string | null {
   const c = ensureCompany(s);
@@ -119,7 +127,7 @@ export function openStoreProblem(s: GameState, propertyId: string, managerId: Id
   }
   const ready = c.stores.some((x) => {
     const st = storeStatus(s, x);
-    return st.stage >= B.unlockStage && st.reputation >= B.unlockReputation;
+    return st.stage >= B.unlockStage && reputationReaches(st.reputation, B.unlockReputation);
   });
   if (!ready) return `${STAGES[B.unlockStage]?.seats.length ?? 12}席以上で評判★${B.unlockReputation.toFixed(1)}以上の店があると出店できます`;
   const mgr = s.employees.find((e) => e.id === managerId);
@@ -153,8 +161,11 @@ export function openStore(s: GameState, ctx: SimCtx, propertyId: string, manager
   if (problem) return { ok: false, reason: problem };
   const c = s.company;
   const prop = PROPERTIES[propertyId]!;
-  // 記録のキーは店の数と場所も入れる（同じ日に同じ種類の物件を別の市区町村に出せる。じろ1 5.6）
-  if (!cash(s, 'store', -prop.initialCost, `出店（${prop.name}）`, `store:${propertyId}:${location ?? ''}:${s.day}:${c.stores.length}`)) return { ok: false, reason: '資金が足りません' };
+  // 記録のキーは店の数と場所も入れる（同じ日に同じ種類の物件を別の市区町村に出せる。じろ1 5.6）。
+  // 同じ日に閉店してから同じ場所に出し直すと店の数が戻って前のキーと重なり「資金が足りません」になったので、通し番号も入れる（2026-12-16）
+  if (!cash(s, 'store', -prop.initialCost, `出店（${prop.name}）`, `store:${propertyId}:${location ?? ''}:${s.day}:${c.stores.length}:${s.nextId}`)) {
+    return { ok: false, reason: `資金が足りません（初期費用＋運転資金 ¥${(prop.initialCost + BALANCE.company.minFundsAfterOpen).toLocaleString('ja-JP')} が必要）` };
+  }
   recordPL(s, 'capex', prop.initialCost);
   const cur = activeStore(s);
   const mgr = s.employees.find((e) => e.id === managerId)!;

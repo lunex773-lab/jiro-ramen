@@ -414,7 +414,8 @@ export class Hud {
   }
 
   private updateNotices(s: GameState): void {
-    const list = s.notices.slice(-4);
+    // 店内の知らせは今日の分だけ（前の日の核ミサイルの知らせなどが残り続けていた。オーナーの判断 2026-12-16）
+    const list = s.notices.filter((n) => n.day === s.day).slice(-4);
     const key = list.map((n) => n.id).join(',');
     for (const n of s.notices) {
       if (this.seenNotices.has(n.id)) continue;

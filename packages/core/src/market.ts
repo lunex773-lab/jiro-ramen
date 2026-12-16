@@ -865,6 +865,11 @@ export interface CommitResult {
   watch?: string[];
   /** 営業結果の ID（市場・会社・営業日。同じ結果を二度数えない目印。じろ7 5-4） */
   resultId?: string;
+  /**
+   * 確定のあとの出店の範囲（サーバーが決める）。端末は自分の状態に入れる。前は範囲が広がっても端末に届かず、
+   * 店内の経営画面からは広がる前の範囲で判定されて出店できなかった（オーナーの報告 2026-12-16）
+   */
+  range?: { city: string; scope: MarketScope } | null;
 }
 
 /** 0時を過ぎて、まだ同期していない期間がある（同期が済むまで新しい日は始められない） */
@@ -1045,7 +1050,16 @@ export function commitDay(m: MarketState, ownerId: string, now: number, token: s
     m.pendingPeriods.sort();
   }
   const watch = watchPoints(c.state);
-  return done({ ok: true, resultId: `${m.id}:${c.id}:${o.gameDate}`, gameDate: o.gameDate, stateVersion: c.progress.stateVersion, flags: v.flags.length > 0 ? v.flags : undefined, watch: watch.length > 0 ? watch : undefined });
+  const nowRange = c.state.company.marketRange;
+  return done({
+    ok: true,
+    resultId: `${m.id}:${c.id}:${o.gameDate}`,
+    gameDate: o.gameDate,
+    stateVersion: c.progress.stateVersion,
+    flags: v.flags.length > 0 ? v.flags : undefined,
+    watch: watch.length > 0 ? watch : undefined,
+    range: nowRange ? { city: nowRange.city, scope: nowRange.scope } : null,
+  });
 }
 
 // ───────────────────────── 自動営業（1日単位の計算） ─────────────────────────
@@ -2011,7 +2025,7 @@ export function marketView(m: MarketState, ownerId: string | null, now?: number)
     syncLog: m.syncLog.slice(-30).reverse(),
     pendingPeriods: [...m.pendingPeriods],
     ...(now !== undefined ? { contest: contestView(m, ownerId, me?.id ?? null, now) } : {}),
-    strikes: strikeView(m, ownerId),
+    strikes: strikeView(m, ownerId, now ?? Date.now()),
     ugJackpots: [...(m.ugJackpots ?? [])].reverse().filter((x) => now === undefined || now - x.at <= 7 * 86_400_000),
   };
 }
