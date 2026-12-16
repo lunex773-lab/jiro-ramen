@@ -3374,10 +3374,6 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .pfx-acts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; align-items: center; }
 .pfx-confirm { min-width: 100px; }
 .pfx-attack { align-items: center; }
-.pfx-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; width: 100%; }
-.pfx-stats span { display: flex; flex-direction: column; align-items: center; background: rgba(0, 0, 0, 0.42); border-radius: 8px; padding: 3px 0; }
-.pfx-stats small { font-size: 10px; opacity: 0.75; }
-.pfx-stats b { font-size: 15px; color: #ffe08a; font-variant-numeric: tabular-nums; }
 .pfx-pad { --pf-btn: clamp(52px, 15vw, 64px); display: grid; grid-template-columns: repeat(3, var(--pf-btn)); grid-template-rows: repeat(3, var(--pf-btn)); gap: 6px; touch-action: none; user-select: none; -webkit-user-select: none; }
 .pfx-dir { border: none; border-radius: 14px; font-size: 24px; font-weight: 900; color: #2a1204; background: linear-gradient(#ffd27a, #e3962c); box-shadow: 0 4px 0 #7a4410, 0 6px 12px rgba(0, 0, 0, 0.45); cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent; }
 .pfx-dir:active { transform: translateY(3px); box-shadow: 0 1px 0 #7a4410; }
@@ -3387,8 +3383,8 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .pfx-dir.r { grid-area: 2 / 3; }
 .pfx-dir.d { grid-area: 3 / 2; }
 .pfx-padcell { grid-area: 2 / 2; display: grid; place-items: center; font-size: 15px; font-weight: 900; color: #f3dcae; background: rgba(0, 0, 0, 0.45); border: 1px dashed rgba(255, 200, 120, 0.4); border-radius: 50%; }
-.cas-pf.portrait .pfx-attack { flex-direction: row; justify-content: space-between; align-items: center; }
-.cas-pf.portrait .pfx-stats { grid-template-columns: repeat(2, 1fr); width: auto; flex: 1; }
+.pfx-padcell.long { font-size: 10px; letter-spacing: -0.03em; }
+.cas-pf.portrait .pfx-attack { flex-direction: row; justify-content: center; align-items: center; }
 .pfx-res { display: flex; flex-direction: column; gap: 4px; }
 .pfx-restitle { display: flex; flex-direction: column; align-items: center; font-size: 21px; font-weight: 900; }
 .pfx-restitle small { font-size: 13px; }
@@ -3428,9 +3424,6 @@ details.amenities:not([open]) > :not(summary) { display: none; }
   .cas-pf .pfx-acts { flex-wrap: nowrap; gap: 4px; }
   .cas-pf .pfx-acts .cas-btn { padding-left: 8px; padding-right: 8px; }
   .pfx-confirm { min-width: 72px; flex: 1; }
-  .pfx-stats span { padding: 1px 0; }
-  .pfx-stats b { font-size: 13px; }
-  .pfx-stats small { font-size: 9px; }
   .pfx-pad { --pf-btn: 44px; gap: 4px; }
   .pfx-dir { font-size: 19px; border-radius: 11px; }
   .pfx-restitle { font-size: 17px; }

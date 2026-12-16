@@ -1,14 +1,15 @@
 // ピットフォールの台に座った人の 3D（2026-12-15。docs/PITFALL_PLAN.md。オーナーの決定: 洞窟を斜め上から・盤の全体がいつも見える）。
 // 地下の部屋の代わりにこの小さな場面だけを描く（ほかの台と同じ。端末を重くしない）。
 //   ・岩の床と壁・つらら・4 本のたいまつ（炎はゆらぐ。時間が少ないほど赤く速く）・ときどき落ちる水のしずく（波紋と音）
-//   ・8×8 の石の盤（縁に A〜H・1〜8、手前の左に START、奥の右にゴールの金色の出口）
+//   ・横 8・縦 10 の石の盤（2026-12-16）: 手前の 1 行はスタートの行（緑がかった石・こまは左端から）、間の 8×8 は罠の場所
+//     （縁に A〜H・1〜8）、奥の 1 行はゴールの行（金色の石。どのマスに入ってもゴール）とその奥の金色の出口
 //   ・探検家のこま（ランタンの明かりを持つ。1 マスずつ跳ねて動く）
 //   ・警告の光（0.6 秒でふくらみ、ゆっくり消える。印は残さない）・落ちる（ひび → 崩れて落ちる → 穴）・フェイク（沈んで戻る）・ゴール（金の光）
 //   ・置いている間は自分の置いた罠の印、結果では罠の正体（穴・ステルス・フェイク）と歩いた道を見せる
 // どこに描くか（画面の四角）は台の画面（pitfall-ui.ts）が決める
 
 import * as THREE from 'three';
-import { PF, pfTrapAt, pfX, pfY, type PfPlacement } from '@jiro/core';
+import { PF, PF_CELLS, pfCell, pfTrapAt, pfX, pfY, type PfPlacement } from '@jiro/core';
 import { PFM, pfCrackTex, pfGlowTex, pfHoleTex, pfLabelTex, pfMarkTex, pfRockTex } from './pitfall-art';
 
 export interface FocusRect {
@@ -33,10 +34,14 @@ export interface PfStageEvent {
 const T = 0.42;
 const TS = 0.385;
 const TH = 0.1;
-/** 盤の縁の外までの半分の幅 */
-const HALF = 4 * T;
+/** 盤の縁までの半分の幅（左右）と奥行き（手前と奥） */
+const HALF_X = (PF.w / 2) * T;
+const HALF_Z = (PF.h / 2) * T;
+/** スタートの行・ゴールの行の z */
+const START_Z = ((PF.h - 1) / 2) * T;
+const GOAL_Z = -START_Z;
 
-export const pfCellPos = (c: number): { x: number; z: number } => ({ x: (pfX(c) - 3.5) * T, z: (3.5 - pfY(c)) * T });
+export const pfCellPos = (c: number): { x: number; z: number } => ({ x: (pfX(c) - (PF.w - 1) / 2) * T, z: ((PF.h - 1) / 2 - pfY(c)) * T });
 
 interface Tile {
   mesh: THREE.Mesh;
@@ -78,10 +83,10 @@ interface Cam {
   lz: number;
 }
 
-/** 画面に必ず入れる所（盤・縁の 1〜8 と A〜H・START）。カメラの向きを決めてから、これを全部フォーカスの四角に写して収める */
+/** 画面に必ず入れる所（盤・縁の 1〜8 と A〜H・START・GOAL）。カメラの向きを決めてから、これを全部フォーカスの四角に写して収める */
 const FIT_PTS: THREE.Vector3[] = (() => {
   const out: THREE.Vector3[] = [];
-  for (const x of [-HALF - 0.24, HALF + 0.06]) for (const z of [-HALF - 0.06, HALF + 0.4]) for (const y of [-0.12, 0.12]) out.push(new THREE.Vector3(x, y, z));
+  for (const x of [-HALF_X - 0.24, HALF_X + 0.06]) for (const z of [-HALF_Z - 0.3, HALF_Z + 0.4]) for (const y of [-0.12, 0.12]) out.push(new THREE.Vector3(x, y, z));
   return out;
 })();
 const FIT_V = new THREE.Vector3();
@@ -89,6 +94,8 @@ const FIT_V = new THREE.Vector3();
 const TILE_GEO = new THREE.BoxGeometry(TS, TH, TS);
 const FLAT_GEO = new THREE.PlaneGeometry(TS * 0.94, TS * 0.94).rotateX(-Math.PI / 2);
 const HALO_GEO = new THREE.PlaneGeometry(T * 2.3, T * 2.3).rotateX(-Math.PI / 2);
+/** ゴールの行の全体をおおう光 */
+const GOAL_GEO = new THREE.PlaneGeometry(HALF_X * 2 + 0.7, T * 2).rotateX(-Math.PI / 2);
 
 export class PitfallStage {
   readonly scene = new THREE.Scene();
@@ -126,7 +133,8 @@ export class PitfallStage {
   constructor(private renderer: THREE.WebGLRenderer) {
     const sc = this.scene;
     sc.background = new THREE.Color('#07090b');
-    sc.fog = new THREE.Fog('#07090b', 3.6, 9);
+    // 盤が縦に長いので、奥のゴールの行まで霧で暗くならないように
+    sc.fog = new THREE.Fog('#07090b', 4.4, 10.5);
     this.buildCave();
     this.buildBoard();
     // 明かり: 洞窟の冷たい空気・上からの弱い光（盤が読めるように）・たいまつの暖かい光 2 つ（4 本の炎の間）
@@ -135,24 +143,22 @@ export class PitfallStage {
     key.position.set(-1.2, 4, 2.2);
     sc.add(key);
     for (const [x, z] of [
-      [-HALF - 0.3, HALF + 0.3],
-      [HALF + 0.3, -HALF - 0.3],
+      [-HALF_X - 0.3, HALF_Z + 0.3],
+      [HALF_X + 0.3, -HALF_Z - 0.3],
     ] as const) {
       const l = new THREE.PointLight('#ff9a48', 5.5, 6.5, 1.6);
       l.position.set(x, 0.9, z);
       sc.add(l);
       this.lights.push(l);
     }
-    // ゴールの出口の金の光
-    const gp = pfCellPos(PF.goal);
-    this.goalLight = new THREE.PointLight('#ffd27a', 1.6, 2.4, 1.5);
-    this.goalLight.position.set(gp.x + 0.35, 0.5, gp.z - 0.35);
+    // ゴールの行と出口の金の光（行の全体）
+    this.goalLight = new THREE.PointLight('#ffd27a', 1.6, 3.2, 1.5);
+    this.goalLight.position.set(0, 0.5, GOAL_Z - 0.3);
     sc.add(this.goalLight);
     const glowMat = new THREE.MeshBasicMaterial({ map: pfGlowTex(), color: '#ffd77a', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
     this.owned.push(glowMat);
-    this.goalGlow = new THREE.Mesh(HALO_GEO, glowMat);
-    this.goalGlow.position.set(gp.x, 0.03, gp.z);
-    this.goalGlow.scale.setScalar(1.6);
+    this.goalGlow = new THREE.Mesh(GOAL_GEO, glowMat);
+    this.goalGlow.position.set(0, 0.03, GOAL_Z);
     sc.add(this.goalGlow);
     // こま
     this.lantern = new THREE.PointLight('#ffc070', 0.9, 1.4, 1.8);
@@ -228,11 +234,12 @@ export class PitfallStage {
         sc.add(s);
       }
     }
-    // 転がる岩（盤のまわりの床）
+    // 転がる岩（盤のまわりの床。盤が縦に長いので奥と手前へ離す。手前のカメラの側には置かない）
     const boulderGeo = this.own(new THREE.DodecahedronGeometry(1, 0));
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2 + 0.3;
-      const r = 2.35 + ((i * 7) % 5) / 6;
+      if (Math.sin(a) > 0.3) continue;
+      const r = 2.35 + ((i * 7) % 5) / 6 + Math.abs(Math.sin(a)) * 0.55;
       const b = new THREE.Mesh(boulderGeo, PFM.rock());
       const s = 0.12 + ((i * 13) % 7) / 30;
       b.scale.set(s * 1.3, s * 0.8, s);
@@ -253,8 +260,8 @@ export class PitfallStage {
       [-1, -1],
       [1, -1],
     ] as const) {
-      const x = sx * (HALF + 0.3);
-      const z = sz * (HALF + 0.3);
+      const x = sx * (HALF_X + 0.3);
+      const z = sz * (HALF_Z + 0.3);
       const post = new THREE.Mesh(postGeo, PFM.iron());
       post.position.set(x, -0.46 + 0.62, z);
       const bowl = new THREE.Mesh(bowlGeo, PFM.iron());
@@ -274,19 +281,21 @@ export class PitfallStage {
   private buildBoard(): void {
     const sc = this.scene;
     // 盤の土台（岩の台。石の間の目地は暗く）
-    const slabGeo = this.own(new THREE.BoxGeometry(HALF * 2 + 0.34, 0.36, HALF * 2 + 0.34));
+    const slabGeo = this.own(new THREE.BoxGeometry(HALF_X * 2 + 0.34, 0.36, HALF_Z * 2 + 0.34));
     const slab = new THREE.Mesh(slabGeo, PFM.rockDark());
     slab.position.y = -TH - 0.18;
     sc.add(slab);
-    const groutGeo = this.own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rotateX(-Math.PI / 2));
+    const groutGeo = this.own(new THREE.PlaneGeometry(HALF_X * 2, HALF_Z * 2).rotateX(-Math.PI / 2));
     const grout = new THREE.Mesh(groutGeo, this.own(new THREE.MeshStandardMaterial({ color: '#0d0907', roughness: 1 })));
     grout.position.y = -TH + 0.002;
     sc.add(grout);
     const stone = PFM.stone();
-    for (let c = 0; c < PF.size * PF.size; c++) {
-      // 石ごとに少しだけ色を変える（同じ石が並んで見えないように）
+    for (let c = 0; c < PF_CELLS; c++) {
+      // 石ごとに少しだけ色を変える（同じ石が並んで見えないように）。スタートの行は緑がかった石、ゴールの行は金色の石
       const k = 0.86 + (((c * 37) % 11) / 11) * 0.22;
-      const mat = this.own(new THREE.MeshStandardMaterial({ map: stone.map, roughness: 0.82, color: new THREE.Color(k, k * 0.98, k * 0.95), emissive: '#ff8a24', emissiveIntensity: 0 }));
+      const y = pfY(c);
+      const color = y === 0 ? new THREE.Color(k * 0.74, k * 0.98, k * 0.78) : y === PF.h - 1 ? new THREE.Color(k * 1.08, k * 0.86, k * 0.46) : new THREE.Color(k, k * 0.98, k * 0.95);
+      const mat = this.own(new THREE.MeshStandardMaterial({ map: stone.map, roughness: 0.82, color, emissive: '#ff8a24', emissiveIntensity: 0 }));
       const mesh = new THREE.Mesh(TILE_GEO, mat);
       const p = pfCellPos(c);
       mesh.position.set(p.x, -TH / 2, p.z);
@@ -295,7 +304,23 @@ export class PitfallStage {
       sc.add(mesh);
       this.tiles.push({ mesh, mat, glowT: -1, sinkT: -1, fallT: -1, crack: null, mark: null, hole: null, halo: null });
     }
-    // 縁の文字（手前に A〜H、左に 1〜8）・START・GOAL
+    // スタートの行と罠の場所、罠の場所とゴールの行の境の線（石の間の目地に光る細い線）
+    const lineGeo = this.own(new THREE.PlaneGeometry(HALF_X * 2, 0.026).rotateX(-Math.PI / 2));
+    for (const [z, color] of [
+      [START_Z - T / 2, '#7fe08c'],
+      [GOAL_Z + T / 2, '#ffc94a'],
+    ] as const) {
+      const line = new THREE.Mesh(lineGeo, this.own(new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.75 })));
+      line.position.set(0, -0.02, z);
+      sc.add(line);
+    }
+    // スタートのマス（こまが始まる左端）の下の緑の光
+    const startGlow = new THREE.Mesh(HALO_GEO, this.own(new THREE.MeshBasicMaterial({ map: pfGlowTex(), color: '#7fe08c', transparent: true, opacity: 0.38, depthWrite: false, blending: THREE.AdditiveBlending })));
+    const sp = pfCellPos(PF.start);
+    startGlow.position.set(sp.x, 0.006, sp.z);
+    startGlow.scale.setScalar(0.62);
+    sc.add(startGlow);
+    // 縁の文字（手前に A〜H、左に罠の場所の 1〜8）・START・GOAL
     const labelGeo = this.own(new THREE.PlaneGeometry(0.34, 0.17).rotateX(-Math.PI / 2));
     const label = (text: string, x: number, z: number, color?: string, scale = 1) => {
       const m = this.own(new THREE.MeshBasicMaterial({ map: pfLabelTex(text, color), transparent: true, depthWrite: false }));
@@ -304,32 +329,27 @@ export class PitfallStage {
       mesh.scale.setScalar(scale);
       sc.add(mesh);
     };
-    for (let i = 0; i < 8; i++) {
-      label('ABCDEFGH'[i]!, (i - 3.5) * T, HALF + 0.09, '#e9d4a8', 0.62);
-      label(String(i + 1), -HALF - 0.09, (3.5 - i) * T, '#e9d4a8', 0.62);
-    }
-    const s = pfCellPos(PF.start);
-    label('START', s.x + 0.04, HALF + 0.26, '#9ff0a6', 1.25);
-    const g = pfCellPos(PF.goal);
-    label('GOAL', g.x, -HALF - 0.24, '#ffd77a', 0.95);
-    // ゴールの出口（盤の奥の右の岩の門。中が金色に光る）
+    for (let i = 0; i < PF.w; i++) label('ABCDEFGH'[i]!, pfCellPos(pfCell(i, 0)).x, HALF_Z + 0.09, '#e9d4a8', 0.62);
+    for (let y = 1; y <= PF.h - 2; y++) label(String(y), -HALF_X - 0.09, pfCellPos(pfCell(0, y)).z, '#e9d4a8', 0.62);
+    label('START', 0, HALF_Z + 0.26, '#9ff0a6', 1.25);
+    label('GOAL', 0, -HALF_Z - 0.18, '#ffd77a', 1.05);
+    // ゴールの出口（盤の奥の真ん中の岩の門。中が金色に光る）
     const archMat = PFM.rock();
     const boxGeo = this.own(new THREE.BoxGeometry(1, 1, 1));
-    const gx = g.x + 0.05;
-    const gz = -HALF - 0.5;
+    const gz = -HALF_Z - 0.5;
     for (const [x, y, w, h] of [
-      [gx - 0.3, 0.1, 0.16, 0.9],
-      [gx + 0.3, 0.1, 0.16, 0.9],
-      [gx, 0.6, 0.78, 0.18],
+      [-0.62, 0.1, 0.18, 0.9],
+      [0.62, 0.1, 0.18, 0.9],
+      [0, 0.6, 1.42, 0.2],
     ] as const) {
       const m = new THREE.Mesh(boxGeo, archMat);
       m.scale.set(w, h, 0.22);
-      m.position.set(x, y - 0.1 + (h === 0.9 ? 0 : 0), gz);
+      m.position.set(x, y - 0.1, gz);
       sc.add(m);
     }
     const doorMat = this.own(new THREE.MeshStandardMaterial({ color: '#6b4510', emissive: '#ffa31a', emissiveIntensity: 0.95, roughness: 1 }));
-    const door = new THREE.Mesh(this.own(new THREE.PlaneGeometry(0.44, 0.68)), doorMat);
-    door.position.set(gx, 0.18, gz + 0.02);
+    const door = new THREE.Mesh(this.own(new THREE.PlaneGeometry(1.08, 0.68)), doorMat);
+    door.position.set(0, 0.18, gz + 0.02);
     sc.add(door);
   }
 
@@ -544,9 +564,9 @@ export class PitfallStage {
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const at = new THREE.Vector3();
     if (!this.raycaster.ray.intersectPlane(plane, at)) return null;
-    const x = Math.floor(at.x / T + 4);
-    const y = Math.floor(4 - at.z / T);
-    return x >= 0 && x < 8 && y >= 0 && y < 8 ? y * 8 + x : null;
+    const x = Math.floor(at.x / T + PF.w / 2);
+    const y = Math.floor(PF.h / 2 - at.z / T);
+    return x >= 0 && x < PF.w && y >= 0 && y < PF.h ? pfCell(x, y) : null;
   }
 
   // ───────────────────────── 動かす ─────────────────────────
@@ -666,8 +686,8 @@ export class PitfallStage {
     }
     // ゴールの光: ふだんはゆっくり脈打つ。ゴールしたら大きく光る
     const gx = this.goalT >= 0 ? Math.max(0, 1 - (now - this.goalT) / 2.4) : 0;
-    (this.goalGlow.material as THREE.MeshBasicMaterial).opacity = 0.35 + Math.sin(now * 2.2) * 0.1 + gx * 0.65;
-    this.goalGlow.scale.setScalar(1.6 + gx * 1.6);
+    (this.goalGlow.material as THREE.MeshBasicMaterial).opacity = 0.3 + Math.sin(now * 2.2) * 0.08 + gx * 0.6;
+    this.goalGlow.scale.set(1 + gx * 0.15, 1, 1 + gx * 1.2);
     this.goalLight.intensity = 1.6 + Math.sin(now * 2.2) * 0.25 + gx * 5;
     this.updateBits(dt);
     this.updateDrips(dt);

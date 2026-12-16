@@ -1,12 +1,12 @@
 // 地下 2 階の部屋のピットフォールの台（2026-12-15。docs/PITFALL_PLAN.md。オーナーの決定: 東の壁ぎわ・洞窟風）。
-//   ・足もとの岩の床・岩の台と 8×8 の石の盤（スタートの青い石・ゴールの金の石・ところどころの穴）・石の腰掛け 2 つ
+//   ・足もとの岩の床・岩の台と横 8・縦 10 の石の盤（手前のスタートの行・奥の金のゴールの行・ところどころの穴）・石の腰掛け 2 つ
 //   ・東の壁の洞窟の入口（岩のアーチ・奥へ下りる階段の絵）と、上の看板「PITFALL ピットフォール」
 //   ・入口の両わきのたいまつ（炎がゆらぐ）・天井の岩とつらら・壁ぎわの石筍と小石
 // 動くのは炎・入口の奥の光（勝負の間は強く脈打つ）・盤の警告の光（攻略の間だけ、ときどき石が光る）。
 // 点光源は増やさない（iPhone の重さ。明るさは光る素材と加算のぼかしで見せる）。座った人は台の画面（pitfall-stage.ts）を見る
 
 import * as THREE from 'three';
-import { UG_MAP, ugLevelOf, type PfView, type UgTableDef } from '@jiro/core';
+import { PF, UG_MAP, ugLevelOf, type PfView, type UgTableDef } from '@jiro/core';
 import { GeoBuilder, meshesFromMerged } from '../render/models/common';
 import { signMat } from './grand-scene';
 import { PFM, pfGlowTex } from './pitfall-art';
@@ -100,9 +100,9 @@ interface Entry {
   glowAt: number;
 }
 
-/** 盤の石の間隔・大きさ（台の上の飾りの盤） */
-const TT = 0.205;
-const TSZ = 0.188;
+/** 盤の石の間隔・大きさ（台の上の飾りの盤。縦 10 マスが岩の台 1.86 m に収まる大きさ） */
+const TT = 0.176;
+const TSZ = 0.162;
 const TOP = 0.8;
 
 export class PitfallCorner {
@@ -127,24 +127,24 @@ export class PitfallCorner {
     const r = rng(t.id.length * 97 + Math.round(P.z * 13));
     // ── 足もとの岩の床（台から壁まで） ──
     b.add(PFM.rockFloor(), patchGeo(wallX - P.x + 0.6, 2.7, 11), { x: P.x + (wallX - P.x) * 0.42, y: 0.012, z: P.z, uv: 1.4 });
-    // ── 岩の台と 8×8 の石の盤 ──
+    // ── 岩の台と横 8・縦 10 の石の盤 ──
     b.add(PFM.rock(), lumpCyl(0.56, 0.74, 0.66, 3), { x: P.x, y: 0, z: P.z, uv: 0.9 });
     b.box(PFM.stoneDark(), 1.86, 0.15, 1.86, { x: P.x, y: TOP - 0.075, z: P.z, uv: 0.8 });
     b.box(PFM.rock(), 1.96, 0.06, 1.96, { x: P.x, y: TOP - 0.16, z: P.z, uv: 0.9 });
     const tiles: THREE.Vector3[] = [];
-    // 盤は東の壁（洞窟の入口）に向けて、スタートが手前の左（西南）・ゴールが奥の右（東北）
-    const holes = new Set([13, 22, 36, 45, 50]);
-    for (let y = 0; y < 8; y++) {
-      for (let x = 0; x < 8; x++) {
-        const c = y * 8 + x;
-        const px = P.x + (y - 3.5) * TT;
-        const pz = P.z + (x - 3.5) * TT;
+    // 盤は東の壁（洞窟の入口）に向けて、スタートの行が手前（西）・ゴールの行が奥（東）。穴は罠の場所（行 1〜8）だけ
+    const holes = new Set([21, 30, 44, 53, 58]);
+    for (let y = 0; y < PF.h; y++) {
+      for (let x = 0; x < PF.w; x++) {
+        const c = y * PF.w + x;
+        const px = P.x + (y - (PF.h - 1) / 2) * TT;
+        const pz = P.z + (x - (PF.w - 1) / 2) * TT;
         tiles.push(new THREE.Vector3(px, TOP + 0.03, pz));
         if (holes.has(c)) {
           b.box(PFM.deep(), TSZ, 0.004, TSZ, { x: px, y: TOP + 0.002, z: pz });
           continue;
         }
-        const mat = c === 0 ? this.startMat() : c === 63 ? PFM.goal() : PFM.stone();
+        const mat = y === 0 ? this.startMat() : y === PF.h - 1 ? PFM.goal() : PFM.stone();
         b.box(mat, TSZ, 0.028, TSZ, { x: px, y: TOP + 0.014, z: pz, uv: 0.4 });
       }
     }

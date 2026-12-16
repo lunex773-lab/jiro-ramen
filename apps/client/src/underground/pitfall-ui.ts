@@ -1,8 +1,10 @@
 // 地下 2 階のピットフォールの台の画面（2026-12-15。docs/PITFALL_PLAN.md）。
 // 左（縦長は上）に洞窟の 3D の盤（pitfall-stage.ts）、右（縦長は下）に席・説明・操作の板。
-//   ・置く（60 秒）: 罠の種類（通常 6・ステルス 1・フェイク 1・消す）を選んで盤のマスを押す。スタートからゴールまでの道は残す（なくなる置き方は断る）。
+//   ・盤は横 8・縦 10（2026-12-16）: 手前のスタートの行（こまは左端から）・罠の場所 8×8・奥のゴールの行（どのマスでもゴール）
+//   ・置く（60 秒）: 罠の種類（通常 5・ステルス 1・フェイク 1・消す）を選んで罠の場所のマスを押す。スタートからゴールまでの道は残す（なくなる置き方は断る）。
 //     「おまかせ」で残りを置く・「全部消す」・「確定」。置いている途中の形は変わったときだけ 1 秒に 1 回まで送る（時間切れのときに残す分）
-//   ・数える（3 秒）→ 攻略（120 秒）: 上下左右のボタン（パソコンは矢印・WASD）で 1 マスずつ。押したらすぐこまを跳ねさせ、
+//   ・数える（3 秒）→ 攻略（120 秒）: 上下左右のボタン（パソコンは矢印・WASD）で 1 マスずつ。攻略中は歩数・光った数・フェイク・
+//     時間を出さない（オーナーの指示 2026-12-16。残り時間は上の秒だけ）。押したらすぐこまを跳ねさせ、
 //     サーバーの答え（光る・沈む・落ちる・ゴール）は着いてから見せる。送るのは 1 歩ずつ（番号 seq つき。先に押した 1 歩だけ預かる）
 //   ・結果: 勝ち負けと両方の成績。「進んだ盤」「置いた盤」を切り替えて罠の正体と歩いた道を見る。「もう一度」は 30 秒
 // 音は洞窟の環境音だけ（しずく・ときどきの風・残り 20 秒からの心臓の音）と、歩く・光る・沈む・落ちる・ゴールの音。曲は流さない
@@ -13,6 +15,7 @@ import {
   pfAutoFill,
   pfCopy,
   pfEmpty,
+  pfIsTrapCell,
   pfLabel,
   pfPlacementProblem,
   pfShortestPath,
@@ -107,7 +110,6 @@ export class PitfallUi {
   private clearBtn: HTMLButtonElement;
   private confirmBtn: HTMLButtonElement;
   private attackBox: HTMLElement;
-  private statsEl: HTMLElement;
   private padBtns = new Map<PfDir, HTMLButtonElement>();
   private padCell: HTMLElement;
   private resultBox: HTMLElement;
@@ -186,7 +188,6 @@ export class PitfallUi {
     this.confirmBtn = h('button', { class: 'cas-btn yellow pfx-confirm', 'data-pf-confirm': '', onclick: () => void this.confirm() }, '確定') as HTMLButtonElement;
     this.placeBox = h('div', { class: 'pfx-place', 'data-pf-place': '' }, toolRow, this.pathEl, h('div', { class: 'pfx-acts' }, this.autoBtn, this.clearBtn, this.confirmBtn));
     // 攻略
-    this.statsEl = h('div', { class: 'pfx-stats', 'data-pf-stats': '' });
     this.padCell = h('b', { class: 'pfx-padcell', 'data-pf-pos': '' });
     const pad = h('div', { class: 'pfx-pad', 'data-pf-pad': '' }, this.padCell);
     for (const d of DIRS) {
@@ -199,7 +200,7 @@ export class PitfallUi {
       this.padBtns.set(d.d, b);
       pad.append(b);
     }
-    this.attackBox = h('div', { class: 'pfx-attack', 'data-pf-attack': '' }, this.statsEl, pad);
+    this.attackBox = h('div', { class: 'pfx-attack', 'data-pf-attack': '' }, pad);
     // 結果
     this.resCard = h('div', { class: 'pfx-res', 'data-pf-result': '' });
     this.boardBtns = {
@@ -270,8 +271,8 @@ export class PitfallUi {
     if (!this.canPlace()) return;
     const c = this.stage.pick(x, y);
     if (c === null) return;
-    if (c === PF.start || c === PF.goal) {
-      this.say('スタートとゴールには置けません');
+    if (!pfIsTrapCell(c)) {
+      this.say('スタートとゴールの行には置けません');
       return;
     }
     const cur = pfTrapAt(this.draft, c);
@@ -630,8 +631,6 @@ export class PitfallUi {
       this.nextWind = tn + 9000 + Math.random() * 7000;
       this.sound('pfWind', { gain: 1.6, pan: Math.random() * 1.6 - 0.8, ambient: true, rate: 0.85 + Math.random() * 0.3 });
     }
-    // 攻略の時間・歩数（毎秒変わる）
-    if (v.phase === 'attack') this.renderStats();
   }
 
   draw(dt: number): void {
@@ -741,8 +740,9 @@ export class PitfallUi {
     if (!this.attackBox.hidden) {
       const can = this.canMove();
       for (const b of this.padBtns.values()) b.disabled = !can;
-      this.padCell.textContent = v.phase === 'attack' ? pfLabel(this.pos) : '';
-      this.renderStats();
+      const label = v.phase === 'attack' ? pfLabel(this.pos) : '';
+      this.padCell.textContent = label;
+      this.padCell.classList.toggle('long', label.length > 3);
     }
     // 結果
     this.resultBox.hidden = v.phase !== 'result';
@@ -757,7 +757,7 @@ export class PitfallUi {
       case 'placing':
         return v.placed ? '確定しました。相手の罠の置き終わりを待っています' : `相手が進む盤です。通常の穴 ${PF.normal}・ステルス ${PF.stealth}（光らない）・フェイク ${PF.fake}（落ちない）を置きます。スタートからゴールまでの道は残してください`;
       case 'countdown':
-        return '相手が置いた盤を、左下のスタートから右上のゴールへ。光ったマスの上下左右のどこかに穴があります';
+        return '相手が置いた盤を、手前のスタートの行の左端から、いちばん奥のゴールの行へ（どのマスでもゴール）。光ったマスの上下左右のどこかに穴があります';
       case 'attack':
         if (v.run?.status === 'fell') return '落ちてしまいました。相手が時間内にゴールすれば相手の勝ち、相手も失敗すれば引き分けです';
         if (v.run?.status === 'goal') return 'ゴール！';
@@ -829,23 +829,6 @@ export class PitfallUi {
     this.confirmBtn.textContent = v.placed ? '確定しました' : this.confirming ? '送っています…' : '確定';
     for (const b of [...this.toolBtns.values(), this.autoBtn, this.clearBtn]) b.hidden = v.placed;
     this.pathEl.hidden = v.placed;
-  }
-
-  private renderStats(): void {
-    const v = this.view;
-    if (!v) return;
-    const run = v.run;
-    const ms = run?.ms ?? (v.phase === 'attack' && v.startAt > 0 ? this.serverNow() - v.startAt : 0);
-    const cells: [string, string][] = [
-      ['歩数', String(Math.max(this.sentSeq, run?.moves ?? 0))],
-      ['光った', String(run?.warnings ?? 0)],
-      ['フェイク', String(run?.fakeSteps ?? 0)],
-      ['時間', fmtMs(Math.min(PF.attackMs, ms))],
-    ];
-    const key = cells.map((c) => c[1]).join('|');
-    if (this.statsEl.dataset.k === key) return;
-    this.statsEl.dataset.k = key;
-    this.statsEl.replaceChildren(...cells.map(([k, val]) => h('span', null, h('small', null, k), h('b', null, val))));
   }
 
   private renderResult(v: PfView): void {

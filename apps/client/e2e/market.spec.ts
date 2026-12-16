@@ -136,6 +136,7 @@ import {
   PF,
   pfAgain,
   pfConfirm,
+  pfIsTrapCell,
   pfDraft,
   pfMove,
   pfNewTable,
@@ -3956,7 +3957,7 @@ test('クラップス（統合カジノ G8 2026-12-15）: 中央 2 段目の東�
   expect(CR.rollMs).toBe(3600);
 });
 
-test('ピットフォール（2026-12-15）: 高級カジノの東の壁の洞窟の台。待っている人の賭け金で受けて座り、相手の盤に罠を置き（盤を押す・おまかせ・確定）、3・2・1 で攻略。光る・沈む・ゴールし、2 人分の賭け金が入る。結果は両方の盤を見られ、もう一度で次の勝負、落ちて 2 人とも失敗なら引き分けで返り、席を立つ', async ({ page }) => {
+test('ピットフォール（2026-12-15・盤は横 8・縦 10 に 2026-12-16）: 高級カジノの東の壁の洞窟の台。待っている人の賭け金で受けて座り、相手の盤に罠を置き（盤を押す・おまかせ・確定。通常の穴は 5）、3・2・1 で攻略（歩数などは出さない）。スタートの行を歩き、光る・沈む・ゴールの行に入り、2 人分の賭け金が入る。結果は両方の盤を見られ、もう一度で次の勝負、落ちて 2 人とも失敗なら引き分けで返り、席を立つ', async ({ page }) => {
   test.setTimeout(420_000);
   const mock = mockMarket(page);
   await mock.install();
@@ -4096,7 +4097,7 @@ test('ピットフォール（2026-12-15）: 高級カジノの東の壁の洞�
   await goTo(gpf1.pos.x - 1.4, gpf1.pos.z + 2.3, Math.PI / 2 + 0.55, -0.42);
   const card = ug.locator('.ug-card');
   await expect(card).toContainText('ピットフォール ¥100,000〜');
-  await expect(card).toContainText('2 人対戦・8×8 の洞窟の盤');
+  await expect(card).toContainText('2 人対戦・横 8・縦 10 の洞窟の盤');
   await shot(page, 'pf-2-room-near');
   // 座る: 待っている人の額（¥300,000）で受ける
   await goTo(gpf1.seats[1]!.x, gpf1.seats[1]!.z + 0.4, Math.PI, -0.45);
@@ -4128,32 +4129,35 @@ test('ピットフォール（2026-12-15）: 高級カジノの東の壁の洞�
   // 盤を押して通常の穴を 1 つ置き、もう一度押して消す
   const tool = (k: string) => pf.locator(`[data-pf-tool="${k}"]`);
   await expect(tool('normal')).toHaveClass(/on/);
-  await expect(tool('normal').locator('small')).toContainText('0/6');
+  await expect(tool('normal').locator('small')).toContainText('0/5');
   const box = (await pf.locator('[data-pf-stage]').boundingBox())!;
   const cell = { x: box.x + box.width / 2 + box.height * 0.055, y: box.y + box.height / 2 - box.height * 0.055 };
   await page.mouse.click(cell.x, cell.y);
-  await expect(tool('normal').locator('small')).toContainText('1/6');
+  await expect(tool('normal').locator('small')).toContainText('1/5');
+  // 置いたのは罠の場所（スタートとゴールの行には置けない）
+  await expect.poll(() => sent.filter((a) => a.k === 'draft').length).toBeGreaterThan(0);
   await shot(page, 'pf-3-place-one');
   await page.mouse.click(cell.x, cell.y);
-  await expect(tool('normal').locator('small')).toContainText('0/6');
+  await expect(tool('normal').locator('small')).toContainText('0/5');
   // おまかせで残りを置く → 確定できる
   await expect(pf.locator('[data-pf-confirm]')).toBeDisabled();
   await pf.locator('[data-pf-auto]').click();
-  await expect(tool('normal').locator('small')).toContainText('6/6');
+  await expect(tool('normal').locator('small')).toContainText('5/5');
   await expect(tool('stealth').locator('small')).toContainText('1/1');
   await expect(tool('fake').locator('small')).toContainText('1/1');
   await expect(pf.locator('[data-pf-path]')).toContainText('手');
   await expect(pf.locator('[data-pf-confirm]')).toBeEnabled();
-  // 置いている途中の形は 1 秒に 1 回まで送る
-  await expect.poll(() => sent.filter((a) => a.k === 'draft').length).toBeGreaterThan(0);
+  // 置いている途中の形は 1 秒に 1 回まで送る。どれも罠の場所だけ
+  await expect.poll(() => sent.filter((a) => a.k === 'draft').length).toBeGreaterThan(1);
   expect(sent.filter((a) => a.k === 'draft').length).toBeLessThanOrEqual(4);
+  for (const a of sent) if (a.k === 'draft' || a.k === 'confirm') expect([...a.p.normal, a.p.stealth, a.p.fake].filter((c) => c !== null).every(pfIsTrapCell)).toBe(true);
   await shot(page, 'pf-4-place-auto');
   for (const sel of ['[data-pf-tool="normal"]', '[data-pf-tool="erase"]', '[data-pf-auto]', '[data-pf-clear]', '[data-pf-confirm]']) await fits(sel);
   await pf.locator('[data-pf-confirm]').click();
   await expect(pf.locator('[data-pf-phase]')).toHaveText('相手が置き終わるのを待っています');
   expect(t.boards[me]!.placed).not.toBeNull();
-  // 相手の盤（自分が進む盤）: 2 行目の B〜G が通常の穴、A3 がステルス、A2 がフェイク。H の列を上ればゴール（最短 14 手）
-  const theirs: PfPlacement = { normal: [9, 10, 11, 12, 13, 14], stealth: 16, fake: 8 };
+  // 相手の盤（自分が進む盤。マスは行 × 8 + 列、行 0 はスタートの行）: 罠の場所の 1 行目の B〜F が通常の穴、G1 がステルス、A2 がフェイク
+  const theirs: PfPlacement = { normal: [9, 10, 11, 12, 13], stealth: 14, fake: 16 };
   expect(pfConfirm(t, 'u2', theirs, Date.now())).toBeNull();
   view();
   expect(t.phase).toBe('countdown');
@@ -4164,9 +4168,10 @@ test('ピットフォール（2026-12-15）: 高級カジノの東の壁の洞�
   expect(t.phase).toBe('attack');
   view();
   await expect(pf.locator('[data-pf-phase]')).toHaveText('ゴールを目指してください');
-  await expect(pf.locator('[data-pf-pos]')).toHaveText('A1');
-  // スタートの隣（A2）にフェイクがあるので、スタートが光っている
-  await expect(pf.locator('[data-pf-stats]')).toContainText('光った1');
+  await expect(pf.locator('[data-pf-pos]')).toHaveText('スタート');
+  // 攻略中は歩数・光った数・フェイク・時間を出さない（オーナーの指示 2026-12-16）
+  await expect(pf.locator('[data-pf-stats]')).toHaveCount(0);
+  await expect(pf.locator('[data-pf-attack]')).not.toContainText(/歩数|光った|フェイク|時間/);
   await page.waitForTimeout(700);
   await shot(page, 'pf-6-attack-start');
   // 攻略の途中で席を立つのは 2 回押す（1 回目は知らせだけ）
@@ -4176,35 +4181,42 @@ test('ピットフォール（2026-12-15）: 高級カジノの東の壁の洞�
   expect(t.seats[me]!.leaving).toBe(false);
   // 知らせが出ていても、上下左右のボタンは全部見えている
   for (const d of ['u', 'd', 'l', 'r']) await fits(`[data-pf-dir="${d}"]`);
-  // 動く: 上（A2 のフェイク: 沈んで光る）→ 下 → 右 ×7 → 上 ×7 でゴール。ボタンとキーを混ぜる
-  const step = async (d: 'u' | 'd' | 'l' | 'r', label: string, key?: string) => {
+  // 動く: 上（A1: 隣の B1 の穴と A2 のフェイクで光る）→ 上（A2 のフェイク: 沈む）→ 下 ×2 でスタートの行へ →
+  // スタートの行を右 ×7（B〜F の下は 1 行目の穴の隣なので光る。G の下はステルスなので光らない）→ H の列を上 ×9 でゴールの行。ボタンとキーを混ぜる
+  const step = async (d: 'u' | 'd' | 'l' | 'r', label: string, cellNo: number, key?: string) => {
     if (key) await page.keyboard.press(key);
     else await pf.locator(`[data-pf-dir="${d}"]`).click();
+    await expect.poll(() => t.runs[me]!.pos).toBe(cellNo);
     await expect(pf.locator('[data-pf-pos]')).toHaveText(label);
     await page.waitForTimeout(260);
   };
-  await step('u', 'A2');
+  await step('u', 'A1', 8);
+  await expect.poll(() => t.runs[me]!.warnings).toBe(1);
+  await step('u', 'A2', 16);
   await expect.poll(() => t.runs[me]!.fakeSteps).toBe(1);
   await page.waitForTimeout(250);
   await shot(page, 'pf-7-fake-sink');
-  await step('d', 'A1', 'ArrowDown');
-  for (const [i, l] of ['B1', 'C1', 'D1', 'E1', 'F1', 'G1', 'H1'].entries()) await step('r', l, i % 2 === 0 ? 'ArrowRight' : undefined);
-  await expect(pf.locator('[data-pf-stats]')).toContainText('歩数9');
-  await expect(pf.locator('[data-pf-stats]')).toContainText('光った8');
+  await step('d', 'A1', 8, 'ArrowDown');
+  await step('d', 'スタート', 0);
+  await expect(pf.locator('[data-pf-pos]')).toHaveClass(/long/);
+  for (let x = 1; x <= 7; x++) await step('r', 'スタート', x, x % 2 === 1 ? 'ArrowRight' : undefined);
+  expect(t.runs[me]!.warnings).toBe(6);
   await shot(page, 'pf-8-glows');
-  for (const [i, l] of ['H2', 'H3', 'H4', 'H5', 'H6', 'H7'].entries()) await step('u', l, i % 2 === 0 ? 'KeyW' : undefined);
+  for (let y = 1; y <= 8; y++) await step('u', `H${y}`, y * 8 + 7, y % 2 === 1 ? 'KeyW' : undefined);
   await pf.locator('[data-pf-dir="u"]').click();
-  // ゴール: 勝ち（2 人分 ¥60万）。罠の正体と歩いた道が出る
+  // ゴールの行（H の上）: 勝ち（2 人分 ¥60万）。罠の正体と歩いた道が出る
   await expect.poll(() => t.phase).toBe('result');
   expect(t.result!.winner).toBe(me);
-  expect(t.runs[me]!.moves).toBe(16);
-  expect(t.runs[me]!.warnings).toBe(9);
+  expect(t.runs[me]!.pos).toBe(79);
+  expect(t.runs[me]!.moves).toBe(20);
+  expect(t.runs[me]!.warnings).toBe(6);
   await page.waitForTimeout(400);
   await shot(page, 'pf-9-goal');
   await expect(pf.locator('[data-pf-outcome]')).toHaveAttribute('data-pf-outcome', 'win');
   await expect(pf.locator('[data-pf-result]')).toContainText('あなたの勝ち！');
-  await expect(pf.locator('[data-pf-result]')).toContainText('16 歩');
-  await expect(pf.locator('[data-pf-result]')).toContainText('光 9・フェイク 1');
+  // 結果には歩数・光・フェイクを出す（消したのは攻略中の表示だけ）
+  await expect(pf.locator('[data-pf-result]')).toContainText('20 歩');
+  await expect(pf.locator('[data-pf-result]')).toContainText('光 6・フェイク 1');
   await expect(pf.locator('[data-pf-result]')).toContainText('相手が先にゴール');
   await expect.poll(() => c().state.money).toBe(500_300_000);
   await expect(pf.locator('[data-pf-board="attacked"]')).toHaveClass(/on/, { timeout: 5000 });
@@ -4212,9 +4224,9 @@ test('ピットフォール（2026-12-15）: 高級カジノの東の壁の洞�
   await pf.locator('[data-pf-board="mine"]').click();
   await expect(pf.locator('[data-pf-board="mine"]')).toHaveClass(/on/);
   await shot(page, 'pf-11-result-mine');
-  // 送ったのは 1 歩ずつ（番号 1〜16 が 1 回ずつ）
+  // 送ったのは 1 歩ずつ（番号 1〜20 が 1 回ずつ）
   const moves = sent.filter((a): a is Extract<PfAction, { k: 'move' }> => a.k === 'move');
-  expect(moves.map((a) => a.seq)).toEqual(Array.from({ length: 16 }, (_, i) => i + 1));
+  expect(moves.map((a) => a.seq)).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
   // もう一度（同じ ¥30万を払う）→ 相手も押して次の勝負
   await expect(pf.locator('[data-pf-again]')).toContainText('賭け金 ¥30万');
   await pf.locator('[data-pf-again]').click();
@@ -4224,19 +4236,19 @@ test('ピットフォール（2026-12-15）: 高級カジノの東の壁の洞�
   view();
   expect(t.phase).toBe('placing');
   await expect(pf.locator('[data-pf-phase]')).toHaveText('相手の盤に罠を置いてください');
-  await expect(tool('normal').locator('small')).toContainText('0/6');
+  await expect(tool('normal').locator('small')).toContainText('0/5');
   await pf.locator('[data-pf-auto]').click();
   await pf.locator('[data-pf-confirm]').click();
   await expect(pf.locator('[data-pf-phase]')).toHaveText('相手が置き終わるのを待っています');
-  // 2 回目の相手の盤: B1 が通常の穴（右へ 1 歩で落ちる）
-  expect(pfConfirm(t, 'u2', { normal: [1, 10, 19, 28, 37, 46], stealth: 2, fake: 3 }, Date.now())).toBeNull();
+  // 2 回目の相手の盤: A1（マス 8）が通常の穴（上へ 1 歩で落ちる）
+  expect(pfConfirm(t, 'u2', { normal: [8, 18, 27, 36, 45], stealth: 10, fake: 11 }, Date.now())).toBeNull();
   view();
   await page.waitForTimeout(Math.max(0, t.deadline - Date.now()) + 50);
   pfTick(t, Date.now(), rand, uid);
   view();
   await expect(pf.locator('[data-pf-phase]')).toHaveText('ゴールを目指してください');
   await page.waitForTimeout(500);
-  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowUp');
   await expect.poll(() => t.runs[me]!.status).toBe('fell');
   await expect(pf.locator('[data-pf-phase]')).toHaveText('相手の結果を待っています');
   await expect(pf.locator('[data-pf-msg]')).toContainText('落ちてしまいました');

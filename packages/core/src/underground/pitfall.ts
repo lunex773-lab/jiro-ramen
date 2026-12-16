@@ -1,8 +1,11 @@
 // 地下 2 階のピットフォール（2026-12-15。計画 docs/PITFALL_PLAN.md。オーナーの文書「TRAP GRID」Version 1.0・2.0 と質問への回答）。
 //
 // ■ 決まり
-//   ・2 人の勝負。8×8 の盤（列 A〜H・行 1〜8）。スタートは A1、ゴールは H8。上下左右に 1 マスずつ動く（その場にとどまることはできない。戻るのは自由）
-//   ・それぞれが相手用の盤に罠を 8 個置く: 通常の穴 6・ステルスの穴 1・フェイクの穴 1。1 マスに 1 個、スタートとゴールには置けない
+//   ・2 人の勝負。盤は横 8（列 A〜H）・縦 10（2026-12-16 オーナーの手描きの図）: 手前の 1 行がスタートの行、奥の 1 行がゴールの行、
+//     間の 8×8（行 1〜8）が罠の場所。こまはスタートの行の左端から始まり、ゴールの行のどのマスに入ってもゴール。
+//     上下左右に 1 マスずつ動く（その場にとどまることはできない。戻るのは自由。スタートの行の中も歩ける）
+//   ・それぞれが相手用の盤に罠を 7 個置く: 通常の穴 5（2026-12-16 に 6 から変更）・ステルスの穴 1・フェイクの穴 1。1 マスに 1 個、
+//     罠の場所（行 1〜8）にだけ置ける（スタートとゴールの行には置けない）
 //   ・置ける形は、通常とステルスを通れない・フェイクを通れるとして、スタートからゴールまでの最短が **20 手以内**（BFS）のものだけ
 //   ・置く時間は **60 秒**。置き終わらなければ、置いた分は残して残りを暗号の乱数で置き、確定する（オーナーの回答）
 //   ・2 人とも確定したら 3 秒数えて、**同時に**相手の盤を攻略する。時間は **120 秒**（サーバーが数える。切れていても進む）
@@ -22,13 +25,13 @@
 import type { BjMoney, Rand } from './blackjack';
 
 export const PF = {
-  /** 盤の 1 辺 */
-  size: 8,
-  /** スタート（A1）とゴール（H8）のマス */
+  /** 盤の横（列 A〜H）と縦（行 0 はスタートの行・1〜8 は罠の場所・9 はゴールの行） */
+  w: 8,
+  h: 10,
+  /** スタート（スタートの行の左端）。ゴールはいちばん奥の行のどこでも（pfIsGoal） */
   start: 0,
-  goal: 63,
   /** 罠の数 */
-  normal: 6,
+  normal: 5,
   stealth: 1,
   fake: 1,
   /** スタートからゴールまでの最短（手）の上限 */
@@ -62,21 +65,30 @@ export interface PfPlacement {
 
 // ───────────────────────── 盤 ─────────────────────────
 
-export const pfX = (c: number): number => c % PF.size;
-export const pfY = (c: number): number => Math.floor(c / PF.size);
-export const pfCell = (x: number, y: number): number => y * PF.size + x;
-export const pfIsCell = (c: unknown): c is number => typeof c === 'number' && Number.isInteger(c) && c >= 0 && c < PF.size * PF.size;
+export const pfX = (c: number): number => c % PF.w;
+export const pfY = (c: number): number => Math.floor(c / PF.w);
+export const pfCell = (x: number, y: number): number => y * PF.w + x;
+/** マスの数（スタートとゴールの行を含む） */
+export const PF_CELLS = PF.w * PF.h;
+export const pfIsCell = (c: unknown): c is number => typeof c === 'number' && Number.isInteger(c) && c >= 0 && c < PF_CELLS;
+/** ゴールの行（いちばん奥）のマス */
+export const pfIsGoal = (c: number): boolean => pfY(c) === PF.h - 1;
+/** 罠を置ける場所（スタートとゴールの行の間の 8×8） */
+export const pfIsTrapCell = (c: unknown): c is number => pfIsCell(c) && pfY(c) >= 1 && pfY(c) <= PF.h - 2;
 
-/** 座標の名前（A1〜H8） */
+/** 座標の名前（罠の場所は A1〜H8。スタートとゴールの行は「スタート」「ゴール」） */
 export function pfLabel(c: number): string {
-  return `${'ABCDEFGH'[pfX(c)]}${pfY(c) + 1}`;
+  const y = pfY(c);
+  if (y === 0) return 'スタート';
+  if (y === PF.h - 1) return 'ゴール';
+  return `${'ABCDEFGH'[pfX(c)]}${y}`;
 }
 
 /** 動いた先（盤の外なら null）。「上」は奥（行 +1）、「右」は列 +1 */
 export function pfStep(c: number, dir: PfDir): number | null {
   const x = pfX(c) + (dir === 'r' ? 1 : dir === 'l' ? -1 : 0);
   const y = pfY(c) + (dir === 'u' ? 1 : dir === 'd' ? -1 : 0);
-  return x < 0 || y < 0 || x >= PF.size || y >= PF.size ? null : pfCell(x, y);
+  return x < 0 || y < 0 || x >= PF.w || y >= PF.h ? null : pfCell(x, y);
 }
 
 /** 上下左右の隣（盤の外は入れない） */
@@ -109,16 +121,16 @@ export function pfWarns(p: PfPlacement, c: number): boolean {
   return pfNeighbors(c).some((n) => n === p.fake || p.normal.includes(n));
 }
 
-/** スタートからゴールまでの最短の手数（通常・ステルスは通れない、フェイクは通れる）。行けなければ null */
+/** スタートからゴールの行までの最短の手数（通常・ステルスは通れない、フェイクは通れる）。行けなければ null */
 export function pfShortestPath(p: PfPlacement): number | null {
   const blocked = new Set<number>([...p.normal, ...(p.stealth !== null ? [p.stealth] : [])]);
   if (blocked.has(PF.start)) return null;
-  const dist = new Array<number>(PF.size * PF.size).fill(-1);
+  const dist = new Array<number>(PF_CELLS).fill(-1);
   dist[PF.start] = 0;
   const queue: number[] = [PF.start];
   for (let i = 0; i < queue.length; i++) {
     const c = queue[i]!;
-    if (c === PF.goal) return dist[c]!;
+    if (pfIsGoal(c)) return dist[c]!;
     for (const n of pfNeighbors(c)) {
       if (dist[n] !== -1 || blocked.has(n)) continue;
       dist[n] = dist[c]! + 1;
@@ -128,12 +140,12 @@ export function pfShortestPath(p: PfPlacement): number | null {
   return null;
 }
 
-/** 置いている途中の形として正しくなければ理由（数・重なり・スタートとゴール・盤の外） */
+/** 置いている途中の形として正しくなければ理由（数・重なり・スタートとゴールの行・盤の外） */
 export function pfDraftProblem(p: PfPlacement): string | null {
   if (!Array.isArray(p.normal) || p.normal.length > PF.normal) return `通常の穴は ${PF.normal} 個までです`;
   const all = [...p.normal, ...(p.stealth !== null ? [p.stealth] : []), ...(p.fake !== null ? [p.fake] : [])];
   if (!all.every(pfIsCell)) return '盤の外には置けません';
-  if (all.includes(PF.start) || all.includes(PF.goal)) return 'スタートとゴールには置けません';
+  if (!all.every(pfIsTrapCell)) return 'スタートとゴールの行には置けません';
   if (new Set(all).size !== all.length) return '1 マスに置ける罠は 1 個です';
   return null;
 }
@@ -154,10 +166,10 @@ export function pfAutoFill(draft: PfPlacement, rand: Rand): PfPlacement {
   const base = pfDraftProblem(draft) === null ? pfCopy(draft) : pfEmpty();
   const fill = (from: PfPlacement): PfPlacement => {
     const p = pfCopy(from);
-    const used = new Set<number>([PF.start, PF.goal, ...p.normal, ...(p.stealth !== null ? [p.stealth] : []), ...(p.fake !== null ? [p.fake] : [])]);
+    const used = new Set<number>([...p.normal, ...(p.stealth !== null ? [p.stealth] : []), ...(p.fake !== null ? [p.fake] : [])]);
     const pick = (): number => {
       const free: number[] = [];
-      for (let c = 0; c < PF.size * PF.size; c++) if (!used.has(c)) free.push(c);
+      for (let c = 0; c < PF_CELLS; c++) if (pfIsTrapCell(c) && !used.has(c)) free.push(c);
       const c = free[rand(free.length)]!;
       used.add(c);
       return c;
@@ -404,7 +416,7 @@ export function pfMove(t: PfTable, pid: string, dir: PfDir, seq: number, now: nu
   run.pos = to;
   if (run.path.length < PF.pathMax) run.path.push(to);
   const trap = pfTrapAt(board, to);
-  const ev: PfEvent = { seq, cell: to, glow: false, fake: trap === 'fake', fell: trap === 'normal' || trap === 'stealth', goal: to === PF.goal };
+  const ev: PfEvent = { seq, cell: to, glow: false, fake: trap === 'fake', fell: trap === 'normal' || trap === 'stealth', goal: pfIsGoal(to) };
   run.last = ev;
   if (ev.fell) {
     run.status = 'fell';

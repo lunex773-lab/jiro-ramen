@@ -189,7 +189,7 @@ function crapsTable(id: string, name: string, pos: Vec2, yaw: number, minBet: nu
   return { id, game: 'craps', name, pos, yaw, w: UG_CR_TABLE.w, d: UG_CR_TABLE.d, seats, dealer: local(pos, yaw, 0, 1.1), minBet };
 }
 
-/** ピットフォールの台（2026-12-15）: 岩の台（上に 8×8 の石の盤）。描画と同じ値 */
+/** ピットフォールの台（2026-12-15）: 岩の台（上に横 8・縦 10 の石の盤）。描画と同じ値 */
 export const UG_PF_TABLE = { w: 1.7, d: 1.7 } as const;
 
 export function pitfallTable(id: string, name: string, pos: Vec2, minBet: number): UgTableDef {

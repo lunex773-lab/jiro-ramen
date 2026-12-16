@@ -62,13 +62,15 @@ function bank(money: Record<string, number>, onDebit?: (pid: string, key: string
 
 const M = 1_000_000;
 const ID = 'gpf1';
-const cell = (s: string) => 'ABCDEFGH'.indexOf(s[0]!) + (Number(s.slice(1)) - 1) * 8;
+// 盤は横 8・縦 10（行 0 はスタートの行・1〜8 は罠の場所・9 はゴールの行。2026-12-16）。罠の場所は A1〜H8
+const cell = (s: string) => 'ABCDEFGH'.indexOf(s[0]!) + Number(s.slice(1)) * 8;
 const P = (normal: string[], stealth: string, fake: string): PfPlacement => ({ normal: normal.map(cell), stealth: cell(stealth), fake: cell(fake) });
-// 罠が外れにある盤（1 行目を右へ・H 列を上る道は通れる。H2 はフェイク）
-const FAR = P(['A5', 'B7', 'D2', 'F3', 'G5', 'C8'], 'E6', 'H2');
-// A2 に通常の穴（上へ 1 歩で落ちる）。1 行目・H 列は通れる
-const TRAP = P(['A2', 'C5', 'D6', 'F4', 'G6', 'E8'], 'B3', 'H6');
-const RIGHT_UP = 'rrrrrrruuuuuuu';
+// ふつうの盤（スタートの行を右へ・H 列を上る道は通れる。H2 はフェイク）
+const FAR = P(['A5', 'B7', 'D2', 'F3', 'G5'], 'E6', 'H2');
+// A1 に通常の穴（スタートから上へ 1 歩で落ちる）。スタートの行・H 列は通れる
+const TRAP = P(['A1', 'C5', 'D6', 'F4', 'G6'], 'B3', 'H6');
+// スタートの行を右端まで行き、H 列を上ってゴールの行へ（7 + 9 = 16 手）
+const RIGHT_UP = 'rrrrrrr' + 'u'.repeat(9);
 
 function tableOf(casino: UgCasino): PfTable {
   return (casino as any).recs.get(ID).t as PfTable;
@@ -138,7 +140,7 @@ describe('ピットフォール（サーバー）', () => {
     ]);
     expect(b.sent.all.length).toBe(all);
     expect(st.puts).toBe(puts);
-    // a は b の置いた TRAP を進む: 1 行目を右へ・H 列を上る
+    // a は b の置いた TRAP を進む: スタートの行を右へ・H 列を上る
     clock.now += 8000;
     expect((await walk(casino, 'a', RIGHT_UP, now)).ok).toBe(true);
     const t = tableOf(casino);
@@ -207,7 +209,7 @@ describe('ピットフォール（サーバー）', () => {
     expect((casino.viewFor(ID, 'a') as any).mine).toEqual({ normal: [cell('D4')], stealth: cell('E5'), fake: null });
     expect((casino.viewFor(ID, 'b') as any).mine).toEqual({ normal: [], stealth: null, fake: null });
     expect((casino.viewFor(ID, 'x') as any).mine).toBeNull();
-    expect((await pf(casino, 'a', { k: 'confirm', p: { ...FAR, normal: FAR.normal.slice(0, 5) } }, now)).reason).toContain('全部置いて');
+    expect((await pf(casino, 'a', { k: 'confirm', p: { ...FAR, normal: FAR.normal.slice(0, 4) } }, now)).reason).toContain('全部置いて');
     await pf(casino, 'a', { k: 'confirm', p: FAR }, now);
     await pf(casino, 'b', { k: 'confirm', p: TRAP }, now);
     clock.now += PF.countMs;
@@ -217,7 +219,8 @@ describe('ピットフォール（サーバー）', () => {
     expect((await pf(casino, 'a', { k: 'move', dir: 'd', seq: 1 }, now)).reason).toBe('盤の外には出られません');
     expect((await pf(casino, 'a', { k: 'move', dir: 'r', seq: 1 }, now)).ok).toBe(true);
     expect((await pf(casino, 'a', { k: 'move', dir: 'r', seq: 1 }, now)).ok).toBe(true);
-    expect(tableOf(casino).runs[0]).toMatchObject({ pos: cell('B1'), seq: 1, moves: 1 });
+    // スタートの行の B（マス 1）
+    expect(tableOf(casino).runs[0]).toMatchObject({ pos: 1, seq: 1, moves: 1 });
     expect((await pf(casino, 'a', { k: 'move', dir: 'r', seq: 3 }, now)).reason).toBe('操作の順番が合いません');
     for (const who of ['a', 'b', 'x']) expect(JSON.stringify(casino.viewFor(ID, who)), who).not.toMatch(trapText);
     // 相手には自分の位置を送らない（b の様子の run は b のもの）
@@ -233,7 +236,7 @@ describe('ピットフォール（サーバー）', () => {
     const now = () => clock.now;
     await casino.load(clock.now);
     await start(casino, clock, M, FAR, TRAP);
-    // a は TRAP の A2 で落ちる
+    // a は TRAP の A1 で落ちる
     expect((await walk(casino, 'a', 'u', now)).ok).toBe(true);
     expect(tableOf(casino).runs[0]!.status).toBe('fell');
     expect(tableOf(casino).phase).toBe('attack');
@@ -377,8 +380,9 @@ describe('ピットフォール（サーバー）', () => {
     expect((casino.viewFor(ID, 'b') as any).seats[0].away).toBe(true);
     clock.now += 30_000;
     casino.away('a', false, clock.now);
-    expect((casino.viewFor(ID, 'a') as any).run).toMatchObject({ pos: cell('C1'), seq: 2 });
-    expect((await walk(casino, 'a', 'rrrrruuuuuuu', now)).ok).toBe(true);
+    // スタートの行の C（マス 2）
+    expect((casino.viewFor(ID, 'a') as any).run).toMatchObject({ pos: 2, seq: 2 });
+    expect((await walk(casino, 'a', 'rrrrr' + 'u'.repeat(9), now)).ok).toBe(true);
     expect(money.a).toBe(11 * M);
 
     const m2: Record<string, number> = { a: 10 * M };
@@ -403,7 +407,7 @@ describe('ピットフォール（サーバー）', () => {
     expect(parseTableOp({ k: 'pitfall', action: { k: 'confirm', p: FAR } })).toEqual({ k: 'pitfall', action: { k: 'confirm', p: FAR } });
     expect(parseTableOp({ k: 'pitfall', action: { k: 'draft', p: { normal: [], stealth: null, fake: null } } })).not.toBeNull();
     expect(parseTableOp({ k: 'pitfall', action: { k: 'draft', p: { normal: [1, 2, 3, 4, 5, 6, 7], stealth: null, fake: null } } })).toBeNull();
-    expect(parseTableOp({ k: 'pitfall', action: { k: 'draft', p: { normal: [64], stealth: null, fake: null } } })).toBeNull();
+    expect(parseTableOp({ k: 'pitfall', action: { k: 'draft', p: { normal: [80], stealth: null, fake: null } } })).toBeNull();
     expect(parseTableOp({ k: 'pitfall', action: { k: 'draft', p: { normal: ['3'], stealth: null, fake: null } } })).toBeNull();
     expect(parseTableOp({ k: 'pitfall', action: { k: 'draft', p: { normal: [], stealth: 2.5, fake: null } } })).toBeNull();
     expect(parseTableOp({ k: 'pitfall', action: { k: 'draft', p: { normal: [] } } })).toBeNull();
