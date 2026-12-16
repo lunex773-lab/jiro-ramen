@@ -70,6 +70,11 @@ import {
   shiftsOf,
   autoOrderTarget,
   autoOrderEnabled,
+  pendingDeliveries,
+  disposePreview,
+  companyStaffView,
+  transferProblem,
+  type StoreStaffView,
   autoOrderGoal,
   siteStats,
   isClosedDay,
@@ -228,6 +233,11 @@ function attText(a: { absent: boolean; workedMin: number; lateMin: number; overt
 }
 
 /** 表のマスに入る短いシフト（「11-15」） */
+/** 食材の量（小数は2桁まで） */
+function qtyText(v: number, unit: string): string {
+  return `${(Math.round(v * 100) / 100).toLocaleString('ja-JP')}${unit}`;
+}
+
 function shiftShort(sh: ShiftDay, hrs: StoreHours): string {
   const a = shiftTimeText(sh.start, hrs).replace(/:00$/, '');
   const b = shiftTimeText(shiftEndOf(sh, openMinutesOf(hrs)), hrs, true).replace(/:00$/, '');
@@ -284,6 +294,10 @@ export class ManageMenu {
   private renderedVersion = -1;
   /** 会社のタブで開いている店（店名をタップすると詳細・設定・営業の選択。オーナーの指示 2026-12-08） */
   private companyStore: string | null = null;
+  /** 在庫の処分で選んだ食材と量（INV-002。描き直しても残す） */
+  private disposeSel = new Map<string, number>();
+  /** 異動の画面で選んだ従業員（HR-001） */
+  private moveSel: string | null = null;
 
   constructor(
     private root: HTMLElement,
@@ -703,33 +717,150 @@ export class ManageMenu {
       ),
       h('p', { class: 'note' }, '全国の市区町村に、駅前・住宅街・郊外の3つの候補地があります。人口の多い街は客が少し多く、家賃も少し高くなります。'),
     );
-    // 異動（どの店の従業員でも、ほかの店へ。すぐに異動先の従業員になる。オーナーの指示 2026-11-13）
-    const staffRows = c.stores.flatMap((entry) => storeStatus(s, entry).employees.filter((e) => !e.profile.temp).map((e) => ({ entry, e })));
-    const moveCard =
-      c.stores.length > 1 && staffRows.length > 0
-        ? h(
-            'section',
-            { class: 'card wide', 'data-move-card': '' },
-            h('h4', null, '異動（店の間で従業員を移す）'),
-            h('p', { class: 'note' }, '閉店後にできます。どの店の従業員でも、ほかの店へすぐに移せます（異動先の店で次の営業日から働きます。アルバイトのシフトは異動先の営業時間に合わせて直します）。店長の営業では、従業員の担当と能力で出せる杯数が増えます。'),
-            h(
-              'div',
-              { class: 'table' },
-              staffRows.map(({ entry, e }) => {
-                const sel = h('select', { 'data-move-to': e.id }, c.stores.filter((x) => x.id !== entry.id).map((x) => h('option', { value: x.id }, storeDisplayName(s, x))));
-                return h(
-                  'div',
-                  { class: 'trow', 'data-move-row': e.id },
-                  h('div', { class: 'tname' }, e.profile.name, h('small', null, `${storeDisplayName(s, entry)}${entry.id === c.activeStoreId ? '（今いる店）' : ''}・${ROLE_LABEL[e.profile.role]}・${e.profile.employment === 'full' ? '社員' : 'アルバイト'}${entry.managerId === e.id ? '・店長' : ''}`)),
-                  sel,
-                  h('button', { class: 'mini', 'data-move': e.id, disabled: !closed || !this.host.isHost, onclick: () => void this.act({ type: 'transferEmployee', employeeId: e.id, toStoreId: (sel as HTMLSelectElement).value }, '異動しました') }, '異動する'),
-                );
-              }),
-            ),
-          )
-        : null;
+    // 店舗ごとの従業員（社員・アルバイト）と異動（統合修正 v2.0 HR-001。オーナーの指示 2026-11-13: どの店の従業員でも、ほかの店へ）
+    const moveCard = c.stores.length > 1 ? this.staffByStoreCard(s) : null;
+    const moveLog = c.stores.length > 1 ? this.transferLogCard(s) : null;
     const sales = c.stores.length > 1 ? h('section', { class: 'card wide', 'data-company-store-sales': '' }, cardHead('店舗ごとの売上', '店ごとの売上（純売上）・営業利益・杯数です。左は最後にそろった日、右は直近7日の合計と、全店の売上に占める割合。運営は、その日に誰が店を回したか（あなた・店長・店長代理・休業）です。'), this.storeSalesTable(s)) : null;
-    return h('div', { class: 'grid2' }, this.storeOverview(s), sales, storeDaysCard(s), finance, this.marketCredit(), openCard, moveCard);
+    return h('div', { class: 'grid2' }, this.storeOverview(s), sales, storeDaysCard(s), finance, this.marketCredit(), openCard, moveCard, moveLog);
+  }
+
+  /**
+   * 店舗ごとの従業員の一覧（HR-001）: 店名・社員数・アルバイト数・上限、従業員ごとに勤務の状態・シフト・所属の店。
+   * 異動は 従業員を選ぶ → 異動先を選ぶ → 確認（異動先の人数・店長・シフトの直し）→ 確定。閉店後だけ
+   */
+  private staffByStoreCard(s: GameState): HTMLElement {
+    const c = s.company;
+    const views = companyStaffView(s);
+    const closed = s.phase === 'closed';
+    if (this.moveSel && !views.some((v) => v.employees.some((e) => e.id === this.moveSel && !e.temp))) this.moveSel = null;
+    const shiftLine = (v: StoreStaffView, e: StoreStaffView['employees'][number]): string => {
+      const entry = c.stores.find((x) => x.id === v.storeId);
+      const hrs = entry?.hours ?? DEFAULT_HOURS;
+      const today = e.today ? (e.employment === 'full' ? '通し' : shiftShort(e.today, hrs)) : '休み';
+      if (e.temp) return `今日 ${today}（今日だけ）`;
+      if (e.employment === 'full') {
+        const rest = e.week.map((x, i) => (x ? null : WEEKDAY_LABEL[i])).filter(Boolean);
+        return `今日 ${today}・毎日通し（休み ${rest.length > 0 ? rest.join('・') : 'なし'}）`;
+      }
+      return `今日 ${today}・${e.week.map((x, i) => `${WEEKDAY_LABEL[i]}${x ? shiftShort(x, hrs) : '休'}`).join(' ')}`;
+    };
+    const statusTone = (st: string) => (st === '勤務中' ? 'good' : st === 'けがの療養中' ? 'bad' : st.includes('休み') || st.includes('から出勤') ? 'muted' : '');
+    const confirmMove = async (empId: string, toId: string) => {
+      const st = this.host.state;
+      const vs = companyStaffView(st);
+      const fromV = vs.find((v) => v.employees.some((e) => e.id === empId));
+      const toV = vs.find((v) => v.storeId === toId);
+      const e = fromV?.employees.find((x) => x.id === empId);
+      if (!fromV || !toV || !e) return void toast(this.root, '従業員か異動先の店が見つかりません', 'warn');
+      const toEntry = st.company.stores.find((x) => x.id === toId)!;
+      const curMgr = toEntry.managerId ? toV.employees.find((x) => x.id === toEntry.managerId) : undefined;
+      const asMgr = h('input', { type: 'checkbox', 'data-move-as-manager': '' });
+      const problem = transferProblem(st, empId, toId);
+      const body = h(
+        'div',
+        { class: 'move-confirm', 'data-move-confirm': '' },
+        h('div', { class: 'kv' }, h('span', null, '従業員'), h('b', null, `${e.name}（${ROLE_LABEL[e.role]}・${e.employment === 'full' ? '社員' : 'アルバイト'}${e.manager ? '・店長' : ''}）`)),
+        h('div', { class: 'kv' }, h('span', null, '異動'), h('b', { 'data-move-route': '' }, `${fromV.name} → ${toV.name}`)),
+        h('div', { class: 'kv' }, h('span', null, `${fromV.name}の人数`), h('b', null, `${fromV.employees.length}人 → ${fromV.employees.length - 1}人`)),
+        h('div', { class: 'kv' }, h('span', null, `${toV.name}の人数`), h('b', { class: toV.employees.length + 1 > toV.cap ? 'bad' : '' }, `${toV.employees.length}人 → ${toV.employees.length + 1}人（上限 ${toV.cap}人）`)),
+        h('p', { class: 'note' }, `次の営業日から${toV.name}で働きます。${e.employment === 'part' ? 'アルバイトのシフトは、異動先の営業時間に合わせて同じ時刻に直します（ほかの店のシフトと重なることはありません）。' : '社員は異動先でも毎日通しで働きます（休みの曜日はそのまま）。'}`),
+        e.manager ? h('p', { class: 'note warn' }, `${fromV.name}の店長が空きます（店長がいないと、プレイヤーがいない日は店長代理か休業になります）。`) : null,
+        e.employment === 'full' && !problem
+          ? h('label', { class: 'row move-mgr' }, asMgr, h('span', null, curMgr ? `${toV.name}の店長にする（今の店長 ${curMgr.name}さんは店長から外れます）` : `${toV.name}の店長にする`))
+          : null,
+        problem ? h('p', { class: 'note bad', 'data-move-problem': '' }, problem) : null,
+      );
+      if (!(await confirmNode(this.root, '異動の確認', body, '異動する', false, 'やめる', !!problem))) return;
+      const asManager = (asMgr as HTMLInputElement).checked;
+      const ok = await this.act({ type: 'transferEmployee', employeeId: empId, toStoreId: toId, ...(asManager ? { asManager: true } : {}) }, `${e.name}さんを${toV.name}へ異動しました${asManager ? '（店長）' : ''}`);
+      if (ok) {
+        this.moveSel = null;
+        this.render();
+      }
+    };
+    return h(
+      'section',
+      { class: 'card wide', 'data-move-card': '' },
+      cardHead(
+        '店舗ごとの従業員と異動',
+        '店ごとに社員・アルバイトと、今日の勤務の状態・シフトを出します。異動は閉店後に、従業員の「異動…」を押して異動先を選び、確かめてから決めます。1人は1つの店にだけ所属し、次の営業日から異動先で働きます。短期バイトは今日だけ来る人なので異動できません。',
+      ),
+      !closed ? h('p', { class: 'note warn', 'data-move-closed-note': '' }, '営業中・仕込み中は異動できません（勤務中の人を動かさないため）。閉店後にできます。') : null,
+      views.map((v) =>
+        h(
+          'div',
+          { class: `staff-store${v.active ? ' here' : ''}`, 'data-staff-store': v.storeId },
+          h(
+            'div',
+            { class: 'staff-store-head' },
+            h('b', null, v.name, v.active ? h('small', { class: 'here-tag' }, '（今いる店）') : null),
+            h('span', { class: 'staff-counts', 'data-staff-counts': v.storeId }, `社員 ${v.full}人・アルバイト ${v.part}人${v.temp > 0 ? `・短期 ${v.temp}人` : ''}（${v.full + v.part + v.temp} / ${v.cap}人）`),
+          ),
+          v.employees.length === 0
+            ? h('p', { class: 'note' }, '従業員はいません')
+            : h(
+                'div',
+                { class: 'table' },
+                v.employees.map((e) => {
+                  const sel = this.moveSel === e.id;
+                  const dests = views.filter((x) => x.storeId !== v.storeId);
+                  const pick = sel
+                    ? h(
+                        'div',
+                        { class: 'move-pick', 'data-move-pick': e.id },
+                        h('span', null, '異動先:'),
+                        dests.map((x) => {
+                          const why = transferProblem(s, e.id, x.storeId);
+                          const full = x.employees.length >= x.cap;
+                          return h(
+                            'button',
+                            { class: `mini${full ? ' ghost' : ''}`, 'data-move-to': x.storeId, disabled: !this.host.isHost || (why !== null && why !== '閉店後にだけ異動できます'), title: why ?? '', onclick: () => void confirmMove(e.id, x.storeId) },
+                            `${x.name}（${x.employees.length}/${x.cap}人）`,
+                          );
+                        }),
+                        h('button', { class: 'mini ghost', 'data-move-cancel': '', onclick: () => { this.moveSel = null; this.render(); } }, 'やめる'),
+                      )
+                    : null;
+                  return h(
+                    'div',
+                    { class: `trow staff-row${sel ? ' on' : ''}`, 'data-move-row': e.id, 'data-store': v.storeId },
+                    h(
+                      'div',
+                      { class: 'tname' },
+                      e.name,
+                      h('small', null, `${ROLE_LABEL[e.role]}・${e.temp ? '短期バイト' : e.employment === 'full' ? '社員' : 'アルバイト'}${e.manager ? '・店長' : ''}・所属 ${v.name}`),
+                      h('small', { class: 'staff-shift', 'data-staff-shift': e.id }, shiftLine(v, e)),
+                    ),
+                    h('span', { class: `staff-status ${statusTone(e.status)}`, 'data-staff-status': e.id }, e.status),
+                    e.temp
+                      ? h('small', { class: 'note' }, '異動できません')
+                      : h('button', { class: `mini${sel ? ' on' : ''}`, 'data-move': e.id, disabled: !closed || !this.host.isHost, onclick: () => { this.moveSel = sel ? null : e.id; this.render(); } }, sel ? '選んでいます' : '異動…'),
+                    pick,
+                  );
+                }),
+              ),
+        ),
+      ),
+    );
+  }
+
+  /** 異動の記録（新しい順に20件。HR-001） */
+  private transferLogCard(s: GameState): HTMLElement | null {
+    const log = (s.company.transferLog ?? []).slice().reverse().slice(0, 20);
+    if (log.length === 0) return null;
+    return h(
+      'section',
+      { class: 'card wide', 'data-transfer-log': '' },
+      cardHead('異動の記録（最近20件）', 'いつ・だれを・どの店からどの店へ異動したかです。'),
+      log.map((r) =>
+        h(
+          'div',
+          { class: 'kv', 'data-transfer-entry': r.employeeId },
+          h('span', null, `${r.day}日目 ${r.name}（${r.employment === 'full' ? '社員' : 'アルバイト'}）`),
+          h('b', null, `${r.fromName} → ${r.toName}${r.asManager ? '（店長）' : ''}${r.wasManager ? '・元の店の店長から外れた' : ''}`),
+        ),
+      ),
+    );
   }
 
   /** その店を今だれが営業しているか（営業の選択: 自分・店長・休業。準備中は出店・工事の準備） */
@@ -1335,7 +1466,10 @@ export class ManageMenu {
           }),
         ),
       ),
+      this.pendingOrdersCard(s),
+      this.disposeCard(s),
       this.purchaseLogCard(s),
+      this.inventoryLogCard(s),
       h(
         'section',
         { class: 'card wide' },
@@ -1384,6 +1518,191 @@ export class ManageMenu {
               h('b', null, `${yenStr(p.cost)}・${byText[p.by]}`),
             ),
           ),
+    );
+  }
+
+  /**
+   * 届く前の発注（INV-001。発注ごとに取り消せる）。取り消せるか・返す額・いつ届くかを出し、確かめてから取り消す。
+   * 届いた食材は取り消せない（在庫の処分で処分する）
+   */
+  private pendingOrdersCard(s: GameState): HTMLElement {
+    const list = pendingDeliveries(s);
+    const cancel = async (p: (typeof list)[number]) => {
+      const st = this.host.state;
+      const auto = autoOrderEnabled(st, p.itemId) && autoOrderGoal(st, p.itemId) > 0;
+      const body =
+        `${p.name} ×${p.packs}パック（${qtyText(p.qty, p.unit)}・${p.express ? '当日便' : '翌朝便'}・届く予定 ${p.arrive}）の発注を取り消します。\n` +
+        `払った ${yenStr(p.refund)} を全額返します。届いたあとは取り消せません（在庫の処分で処分できます）。` +
+        (auto ? `\n${p.name}は自動発注が ON なので、閉店後の自動発注でまた頼むことがあります（止めるときは仕入れの「自動 ON」を押します）。` : '');
+      if (!(await confirmDialog(this.root, '発注の取り消し', body, '取り消す', true, 'やめる'))) return;
+      if (await this.act({ type: 'cancelDelivery', deliveryId: p.id })) toast(this.root, `${p.name} ×${p.packs}パックの発注を取り消しました（返金 ${yenStr(p.refund)}）`, 'good', 2400);
+    };
+    return h(
+      'section',
+      { class: 'card wide', 'data-pending-orders': '' },
+      cardHead('届く前の発注（取り消し）', '翌朝便・当日便で頼んで、まだ届いていない発注です。届く前なら発注ごとに取り消せて、払った額を全額返します。届いた食材は取り消せません（下の「在庫の処分」で処分します）。'),
+      list.length === 0
+        ? h('p', { class: 'note' }, '届く前の発注はありません')
+        : h(
+            'div',
+            { class: 'table' },
+            list.map((p) =>
+              h(
+                'div',
+                { class: `trow pending-row${p.cancellable ? '' : ' off'}`, 'data-pending-row': p.id, 'data-item': p.itemId },
+                h('div', { class: 'tname' }, `${p.name} ×${p.packs}`, h('small', null, `${qtyText(p.qty, p.unit)}・${p.express ? '当日便' : '翌朝便'}・届く予定 ${p.arrive}`)),
+                h('div', { class: 'pend-refund' }, h('small', null, p.cancellable ? '取り消すと返る額' : '取り消せません'), h('b', { 'data-pending-refund': p.id }, p.cancellable ? yenStr(p.refund) : '—')),
+                h(
+                  'div',
+                  { class: 'tbtns' },
+                  h('button', { class: 'mini danger', 'data-cancel-order': p.id, disabled: !p.cancellable || !this.host.isHost, title: p.reason ?? '', onclick: () => void cancel(p) }, '取り消す'),
+                  p.reason ? h('small', { class: 'note' }, p.reason) : null,
+                ),
+              ),
+            ),
+          ),
+    );
+  }
+
+  /**
+   * 在庫の処分（INV-002）。在庫の一覧から食材を選び、量を決めて（まとめても）処分する。
+   * 処分の前に、食材・今の在庫・処分する量・処分後の在庫・回収（0円）・損失を出して確かめる
+   */
+  private disposeCard(s: GameState): HTMLElement {
+    const items = Object.values(INGREDIENTS)
+      .filter((d) => stockOf(s, d.id) > 1e-6)
+      .sort((a, b) => Number(b.purchasable) - Number(a.purchasable));
+    // 在庫がなくなった食材は選択から外す
+    for (const id of [...this.disposeSel.keys()]) if (!items.some((d) => d.id === id)) this.disposeSel.delete(id);
+    const picked = items.filter((d) => this.disposeSel.has(d.id));
+    const go = async () => {
+      const st = this.host.state;
+      const sel = [...this.disposeSel.entries()];
+      if (sel.length === 0) return;
+      // 画面で先に確かめる（同じ決まりを core でも確かめる）
+      for (const [id, q] of sel) {
+        const have = stockOf(st, id);
+        const name = INGREDIENTS[id]?.name ?? id;
+        if (!(q > 0)) return void toast(this.root, `${name}の処分する量を入れてください`, 'warn');
+        if (have <= 1e-6) return void toast(this.root, `${name}の在庫がありません`, 'warn');
+        if (q > have + 1e-6) return void toast(this.root, `${name}の在庫（${qtyText(have, INGREDIENTS[id]?.unit ?? '')}）より多くは処分できません`, 'warn');
+      }
+      const prev = sel.map(([id, q]) => disposePreview(st, id, q)).filter((x): x is NonNullable<typeof x> => x !== null);
+      const loss = prev.reduce((a, x) => a + x.loss, 0);
+      const body = h(
+        'div',
+        { class: 'dispose-confirm', 'data-dispose-confirm': '' },
+        h(
+          'table',
+          { class: 'dispose-table' },
+          h('thead', null, h('tr', null, h('th', null, '食材'), h('th', null, '今の在庫'), h('th', null, '処分する量'), h('th', null, '処分後'), h('th', null, '回収'), h('th', null, '損失'))),
+          h(
+            'tbody',
+            null,
+            prev.map((x) =>
+              h(
+                'tr',
+                { 'data-dispose-preview': x.itemId },
+                h('td', null, x.name),
+                h('td', null, qtyText(x.have, x.unit)),
+                h('td', { class: 'bad' }, qtyText(x.qty, x.unit)),
+                h('td', null, qtyText(x.after, x.unit)),
+                h('td', null, yenStr(x.recovery)),
+                h('td', { class: 'bad' }, `−${yenStr(x.loss)}`),
+              ),
+            ),
+          ),
+        ),
+        h('p', { class: 'kv' }, h('span', null, `${prev.length}品の合計`), h('b', { 'data-dispose-total': '' }, `回収 ${yenStr(0)}・損失 −${yenStr(loss)}`)),
+        h('p', { class: 'note' }, '処分した食材は戻せません。回収はなく（0円）、損失は処分する分の仕入れ値で、その日の廃棄に入ります。期限の近い分から処分します。'),
+      );
+      if (!(await confirmNode(this.root, '在庫の処分', body, '処分する', true, 'やめる'))) return;
+      const ok = await this.act({ type: 'disposeStock', items: sel.map(([itemId, qty]) => ({ itemId, qty: Math.min(qty, stockOf(this.host.state, itemId)) })) });
+      if (ok) {
+        this.disposeSel.clear();
+        toast(this.root, `${prev.map((x) => x.name.replace(/（.*）/, '')).join('・')}を処分しました（損失 −${yenStr(loss)}）`, 'good', 2400);
+        this.render();
+      }
+    };
+    return h(
+      'section',
+      { class: 'card wide', 'data-dispose-card': '' },
+      cardHead('在庫の処分', '在庫から食材を選び、処分する量を決めます（いくつでもまとめて処分できます）。処分の前に、今の在庫・処分する量・処分後の在庫・回収・損失を出します。回収はなく、損失はその日の廃棄に入ります。'),
+      items.length === 0
+        ? h('p', { class: 'note' }, '在庫はありません')
+        : h(
+            'div',
+            { class: 'table' },
+            items.map((d) => {
+              const have = stockOf(s, d.id);
+              const on = this.disposeSel.has(d.id);
+              const q = this.disposeSel.get(d.id) ?? have;
+              const qty = h('input', {
+                type: 'number',
+                class: 'dispose-qty',
+                'data-dispose-qty': d.id,
+                min: '0',
+                step: 'any',
+                inputmode: 'decimal',
+                value: String(Math.round(q * 100) / 100),
+                disabled: !on,
+                oninput: (ev: Event) => {
+                  const v = Number((ev.target as HTMLInputElement).value);
+                  // 在庫と同じ（丸めた表示のまま）なら全部
+                  this.disposeSel.set(d.id, Number.isFinite(v) ? (Math.abs(v - Math.round(have * 100) / 100) < 0.006 ? have : v) : 0);
+                },
+              });
+              return h(
+                'div',
+                { class: `trow dispose-row${on ? ' on' : ''}`, 'data-dispose-row': d.id },
+                h(
+                  'label',
+                  { class: 'tname dispose-pick' },
+                  h('input', {
+                    type: 'checkbox',
+                    'data-dispose-pick': d.id,
+                    checked: on,
+                    onchange: (ev: Event) => {
+                      if ((ev.target as HTMLInputElement).checked) this.disposeSel.set(d.id, stockOf(this.host.state, d.id));
+                      else this.disposeSel.delete(d.id);
+                      this.render();
+                    },
+                  }),
+                  h('span', null, d.name, h('small', null, `在庫 ${qtyText(have, d.unit)}${d.purchasable ? '' : '（仕込み品）'}`)),
+                ),
+                h('div', { class: 'dispose-amt' }, qty, h('span', { class: 'unit' }, d.unit), h('button', { class: 'mini ghost', 'data-dispose-all': d.id, disabled: !on, onclick: () => { this.disposeSel.set(d.id, stockOf(this.host.state, d.id)); this.render(); } }, '全部')),
+              );
+            }),
+          ),
+      items.length > 0
+        ? h(
+            'div',
+            { class: 'row wrap end' },
+            h('span', { class: 'note' }, picked.length > 0 ? `${picked.length}品を選んでいます` : '処分する食材を選んでください'),
+            picked.length > 0 ? h('button', { class: 'mini ghost', 'data-dispose-clear': '', onclick: () => { this.disposeSel.clear(); this.render(); } }, '選ぶのをやめる') : null,
+            h('button', { class: 'btn danger', 'data-dispose-go': '', disabled: picked.length === 0 || !this.host.isHost, onclick: () => void go() }, '選んだ食材を処分する…'),
+          )
+        : null,
+    );
+  }
+
+  /** 発注の取り消し・在庫の処分の記録（新しい順に20件。INV-001/002） */
+  private inventoryLogCard(s: GameState): HTMLElement | null {
+    const log = (s.inventoryLog ?? []).slice().reverse().slice(0, 20);
+    if (log.length === 0) return null;
+    return h(
+      'section',
+      { class: 'card wide', 'data-inventory-log': '' },
+      cardHead('取り消し・処分の記録（最近20件）', '発注を取り消した日・食材・量・返った額と、在庫を処分した日・食材・量・損失です。'),
+      log.map((r) => {
+        const d = INGREDIENTS[r.itemId];
+        return h(
+          'div',
+          { class: 'kv', 'data-inventory-op': r.kind },
+          h('span', null, `${r.day}日目 ${r.kind === 'cancel' ? '発注の取り消し' : '処分'} ${d?.name ?? r.itemId} ${qtyText(r.qty, d?.unit ?? '')}${r.express ? '（当日便）' : ''}`),
+          h('b', { class: r.kind === 'cancel' ? 'good' : 'bad' }, r.kind === 'cancel' ? `返金 ${yenStr(r.amount)}` : `損失 −${yenStr(r.amount)}`),
+        );
+      }),
     );
   }
 

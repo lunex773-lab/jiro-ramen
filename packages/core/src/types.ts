@@ -967,6 +967,20 @@ export interface PurchaseRecord {
   by: 'manual' | 'auto' | 'manager';
 }
 
+/**
+ * 在庫の操作の記録（統合修正 v2.0 INV-001 発注の取り消し・INV-002 在庫の処分）。店ごと・新しいものが後ろ・60 件
+ */
+export interface InventoryOpRecord {
+  day: number;
+  kind: 'cancel' | 'dispose';
+  itemId: string;
+  qty: number;
+  /** 取り消し: 返した額（全額）。処分: 損失（仕入れ値） */
+  amount: number;
+  /** 取り消した発注の当日便・翌朝便 */
+  express?: boolean;
+}
+
 export interface Txn {
   id: Id;
   day: number;
@@ -1707,6 +1721,8 @@ export interface GameState {
   autoOrderOff?: string[];
   /** 仕入れの記録（新しいものが後ろ。60件。じろ2） */
   purchaseLog?: PurchaseRecord[];
+  /** 発注の取り消し・在庫の処分の記録（新しいものが後ろ。60件。統合修正 v2.0 INV-001/002。前の版にはない） */
+  inventoryLog?: InventoryOpRecord[];
   /** 今日の営業時間（朝に店の設定から決まる。前のセーブにはない → 11:00〜15:00。じろ1 5.1） */
   todayHours?: StoreHours;
   /** 今日の何番目の営業の枠か（0〜。中休みのあとの開店で1つ進む） */
@@ -1828,6 +1844,7 @@ export type StoreKey =
   | 'prepSchedule'
   | 'autoOrderOff'
   | 'purchaseLog'
+  | 'inventoryLog'
   | 'fame';
 
 
@@ -2000,6 +2017,24 @@ export interface CompanyState {
   marketRange?: { city: string; scope: MarketScope };
   /** 閉めた店（じろ8「黒字化できない店舗を潰す」。直近だけ残す） */
   closedStores?: ClosedStore[];
+  /** 従業員の異動の記録（新しいものが後ろ。60 件。統合修正 v2.0 HR-001。前の版にはない） */
+  transferLog?: TransferRecord[];
+}
+
+/** 従業員の異動の記録（統合修正 v2.0 HR-001） */
+export interface TransferRecord {
+  day: number;
+  employeeId: Id;
+  name: string;
+  employment: 'full' | 'part';
+  fromStoreId: Id;
+  fromName: string;
+  toStoreId: Id;
+  toName: string;
+  /** 異動先の店長になった */
+  asManager?: boolean;
+  /** 元の店の店長だった（任命は外れた） */
+  wasManager?: boolean;
 }
 
 /** 閉めた店の記録 */

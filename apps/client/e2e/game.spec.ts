@@ -2201,3 +2201,166 @@ test('じろ8: 会社のタブから店を閉める（従業員の行き先・�
   await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: H }).__jiro.host.state.company.stores.length)).toBe(1);
   await expect(page.locator(`[data-close-store-open]`)).toHaveCount(0);
 });
+
+test('統合修正 v2.0 INV-001/INV-002: 届く前の発注を確かめてから取り消すと全額返り、在庫を選んで量を決め、見積もり（在庫・処分する量・処分後・回収・損失）を確かめてまとめて処分でき、記録が残る', async ({ page }) => {
+  await startNewGame(page);
+  type S = { money: number; inventory: { itemId: string; qty: number }[]; deliveries: { id: string; itemId: string }[]; inventoryLog?: { kind: string; itemId: string; qty: number; amount: number }[] };
+  const read = () =>
+    page.evaluate(() => {
+      const s = (window as unknown as { __jiro: { host: { state: S } } }).__jiro.host.state;
+      const stock: Record<string, number> = {};
+      for (const l of s.inventory) stock[l.itemId] = (stock[l.itemId] ?? 0) + l.qty;
+      return { money: s.money, stock, deliveries: s.deliveries.map((d) => ({ id: d.id, itemId: d.itemId })), log: s.inventoryLog ?? [] };
+    });
+  await page.locator('.chip.menu').click();
+  await page.getByRole('button', { name: '在庫・発注', exact: true }).click();
+  const m = page.locator('.manage');
+  // ── INV-001: 翌朝便で頼む → 届く前の発注に出る → 確かめて取り消す → 全額返る ──
+  const row = m.locator('[data-stock-row]').first();
+  const itemId = (await row.getAttribute('data-stock-row'))!;
+  const before = await read();
+  await row.getByRole('button', { name: '翌朝便' }).click();
+  await expect.poll(async () => (await read()).deliveries.filter((d) => d.itemId === itemId).length).toBeGreaterThan(before.deliveries.filter((d) => d.itemId === itemId).length);
+  const ordered = await read();
+  const paid = before.money - ordered.money;
+  expect(paid).toBeGreaterThan(0);
+  const dId = ordered.deliveries.filter((d) => d.itemId === itemId).at(-1)!.id;
+  const prow = m.locator(`[data-pending-row="${dId}"]`);
+  await expect(prow).toBeVisible();
+  await expect(prow.locator(`[data-pending-refund="${dId}"]`)).toHaveText(`¥${paid.toLocaleString('ja-JP')}`);
+  await prow.scrollIntoViewIfNeeded();
+  await shot(page, '78-pending-orders');
+  await prow.locator('[data-cancel-order]').click();
+  const dlg = page.locator('.modal');
+  await expect(dlg).toContainText('発注の取り消し');
+  await expect(dlg).toContainText(`払った ¥${paid.toLocaleString('ja-JP')} を全額返します`);
+  // やめると何も変わらない
+  await dlg.getByRole('button', { name: 'やめる' }).click();
+  expect((await read()).money).toBe(ordered.money);
+  await prow.locator('[data-cancel-order]').click();
+  await page.locator('.modal').getByRole('button', { name: '取り消す' }).click();
+  await expect(page.locator('.toast', { hasText: '発注を取り消しました' }).last()).toContainText(`返金 ¥${paid.toLocaleString('ja-JP')}`);
+  const cancelled = await read();
+  expect(cancelled.money).toBe(before.money);
+  expect(cancelled.deliveries.some((d) => d.id === dId)).toBe(false);
+  await expect(m.locator(`[data-pending-row="${dId}"]`)).toHaveCount(0);
+  await expect(m.locator('[data-inventory-log] [data-inventory-op="cancel"]').first()).toContainText(`返金 ¥${paid.toLocaleString('ja-JP')}`);
+  // ── INV-002: 在庫から2品を選び、1品は量を減らして、見積もりを確かめてまとめて処分 ──
+  const card = m.locator('[data-dispose-card]');
+  await expect(card).toBeVisible();
+  const ids = await card.locator('[data-dispose-row]').evaluateAll((els) => els.slice(0, 2).map((e) => e.getAttribute('data-dispose-row')!));
+  expect(ids.length).toBe(2);
+  const [a, b] = ids as [string, string];
+  const haveA = cancelled.stock[a]!;
+  const haveB = cancelled.stock[b]!;
+  await expect(card.locator('[data-dispose-go]')).toBeDisabled();
+  await card.locator(`[data-dispose-pick="${a}"]`).check();
+  await card.locator(`[data-dispose-pick="${b}"]`).check();
+  const qa = Math.max(1, Math.floor(haveA / 2));
+  await card.locator(`[data-dispose-qty="${a}"]`).fill(String(qa));
+  // 在庫より多い量は、確認の前に断る
+  await card.locator(`[data-dispose-qty="${b}"]`).fill(String(Math.ceil(haveB) + 5));
+  await card.locator('[data-dispose-go]').click();
+  await expect(page.locator('.toast', { hasText: 'より多くは処分できません' }).last()).toBeVisible();
+  await expect(page.locator('.modal')).toHaveCount(0);
+  await card.locator(`[data-dispose-all="${b}"]`).click();
+  await card.locator('[data-dispose-go]').click();
+  const conf = page.locator('.modal [data-dispose-confirm]');
+  await expect(conf).toBeVisible();
+  const pa = conf.locator(`[data-dispose-preview="${a}"] td`);
+  await expect(pa).toHaveCount(6);
+  await expect(pa.nth(2)).toContainText(qa.toLocaleString('ja-JP'));
+  await expect(pa.nth(4)).toHaveText('¥0');
+  await expect(pa.nth(5)).toContainText('−¥');
+  await expect(conf.locator(`[data-dispose-preview="${b}"] td`).nth(3)).toContainText(/^0/);
+  await expect(conf.locator('[data-dispose-total]')).toContainText('回収 ¥0');
+  await shot(page, '79-dispose-confirm');
+  await page.locator('.modal').getByRole('button', { name: '処分する' }).click();
+  await expect(page.locator('.toast', { hasText: '処分しました' }).last()).toBeVisible();
+  const after = await read();
+  expect(after.stock[a] ?? 0).toBeCloseTo(haveA - qa, 3);
+  expect(after.stock[b] ?? 0).toBeCloseTo(0, 3);
+  expect(after.money).toBe(cancelled.money);
+  const disp = after.log.filter((r) => r.kind === 'dispose');
+  expect(disp.map((r) => r.itemId).sort()).toEqual([a, b].sort());
+  await expect(m.locator('[data-inventory-log] [data-inventory-op="dispose"]')).toHaveCount(2);
+  await m.locator('[data-inventory-log]').scrollIntoViewIfNeeded();
+  await shot(page, '80-inventory-log');
+});
+
+test('統合修正 v2.0 HR-001: 会社のタブで店ごとに社員・アルバイトの数と勤務の状態・シフトが見え、アルバイトを 選ぶ → 異動先 → 確認 → 確定 で異動でき、異動の記録が残る（営業中はできない）', async ({ page }) => {
+  await startNewGame(page);
+  type E = { id: string; profile: { name: string; employment: string; temp?: boolean } };
+  type H = { host: { state: { money: number; phase: string; reputation: number; career: { stage: number; unlocked: string[] }; candidates: { id: string }[]; employees: E[]; company: { activeStoreId: string; stores: { id: string; managerId: string | null; snapshot?: { employees: E[] } }[]; transferLog?: { employeeId: string; toStoreId: string }[] } }; act(a: unknown): Promise<{ ok: boolean; reason?: string }> } };
+  const setup = await page.evaluate(async () => {
+    const app = (window as unknown as { __jiro: H }).__jiro;
+    const s = app.host.state;
+    s.money = 9_000_000;
+    s.phase = 'closed';
+    s.reputation = 4.4;
+    s.career.stage = 1;
+    if (!s.career.unlocked.includes('hiring')) s.career.unlocked.push('hiring');
+    const r1 = await app.host.act({ type: 'hire', candidateId: s.candidates[0]!.id });
+    const mgr = s.employees.at(-1)!;
+    await app.host.act({ type: 'promote', employeeId: mgr.id });
+    const r2 = await app.host.act({ type: 'hire', candidateId: s.candidates[0]!.id });
+    const part = s.employees.at(-1)!;
+    const o = await app.host.act({ type: 'openStore', propertyId: 'residential', managerId: mgr.id });
+    return { ok: [r1.ok, r2.ok, o.ok], reason: o.reason ?? '', home: s.company.stores[0]!.id, branch: s.company.stores[1]?.id ?? '', part: { id: part.id, name: part.profile.name, employment: part.profile.employment }, mgr: mgr.profile.name };
+  });
+  expect(setup.ok).toEqual([true, true, true]);
+  expect(setup.part.employment).toBe('part');
+  await page.locator('.chip.menu').click();
+  await page.locator('.manage .tabs .tab[data-tab="company"]').click();
+  const card = page.locator('.manage [data-move-card]');
+  await expect(card).toBeVisible();
+  // 店ごとの社員・アルバイトの数と、従業員ごとの勤務の状態・シフト・所属
+  await expect(card.locator(`[data-staff-counts="${setup.home}"]`)).toContainText('アルバイト 1人');
+  await expect(card.locator(`[data-staff-counts="${setup.branch}"]`)).toContainText('社員 1人・アルバイト 0人');
+  await expect(card.locator(`[data-staff-store="${setup.branch}"]`)).toContainText(setup.mgr);
+  await expect(card.locator(`[data-staff-store="${setup.branch}"]`)).toContainText('店長');
+  const prow = card.locator(`[data-move-row="${setup.part.id}"]`);
+  await expect(prow).toContainText('アルバイト');
+  await expect(prow.locator(`[data-staff-status="${setup.part.id}"]`)).not.toHaveText('');
+  await expect(prow.locator(`[data-staff-shift="${setup.part.id}"]`)).toContainText('今日');
+  await card.scrollIntoViewIfNeeded();
+  await shot(page, '81-staff-by-store');
+  // 選ぶ → 異動先 → 確認（やめる）
+  await prow.locator(`[data-move="${setup.part.id}"]`).click();
+  await expect(prow.locator('[data-move-pick]')).toBeVisible();
+  await prow.locator(`[data-move-to="${setup.branch}"]`).click();
+  const conf = page.locator('.modal [data-move-confirm]');
+  await expect(conf).toBeVisible();
+  await expect(conf.locator('[data-move-route]')).toContainText('→');
+  await expect(conf).toContainText('上限');
+  // アルバイトは店長にできない（店長の選択が出ない）
+  await expect(conf.locator('[data-move-as-manager]')).toHaveCount(0);
+  await shot(page, '82-move-confirm');
+  await page.locator('.modal').getByRole('button', { name: 'やめる' }).click();
+  expect(await page.evaluate((id) => (window as unknown as { __jiro: H }).__jiro.host.state.employees.some((e) => e.id === id), setup.part.id)).toBe(true);
+  // 確定
+  await prow.locator(`[data-move-to="${setup.branch}"]`).click();
+  await page.locator('.modal').getByRole('button', { name: '異動する' }).click();
+  await expect(page.locator('.toast', { hasText: `${setup.part.name}さんを` }).last()).toContainText('異動しました');
+  const moved = await page.evaluate((a) => {
+    const s = (window as unknown as { __jiro: H }).__jiro.host.state;
+    const br = s.company.stores.find((x) => x.id === a.branch)!;
+    return { here: s.employees.some((e) => e.id === a.id), there: br.snapshot?.employees.some((e) => e.id === a.id) ?? false, log: s.company.transferLog ?? [] };
+  }, { id: setup.part.id, branch: setup.branch });
+  expect(moved.here).toBe(false);
+  expect(moved.there).toBe(true);
+  expect(moved.log.at(-1)).toMatchObject({ employeeId: setup.part.id, toStoreId: setup.branch });
+  await expect(card.locator(`[data-staff-counts="${setup.branch}"]`)).toContainText('社員 1人・アルバイト 1人');
+  await expect(card.locator(`[data-staff-store="${setup.branch}"] [data-move-row="${setup.part.id}"]`)).toBeVisible();
+  await expect(page.locator('.manage [data-transfer-log]')).toContainText(setup.part.name);
+  await page.locator('.manage [data-transfer-log]').scrollIntoViewIfNeeded();
+  await shot(page, '83-transfer-log');
+  // 営業中・仕込み中は異動できない（ボタンが押せず、理由が出る）
+  await page.evaluate(() => {
+    (window as unknown as { __jiro: H }).__jiro.host.state.phase = 'prep';
+  });
+  await page.locator('.manage .tabs .tab[data-tab="dash"]').click();
+  await page.locator('.manage .tabs .tab[data-tab="company"]').click();
+  await expect(page.locator('.manage [data-move-closed-note]')).toBeVisible();
+  await expect(page.locator(`.manage [data-move="${setup.part.id}"]`)).toBeDisabled();
+});

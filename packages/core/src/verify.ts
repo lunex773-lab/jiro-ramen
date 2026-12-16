@@ -87,6 +87,11 @@ const MAX_PRICE = BALANCE.priceMax;
 
 /** 入金になってよい取引の種類（企業間の貸し借りの入金は、届けたものだけ別に確かめる） */
 const POSITIVE_TYPES: ReadonlySet<Txn['type']> = new Set<Txn['type']>(['sale', 'loan', 'equipmentSale']);
+/**
+ * 返金だけ入金になってよい種類（統合修正 v2.0 INV-001: 届く前の発注の取り消しは、払った額を仕入れの入金で返す）。
+ * 額は下の在庫の確かめで「前の日に届く予定だった荷物＋その日の仕入れの支払い」までに抑える
+ */
+const REFUND_TYPES: ReadonlySet<Txn['type']> = new Set<Txn['type']>(['purchase']);
 /** サーバーが営業中の端末へ届ける入金の種類（企業間の貸し借り・株式）。届けた額までしか入らない */
 // カジノ: 地下の勝負が終わる前に地上で次の日を始めたときの配当（company-money.ts。ふだんは営業していない間にサーバーが入れる）
 const DELIVERED_TYPES: ReadonlySet<Txn['type']> = new Set<Txn['type']>(['companyLoan', 'companyCollect', 'stock', 'dividend', 'mgmtFee', 'shareIssue', 'casino']);
@@ -203,7 +208,7 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
     const delivered = t.key ? ticket.credits?.find((x) => x.key === t.key) : undefined;
     if (t.amount > 0 && DELIVERED_TYPES.has(t.type)) {
       if (!delivered || delivered.amount !== t.amount) reject.push(`届けていない入金（${t.type}）`);
-    } else if (t.amount > 0 && !POSITIVE_TYPES.has(t.type)) reject.push(`入金にならない取引の種類（${t.type}）`);
+    } else if (t.amount > 0 && !POSITIVE_TYPES.has(t.type) && !REFUND_TYPES.has(t.type)) reject.push(`入金にならない取引の種類（${t.type}）`);
   }
   // お金の動き: 台帳（種類ごとの累計）の差で確かめる。取引の一覧は1日の取引が多いと古い分から捨てるため、
   // 店が多い・よく売れる会社では、その日の取引の一部が一覧から消えて「お金が合わない」と誤って受け取れなかった。
@@ -215,7 +220,7 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
     const deliveredTotal = (ticket.credits ?? []).reduce((a, x) => a + Math.max(0, x.amount), 0);
     if (credited > deliveredTotal + V().moneyEps) reject.push('届けていない入金がある');
     for (const [type, row] of Object.entries(flows.delta)) {
-      if (row[0] > 0 && !POSITIVE_TYPES.has(type as Txn['type']) && !DELIVERED_TYPES.has(type as Txn['type'])) reject.push(`入金にならない取引の種類（${type}）`);
+      if (row[0] > 0 && !POSITIVE_TYPES.has(type as Txn['type']) && !DELIVERED_TYPES.has(type as Txn['type']) && !REFUND_TYPES.has(type as Txn['type'])) reject.push(`入金にならない取引の種類（${type}）`);
     }
   }
   const sum = flows.total;
@@ -337,6 +342,9 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
   // 新しい店の最初の在庫は出店の初期費用に入っている（仕入れの取引はない）ので、前からある店だけで比べ、
   // 新しい店の在庫は出店の支払いまでとする（前は新しい店の在庫も数えたため、ほかの店の在庫が減らない日に出店すると受け取れなかった）
   const purchased = -flows.net('purchase');
+  // 発注の取り消しの返金（仕入れの入金）は、前の日に届く予定だった荷物と、その日に払った仕入れの額までしかない
+  const prevPending = ps.reduce((a, st) => a + st.deliveries.reduce((b, x) => b + x.qty * x.unitCost, 0), 0);
+  if (flows.in('purchase') > prevPending - flows.out('purchase') + V().stockEps) reject.push(`取り消せる発注より多い返金（¥${Math.round(flows.in('purchase'))}）`);
   const prevStock = ps.reduce((a, st) => a + stockValue(st), 0);
   const nextStock = ns.filter((st) => prevStores.has(st.id)).reduce((a, st) => a + stockValue(st), 0);
   const newStoreStock = ns.filter((st) => !prevStores.has(st.id)).reduce((a, st) => a + stockValue(st), 0);

@@ -14,7 +14,7 @@ import { buyEquipment, countPlaced, fetchFromWarehouse, isUnlocked, placeLimit, 
 import { fire, hire, hireTemp, setPrepTarget, setPriority, setRole } from './employees';
 import { finalizeDay, nextDay, openShop, payArrears, takeLoan, declareBankruptcy, updateFinanceWarnings } from './day';
 import { cancelWork, dropHand, getActor, interact, type Args } from './interact';
-import { placeOrder, setAutoOrderItem } from './inventory';
+import { cancelDelivery, disposeStock, placeOrder, setAutoOrderItem } from './inventory';
 import { autoPlace, expand, placeEquipment, storeEquipment } from './layout';
 import { emit, type SimCtx } from './notices';
 import { currentTutorialStep, inBasicsTutorial, tutorialAction, updateTutorial, type TutorialOp } from './tutorial';
@@ -42,6 +42,10 @@ export type Action =
   | { type: 'openShop' }
   | { type: 'nextDay' }
   | { type: 'orderStock'; itemId: string; packs: number; express: boolean }
+  /** 届く前の発注を取り消す（全額を返す。統合修正 v2.0 INV-001） */
+  | { type: 'cancelDelivery'; deliveryId: Id }
+  /** 在庫を処分する（1 品でもまとめてでも。回収 0 円・損失は仕入れ値。INV-002） */
+  | { type: 'disposeStock'; items: { itemId: string; qty: number }[] }
   | { type: 'setAutoOrder'; itemId: string; qty: number }
   | { type: 'buyEquipment'; equipType: string; autoPlace?: boolean }
   | { type: 'sellEquipment'; equipmentId: Id }
@@ -239,6 +243,17 @@ function applyActionInner(s: GameState, actorId: Id, a: Action, ctx: SimCtx, now
       const r = placeOrder(s, ctx, a.itemId, Math.floor(a.packs), !!a.express);
       updateFinanceWarnings(s, ctx);
       return r.ok ? { ok: true, data: r.cost } : fail(r.reason ?? '発注できません');
+    }
+    case 'cancelDelivery': {
+      if (typeof a.deliveryId !== 'string') return fail('不正な取り消し');
+      const r = cancelDelivery(s, ctx, a.deliveryId);
+      updateFinanceWarnings(s, ctx);
+      return r.ok ? { ok: true, data: r.refund } : fail(r.reason ?? '取り消せません');
+    }
+    case 'disposeStock': {
+      if (!Array.isArray(a.items)) return fail('不正な処分');
+      const r = disposeStock(s, ctx, a.items);
+      return r.ok ? { ok: true, data: r.loss } : fail(r.reason ?? '処分できません');
     }
     case 'setAutoOrder': {
       if (typeof a.itemId !== 'string' || !isNum(a.qty) || a.qty < 0 || a.qty > 1_000_000) return fail('不正な値');

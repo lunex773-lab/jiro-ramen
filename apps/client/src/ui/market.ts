@@ -26,6 +26,7 @@ import {
   STAGES,
   storeReport,
   storeStatus,
+  transferProblem,
   totalDebt,
   type Action,
   type AiStrategy,
@@ -1270,7 +1271,25 @@ export class MarketScreen {
             h('div', { class: 'tname' }, e.profile.name, h('small', null, `${ROLE_LABEL[e.profile.role]}・${e.profile.employment === 'full' ? '社員' : 'アルバイト'}`)),
             e.profile.employment !== 'full' ? h('button', { class: 'mini', onclick: () => void this.act({ type: 'promote', employeeId: e.id }, '社員にしました') }, '社員にする') : null,
             others.length > 0 && !e.profile.temp
-              ? h('select', { onchange: (ev: Event) => { const to = (ev.target as HTMLSelectElement).value; if (to) void this.act({ type: 'transferEmployee', employeeId: e.id, toStoreId: to }, '異動しました'); } }, h('option', { value: '' }, '異動…'), others.map((x) => h('option', { value: x.id }, x.name)))
+              ? h(
+                  'select',
+                  {
+                    // 異動は 選ぶ → 異動先 → 確認 → 確定（統合修正 v2.0 HR-001。決まりは会社のタブと同じ transferProblem）
+                    onchange: async (ev: Event) => {
+                      const sel = ev.target as HTMLSelectElement;
+                      const to = sel.value;
+                      sel.value = '';
+                      if (!to) return;
+                      const dest = others.find((x) => x.id === to);
+                      const problem = transferProblem(s, e.id, to);
+                      if (problem) return void toast(this.root, problem, 'warn');
+                      if (!(await confirmDialog(this.root, '異動の確認', `${e.profile.name}さん（${e.profile.employment === 'full' ? '社員' : 'アルバイト'}）を${dest?.name ?? '異動先'}へ異動します。次の営業日から異動先で働きます${e.profile.employment === 'full' ? '' : '（シフトは異動先の営業時間に合わせて直します）'}。${entry.managerId === e.id ? 'この店の店長が空きます。' : ''}`, '異動する', false, 'やめる'))) return;
+                      void this.act({ type: 'transferEmployee', employeeId: e.id, toStoreId: to }, '異動しました');
+                    },
+                  },
+                  h('option', { value: '' }, '異動…'),
+                  others.map((x) => h('option', { value: x.id }, x.name)),
+                )
               : null,
           ),
         ),

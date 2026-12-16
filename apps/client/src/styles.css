@@ -3448,3 +3448,37 @@ details.amenities:not([open]) > :not(summary) { display: none; }
   .pfx-tab { padding: 4px; font-size: 11px; }
   .pfx-againnote { font-size: 9.5px; line-height: 1.25; }
 }
+
+/* ── 統合修正 v2.0 PHASE 2: 発注の取り消し・在庫の処分（INV-001/002）・店舗ごとの従業員と異動（HR-001） ── */
+.pending-row.off .tname { opacity: 0.6; }
+.pend-refund { display: flex; flex-direction: column; align-items: flex-end; min-width: 7.5em; }
+.pend-refund small { color: var(--muted); font-size: 11px; }
+.pending-row .tbtns small.note { flex-basis: 100%; font-size: 11px; }
+.dispose-row.on { background: rgba(255, 120, 100, 0.07); }
+.dispose-pick { flex-direction: row; align-items: center; gap: 8px; cursor: pointer; }
+.dispose-pick input { width: 20px; height: 20px; flex-shrink: 0; }
+.dispose-pick > span { display: flex; flex-direction: column; min-width: 0; }
+.dispose-amt { display: flex; align-items: center; gap: 6px; }
+.dispose-amt .dispose-qty { width: 6.5em; min-width: 0; padding: 6px 8px; font-size: 14px; }
+.dispose-amt .unit { color: var(--muted); font-size: 12px; }
+.dispose-confirm { display: flex; flex-direction: column; gap: 8px; color: var(--text); }
+.dispose-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.dispose-table th { color: var(--muted); font-weight: 600; text-align: right; padding: 4px 3px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.dispose-table td { text-align: right; padding: 5px 3px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.dispose-table th:first-child, .dispose-table td:first-child { text-align: left; white-space: normal; }
+.dispose-table td.bad { color: var(--bad); }
+.staff-store { margin-top: 10px; padding-top: 6px; border-top: 1px solid var(--line2); }
+.staff-store.here .staff-store-head b { color: var(--yellow); }
+.staff-store-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 10px; margin-bottom: 4px; }
+.staff-store-head .here-tag { color: var(--muted); font-weight: 500; margin-left: 4px; }
+.staff-counts { color: var(--muted); font-size: 13px; }
+.staff-row .staff-shift { white-space: normal; line-height: 1.35; }
+.staff-status { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line2); white-space: nowrap; }
+.staff-status.good { color: var(--good); border-color: var(--good); }
+.staff-status.bad { color: var(--bad); border-color: var(--bad); }
+.staff-status.muted { color: var(--muted); }
+.staff-row.on { background: rgba(255, 210, 80, 0.07); }
+.move-pick { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 0 2px; }
+.move-confirm { display: flex; flex-direction: column; gap: 4px; color: var(--text); }
+.move-confirm .move-mgr { gap: 8px; align-items: center; margin-top: 6px; cursor: pointer; }
+.move-confirm .move-mgr input { width: 20px; height: 20px; flex-shrink: 0; }

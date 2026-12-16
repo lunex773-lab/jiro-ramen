@@ -4,14 +4,14 @@
 
 import { DEFAULT_HOURS, hoursProblem } from './hours';
 import { remapShiftsForHours, storeEmployees } from './shift-plan';
-import { dailyWageOf, keepTodayPlan, shiftFor } from './staff';
+import { dailyWageOf, injuredOn, keepTodayPlan, shiftFor, shiftsOf } from './staff';
 import type { StoreHours } from '../types';
 import { BALANCE } from '../data/balance';
 import { INGREDIENTS } from '../data/ingredients';
 import { PROPERTIES, PROPERTY_CANDIDATES } from '../data/properties';
 import { STAGES, staffCapForStage } from '../data/stages';
 import { fillNewStore } from '../state';
-import type { ClosedStore, DayReport, DayStats, Employee, GameState, Id, StoreEntry, StorePolicy } from '../types';
+import type { ClosedStore, DayReport, DayStats, Employee, GameState, Id, ShiftDay, StoreEntry, StorePolicy, TransferRecord } from '../types';
 import { EQUIPMENT } from '../data/equipment';
 import { resaleValue } from './equipment';
 import { clamp, newId } from '../util';
@@ -383,22 +383,109 @@ export function assignManager(s: GameState, ctx: SimCtx, storeId: Id, employeeId
  * （オーナーの指示 2026-11-13「新店舗からでも・従業員の移動も即反映」）。異動先では次の営業日から働く。
  * アルバイトのシフトは、異動先の店の営業時間に合わせて同じ時刻に働くように直す
  */
-export function transferEmployee(s: GameState, ctx: SimCtx, employeeId: Id, toStoreId: Id, asManager = false): { ok: boolean; reason?: string } {
-  if (s.phase !== 'closed') return { ok: false, reason: '閉店後にだけ異動できます' };
+/** 残す異動の記録の数 */
+const TRANSFER_LOG_KEEP = 60;
+
+/** 店ごとの従業員の一覧（統合修正 v2.0 HR-001: 店舗の一覧に社員とアルバイトをまとめる） */
+export interface StoreStaffView {
+  storeId: Id;
+  name: string;
+  active: boolean;
+  /** 店の広さで決まる上限 */
+  cap: number;
+  full: number;
+  part: number;
+  /** 今日だけの短期バイト（異動できない） */
+  temp: number;
+  employees: {
+    id: Id;
+    name: string;
+    role: Employee['profile']['role'];
+    employment: 'full' | 'part';
+    temp: boolean;
+    manager: boolean;
+    /** 今日の勤務の状態（休み・療養中・出勤の予定・勤務中・勤務を終えた） */
+    status: string;
+    /** 今日のシフト（休みは null） */
+    today: ShiftDay | null;
+    /** 曜日ごとのくりかえしのシフト（月=0 … 日=6。休みは null） */
+    week: (ShiftDay | null)[];
+  }[];
+}
+
+export function companyStaffView(s: GameState): StoreStaffView[] {
+  const c = s.company;
+  return c.stores.map((entry) => {
+    const st = storeStatus(s, entry);
+    const active = entry.id === c.activeStoreId;
+    const list = st.employees.map((e) => {
+      const today = shiftFor(e, s.day);
+      const working = active && (s.phase === 'open' || s.phase === 'prep' || s.phase === 'closing') && !!e.ai && today !== null;
+      const status = injuredOn(e, s.day)
+        ? 'けがの療養中'
+        : e.availableFrom !== undefined && s.day < e.availableFrom
+          ? `${e.availableFrom}日目から出勤`
+          : today === null
+            ? '今日は休み'
+            : working
+              ? '勤務中'
+              : s.phase === 'closed' && active
+                ? '今日の勤務は終わり'
+                : '今日は出勤';
+      const week = shiftsOf(e);
+      return {
+        id: e.id,
+        name: e.profile.name,
+        role: e.profile.role,
+        employment: (e.profile.employment === 'full' ? 'full' : 'part') as 'full' | 'part',
+        temp: !!e.profile.temp,
+        manager: entry.managerId === e.id,
+        status,
+        today,
+        week,
+      };
+    });
+    return {
+      storeId: entry.id,
+      name: storeDisplayName(s, entry),
+      active,
+      cap: staffCapForStage(st.stage),
+      full: list.filter((x) => !x.temp && x.employment === 'full').length,
+      part: list.filter((x) => !x.temp && x.employment === 'part').length,
+      temp: list.filter((x) => x.temp).length,
+      employees: list,
+    };
+  });
+}
+
+/** 異動できない理由（できるなら null。画面の確認に使う。決まりは transferEmployee と同じ） */
+export function transferProblem(s: GameState, employeeId: Id, toStoreId: Id, asManager = false): string | null {
+  if (s.phase !== 'closed') return '閉店後にだけ異動できます';
   const c = s.company;
   const to = c.stores.find((x) => x.id === toStoreId);
-  if (!to || (to.id !== c.activeStoreId && !to.snapshot)) return { ok: false, reason: '異動先の店が見つかりません' };
+  if (!to || (to.id !== c.activeStoreId && !to.snapshot)) return '異動先の店が見つかりません';
   const from = c.stores.find((x) => staffOf(s, x).some((e) => e.id === employeeId));
-  if (!from) return { ok: false, reason: '従業員が見つかりません' };
-  if (from.id === to.id) return { ok: false, reason: 'すでにその店の従業員です' };
+  if (!from) return '従業員が見つかりません';
+  if (from.id === to.id) return 'すでにその店の従業員です';
   const e = staffOf(s, from).find((x) => x.id === employeeId)!;
-  if (e.profile.temp) return { ok: false, reason: '短期バイトは異動できません（今日だけ来る人です）' };
-  if (asManager && e.profile.employment !== 'full') return { ok: false, reason: '店長は社員から選びます' };
-  // 異動先の店の広さで決まる上限（オーナーの判断 2026-12-08）
+  if (e.profile.temp) return '短期バイトは異動できません（今日だけ来る人です）';
+  if (asManager && e.profile.employment !== 'full') return '店長は社員から選びます';
   const dest = storeStatus(s, to);
   const cap = staffCapForStage(dest.stage);
-  if (dest.employees.length >= cap) return { ok: false, reason: `${storeDisplayName(s, to)}はもう${cap}人います（店の広さで決まる上限）` };
+  if (dest.employees.length >= cap) return `${storeDisplayName(s, to)}はもう${cap}人います（店の広さで決まる上限）`;
+  return null;
+}
+
+export function transferEmployee(s: GameState, ctx: SimCtx, employeeId: Id, toStoreId: Id, asManager = false): { ok: boolean; reason?: string } {
+  // 閉店後だけ（勤務中の人を動かさない）・異動先の店の広さで決まる上限（オーナーの判断 2026-12-08）など。決まりは transferProblem
+  const problem = transferProblem(s, employeeId, toStoreId, asManager);
+  if (problem) return { ok: false, reason: problem };
+  const c = s.company;
+  const to = c.stores.find((x) => x.id === toStoreId)!;
+  const from = c.stores.find((x) => staffOf(s, x).some((e) => e.id === employeeId))!;
+  const e = staffOf(s, from).find((x) => x.id === employeeId)!;
   // 元の店から外す（店長・店長代理の任命も外す）
+  const wasManager = from.managerId === employeeId;
   if (from.id === c.activeStoreId) s.employees = s.employees.filter((x) => x.id !== employeeId);
   else from.snapshot!.employees = from.snapshot!.employees.filter((x) => x.id !== employeeId);
   if (from.managerId === employeeId) from.managerId = null;
@@ -409,6 +496,21 @@ export function transferEmployee(s: GameState, ctx: SimCtx, employeeId: Id, toSt
   if (to.id === c.activeStoreId) s.employees.push(e);
   else to.snapshot!.employees.push(e);
   if (asManager) to.managerId = e.id;
+  // 異動の記録（統合修正 v2.0 HR-001）
+  const log = (c.transferLog ??= []);
+  log.push({
+    day: s.day,
+    employeeId: e.id,
+    name: e.profile.name,
+    employment: e.profile.employment === 'full' ? 'full' : 'part',
+    fromStoreId: from.id,
+    fromName: storeDisplayName(s, from),
+    toStoreId: to.id,
+    toName: storeDisplayName(s, to),
+    ...(asManager ? { asManager: true } : {}),
+    ...(wasManager ? { wasManager: true } : {}),
+  });
+  if (log.length > TRANSFER_LOG_KEEP) log.splice(0, log.length - TRANSFER_LOG_KEEP);
   notify(s, ctx, `store:move:${e.id}`, 'info', `${e.profile.name}さんを${storeDisplayName(s, from)}から${storeDisplayName(s, to)}へ異動しました${asManager ? '（店長）' : ''}。次の営業日から${storeDisplayName(s, to)}で働きます`);
   return { ok: true };
 }

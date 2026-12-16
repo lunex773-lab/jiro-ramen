@@ -5,7 +5,7 @@ import { BALANCE } from '../data/balance';
 import { EQUIPMENT } from '../data/equipment';
 import { INGREDIENTS } from '../data/ingredients';
 import { PREP_RECIPES } from '../data/prep';
-import type { DayReport, DayStats, GameState, Lot, ManagerForecast, PurchaseRecord } from '../types';
+import type { DayReport, DayStats, Delivery, GameState, InventoryOpRecord, Lot, ManagerForecast, PurchaseRecord } from '../types';
 import { clamp01, newId } from '../util';
 import { cash, recordPL } from './economy';
 import { activeStore } from './company';
@@ -418,6 +418,164 @@ export function placeOrder(s: GameState, ctx: SimCtx, itemId: string, packs: num
   log.push({ day: s.day, itemId, packs, cost, express, by });
   if (log.length > PURCHASE_LOG_KEEP) log.splice(0, log.length - PURCHASE_LOG_KEEP);
   return { ok: true, cost };
+}
+
+// ───────────────────────── 発注の取り消し・在庫の処分（統合修正 v2.0 INV-001/002） ─────────────────────────
+
+/** 残す在庫の操作の記録の数（店ごと） */
+const INVENTORY_LOG_KEEP = 60;
+
+function logInventoryOp(s: GameState, r: InventoryOpRecord): void {
+  const log = (s.inventoryLog ??= []);
+  log.push(r);
+  if (log.length > INVENTORY_LOG_KEEP) log.splice(0, log.length - INVENTORY_LOG_KEEP);
+}
+
+/** 発注を取り消したときに返す額（オーナーの判断 Q10: 納品前は全額。発注のときに払った額と同じ式） */
+export function deliveryRefund(d: Pick<Delivery, 'qty' | 'unitCost'>): number {
+  return Math.round(d.unitCost * d.qty);
+}
+
+/** 届く前の発注（画面の一覧）。取り消せるか・返す額・いつ届くか */
+export interface PendingDeliveryView {
+  id: string;
+  itemId: string;
+  name: string;
+  qty: number;
+  packs: number;
+  unit: string;
+  refund: number;
+  express: boolean;
+  /** 届く予定（「今日 ○分後」「明日の朝」） */
+  arrive: string;
+  cancellable: boolean;
+  reason: string | null;
+}
+
+/** 発注を取り消せない理由（取り消せるなら null） */
+export function cancelDeliveryProblem(s: GameState, d: Delivery | undefined): string | null {
+  if (!d) return 'その発注はもうありません（届いたか、取り消し済みです）';
+  if (s.phase === 'bankrupt') return '破産しています';
+  if (d.arriveAt !== null && d.arriveDay === s.day && s.t >= d.arriveAt) return 'もう届いています（届いた食材は「在庫の処分」で処分できます）';
+  return null;
+}
+
+export function pendingDeliveries(s: GameState): PendingDeliveryView[] {
+  return s.deliveries.map((d) => {
+    const def = INGREDIENTS[d.itemId];
+    const reason = cancelDeliveryProblem(s, d);
+    const express = d.arriveAt !== null;
+    const left = express ? Math.max(0, Math.ceil((d.arriveAt! - s.t) / 60)) : 0;
+    return {
+      id: d.id,
+      itemId: d.itemId,
+      name: def?.name ?? d.itemId,
+      qty: d.qty,
+      packs: def && def.packQty > 0 ? Math.round((d.qty / def.packQty) * 100) / 100 : d.qty,
+      unit: def?.unit ?? '',
+      refund: deliveryRefund(d),
+      express,
+      arrive: express ? (d.arriveDay === s.day ? `今日（あと約${left}分）` : `${d.arriveDay}日目`) : d.arriveDay <= s.day + 1 ? '次の日の朝' : `${d.arriveDay}日目の朝`,
+      cancellable: reason === null,
+      reason,
+    };
+  });
+}
+
+/**
+ * 届く前の発注を 1 件取り消す（INV-001。発注単位）。払った額を全額返し、記録を残す。
+ * 返金は仕入れ（purchase）の入金として記録する（同じ日の仕入れの P/L からも引く）。市場の確かめは、返金が届く前の荷物の値打ちまでかを見る
+ */
+export function cancelDelivery(s: GameState, ctx: SimCtx, deliveryId: string): { ok: boolean; reason?: string; refund?: number } {
+  const d = s.deliveries.find((x) => x.id === deliveryId);
+  const problem = cancelDeliveryProblem(s, d);
+  if (problem) return { ok: false, reason: problem };
+  const def = INGREDIENTS[d!.itemId];
+  const refund = deliveryRefund(d!);
+  const express = d!.arriveAt !== null;
+  s.deliveries = s.deliveries.filter((x) => x !== d);
+  const packs = def && def.packQty > 0 ? Math.round(d!.qty / def.packQty) : d!.qty;
+  if (refund > 0) {
+    cash(s, 'purchase', refund, `${def?.name ?? d!.itemId} ×${packs}${express ? '（当日便）' : ''}の発注の取り消し（返金）`, `cancel:${d!.id}`);
+    recordPL(s, 'purchases', -refund);
+  }
+  logInventoryOp(s, { day: s.day, kind: 'cancel', itemId: d!.itemId, qty: d!.qty, amount: refund, express });
+  emit(ctx, { type: 'order', text: `${def?.name ?? d!.itemId}の発注を取り消し`, value: -refund });
+  return { ok: true, refund };
+}
+
+/** 在庫の処分の見積もり（INV-002。処分前の確認に出す） */
+export interface DisposePreview {
+  itemId: string;
+  name: string;
+  unit: string;
+  /** 今の在庫・処分する量・処分後の在庫 */
+  have: number;
+  qty: number;
+  after: number;
+  /** 回収（既存の決まり: 廃棄は回収なし。オーナーの判断 Q10） */
+  recovery: number;
+  /** 損失（処分する分の仕入れ値。期限の近い分から処分する） */
+  loss: number;
+}
+
+/** 処分する順（期限の近い分から。使うときと同じ順） */
+function lotsForDisposal(s: GameState, itemId: string): Lot[] {
+  return s.inventory.filter((l) => l.itemId === itemId).sort((a, b) => a.expiresDay - b.expiresDay || a.createdDay - b.createdDay);
+}
+
+export function disposePreview(s: GameState, itemId: string, qty: number): DisposePreview | null {
+  const def = INGREDIENTS[itemId];
+  const have = stockOf(s, itemId);
+  if (have <= 0) return null;
+  const q = Math.min(have, Math.max(0, qty));
+  let left = q;
+  let loss = 0;
+  for (const l of lotsForDisposal(s, itemId)) {
+    if (left <= 1e-9) break;
+    const take = Math.min(l.qty, left);
+    loss += take * l.unitCost;
+    left -= take;
+  }
+  return { itemId, name: def?.name ?? itemId, unit: def?.unit ?? '', have, qty: q, after: Math.max(0, have - q), recovery: 0, loss: Math.round(loss) };
+}
+
+/**
+ * 在庫を処分する（INV-002。1 品でも、まとめてでも）。期限の近い分から捨て、損失（仕入れ値）を廃棄に入れる。回収は 0 円。
+ * 量は在庫より多ければ断る（全部なら在庫の量をそのまま）。記録を残す
+ */
+export function disposeStock(s: GameState, ctx: SimCtx, items: { itemId: string; qty: number }[]): { ok: boolean; reason?: string; loss?: number } {
+  if (s.phase === 'bankrupt') return { ok: false, reason: '破産しています' };
+  if (!Array.isArray(items) || items.length === 0 || items.length > 40) return { ok: false, reason: '処分する食材を選んでください' };
+  const seen = new Set<string>();
+  for (const it of items) {
+    if (!it || typeof it.itemId !== 'string' || !Number.isFinite(it.qty) || it.qty <= 0) return { ok: false, reason: '処分する量が不正です' };
+    if (seen.has(it.itemId)) return { ok: false, reason: '同じ食材が 2 回あります' };
+    seen.add(it.itemId);
+    const have = stockOf(s, it.itemId);
+    if (have <= 0) return { ok: false, reason: `${INGREDIENTS[it.itemId]?.name ?? it.itemId}の在庫がありません` };
+    if (it.qty > have + 1e-6) return { ok: false, reason: `${INGREDIENTS[it.itemId]?.name ?? it.itemId}の在庫（${Math.round(have * 100) / 100}）より多くは処分できません` };
+  }
+  let total = 0;
+  for (const it of items) {
+    const have = stockOf(s, it.itemId);
+    const qty = Math.min(have, it.qty);
+    let left = qty;
+    let loss = 0;
+    for (const l of lotsForDisposal(s, it.itemId)) {
+      if (left <= 1e-9) break;
+      const take = Math.min(l.qty, left);
+      l.qty -= take;
+      left -= take;
+      loss += take * l.unitCost;
+    }
+    s.inventory = s.inventory.filter((l) => l.qty > 1e-6);
+    discardWaste(s, ctx, it.itemId, qty, loss, '手動で処分');
+    noteDisposed(s, it.itemId, qty);
+    logInventoryOp(s, { day: s.day, kind: 'dispose', itemId: it.itemId, qty, amount: Math.round(loss) });
+    total += loss;
+  }
+  return { ok: true, loss: Math.round(total) };
 }
 
 /** 保存期間の上限の余裕 */

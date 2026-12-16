@@ -15,7 +15,7 @@ export const ACTION_TYPES = [
   'sellEquipment', 'repair', 'maintenance', 'place', 'store', 'buySeat', 'seatOffset', 'buyBowls', 'hire', 'hireTemp',
   'fire', 'setRole', 'setPriority', 'setShift', 'setRestDays', 'setDateShift', 'appointDeputy', 'finalizeDay', 'setAutoOrderMode', 'setAutoOrderItem', 'promote', 'promoteLeader', 'setPrepTarget', 'setPrepPlan', 'setPrepSchedule', 'answerRequest', 'expand', 'setPrice', 'pauseMenu', 'takeLoan', 'payArrears', 'rename', 'renameStore', 'giveUp',
   'accidentReset', 'openStore', 'setStoreLocation', 'enterStore', 'assignManager', 'setStoreSuspended', 'transferEmployee', 'setStorePolicy', 'setStoreHours', 'autoShifts', 'setCompanyPolicy',
-  'buildAmenity', 'removeAmenity', 'closeStore', 'takeFromWarehouse', 'buyShelter',
+  'buildAmenity', 'removeAmenity', 'closeStore', 'takeFromWarehouse', 'buyShelter', 'cancelDelivery', 'disposeStock',
 ] as const satisfies readonly ActionType[];
 
 /**
@@ -160,6 +160,12 @@ const RULES: Record<AcceptedActionType, FieldRules> = {
   openShop: {},
   nextDay: {},
   orderStock: { itemId: isId, packs: isIntIn(1, 50), express: isBool },
+  // 届く前の発注の取り消し・在庫の処分（統合修正 v2.0 INV-001/002。中身は core で確かめる）
+  cancelDelivery: { deliveryId: isId },
+  disposeStock: {
+    items: (v: unknown) =>
+      Array.isArray(v) && v.length >= 1 && v.length <= 40 && v.every((x) => isObj(x) && Object.keys(x).length === 2 && isId(x.itemId) && isNum(x.qty) && (x.qty as number) > 0 && (x.qty as number) <= 1_000_000_000),
+  },
   // core は itemId の存在を確かめずに autoOrder に書き込むため、ここで食材IDに限定する（状態の肥大化を防ぐ）
   setAutoOrder: { itemId: isIngredient, qty: isNum },
   buyEquipment: { equipType: isId, autoPlace: optBool },
