@@ -1345,6 +1345,17 @@ details.help:not([open]) > .help-body { display: none; }
 .sched-cell { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); }
 .sched-cell .select { width: 100%; min-height: 36px; }
 .plan-meter { display: flex; align-items: center; gap: 6px; min-width: 110px; }
+/* 仕込みの台ごとの状態（統合修正 v2.0 FIX-002） */
+.pstate { flex: 0 0 auto; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.pstate.preparing { color: #1a1407; background: var(--yellow); border-color: var(--yellow); }
+.pstate.completed { color: var(--good); border-color: var(--good); }
+.pstate.blocked { color: var(--warn); border-color: var(--warn); }
+.pstate.out_of_service { color: var(--bad); border-color: var(--bad); }
+.slot.pstate-line { font-weight: 700; }
+.slot.pstate-line.preparing { color: var(--yellow); }
+.slot.pstate-line.completed { color: var(--good); }
+.slot.pstate-line.blocked { color: var(--warn); }
+.slot.pstate-line.out_of_service { color: var(--bad); }
 .plan-meter .mbar { flex: 1; }
 .prep-amount-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .prep-amount-row .chips { display: flex; gap: 4px; flex-wrap: wrap; }

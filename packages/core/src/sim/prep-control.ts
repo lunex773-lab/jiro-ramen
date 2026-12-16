@@ -7,10 +7,12 @@ import { INGREDIENTS } from '../data/ingredients';
 import { PREP_RECIPES, type PrepRecipe } from '../data/prep';
 import type { Equipment, GameState } from '../types';
 import { SEC_PER_MIN } from './hours';
+import { clamp01 } from '../util';
 import { weekdayOf } from './staff';
 import { forecastDay, stockOf } from './inventory';
-import { prepHave, prepPerBowl, prepQtyMax, prepTargetItems } from './employees';
-import { isUnlocked } from './equipment';
+import { inProcessOutput, prepHave, prepPerBowl, prepQtyMax, prepStationUses, prepTargetItems, restockTarget } from './employees';
+import { defOf, effectiveSpeed, isUnlocked, isUsable } from './equipment';
+import { EQUIPMENT } from '../data/equipment';
 
 /** 選べる倍率（レシピにないときは 1 だけ） */
 export function prepScales(r: PrepRecipe): number[] {
@@ -42,17 +44,20 @@ export function prepAmountText(r: PrepRecipe, mult = 1): string {
   return `${(d?.name ?? o.itemId).replace(/（.*）/, '')} ${Math.round(o.qty * mult).toLocaleString('ja-JP')}${d?.unit ?? ''}`;
 }
 
-/** 材料が足りて、寸胴に入る、いちばん大きい倍率（なければ null） */
-export function maxPossibleMult(s: GameState, r: PrepRecipe, e: Equipment | null, capacity = Infinity): number | null {
-  const ok = prepScales(r).filter((m) => prepInputs(r, m).every((i) => stockOf(s, i.itemId) >= i.qty - 1e-9) && (!r.soupL || !e || e.soupL + r.soupL * m <= capacity + 1e-6));
+/**
+ * 材料が足りて、寸胴に入る、いちばん大きい倍率（なければ null）。
+ * reserved: ほかの台で作業中・向かっている途中の仕込みが使う材料（まだ在庫から引いていない。FIX-002）
+ */
+export function maxPossibleMult(s: GameState, r: PrepRecipe, e: Equipment | null, capacity = Infinity, reserved?: Record<string, number>): number | null {
+  const ok = prepScales(r).filter((m) => prepInputs(r, m).every((i) => stockOf(s, i.itemId) - (reserved?.[i.itemId] ?? 0) >= i.qty - 1e-9) && (!r.soupL || !e || e.soupL + r.soupL * m <= capacity + 1e-6));
   return ok.length > 0 ? Math.max(...ok) : null;
 }
 
 /**
  * 店員が仕込むときの倍率: 足りない分（できた品の量）をまかなえるいちばん小さい倍率。材料・寸胴の空きで足りなければ、できるいちばん大きい倍率
  */
-export function staffPrepMult(s: GameState, r: PrepRecipe, deficit: number, e: Equipment | null, capacity = Infinity): number {
-  const max = maxPossibleMult(s, r, e, capacity);
+export function staffPrepMult(s: GameState, r: PrepRecipe, deficit: number, e: Equipment | null, capacity = Infinity, reserved?: Record<string, number>): number {
+  const max = maxPossibleMult(s, r, e, capacity, reserved);
   if (max === null) return 1;
   const out = r.soupL ?? r.outputs[0]?.qty ?? 0;
   const perUnit = r.id === 'braise_pork' ? out * (PREP_RECIPES.slice_pork?.outputs[0]?.qty ?? 18) : out;
@@ -161,5 +166,132 @@ export function prepPlanProgress(s: GameState): { itemId: string; plan: number; 
   return Object.entries(p.items).map(([itemId, plan]) => {
     const have = prepHave(s, itemId);
     return { itemId, plan, have, ratio: plan > 0 ? Math.min(1, have / plan) : 1 };
+  });
+}
+
+// ───────────────── 仕込みの台ごとの状態（統合修正 v2.0 FIX-002） ─────────────────
+
+/** 仕込みの台の状態: 待機・仕込み中・完了・材料不足・使用不能 */
+export type PrepStationState = 'IDLE' | 'PREPARING' | 'COMPLETED' | 'BLOCKED' | 'OUT_OF_SERVICE';
+
+export const PREP_STATION_STATE_LABEL: Record<PrepStationState, string> = {
+  IDLE: '待機',
+  PREPARING: '仕込み中',
+  COMPLETED: '完了',
+  BLOCKED: '材料不足',
+  OUT_OF_SERVICE: '使用不能',
+};
+
+/** 仕込みに使う設備の役割（仕込み台・煮込み鍋・野菜ゆで釜・寸胴・製麺機） */
+export const PREP_STATION_ROLES: readonly string[] = ['prep', 'pot', 'veg', 'soup', 'noodle_maker'];
+
+/** 仕込みが終わってから「完了」を見せる時間（営業の秒） */
+export const PREP_DONE_SHOW_SEC = 20;
+
+export interface PrepStationView {
+  id: string;
+  /** 台の名前（同じ種類が2台以上なら番号をつける: 仕込み台 1・仕込み台 2） */
+  name: string;
+  role: string;
+  state: PrepStationState;
+  recipeId: string | null;
+  recipeName: string | null;
+  /** 担当（作業している人、または向かっている人） */
+  actorId: string | null;
+  actorName: string | null;
+  /** 担当が向かっている途中 */
+  heading: boolean;
+  /** 進み具合 0..1（仕込み中だけ） */
+  progress: number | null;
+  /** 残りの秒（仕込み中だけ） */
+  remainSec: number | null;
+  /** 材料不足・使用不能のわけ */
+  reason: string | null;
+}
+
+/** 店員が補充を考えるときの手元の量（人が付きっきりの仕込みは在庫だけ、鍋などの工程は工程中の分も。仕事の作り方と同じ数え方） */
+function needHave(s: GameState, r: PrepRecipe): number {
+  const item = r.restockBelow!.itemId;
+  if (r.kind === 'hold') return stockOf(s, item);
+  return stockOf(s, item) + inProcessOutput(s, item) + (item === 'buta' ? stockOf(s, 'pork_block') * (PREP_RECIPES.slice_pork?.outputs[0]?.qty ?? 18) : 0);
+}
+
+/** 台が仕込みを求められているのに、材料が足りずにできないとき、その足りない材料の名前（なければ null） */
+function blockedReason(s: GameState, e: Equipment, role: string): string | null {
+  const needed: PrepRecipe[] = [];
+  for (const r of Object.values(PREP_RECIPES)) {
+    if (r.station !== role || (r.unlock && !s.career.unlocked.includes(r.unlock))) continue;
+    if (r.soupL) {
+      if (e.soupL < 8) needed.push(r);
+    } else if (r.restockBelow && needHave(s, r) < restockTarget(s, r)) needed.push(r);
+  }
+  if (needed.length === 0) return null;
+  const cap = defOf(e).capacity;
+  if (needed.some((r) => maxPossibleMult(s, r, e, cap) !== null)) return null;
+  const r = needed[0]!;
+  const least = Math.min(...prepScales(r));
+  const short = prepInputs(r, least).filter((i) => stockOf(s, i.itemId) < i.qty - 1e-9).map((i) => (INGREDIENTS[i.itemId]?.name ?? i.itemId).replace(/（.*）/, ''));
+  return short.length > 0 ? `${r.name}の${short.join('・')}が足りません` : `${r.name}ができません`;
+}
+
+/**
+ * 仕込みの台ごとの状態（FIX-002）。台は互いに独立していて、仕込み台Aが作業中でも、ほかの台は同時に仕込める。
+ * 状態の決め方: 使えない（故障・修理中）→ 使用不能 / 人が作業中・鍋などが工程中 → 仕込み中 / 少し前に終わった → 完了 /
+ * 求められているのに材料が足りない → 材料不足 / それ以外 → 待機（担当が向かっている途中なら担当の名前を出す）
+ */
+export function prepStationViews(s: GameState): PrepStationView[] {
+  const placed = s.equipment.filter((e) => e.placed && PREP_STATION_ROLES.includes(EQUIPMENT[e.type]?.role ?? ''));
+  const uses = prepStationUses(s);
+  const nameOf = (actorId: string): string | null => {
+    const p = s.players.find((x) => x.id === actorId);
+    if (p) return p.name;
+    const e = s.employees.find((x) => x.id === actorId);
+    return e ? `${e.profile.name}さん` : null;
+  };
+  const count: Record<string, number> = {};
+  for (const e of placed) count[e.type] = (count[e.type] ?? 0) + 1;
+  const seen: Record<string, number> = {};
+  return placed.map((e) => {
+    const def = EQUIPMENT[e.type]!;
+    seen[e.type] = (seen[e.type] ?? 0) + 1;
+    const name = count[e.type]! > 1 ? `${def.name.replace(/（.*）/, '')} ${seen[e.type]}` : def.name.replace(/（.*）/, '');
+    const base: PrepStationView = { id: e.id, name, role: def.role, state: 'IDLE', recipeId: null, recipeName: null, actorId: null, actorName: null, heading: false, progress: null, remainSec: null, reason: null };
+    if (!isUsable(e)) return { ...base, state: 'OUT_OF_SERVICE', reason: e.status === 'repairing' ? '修理中' : '故障中（修理を依頼してください）' };
+    if (e.process) {
+      const r = PREP_RECIPES[e.process.recipeId];
+      const sp = Math.max(0.3, effectiveSpeed(e));
+      return {
+        ...base,
+        state: 'PREPARING',
+        recipeId: e.process.recipeId,
+        recipeName: r?.name ?? '工程',
+        progress: clamp01(e.process.elapsed / Math.max(1e-9, e.process.duration)),
+        remainSec: Math.max(0, Math.ceil((e.process.duration - e.process.elapsed) / sp)),
+      };
+    }
+    const working = uses.find((u) => u.stationId === e.id && u.working);
+    if (working) {
+      const a = [...s.players, ...s.employees].find((x) => x.id === working.actorId);
+      const w = a?.work;
+      return {
+        ...base,
+        state: 'PREPARING',
+        recipeId: working.recipeId,
+        recipeName: PREP_RECIPES[working.recipeId]?.name ?? '仕込み',
+        actorId: working.actorId,
+        actorName: nameOf(working.actorId),
+        progress: w ? clamp01(w.progress / Math.max(1e-9, w.duration)) : null,
+        remainSec: w ? Math.max(0, Math.ceil(w.duration - w.progress)) : null,
+      };
+    }
+    const heading = uses.find((u) => u.stationId === e.id && !u.working);
+    const assigned = heading ? { recipeId: heading.recipeId, recipeName: PREP_RECIPES[heading.recipeId]?.name ?? '仕込み', actorId: heading.actorId, actorName: nameOf(heading.actorId), heading: true } : {};
+    if (e.prepDone && s.t - e.prepDone.t >= 0 && s.t - e.prepDone.t <= PREP_DONE_SHOW_SEC && !heading) {
+      return { ...base, state: 'COMPLETED', recipeId: e.prepDone.recipeId, recipeName: PREP_RECIPES[e.prepDone.recipeId]?.name ?? '仕込み' };
+    }
+    if (heading) return { ...base, ...assigned };
+    const why = blockedReason(s, e, def.role);
+    if (why) return { ...base, state: 'BLOCKED', reason: why };
+    return base;
   });
 }

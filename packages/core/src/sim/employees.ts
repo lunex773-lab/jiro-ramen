@@ -3,20 +3,21 @@
 // 同じ仕事は予約（taskId）で一人だけが担当する。担当者が離脱した仕事は予約が外れ、他の人が引き継げる。
 
 import { openDurationOf } from './hours';
-import { maxPossibleMult, prepPlanQty, prepScheduleMult, staffPrepMult } from './prep-control';
+import { maxPossibleMult, prepInputs, prepPlanQty, prepScheduleMult, staffPrepMult } from './prep-control';
 import { actingManager } from './store-manager';
 import { authorityOf, noteManagerAbsence, pruneDeputies } from './deputy';
 import { hasDuty } from '../data/staff-roles';
 import { BALANCE } from '../data/balance';
 import { EQUIPMENT } from '../data/equipment';
 import { GIVEN_NAMES, SURNAMES } from '../data/names';
-import { PREP_RECIPES } from '../data/prep';
+import { PREP_RECIPES, type PrepRecipe } from '../data/prep';
 import { staffCapForStage } from '../data/stages';
 import { equipmentCenter, stageOf } from '../geometry';
 import { findPath, isNarrowAt } from '../nav';
 import type {
   Candidate,
   Employee,
+  Equipment,
   EmployeeProfile,
   EmployeeRole,
   EmployeeSkills,
@@ -668,45 +669,8 @@ export function buildTasks(s: GameState): Task[] {
       if (c.state === 'smoking' && c.smoke && !c.smoke.warned && c.path.length === 0 && c.smoke.until > 0) add('smoke', `smoke:${c.id}`, [step(c.id, 'smoke_warn')]);
     }
     // ── 仕込み ──
-    for (const r of Object.values(PREP_RECIPES)) {
-      if (r.unlock && !s.career.unlocked.includes(r.unlock)) continue;
-      const stations = s.equipment.filter((e) => e.placed && EQUIPMENT[e.type]?.role === r.station && isUsable(e));
-      if (stations.length === 0) continue;
-      // 材料が足りる量があるか（量を選べるレシピは、少ない量なら作れることがある）
-      if (maxPossibleMult(s, r, null) === null) continue;
-      if (r.soupL) {
-        for (const pot of stations) {
-          if (pot.process) continue;
-          if (pot.soupL >= 8) continue;
-          const room = defOf(pot).capacity - pot.soupL;
-          const m = staffPrepMult(s, r, room, pot, defOf(pot).capacity);
-          if (pot.soupL + r.soupL * m > defOf(pot).capacity + 1e-6) continue;
-          add(pot.soupL < 3 ? 'prepUrgent' : 'prep', `prep:${r.id}:${pot.id}`, [step(pot.id, `prep:${r.id}`, m !== 1 ? { mult: m } : null)]);
-        }
-        continue;
-      }
-      if (!r.restockBelow) continue;
-      const item = r.restockBelow.itemId;
-      const target = restockTarget(s, r);
-      let have = stockOf(s, item);
-      if (r.kind === 'process') {
-        // 工程中の分も在庫とみなす（豚は、煮込み中・煮込み済みのブロックを切ったあとの枚数で数える）
-        have += inProcessOutput(s, item);
-        if (r.id === 'braise_pork') have += stockOf(s, 'pork_block') * BUTA_PER_BLOCK;
-      }
-      if (have >= target) continue;
-      const st = stations.find((e) => !e.process || r.kind === 'hold');
-      if (!st) continue;
-      // 足りない分に合う量で仕込む（オーナーの指示 2026-11-12: 量を選べる。店員は計画・目安との差で決める）
-      const m = staffPrepMult(s, r, target - have, st);
-      const ps = step(st.id, `prep:${r.id}`, m !== 1 ? { mult: m } : null);
-      // 切れる寸前ほど優先度を上げる（盛り付けに必要な量を切ったら調理より先に補充）
-      const ratio = have / target;
-      const minNeed = MIN_FOR_BOWL[item] ?? 0;
-      if (stockOf(s, item) < minNeed && r.id !== 'braise_pork') add('prepUrgent', `prep:${r.id}`, [ps], 30);
-      else if (ratio < 0.4) add('prepUrgent', `prep:${r.id}`, [ps], Math.round((0.4 - ratio) * 40));
-      else add('prep', `prep:${r.id}`, [ps], Math.round((1 - ratio) * 20));
-    }
+    // 統合修正 v2.0 FIX-002（仕込み台の並列稼働）: 台ごとに独立して仕事を作る（prepTaskPlan）
+    for (const p of prepTaskPlan(s)) add(p.kind, p.key, [p.step], p.bonus);
   }
 
   // ── 清掃・洗い場 ──
@@ -780,6 +744,188 @@ export function taskScore(e: Employee, t: Task, isManager = false): number {
   // ただし、できた丼の提供・クレームなど客の対応よりは先にしない（じろ2）
   const base = isManager && t.kind === 'prepUrgent' ? Math.min(t.priority + BALANCE.storeManager.urgentPrepBonus, CUSTOMER_FIRST - 1) : t.priority;
   return base + override - dist(e.pos, t.at) * 2;
+}
+
+// ───────────────────────── 仕込みの台（FIX-002） ─────────────────────────
+
+/** 仕込みの台を使っている人（作業中か、仕込みのために向かっている途中）。材料はまだ在庫から引いていない */
+export interface PrepUse {
+  stationId: string;
+  actorId: string;
+  recipeId: string;
+  mult: number;
+  /** true: 台で作業中 / false: 向かっている途中 */
+  working: boolean;
+}
+
+function multOfArgs(args: TaskStep['args'] | undefined): number {
+  const m = args?.mult;
+  return typeof m === 'number' && Number.isFinite(m) && m > 0 ? m : 1;
+}
+
+/** 仕込みの台を使っている人の一覧（プレイヤーの作業・従業員の作業・従業員が向かっている途中） */
+export function prepStationUses(s: GameState): PrepUse[] {
+  const out: PrepUse[] = [];
+  for (const a of [...s.players, ...s.employees]) {
+    if (a.work?.verb.startsWith('prep:')) out.push({ stationId: a.work.targetId, actorId: a.id, recipeId: a.work.verb.slice(5), mult: multOfArgs(a.work.args), working: true });
+  }
+  for (const e of s.employees) {
+    if (e.work || !e.ai.taskId?.startsWith('prep:')) continue;
+    const st = e.ai.steps.find((x) => x.verb.startsWith('prep:'));
+    if (st) out.push({ stationId: st.targetId, actorId: e.id, recipeId: st.verb.slice(5), mult: multOfArgs(st.args), working: false });
+  }
+  return out;
+}
+
+/** ほかの従業員・プレイヤーがその台で仕込みをしている（向かっている途中を含む） */
+export function prepStationTaken(s: GameState, stationId: string, except: string): boolean {
+  for (const a of [...s.players, ...s.employees]) {
+    if (a.id === except) continue;
+    if (a.work?.targetId === stationId && a.work.verb.startsWith('prep:')) return true;
+  }
+  for (const e of s.employees) {
+    if (e.id === except || e.work || !e.ai.taskId?.startsWith('prep:')) continue;
+    if (e.ai.steps.some((x) => x.targetId === stationId && x.verb.startsWith('prep:'))) return true;
+  }
+  return false;
+}
+
+/** その仕込みで、補充の目安の品（itemId）がどれだけできるか（豚を煮込むは、切ったあとの枚数で数える） */
+function prepOutputFor(r: PrepRecipe, mult: number, itemId: string): number {
+  let n = 0;
+  for (const o of r.outputs) {
+    if (o.itemId === itemId) n += o.qty * mult;
+    else if (itemId === 'buta' && o.itemId === 'pork_block') n += o.qty * mult * BUTA_PER_BLOCK;
+  }
+  return n;
+}
+
+/** 仕込みの仕事 1 つ（台ごと） */
+interface PrepTaskPlan {
+  kind: 'prep' | 'prepUrgent';
+  key: string;
+  step: TaskStep;
+  bonus: number;
+}
+
+/**
+ * 仕込みの仕事を台ごとに作る（統合修正 v2.0 FIX-002）。
+ * 前はレシピごとに仕事を1つだけ作り、台はいつも最初の1台を選んでいたため、仕込み台が何台あっても1台しか使われなかった
+ * （豚を切る・ニンニクを刻むが同じ台を取り合い、同じレシピは1人ずつ）。今は、空いている台（誰も使っていない・向かっていない・
+ * 工程中でない・使える）に、足りない量に応じて仕事を割り当てる。品ごとに1台ずつ順に（切れそうな品から）割り当て、
+ * まだ足りなければ次の台にも割り当てる。作業中・向かっている途中の仕込みの出来上がりと材料は見込みに入れ、作りすぎ・材料の取り合いをしない。
+ * 仕事の鍵は「レシピ:台」なので、同じレシピでも台が違えば別の人が同時にできる
+ */
+export function prepTaskPlan(s: GameState): PrepTaskPlan[] {
+  const out: PrepTaskPlan[] = [];
+  const uses = prepStationUses(s);
+  const usedSt = new Set(uses.map((u) => u.stationId));
+  // 作業中・向かっている途中の仕込みの材料（まだ在庫から引いていない）。ここで割り当てた分も足していく
+  const reserved: Record<string, number> = {};
+  const reserve = (r: PrepRecipe, mult: number) => {
+    for (const i of prepInputs(r, mult)) reserved[i.itemId] = (reserved[i.itemId] ?? 0) + i.qty;
+  };
+  for (const u of uses) {
+    const r = PREP_RECIPES[u.recipeId];
+    if (r) reserve(r, u.mult);
+  }
+  const taken = new Set<string>();
+  const freeStations = (role: string): Equipment[] =>
+    s.equipment.filter((e) => e.placed && EQUIPMENT[e.type]?.role === role && isUsable(e) && !e.process && !usedSt.has(e.id) && !taken.has(e.id));
+  const unlocked = (r: PrepRecipe) => !r.unlock || s.career.unlocked.includes(r.unlock);
+
+  // スープ（寸胴ごと。減った寸胴に炊き足す）
+  for (const r of Object.values(PREP_RECIPES)) {
+    if (!r.soupL || !unlocked(r)) continue;
+    for (const pot of freeStations(r.station)) {
+      if (pot.soupL >= 8) continue;
+      const room = defOf(pot).capacity - pot.soupL;
+      if (maxPossibleMult(s, r, pot, defOf(pot).capacity, reserved) === null) continue;
+      const m = staffPrepMult(s, r, room, pot, defOf(pot).capacity, reserved);
+      if (pot.soupL + r.soupL * m > defOf(pot).capacity + 1e-6) continue;
+      taken.add(pot.id);
+      reserve(r, m);
+      out.push({ kind: pot.soupL < 3 ? 'prepUrgent' : 'prep', key: `prep:${r.id}:${pot.id}`, step: { targetId: pot.id, verb: `prep:${r.id}`, args: m !== 1 ? { mult: m } : null }, bonus: 0 });
+    }
+  }
+
+  // 補充（品ごと。同じ品を作るレシピ（ヤサイをゆでる・もやしだけゆでる）はまとめて、前にあるレシピから選ぶ）
+  interface Group {
+    item: string;
+    role: string;
+    kind: PrepRecipe['kind'];
+    recipes: PrepRecipe[];
+    /** 手元の量（今までの数え方）＋ 作業中・向かっている途中・ここで割り当てた同じ品の仕込みの出来上がり */
+    have: number;
+    /** 作業中・向かっている途中・ここで割り当てた分 */
+    coming: number;
+  }
+  const groups = new Map<string, Group>();
+  for (const r of Object.values(PREP_RECIPES)) {
+    if (r.soupL || !r.restockBelow || !unlocked(r)) continue;
+    const key = `${r.kind}:${r.station}:${r.restockBelow.itemId}`;
+    let g = groups.get(key);
+    if (!g) {
+      const item = r.restockBelow.itemId;
+      let have = stockOf(s, item);
+      // 工程中の分も在庫とみなす（豚は、煮込み中・煮込み済みのブロックを切ったあとの枚数で数える）
+      if (r.kind === 'process') {
+        have += inProcessOutput(s, item);
+        if (item === 'buta') have += stockOf(s, 'pork_block') * BUTA_PER_BLOCK;
+      }
+      g = { item, role: r.station, kind: r.kind, recipes: [], have, coming: 0 };
+      groups.set(key, g);
+    }
+    g.recipes.push(r);
+  }
+  for (const g of groups.values()) {
+    for (const u of uses) {
+      const r = PREP_RECIPES[u.recipeId];
+      if (!r || r.kind !== g.kind || r.station !== g.role || r.restockBelow?.itemId !== g.item) continue;
+      const n = prepOutputFor(r, u.mult, g.item);
+      g.have += n;
+      g.coming += n;
+    }
+  }
+  const targetOf = (r: PrepRecipe) => restockTarget(s, r);
+  // 切れそうな品から（手元 ÷ 目安 が小さい順）
+  const order = [...groups.values()].sort((a, b) => a.have / Math.max(1e-9, targetOf(a.recipes[0]!)) - b.have / Math.max(1e-9, targetOf(b.recipes[0]!)));
+  for (let more = true; more; ) {
+    more = false;
+    for (const g of order) {
+      const stations = freeStations(g.role);
+      if (stations.length === 0) continue;
+      // 目安に届いていなくて、材料が足りる（ほかの台の分を引いて）レシピ
+      let pick: { r: PrepRecipe; target: number } | null = null;
+      for (const r of g.recipes) {
+        const target = targetOf(r);
+        if (g.have >= target) continue;
+        if (maxPossibleMult(s, r, null, Infinity, reserved) === null) continue;
+        pick = { r, target };
+        break;
+      }
+      if (!pick) continue;
+      const { r, target } = pick;
+      const st = stations[0]!;
+      // 足りない分に合う量で仕込む（オーナーの指示 2026-11-12: 量を選べる。店員は計画・目安との差で決める）
+      const m = staffPrepMult(s, r, target - g.have, st, Infinity, reserved);
+      const step: TaskStep = { targetId: st.id, verb: `prep:${r.id}`, args: m !== 1 ? { mult: m } : null };
+      const key = `prep:${r.id}:${st.id}`;
+      // 切れる寸前ほど優先度を上げる（盛り付けに必要な量を切ったら調理より先に補充）。ほかの台で作っている分は、もう補充に向かっているとみなす
+      const ratio = g.have / target;
+      const minNeed = MIN_FOR_BOWL[g.item] ?? 0;
+      if (stockOf(s, g.item) + g.coming < minNeed && r.id !== 'braise_pork') out.push({ kind: 'prepUrgent', key, step, bonus: 30 });
+      else if (ratio < 0.4) out.push({ kind: 'prepUrgent', key, step, bonus: Math.round((0.4 - ratio) * 40) });
+      else out.push({ kind: 'prep', key, step, bonus: Math.round((1 - ratio) * 20) });
+      taken.add(st.id);
+      reserve(r, m);
+      const n = prepOutputFor(r, m, g.item);
+      g.have += n;
+      g.coming += n;
+      more = true;
+    }
+  }
+  return out;
 }
 
 // ───────────────────────── 実行 ─────────────────────────
@@ -1002,6 +1148,8 @@ export function updateEmployees(s: GameState, dt: number, ctx: SimCtx): void {
       if (!canTake(s, e, t)) continue;
       if (reservedBy(s, t.key, e.id)) continue;
       if (t.steps.some((x) => busyTargets.has(x.targetId))) continue;
+      // 仕込みの台は1台に1人（ほかの人が使っている・向かっている台の仕事は選ばない。FIX-002）
+      if (t.key.startsWith('prep:') && prepStationTaken(s, t.steps[0]!.targetId, e.id)) continue;
       // 手がふさがっていると始められない仕事
       const firstVerb = t.steps[0]!.verb;
       if (e.hand.kind !== 'none' && !['dishes_drop', 'bowls_place', 'serve', 'mop', 'mop_return', 'lost_store', 'collect', 'noodles_up'].includes(firstVerb)) continue;

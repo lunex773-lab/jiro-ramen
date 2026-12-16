@@ -510,6 +510,7 @@ export function startNextDay(s: GameState, ctx: SimCtx, takeSnapshot = true): { 
   for (const e of s.equipment) {
     if (e.status === 'repairing') finishRepair(s, ctx, e);
     e.process = null;
+    if (e.prepDone) delete e.prepDone;
   }
   receiveDeliveries(s, ctx, true);
   // 前のセーブ・共同経営・共通市場の会社も、朝に最初から解放されているもの（採用）を足す

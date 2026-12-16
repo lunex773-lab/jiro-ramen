@@ -1302,6 +1302,11 @@ function prepVerb(r: PrepRecipe): VerbDef {
         return no(label, `${PREP_RECIPES[e.process.recipeId]?.name ?? '工程'}の途中です（残り${left}秒）`);
       }
       if (r.kind === 'hold' && !handIsEmpty(a.hand)) return no(label, '手をあけてください');
+      // 仕込み台は1台に1人（FIX-002）: 従業員は、ほかの人が作業している台では始めない（始めたあとの確かめでは止めない）
+      if (r.kind === 'hold' && a.kind === 'employee' && !a.work) {
+        const other = [...s.players, ...s.employees].find((x) => x.id !== a.id && x.work?.targetId === e.id && x.work.verb.startsWith('prep:'));
+        if (other) return no(label, `${other.kind === 'player' ? other.name : `${other.profile.name}さん`}が使っています`);
+      }
       for (const inp of prepInputs(r, mult)) {
         if (stockOf(s, inp.itemId) < inp.qty - 1e-9) return no(label, `${INGREDIENTS[inp.itemId]?.name ?? inp.itemId}が足りません`);
       }
@@ -1331,6 +1336,7 @@ function prepVerb(r: PrepRecipe): VerbDef {
         emit(ctx, { type: 'processStart', actorId: a.id, targetId: e.id, text: r.name });
       } else {
         produceOutputs(s, ctx, r, cost, quality * (0.85 + 0.15 * freshness), mult);
+        e.prepDone = { recipeId: r.id, t: s.t };
         emit(ctx, { type: 'prepDone', actorId: a.id, targetId: e.id, text: r.name });
       }
     },
@@ -1365,6 +1371,7 @@ export function completeProcess(s: GameState, ctx: SimCtx, e: Equipment): void {
     e.soupCost += p.cost;
   }
   produceOutputs(s, ctx, r, p.cost, q, mult);
+  e.prepDone = { recipeId: r.id, t: s.t };
   notify(s, ctx, `process:${e.id}`, 'good', `${r.name}が完了しました`);
 }
 

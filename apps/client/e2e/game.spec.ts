@@ -905,6 +905,12 @@ test('従業員: みんなの勤務のカレンダーで日を選んでシフト
   // 曜日で変える（7番目の曜日を多め）
   await body.locator('[data-sched-weekday="6"]').selectOption('1.5');
   await expect.poll(async () => ((await state()) as unknown as P).prepSchedule?.weekday?.[6] ?? 1).toBe(1.5);
+  // 仕込みの台ごとの状態（統合修正 v2.0 FIX-002）: 仕込み台・鍋・釜・寸胴が1台ずつ並び、状態（待機・仕込み中など）が出る
+  const stations = body.locator('[data-prep-stations] [data-prep-station]');
+  await expect(stations.first()).toBeVisible();
+  expect(await stations.count()).toBeGreaterThanOrEqual(3);
+  await expect(body.locator('[data-prep-stations]')).toContainText('仕込み台');
+  await expect(stations.first().locator('.pstate')).toHaveText(/待機|仕込み中|完了|材料不足|使用不能/);
   await shot(page, 'prep-tab');
   // 食材ごとの自動の仕入れ（じろ2）と仕入れの記録
   await page.getByRole('button', { name: '在庫・発注', exact: true }).click();
@@ -929,6 +935,8 @@ test('従業員: みんなの勤務のカレンダーで日を選んでシフト
   await expect(chip).toBeVisible();
   await press(chip);
   await expect(page.locator('.act[data-verb="prep:braise_pork"] .act-badge')).toHaveText('×2');
+  // 説明の欄に、その台の状態が出る（FIX-002）
+  await expect(page.locator('[data-prep-state]')).toContainText('状態:');
 });
 
 test('従業員: シフト表で曜日 × 時間の人数と必要な人数を見て、「シフトを自動で組む」でアルバイトのシフトを組める。店長がいれば「店長に任せる」を選べる', async ({ page }) => {

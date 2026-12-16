@@ -126,6 +126,8 @@ import {
   forecastDay,
   prepPlanItems,
   prepPlanProgress,
+  prepStationViews,
+  PREP_STATION_STATE_LABEL,
   prepHave,
   prepScheduleMult,
   suggestPrepPlan,
@@ -1483,6 +1485,40 @@ export class ManageMenu {
     );
   }
 
+  /** 仕込みの台ごとの状態・担当・進み具合（統合修正 v2.0 FIX-002） */
+  private prepStationRows(s: GameState): HTMLElement {
+    const views = prepStationViews(s);
+    if (views.length === 0) return h('p', { class: 'note' }, '仕込みの設備が置かれていません（設備のタブで買えます）');
+    return h(
+      'div',
+      { class: 'table' },
+      views.map((v) => {
+        const detail =
+          v.state === 'PREPARING'
+            ? `${v.recipeName ?? ''}・${v.actorName ?? '自動で進んでいます'}`
+            : v.state === 'COMPLETED'
+              ? `${v.recipeName ?? '仕込み'}が終わりました`
+              : v.state === 'BLOCKED' || v.state === 'OUT_OF_SERVICE'
+                ? (v.reason ?? '')
+                : v.heading
+                  ? `${v.actorName ?? '店員'}が${v.recipeName ?? '仕込み'}に向かっています`
+                  : '空いています';
+        return h(
+          'div',
+          { class: 'trow', 'data-prep-station': v.id, 'data-state': v.state },
+          h('div', { class: 'tname' }, v.name, h('small', null, detail)),
+          h('span', { class: `pstate ${v.state.toLowerCase()}` }, PREP_STATION_STATE_LABEL[v.state]),
+          h(
+            'div',
+            { class: 'tsub plan-meter' },
+            v.progress === null ? '—' : meterBar(v.progress, 'accent', `${v.name}の進み具合 ${Math.round(v.progress * 100)}%`),
+            v.remainSec !== null ? h('small', null, `残り${v.remainSec}秒`) : null,
+          ),
+        );
+      }),
+    );
+  }
+
   // ───────────────── 仕込み（オーナーの指示 2026-11-12: 仕込みの調整機能） ─────────────────
   private prep(s: GameState): HTMLElement {
     const items = prepPlanItems(s);
@@ -1556,6 +1592,12 @@ export class ManageMenu {
           kpi('今の倍率', `×${prepScheduleMult(s)}`, `${WEEKDAY_LABEL[weekdayOf(s.day)]}曜・${s.phase === 'open' ? '営業中の時間帯' : '開店から1時間目'}`, prepScheduleMult(s) !== 1 ? 'accent' : ''),
         ],
         'tab-kpis',
+      ),
+      h(
+        'section',
+        { class: 'card wide', 'data-prep-stations': '1' },
+        cardHead('仕込み台・鍋の状態（台ごと）', '仕込み台・煮込み鍋・野菜ゆで釜・寸胴・製麺機は、台ごとに別々に動きます。店員は空いている台に分かれて同時に仕込みます（1台に1人。足りない量に合わせて台を使い、作りすぎないようにします）。'),
+        this.prepStationRows(s),
       ),
       h(
         'section',

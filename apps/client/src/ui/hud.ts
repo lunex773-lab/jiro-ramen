@@ -42,6 +42,8 @@ import {
   SPEED_GOAL,
   unlockedSpeeds,
   PREP_RECIPES,
+  PREP_STATION_STATE_LABEL,
+  prepStationViews,
   prepAmountText,
   prepScales,
 } from '@jiro/core';
@@ -735,22 +737,26 @@ export class Hud {
           }),
         );
       } else if (def?.role === 'soup') {
-        key += `${e.soupL.toFixed(1)}:${e.process?.elapsed.toFixed(0)}:${this.prepKey(def.role)}`;
+        const st = this.prepStationLine(s, e.id);
+        key += `${e.soupL.toFixed(1)}:${e.process?.elapsed.toFixed(0)}:${this.prepKey(def.role)}:${st.key}`;
         content = h(
           'div',
           null,
           h('div', { class: 'detail-title' }, `${def.name}${statusTxt}`),
+          st.el,
           h('div', { class: 'slot' }, `スープ ${e.soupL.toFixed(1)} / ${def.capacity}L ・品質 ${Math.round(e.soupQuality * 100)}`),
           e.process ? h('div', { class: 'slot' }, `炊いています… 残り${Math.ceil(e.process.duration - e.process.elapsed)}秒`) : null,
           this.prepAmountRows(s, def.role),
         );
       } else if (def && (def.role === 'pot' || def.role === 'prep' || def.role === 'veg' || def.role === 'noodle_maker')) {
         // 仕込みの設備: 工程の残りと、自分で仕込むときの量（オーナーの指示 2026-11-12）
-        key += `${e.process ? Math.floor(e.process.elapsed) : '-'}:${this.prepKey(def.role)}`;
+        const st = this.prepStationLine(s, e.id);
+        key += `${e.process ? Math.floor(e.process.elapsed) : '-'}:${this.prepKey(def.role)}:${st.key}`;
         content = h(
           'div',
           null,
           h('div', { class: 'detail-title' }, `${def.name}${statusTxt}`),
+          st.el,
           e.process ? h('div', { class: 'slot' }, `${PREP_RECIPES[e.process.recipeId]?.name ?? '工程'}… 残り${Math.ceil(e.process.duration - e.process.elapsed)}秒`) : null,
           this.prepAmountRows(s, def.role),
         );
@@ -831,6 +837,15 @@ export class Hud {
       replace(this.detail);
       this.detail.style.display = 'none';
     }
+  }
+
+  /** 仕込みの台の状態の1行（統合修正 v2.0 FIX-002: 台ごとの状態・担当・進み具合） */
+  private prepStationLine(s: GameState, id: string): { key: string; el: HTMLElement | null } {
+    const v = prepStationViews(s).find((x) => x.id === id);
+    if (!v) return { key: '', el: null };
+    const who = v.state === 'PREPARING' ? `${v.recipeName ?? ''}・${v.actorName ?? '自動'}${v.progress !== null ? ` ${Math.round(v.progress * 100)}%` : ''}` : v.state === 'COMPLETED' ? `${v.recipeName ?? ''}` : v.reason ?? (v.heading ? `${v.actorName ?? ''}が向かっています` : '');
+    const text = `状態: ${PREP_STATION_STATE_LABEL[v.state]}${who ? `（${who}）` : ''}`;
+    return { key: text, el: h('div', { class: `slot pstate-line ${v.state.toLowerCase()}`, 'data-prep-state': v.state }, text) };
   }
 
   /** 仕込みの量の選択の印（変わったら説明の欄を描き直す） */

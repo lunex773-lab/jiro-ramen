@@ -457,6 +457,8 @@ export interface Equipment {
   slots: (NoodleSlot | null)[];
   /** 鍋の加工工程 */
   process: PotProcess | null;
+  /** 最後に終わった仕込み（その日の営業中の時刻。仕込みの台の「完了」の表示に使う。FIX-002） */
+  prepDone?: { recipeId: string; t: number };
   /** 寸胴のスープ量 */
   soupL: number;
   soupQuality: number;
