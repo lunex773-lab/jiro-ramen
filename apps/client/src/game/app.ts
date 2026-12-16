@@ -1227,9 +1227,11 @@ export class App {
         api: mp.api,
         auth: mp.auth,
         marketId: mp.marketId,
-        onInbox: (items) => {
-          if (this.marketPlay?.session === mp.session && this.host) void mp.session.syncCredits(this.host.state, items);
+        onInbox: async (items) => {
+          if (this.marketPlay?.session === mp.session && this.host) await mp.session.syncCredits(this.host.state, items);
         },
+        // 営業中の手元のお金（買い注文のときにサーバーへ添え、足りなければその場で理由つきで断ってもらう）
+        deviceMoney: () => (this.marketPlay?.session === mp.session && this.host ? this.host.state.money : null),
       },
       () => {
         this.closeSecurities = null;

@@ -29,6 +29,8 @@ export const STOCK = {
   orderMaxDays: 5,
   /** 1 社が出しておける注文の数 */
   maxOpenOrders: 20,
+  /** 差し戻した注文（断られた・期限が来た・一部だけ成立した）の理由を残す件数（プレイヤーの会社ごと。統合修正 v2.0 FIX-003） */
+  keepRejects: 10,
   /** 新株: 1 回に発行済みの 20% まで・次まで 7 日・最低価格の既定は最後の値段の 90% */
   issueMaxRatio: 0.2,
   issueCooldownMs: 7 * 24 * 3_600_000,
@@ -162,6 +164,23 @@ export interface StockOrder {
   purpose?: 'issue' | 'buyback';
 }
 
+/**
+ * 差し戻した注文（統合修正 v2.0 FIX-003）: 端末でお金を預かれなかった・期限までに成立しなかった・一部だけ成立した・
+ * 売買が止まった注文。理由を画面に出す。プレイヤーの会社の注文だけ、会社ごとに STOCK.keepRejects 件まで（保存を大きくしない）
+ */
+export interface StockReject {
+  id: string;
+  holder: HolderId;
+  companyId: Id;
+  side: 'buy' | 'sell';
+  limit: number | null;
+  qty: number;
+  filled: number;
+  /** 差し戻した時刻 */
+  at: number;
+  reason: string;
+}
+
 /** 子会社の新株の発行の承認待ち（親がプレイヤーの会社のとき） */
 export interface IssueRequest {
   id: string;
@@ -238,6 +257,8 @@ export interface StockMarket {
   /** 最後に売買をまとめて成立させた時刻（その成立の時刻。同じ時刻を二度しない）・理論株価を計算した期間 */
   lastAuctionAt: number;
   valuedPeriod: string | null;
+  /** 差し戻した注文と理由（前の版にはない。統合修正 v2.0 FIX-003） */
+  rejected?: StockReject[];
 }
 
 /** 2: AI の投資家の最初の現金を「AI 企業 1 社あたり 1,000 万円」に（1 の市場には足す） */

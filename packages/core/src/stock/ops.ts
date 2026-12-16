@@ -11,7 +11,7 @@ import { launchTob, tenderTob } from './tob';
 
 export type StockOp =
   | { kind: 'incorporate' }
-  | { kind: 'order'; companyId: string; side: 'buy' | 'sell'; limit: number | null; qty: number; days: number }
+  | { kind: 'order'; companyId: string; side: 'buy' | 'sell'; limit: number | null; qty: number; days: number; deviceMoney?: number }
   | { kind: 'cancel'; orderId: string }
   | { kind: 'dividend'; companyId: string; rate: number }
   | { kind: 'strategy'; companyId: string; strategy: AiStrategy }
@@ -36,7 +36,9 @@ export function parseStockOp(v: unknown): StockOp | null {
     if (o.limit !== null && !isInt(o.limit, 1, 1_000_000_000)) return null;
     const days = o.days === undefined ? 1 : o.days;
     if (!isInt(days, 1, 5)) return null;
-    return { kind: 'order', companyId: o.companyId, side: o.side, limit: o.limit as number | null, qty: o.qty, days };
+    // 端末で営業中の会社の手元のお金（統合修正 v2.0 FIX-003。前の版の端末は送らない。数でなければ使わない）
+    const dm = typeof o.deviceMoney === 'number' && Number.isFinite(o.deviceMoney) && Math.abs(o.deviceMoney) <= 1e15 ? Math.floor(o.deviceMoney) : undefined;
+    return { kind: 'order', companyId: o.companyId, side: o.side, limit: o.limit as number | null, qty: o.qty, days, ...(dm !== undefined ? { deviceMoney: dm } : {}) };
   }
   if (o.kind === 'cancel') return isId(o.orderId) ? { kind: 'cancel', orderId: o.orderId } : null;
   const days = o.days === undefined ? 1 : o.days;

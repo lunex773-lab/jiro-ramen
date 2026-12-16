@@ -15,7 +15,7 @@ import { STOCK, controllerOf, holdingOf, issueTo, moveShares, nextStockId, stock
 import { investorsDecide, marketLive } from './investors';
 import { settleTobs } from './tob';
 import { aiParentPolicy, expireApprovals } from './corp';
-import { closeStockOrder, companyOf, feeFor, investorOf, priceBand } from './orders';
+import { closeStockOrder, companyOf, expiryReason, feeFor, investorOf, priceBand } from './orders';
 import { latestAuctionAt } from './clock';
 import { holderName } from './setup';
 
@@ -53,7 +53,7 @@ export function runAuction(m: MarketState, now: number, opts: { investors?: bool
   const report: AuctionReport = { at, prints: [], controlChanges: [], fees: 0 };
   for (const o of [...sm.orders]) {
     const l = sm.listings[o.companyId];
-    if (o.until < at || !l || l.delisted) closeStockOrder(m, o, now);
+    if (o.until < at || !l || l.delisted) closeStockOrder(m, o, now, expiryReason(o, l));
   }
   // 締める時刻の公開買付け（AI の株主はここで応募を決める）・期限の過ぎた新株の承認待ち
   settleTobs(m, at, now);
@@ -73,7 +73,11 @@ export function runAuction(m: MarketState, now: number, opts: { investors?: bool
       recordControl(m, sm, l, ctrl, now);
     }
   }
-  for (const o of [...sm.orders]) if (o.until <= at || o.filled >= o.qty) closeStockOrder(m, o, now);
+  // 成立し終わった注文は黙って閉じる。期限の来た注文（成行・その日まで）は、成立しなかった・一部だけの理由を残す
+  for (const o of [...sm.orders]) {
+    if (o.filled >= o.qty) closeStockOrder(m, o, now);
+    else if (o.until <= at) closeStockOrder(m, o, now, expiryReason(o, sm.listings[o.companyId]));
+  }
   sm.lastAuctionAt = at;
   return report;
 }

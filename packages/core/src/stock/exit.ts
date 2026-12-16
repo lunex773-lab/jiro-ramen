@@ -10,7 +10,7 @@
 import type { MarketCompany, MarketState } from '../market';
 import { chargeCompany, companyBusy, onDeliveryThen, payInCompany, payOutCompany } from '../credit';
 import { controllerOf, holdingOf, stockEvent, toTreasury, type HolderId, type Listing } from './model';
-import { closeStockOrder, investorOf } from './orders';
+import { closeStockOrder, investorOf, refundNote } from './orders';
 import { holderName } from './setup';
 import { bookOf } from './auction';
 
@@ -20,7 +20,7 @@ const yen = (n: number) => `¥${Math.round(n).toLocaleString('ja-JP')}`;
 export function settleListing(m: MarketState, l: Listing, now: number): void {
   const sm = m.stocks!;
   const c = m.companies.find((x) => x.id === l.companyId);
-  for (const o of [...sm.orders]) if (o.companyId === l.companyId) closeStockOrder(m, o, now);
+  for (const o of [...sm.orders]) if (o.companyId === l.companyId) closeStockOrder(m, o, now, `売買が止まりました（${c?.name ?? ''}の株の精算・上場廃止）${refundNote(o)}`);
   const payees = (Object.entries(l.holdings) as [HolderId, number][]).filter(([h]) => h !== `f:${l.companyId}` && h !== `h:${l.companyId}`);
   const due = payees.reduce((a, [, n]) => a + n * l.lastPrice, 0);
   const have = c ? Math.max(0, c.state.money) : 0;
@@ -103,7 +103,7 @@ export function stockExit(m: MarketState, c: MarketCompany, now: number, why: 'b
   const own = sm.listings[c.id];
   if (own && !own.delisted) {
     if (why === 'bankrupt') {
-      for (const o of [...sm.orders]) if (o.companyId === c.id) closeStockOrder(m, o, now);
+      for (const o of [...sm.orders]) if (o.companyId === c.id) closeStockOrder(m, o, now, `売買が止まりました（${c.name}が破産して上場廃止）${refundNote(o)}`);
       own.delisted = 'bankrupt';
       stockEvent(sm, { at: now, companyId: c.id, kind: 'delist', text: `${c.name}が破産し、株の価値は 0 になりました` });
     } else settleListing(m, own, now);
@@ -120,7 +120,7 @@ export function closeStockMarket(m: MarketState, now: number): boolean {
   }
   sm.tobs = [];
   sm.approvals = [];
-  for (const o of [...sm.orders]) closeStockOrder(m, o, now);
+  for (const o of [...sm.orders]) closeStockOrder(m, o, now, `競争期間が終わり、株式市場が閉じました${refundNote(o)}`);
   for (const l of Object.values(sm.listings)) if (!l.delisted) settleListing(m, l, now);
   sm.closed = true;
   stockEvent(sm, { at: now, companyId: '', kind: 'settle', text: '競争期間が終わり、すべての株を精算して株式市場を閉じました' });

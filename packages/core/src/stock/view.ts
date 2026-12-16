@@ -72,6 +72,8 @@ export interface StockView {
   portfolio: PortfolioView | null;
   /** 自分の会社の注文と、最近の約定 */
   orders: MyOrderView[];
+  /** 差し戻した自分の注文と理由（新しい順。会社ごとに STOCK.keepRejects 件まで） */
+  rejected: MyRejectView[];
   trades: MyTradeView[];
   /** 自分の会社が端末で営業中（買い注文のお金は届け物で預かる） */
   busy: boolean;
@@ -146,6 +148,18 @@ export interface MyOrderView {
   escrow: number;
   until: number;
   state: 'pending' | 'open';
+}
+
+/** 差し戻した自分の注文（断られた・期限が来た・一部だけ成立した・売買が止まった）と理由（統合修正 v2.0 FIX-003） */
+export interface MyRejectView {
+  at: number;
+  companyId: string;
+  name: string;
+  side: 'buy' | 'sell';
+  limit: number | null;
+  qty: number;
+  filled: number;
+  reason: string;
 }
 
 export interface MyTradeView {
@@ -248,6 +262,11 @@ export function stockView(m: MarketState, ownerId: string | null, now: number): 
     orders: (sm?.orders ?? [])
       .filter((o) => o.holder === myHolder)
       .map((o) => ({ id: o.id, companyId: o.companyId, name: nameOf(o.companyId), side: o.side, limit: o.limit, qty: o.qty, filled: o.filled, escrow: o.escrow, until: o.until, state: o.state })),
+    rejected: (sm?.rejected ?? [])
+      .filter((x) => x.holder === myHolder)
+      .slice(-STOCK.keepRejects)
+      .reverse()
+      .map((x) => ({ at: x.at, companyId: x.companyId, name: nameOf(x.companyId), side: x.side, limit: x.limit, qty: x.qty, filled: x.filled, reason: x.reason })),
     trades: (sm?.trades ?? [])
       .filter((t) => myHolder && (t.buyer === myHolder || t.seller === myHolder))
       .slice(-20)

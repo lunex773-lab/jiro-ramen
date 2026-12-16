@@ -1095,6 +1095,24 @@ test('株式: 店の左隣の「まんぷく証券」に入ると証券の画面
   await expect.poll(() => order()?.state).toBe('open');
   const o = order()!;
   await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.host.state.money)).toBe(money0 - o.escrow);
+  // 統合修正 v2.0 FIX-003: 買い注文には営業中の手元のお金を添える。足りなければ、その場で理由つきで断られる（前は受け付けてから黙って消えた）
+  expect(mock.stockOps[0]).toMatchObject({ kind: 'order', side: 'buy', deviceMoney: money0 });
+  await page.evaluate(() => {
+    (window as unknown as { __jiro: App }).__jiro.host.state.money = 100;
+  });
+  await sec.locator('[data-stk-submit]').click();
+  await page.locator('.modal').getByRole('button', { name: '注文する' }).click();
+  await expect(page.locator('.toast').filter({ hasText: 'お金が足りません' })).toContainText('営業中の手元のお金 ¥100');
+  expect(mock.stockOps).toHaveLength(1);
+  // あとで差し戻された注文（期限切れなど）は、読み直したときに知らせ、ポートフォリオに理由を出す
+  mock.market!.stocks!.rejected = [{ id: 'oX', holder: `c:${myId}`, companyId: ai.id, side: 'buy', limit: 1, qty: 100, filled: 0, at: mock.now(), reason: '期限までに成立しませんでした（値段の合う相手の注文がありませんでした）' }];
+  await sec.locator('[data-stk-refresh]').click();
+  await expect(page.locator('.toast').filter({ hasText: '期限までに成立しませんでした' })).toBeVisible();
+  await sec.locator('[data-stk-tab="portfolio"]').click();
+  await expect(sec.locator('[data-stk-rejected] [data-stk-reject]')).toHaveCount(1);
+  await expect(sec.locator('[data-stk-rejected]')).toContainText(ai.name);
+  await expect(sec.locator('.stk-kpis')).toContainText('営業中の手元のお金');
+  await shot(page, '77-securities-rejected');
   // 出る → 店に戻る
   await sec.locator('[data-stocks-close]').click();
   await expect(sec).toHaveCount(0);

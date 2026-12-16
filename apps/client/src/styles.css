@@ -2607,6 +2607,8 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .stk-estimate { margin: 6px 0 10px; padding: 6px 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.25); }
 .stk-estimate .kv:last-of-type { border-bottom: none; }
 .stk-order .btn.big { width: 100%; }
+/* 差し戻した注文の理由（統合修正 v2.0 FIX-003） */
+.stk-rejected .tname .stk-reason { display: block; margin-top: 2px; color: var(--warn); white-space: normal; line-height: 1.35; }
 .btn.stk-buy { background: #c0392b; border-color: #e35a4a; color: #fff; }
 .btn.stk-sell { background: #1f5fa3; border-color: #3d86d4; color: #fff; }
 /* 板 */

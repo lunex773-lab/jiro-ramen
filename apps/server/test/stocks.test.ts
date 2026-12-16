@@ -244,6 +244,26 @@ describe('株式: サーバー（段階 2）', () => {
     const v = await callJson<StockView>(`/api/v1/market/${marketId}/stocks`, { token: a.token });
     expect(v.body.busy).toBe(true);
     expect(v.body.orders[0]!.state).toBe('pending');
+
+    // 統合修正 v2.0 FIX-003: 端末の手元のお金を添えると、預かり待ちの分を引いて足りなければその場で理由つきで断る
+    const need = -r.body.inbox![0]!.amount;
+    const no = await callJson<{ ok: boolean; reason?: string }>(`/api/v1/market/${marketId}/stocks`, { token: a.token, body: { rid: rid('o'), op: { kind: 'order', companyId: target, side: 'buy', limit: 10, qty: 5, days: 1, deviceMoney: need + 50 } } });
+    expect(no.body.ok).toBe(false);
+    expect(no.body.reason).toContain('預かり待ち');
+    // 形の不正な手元のお金は使わない（前の版と同じく受け付ける）
+    const odd = await callJson<{ ok: boolean }>(`/api/v1/market/${marketId}/stocks`, { token: a.token, body: { rid: rid('o'), op: { kind: 'order', companyId: target, side: 'buy', limit: 10, qty: 1, days: 1, deviceMoney: 'x' } } });
+    expect(odd.body.ok).toBe(true);
+    // 端末が断った（手元のお金が足りない）→ 注文は消え、理由が履歴に残る。読み直しても残る（株式の塊に保存）
+    const ack = await callJson<{ ok: boolean }>(`/api/v1/market/${marketId}/credit/ack`, { token: a.token, body: { acks: [{ id: r.body.inbox![0]!.id, applied: false }] } });
+    expect(ack.status, JSON.stringify(ack.body)).toBe(200);
+    await runInDurableObject(stub, async (x: MarketRoom) => {
+      const room = x as unknown as Room;
+      room.load();
+    });
+    const v2 = await callJson<StockView>(`/api/v1/market/${marketId}/stocks`, { token: a.token });
+    expect(v2.body.orders).toHaveLength(1);
+    expect(v2.body.rejected).toHaveLength(1);
+    expect(v2.body.rejected[0]!.reason).toContain('お金が足りず');
   });
 
   it('AI の投資家: 直近 7 日にプレイヤーが営業した市場だけ、注文がなくても成立の時刻に起きて売買する。動いていない市場は起きない', async () => {

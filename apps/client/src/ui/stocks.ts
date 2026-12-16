@@ -24,8 +24,13 @@ export interface StockPanelOptions {
   api: Api;
   auth: Auth;
   marketId: string;
-  /** 端末で営業中のとき、お金の預かり・返金の届け物を端末の状態にすぐ入れる */
-  onInbox?: (items: DeliveryView[]) => void;
+  /** 端末で営業中のとき、お金の預かり・返金の届け物を端末の状態にすぐ入れる（入れて返事をし終えるまで待てるように Promise を返す） */
+  onInbox?: (items: DeliveryView[]) => void | Promise<void>;
+  /**
+   * 端末で営業中の会社の手元のお金（店の中の画面から開いたとき。統合修正 v2.0 FIX-003）。買い注文に添えて送り、
+   * サーバーが預かり待ちの分を引いて足りるかをその場で確かめる。画面の「投資に使えるお金」にも使う。分からなければ null
+   */
+  deviceMoney?: () => number | null;
 }
 
 const fmtN = (n: number) => Math.round(n).toLocaleString('ja-JP');
@@ -197,6 +202,8 @@ export class StockPanel {
   private tabsEl: HTMLElement;
   private bodyEl: HTMLElement;
   private view: StockView | null = null;
+  /** 知らせた差し戻しの最後の時刻 */
+  private seenRejectAt = 0;
   private detail: StockDetailView | null = null;
   private sub: Sub = 'market';
   private selected: string | null = null;
@@ -258,6 +265,13 @@ export class StockPanel {
       const want = this.detailId(this.view);
       const v = await this.o.api.stocks<StockView & { detail?: StockDetailView | null }>(this.o.auth.token, this.o.marketId, want);
       this.offset = v.serverNow - Date.now();
+      // 画面を開いている間に差し戻された注文があれば、理由を知らせる（開いたときの古いものは知らせない）
+      const newest = (v.rejected ?? [])[0]?.at ?? 0;
+      if (this.view && newest > this.seenRejectAt) {
+        const fresh = (v.rejected ?? []).filter((x) => x.at > this.seenRejectAt);
+        toast(this.o.root, `${fresh[0]!.name}の${fresh[0]!.side === 'buy' ? '買い' : '売り'}注文: ${fresh[0]!.reason}${fresh.length > 1 ? `（ほか ${fresh.length - 1} 件。「ポートフォリオ」に理由）` : ''}`, 'warn', 6000);
+      }
+      this.seenRejectAt = Math.max(this.seenRejectAt, newest);
       this.view = v;
       if (v.detail) this.setDetail(v.detail);
       // 株式会社になったばかりなど、出すべき銘柄が変わったら読み足す
@@ -312,15 +326,19 @@ export class StockPanel {
     if (this.busyOp) return false;
     if (confirm && !(await confirmDialog(this.o.root, confirm.title, confirm.body, confirm.ok, confirm.danger))) return false;
     this.busyOp = true;
-    // 返事が来なかった操作をもう一度押したときは、同じ要求 ID で送る（届いていればサーバーが一度だけにする。2 分まで）
+    // 返事が来なかった操作をもう一度押したときは、同じ要求 ID で送る（届いていればサーバーが一度だけにする。2 分まで）。
+    // 手元のお金は送るたびに変わるので、同じ操作かは手元のお金を添える前の形で比べる
     const key = JSON.stringify(op);
     const p = this.unsent;
     const id = p && p.key === key && Date.now() - p.at < 120_000 ? p.rid : rid();
     this.unsent = { key, rid: id, at: Date.now() };
+    const dm = op.kind === 'order' && op.side === 'buy' && this.view?.busy ? (this.o.deviceMoney?.() ?? null) : null;
+    const body = dm !== null && Number.isFinite(dm) ? { ...op, deviceMoney: Math.floor(dm) } : op;
     try {
-      const r = await this.o.api.stockOp(this.o.auth.token, this.o.marketId, id, op);
+      const r = await this.o.api.stockOp(this.o.auth.token, this.o.marketId, id, body);
       this.unsent = null;
-      if (r.inbox && r.inbox.length > 0) this.o.onInbox?.(r.inbox);
+      // 預かりの届け物は、入れて返事をし終えてから次の操作を受け付ける（続けて出した注文で、同じ預かりを二度数えない）
+      if (r.inbox && r.inbox.length > 0) await this.o.onInbox?.(r.inbox);
       if (!r.ok) {
         toast(this.o.root, r.reason ?? 'できませんでした', 'warn', 4500);
         return false;
@@ -608,7 +626,7 @@ export class StockPanel {
     const unit = f.type === 'market' ? (f.side === 'buy' ? hi : lo) : f.price;
     const amount = f.qty * unit;
     const fee = feeFor(amount);
-    const cash = v.portfolio?.cash ?? 0;
+    const cash = this.cashFor(v);
     const out = f.price < lo || f.price > hi;
     const rerender = () => this.render();
     const disabled = !v.me || v.closed || l.mine || (f.side === 'sell' && free <= 0);
@@ -829,6 +847,41 @@ export class StockPanel {
     );
   }
 
+  /**
+   * 投資に使えるお金。端末で営業中なら、会社のお金は端末にある（サーバーのお金はその日の始めのまま）ので、
+   * 手元のお金から、まだ預かっていない自分の買い注文の分を引く（統合修正 v2.0 FIX-003）
+   */
+  private cashFor(v: StockView): number {
+    const dm = v.busy ? (this.o.deviceMoney?.() ?? null) : null;
+    if (dm === null || !Number.isFinite(dm)) return v.portfolio?.cash ?? 0;
+    const waiting = v.orders.filter((o) => o.side === 'buy' && o.state === 'pending').reduce((a, o) => a + o.escrow, 0);
+    return Math.max(0, dm - waiting);
+  }
+
+  /** 差し戻した注文（断られた・期限が来た・一部だけ成立した・売買が止まった）と理由 */
+  private rejectedCard(v: StockView): HTMLElement | null {
+    const list = v.rejected ?? [];
+    if (list.length === 0) return null;
+    return h(
+      'section',
+      { class: 'card stk-rejected', 'data-stk-rejected': '' },
+      cardHead('差し戻した注文（理由）', '成立しなかった・一部だけ成立した・お金を預かれなかった・売買が止まった注文です（新しい順・10 件まで）。買いの預かりは返しています。'),
+      list.map((x) =>
+        h(
+          'div',
+          { class: 'trow', 'data-stk-reject': '' },
+          h(
+            'div',
+            { class: 'tname' },
+            `${x.name}`,
+            h('small', null, `${x.side === 'buy' ? '買い' : '売り'} ${x.limit === null ? '成行' : `指値 ${yen(x.limit)}`}・${x.filled > 0 ? `${fmtN(x.filled)}/` : ''}${fmtN(x.qty)}株・${md(x.at)} ${hm(x.at)}`),
+            h('small', { class: 'stk-reason' }, x.reason),
+          ),
+        ),
+      ),
+    );
+  }
+
   private portfolioCards(v: StockView): (HTMLElement | null)[] {
     const pf = v.portfolio;
     if (!v.me || !pf) return [h('section', { class: 'card wide' }, h('p', { class: 'note' }, 'この市場に会社がありません'))];
@@ -839,7 +892,7 @@ export class StockPanel {
           dkpi('含み損益', yenSigned(pf.unrealized, true), '今の値段 − 平均取得価格（手数料込み）', pf.unrealized),
           dkpi('実現損益', yenSigned(pf.realized, true), '売った株の損益（手数料込み）', pf.realized),
           kpi('受け取った配当', yen(pf.dividends), '毎週月曜0時'),
-          kpi('投資に使えるお金', yen(pf.cash), '会社のお金'),
+          kpi('投資に使えるお金', yen(this.cashFor(v)), v.busy && this.o.deviceMoney?.() != null ? '営業中の手元のお金（預かり待ちを除く）' : '会社のお金'),
         ],
         'stk-kpis',
       ),
@@ -878,6 +931,7 @@ export class StockPanel {
               ),
             ),
       ),
+      this.rejectedCard(v),
       h(
         'section',
         { class: 'card stk-trades' },
