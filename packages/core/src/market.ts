@@ -15,6 +15,7 @@ import { STAGES } from './data/stages';
 import { addDays, jstDateKey, jstMidnight, nextJstMidnight, type DateKey } from './jst';
 import { createGame } from './state';
 import { contestView, ensureContests, withAward, type ContestView, type RamenContest } from './contest';
+import { hideEnds, hiddenStoreIds, publicStoreCount, refreshIntel, type IntelBook } from './intel';
 import { applyAutoStrike, logStrikeLanded, markStrikesDone, strikeAlertsFor, strikeOrderFor, strikeView, type MissileStrike, type StrikeView } from './market-missile';
 import type { StrikeAlert, StrikeOrder } from './types';
 import type { GameState, Id, MarketScope, StoreEntry } from './types';
@@ -297,6 +298,8 @@ export interface MarketState {
   stocks?: StockMarket;
   /** サーバーが会社の状態を動かした差分の記録（会社の id → 差分。端末が読み直さずに追いつくため。company-money.ts） */
   journals?: Record<string, ServerOp[]>;
+  /** VIP の探偵の報告と店の秘匿の契約（統合修正 v2.0 VIP-001〜003。intel.ts。保存は別の塊 'intel'。古い市場にはない） */
+  intel?: IntelBook;
 }
 
 /** 地下のスロットのジャックポット・大当たり（MEGA WIN 以上。統合カジノ G3）の知らせ */
@@ -1284,11 +1287,13 @@ export function runSync(m: MarketState, now: number, budget: number = B().syncBu
     }
     const from = m.commonMarketDate + 1;
     m.commonMarketDate = Math.max(m.commonMarketDate, target);
-    for (let d = from; d <= m.commonMarketDate; d++) m.history.push(marketDayLine(m, d));
+    for (let d = from; d <= m.commonMarketDate; d++) m.history.push(marketDayLine(m, d, now));
     if (m.history.length > 60) m.history.splice(0, m.history.length - 60);
     for (const key of Object.keys(m.ledger)) if (Number(key) <= m.commonMarketDate) delete m.ledger[key];
     // 企業間の貸し借り: 利息・期限の日の自動の返済・延滞・不履行（全社がそろい、端末で営業中の会社はない）
     settleCredits(m, now, isEnded(m, now));
+    // 店の秘匿（統合修正 v2.0 VIP-003）: 期限の切れた契約・閉めた店の契約を閉じる（見せ方は時刻で決まるので、ここは記録の整理）
+    refreshIntel(m, now);
     delete run.dayDemand;
     run.status = 'ranking';
   }
@@ -1426,7 +1431,7 @@ export function marketShare(m: MarketState, companyId: Id, upToDay = m.commonMar
   return total > 0 ? mine / total : 0;
 }
 
-function marketDayLine(m: MarketState, day: number): MarketDayReport {
+function marketDayLine(m: MarketState, day: number, now: number): MarketDayReport {
   return {
     day,
     companies: m.companies
@@ -1440,7 +1445,8 @@ function marketDayLine(m: MarketState, day: number): MarketDayReport {
           netSales: r?.netSales ?? 0,
           operatingProfit: r?.operatingProfit ?? 0,
           money: c.state.money,
-          stores: c.state.company.stores.length,
+          // 秘匿中の店は数えない（統合修正 v2.0 VIP-003。全員に見える行）
+          stores: publicStoreCount(m, c, now),
           share: marketShare(m, c.id, day),
           bankrupt: c.status === 'bankrupt' || c.status === 'retired',
         };
@@ -1932,6 +1938,8 @@ export interface MarketView {
     credits?: CompanyCredit[];
     /** 続きから始められる途中のセーブ（じろ7 4） */
     checkpoint?: CheckpointMeta | null;
+    /** 秘匿中の自分の店（店の id → 終わる時刻。統合修正 v2.0 VIP-003。なければない） */
+    hides?: Record<Id, number>;
   } | null;
   /** 設定の変更の記録（新しい順） */
   settingsLog?: SettingsChange[];
@@ -1961,17 +1969,21 @@ export interface MarketView {
 export function marketView(m: MarketState, ownerId: string | null, now?: number): MarketView {
   const last = m.history[m.history.length - 1];
   const me = ownerId ? playerCompany(m, ownerId) : null;
+  const t = now ?? Date.now();
   const companies = m.companies
     .filter((c) => c.status !== 'moved')
     .map((c): MarketCompanyView => {
       const line = last?.companies.find((x) => x.id === c.id);
+      // 秘匿中の店（統合修正 v2.0 VIP-003）: ほかの会社には店の数に入れず、本店を秘匿していれば本店の地域も出さない
+      const hidden = c === me ? null : hiddenStoreIds(m, c.id, t);
+      const stores = c.state.company.stores;
       return {
         id: c.id,
         name: c.name,
         kind: c.kind,
         strategy: c.strategy,
-        homeArea: areaName(c.homeArea),
-        storeCount: c.state.company.stores.length,
+        homeArea: hidden && stores.some((x) => x.propertyId === 'home' && hidden.has(x.id)) ? '非公開' : areaName(c.homeArea),
+        storeCount: hidden && hidden.size > 0 ? stores.filter((x) => !hidden.has(x.id)).length : stores.length,
         share: marketShare(m, c.id),
         netSales: line?.netSales ?? 0,
         operatingProfit: line?.operatingProfit ?? 0,
@@ -2010,11 +2022,13 @@ export function marketView(m: MarketState, ownerId: string | null, now?: number)
           range: marketRangeChecks(m, me),
           credits: creditsFor(m, me.id),
           checkpoint: validCheckpoint(me),
+          ...((h) => (Object.keys(h).length > 0 ? { hides: h } : {}))(hideEnds(m, me.id, t)),
         }
       : null,
     settingsLog: (m.settingsLog ?? []).slice().reverse(),
     freeSlots: free,
     // 出店先の見込みの競合（市場の街の中だけ。市場の街の外は、ほかの会社がどこに出店しているかを見せない。オーナーの判断 2026-12-01）
+    // どの会社の店かは出さないので、秘匿中の店も入れる（物件の空きの数を合わせる。統合修正 v2.0 VIP-003）
     sites: live.flatMap((c) =>
       c.state.company.stores
         .filter((x) => x.propertyId !== 'home' && storeLocationIn(m, x) === m.settings.cityCode)

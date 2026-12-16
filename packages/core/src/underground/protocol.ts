@@ -18,6 +18,7 @@ import type { CrBets, CrFx, CrView } from './craps';
 import type { PfDir, PfPlacement, PfView } from './pitfall';
 import type { SlotView } from './slot';
 import type { TradeGive } from './trade';
+import type { IntelOp, IntelView } from '../intel';
 
 /** 地下の通信の版（合わない端末は入れない） */
 // 2: 生きている知らせ（hb）・カジノの台の画面の作り直し（2026-12-02）。古い端末は「アプリを最新にしてください」で入れない
@@ -36,7 +37,8 @@ import type { TradeGive } from './trade';
 // 14: ブラックジャックをネットの一般的な決まりに（8 デッキ・スプリットは 1 回・A は 1 枚ずつ・サレンダーなし。操作 surrender をなくした。2026-12-15）
 // 15: 地下 2 階のピットフォール（台 gpf1・置く／確定／動く／もう一度の操作 pitfall・台の画面。2026-12-15）
 // 16: ピットフォールの盤を横 8・縦 10 に（スタートの行・罠の 8×8・ゴールの行。マスの番号が変わる）・通常の穴を 5 に（2026-12-16）
-export const UG_PROTOCOL = 16;
+// 17: VIP の客（富豪・投資家・実業家・探偵・闇商人）と探偵への依頼 intel（調査・店の秘匿。統合修正 v2.0 VIP-001〜004。2026-12-16）
+export const UG_PROTOCOL = 17;
 /** 地下に同時にいられる人数（オーナーの設計書 4-1） */
 export const UG_MAX_MEMBERS = 16;
 /** 位置を送る・配る間隔（秒） */
@@ -107,6 +109,8 @@ export type UgClientMsg =
   | { t: 'menu'; q: 'wins' }
   /** VIP のラウンジの席（UG_MAP.vip.lounge の番号）に座る。-1 で立つ（統合カジノ G9）。座れたかは res で返す */
   | { t: 'lounge'; rid: string; seat: number }
+  /** VIP の探偵への依頼（統合修正 v2.0 VIP-001〜003）: 様子を見る・調査を頼む・店を秘匿する。探偵のそばでだけ。お金と結果は市場が決める */
+  | { t: 'intel'; rid: string; op: IntelOp }
   | { t: 'leave' };
 
 export type UgServerMsg =
@@ -125,7 +129,19 @@ export type UgServerMsg =
   /** プレイヤー間取引の様子（申し込み・中身・承認・成立・取り消し） */
   | { t: 'trade'; view: UgTradeView }
   /** 操作（買う など）の答え。money と armory は会社の今の所持金と保管庫。gate は扉の条件の様子（扉の操作のときだけ） */
-  | { t: 'res'; rid: string; ok: boolean; reason?: string; money?: number; armory?: ArmorySummary; gate?: UgGateInfo & { code?: UgGateCode } }
+  | {
+      t: 'res';
+      rid: string;
+      ok: boolean;
+      reason?: string;
+      money?: number;
+      armory?: ArmorySummary;
+      gate?: UgGateInfo & { code?: UgGateCode };
+      /** 探偵の画面（依頼の答え。統合修正 v2.0 VIP-001〜003）・知らせの言葉・届いた報告の id */
+      intel?: IntelView;
+      text?: string;
+      report?: string;
+    }
   /** 地下から出される（理由つき） */
   | { t: 'bye'; code: UgByeCode; message: string }
   /** スロットのジャックポット（地下にいる全員に。派手に知らせる） */

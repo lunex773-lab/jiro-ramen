@@ -64,6 +64,31 @@ export function vipHostLine(host: string, kind: VipLineKind, name: string, seed 
   return s.replace('{n}', name);
 }
 
+// ───────────── VIP の客（統合修正 v2.0 VIP-004） ─────────────
+
+/** 客の言葉（話しかけるたびに次の言葉。探偵と闇商人は画面を開くので、ここにはない） */
+export const VIP_GUEST_LINES: Readonly<Record<'tycoon' | 'socialite' | 'investor' | 'executive', readonly string[]>> = {
+  tycoon: ['今夜のシャンパンは格別ですな。君も一杯どうかね', '金は使ってこそ増えるものだよ。寝かせておくだけでは増えん', 'ラーメン屋が億を動かす時代か。いい街になったものだ'],
+  socialite: ['まあ、新しい方ね。ここでは顔を覚えてもらうのが大事よ', 'あの壁ぎわの紳士？ いつも新聞を広げて、皆さんの話に耳を澄ませているの。何者かしらね', 'ルーレットのルカは腕がいいのよ。今夜はついているかしら'],
+  investor: ['株は今の売上より“伸び”で買うものです。直近の数字が大事', '上場して資金を集めるのも一つの手ですよ。経営権には気をつけて', '情報は金になる。正確な情報ほど高いのは当然です'],
+  executive: ['店を増やすなら、まず評判を固めることです', 'ライバルに手の内を見せないのも経営のうち。店の場所を伏せる手もあると聞きました', '地方に出るなら、物件の空きを早めに押さえるべきです'],
+};
+
+/** VIP の客の言葉（n 回目に話しかけたとき） */
+export function vipGuestLine(kind: keyof typeof VIP_GUEST_LINES, n: number): string {
+  const list = VIP_GUEST_LINES[kind];
+  return list[Math.abs(Math.floor(n)) % list.length]!;
+}
+
+/** 探偵（VIP の客に紛れた紳士）。その近さでだけ依頼できる（サーバーは少し甘く見る） */
+export const VIP_DETECTIVE_REACH = 3;
+
+/** 探偵のそばか */
+export function ugNearDetective(p: Vec2, slack = 0): boolean {
+  const d = UG_MAP.npcs.find((n) => n.guest === 'detective');
+  return !!d && ugAreaAt(p) === 'vip' && Math.hypot(d.pos.x - p.x, d.pos.z - p.z) <= VIP_DETECTIVE_REACH + slack;
+}
+
 /** その位置がラウンジのどの席か（座っている人の位置。なければ -1） */
 export function ugLoungeSeatAt(p: Vec2): number {
   return UG_MAP.vip.lounge.findIndex((s) => Math.abs(s.x - p.x) < 0.05 && Math.abs(s.z - p.z) < 0.05);

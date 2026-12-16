@@ -19,7 +19,7 @@ export type { HeldKind };
  * dance = 横に弾む踊り（座っていれば上半身で）、imitate = つられて少し踊る、nose = 鼻をほじる、
  * surprise / laugh / scared / film / annoyed / tell = まわりの客の反応、fly = 空を飛ぶ（体を前に倒す）
  */
-export type CharacterAct = 'dance' | 'imitate' | 'nose' | 'surprise' | 'laugh' | 'scared' | 'film' | 'annoyed' | 'tell' | 'fly' | 'argue' | 'bow' | 'wave' | 'clap' | 'nod' | 'shake';
+export type CharacterAct = 'dance' | 'imitate' | 'nose' | 'surprise' | 'laugh' | 'scared' | 'film' | 'annoyed' | 'tell' | 'fly' | 'argue' | 'bow' | 'wave' | 'clap' | 'nod' | 'shake' | 'talk';
 
 /**
  * 武器を使う動き（オーナーの指示 2026-11-13）: swing = バット・鉄パイプ・日本刀を振る、stab = 包丁で刺す、
@@ -60,7 +60,7 @@ export interface CharacterOpts {
   seed: number;
   color?: string;
   /** 見た目の指定（珍しい客）。なければ seed から決まる */
-  look?: 'blonde_woman' | 'boyfriend' | 'police' | 'alien' | 'bear' | 'bartender' | 'croupier' | 'vip_dealer' | 'waiter' | 'merchant' | null;
+  look?: 'blonde_woman' | 'boyfriend' | 'police' | 'alien' | 'bear' | 'bartender' | 'croupier' | 'vip_dealer' | 'waiter' | 'merchant' | 'tycoon' | 'socialite' | 'investor' | 'executive' | 'detective' | null;
   /** 体つき（女性か）の指定。なければ seed から決まる（VIP の専属ディーラー。統合カジノ G9） */
   female?: boolean;
 }
@@ -388,6 +388,80 @@ function chooseLook(o: CharacterOpts): Look {
       look.glasses = true;
       look.glassesColor = '#8a6a2a';
       look.beard = 'mustache';
+      look.backpack = null;
+      look.longSleeve = true;
+    } else if (o.look === 'tycoon') {
+      // VIP の富豪（統合修正 v2.0 VIP-004）: 恰幅のよい体に濃紺のスーツ、金のネクタイ、白髪まじりの髪とひげ
+      look.body = { s: rr(r, 1.0, 1.04), w: rr(r, 1.2, 1.3), female: false };
+      look.outfit = 'suit';
+      look.top = '#141a30';
+      look.top2 = '#f6f2e6';
+      look.tie = '#c9a24a';
+      look.pants = '#10142a';
+      look.shoes = '#2a1408';
+      look.hair = 'side';
+      look.hairColor = '#bdb6a8';
+      look.beard = 'full';
+      look.glasses = false;
+      look.backpack = null;
+      look.longSleeve = true;
+    } else if (o.look === 'socialite') {
+      // 社交界の婦人: ワインレッドの装い、金の差し色、長い黒髪
+      look.body = { s: rr(r, 0.95, 0.99), w: rr(r, 0.88, 0.95), female: true };
+      look.outfit = 'jacket';
+      look.top = '#5e0f2a';
+      look.top2 = '#d9b45c';
+      look.pants = '#3a0a1c';
+      look.shoes = '#120608';
+      look.hair = 'long';
+      look.hairColor = '#22130b';
+      look.beard = 'none';
+      look.glasses = false;
+      look.backpack = null;
+      look.longSleeve = true;
+    } else if (o.look === 'investor') {
+      // 投資家: 細身のグレーのスーツ、青いネクタイ、金縁の眼鏡
+      look.body = { s: rr(r, 1.01, 1.05), w: rr(r, 0.88, 0.96), female: false };
+      look.outfit = 'suit';
+      look.top = '#4a4e58';
+      look.top2 = '#eef2f8';
+      look.tie = '#1f4f9a';
+      look.pants = '#3c4048';
+      look.shoes = '#0e0e10';
+      look.hair = 'short';
+      look.hairColor = '#1c1612';
+      look.beard = 'none';
+      look.glasses = true;
+      look.glassesColor = '#c9a24a';
+      look.backpack = null;
+      look.longSleeve = true;
+    } else if (o.look === 'executive') {
+      // 実業家: チャコールのスーツ、赤いネクタイ、無精ひげ
+      look.body = { s: rr(r, 1.02, 1.07), w: rr(r, 1.0, 1.1), female: false };
+      look.outfit = 'suit';
+      look.top = '#26262a';
+      look.top2 = '#f4f4f2';
+      look.tie = '#a01828';
+      look.pants = '#202024';
+      look.shoes = '#0a0a0a';
+      look.hair = 'side';
+      look.hairColor = '#2a2018';
+      look.beard = 'stubble';
+      look.glasses = false;
+      look.backpack = null;
+      look.longSleeve = true;
+    } else if (o.look === 'detective') {
+      // 探偵（客に紛れた紳士）: ベージュのトレンチ風のコート、焦げ茶の帽子、口ひげ
+      look.body = { s: rr(r, 1.0, 1.05), w: rr(r, 0.95, 1.05), female: false };
+      look.outfit = 'jacket';
+      look.top = '#a8916a';
+      look.top2 = '#e9e2d0';
+      look.pants = '#3a332a';
+      look.shoes = '#1e140c';
+      look.hair = 'cap';
+      look.capColor = '#3e3022';
+      look.beard = 'mustache';
+      look.glasses = false;
       look.backpack = null;
       look.longSleeve = true;
     } else if (o.look === 'boyfriend') {
@@ -1409,6 +1483,18 @@ export function createCharacter(opts: CharacterOpts): CharacterModel {
         setRot(target, B.armR, -1.0, 0, 0.3);
         setRot(target, B.foreR, -1.4, 0, Math.sin(t * 9 + sd) * 0.3);
         break;
+      case 'talk': {
+        // 談笑（統合修正 v2.0 VIP の客）: 胸の高さで片手を小さく動かし、ときどきうなずく
+        const g = Math.sin(t * 3.2 + sd);
+        const side = sd % 2 === 0 ? 1 : -1;
+        setRot(target, B.spine, 0.04, side * 0.06, 0);
+        setRot(target, B.head, 0.04 + Math.max(0, Math.sin(t * 2.1 + sd)) * 0.12, side * 0.08 * g, 0);
+        setRot(target, B.armR, -0.55 - 0.12 * g, 0, 0.18);
+        setRot(target, B.foreR, -1.35 + 0.25 * g, 0, 0.15 * g);
+        setRot(target, B.armL, -0.08, 0, -0.06);
+        setRot(target, B.foreL, -0.35, 0, 0);
+        break;
+      }
       case 'tell':
         // 手を挙げて店員を呼ぶ
         setRot(target, B.armR, -2.75, 0, -0.15);

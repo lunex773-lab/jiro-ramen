@@ -20,7 +20,10 @@ import {
   ugMove,
   ugTable,
   vipCheer,
+  vipGuestLine,
   type BigWin,
+  type IntelOp,
+  type VipGuestKind,
   type UgArea,
   type UgGateDef,
   type UgGateInfo,
@@ -56,6 +59,7 @@ import { TradeUi } from './trade-ui';
 import { CasinoMenu } from './casino-menu';
 import { BigWinFx, bigWinPlace, bigWinStyleFor } from './bigwin-fx';
 import { SlotUi } from './slot-ui';
+import { IntelUi } from './intel-ui';
 import { SlotSound } from './slot-sound';
 import { UgBgm, bgmSpaceFor } from '../audio/bgm/engine';
 import { CasinoSfx } from '../audio/casino-sfx';
@@ -64,7 +68,7 @@ import { bjCues, DISTANT_OK, heCues, mjCues, type Cue } from './casino-cues';
 import type { FxLevel } from './casino-anim';
 import { TRACKS } from '../audio/bgm/tracks';
 
-type TargetKind = 'elevator' | 'table' | 'merchant' | 'bartender' | 'player' | 'gate' | 'npc' | 'lounge';
+type TargetKind = 'elevator' | 'table' | 'merchant' | 'bartender' | 'player' | 'gate' | 'npc' | 'lounge' | 'detective';
 
 interface UgTarget {
   id: string;
@@ -86,6 +90,8 @@ interface UgTarget {
   secret?: boolean;
   /** VIP のラウンジの席の番号（統合カジノ G9） */
   seat?: number;
+  /** VIP の客（統合修正 v2.0 VIP-004） */
+  guest?: VipGuestKind;
 }
 
 const yen = (n: number) => `¥${Math.round(n).toLocaleString('ja-JP')}`;
@@ -142,6 +148,20 @@ function targets(): UgTarget[] {
     say: 'ウェイター「ようこそ。ソファにお掛けになれば、シャンパンをお持ちいたします（無料です）」',
     level: 2,
   });
+  // VIP の客（統合修正 v2.0 VIP-004）: 話しかけると世間話（探偵や秘匿のヒントも）。紳士は探偵（依頼の画面）、闇商人は闇取引所と同じ品
+  for (const n of UG_MAP.npcs) {
+    if (n.role !== 'guest' || !n.guest) continue;
+    const p = n.pos;
+    out.push({
+      id: n.id,
+      kind: n.guest === 'detective' ? 'detective' : n.guest === 'broker' ? 'merchant' : 'npc',
+      name: n.guest === 'broker' ? '闇商人（闇取引所）' : n.name,
+      box: { id: n.id, min: [p.x - 0.3, 0, p.z - 0.3], max: [p.x + 0.3, 1.85, p.z + 0.3] },
+      reach: 1.4,
+      guest: n.guest,
+      level: 2,
+    });
+  }
   return out;
 }
 
@@ -205,6 +225,10 @@ export class UndergroundMode {
   private armory: ArmorySummary;
   private bought = false;
   private shop: HTMLElement | null = null;
+  /** VIP の探偵の画面（統合修正 v2.0 VIP-001〜003） */
+  private intel: IntelUi | null = null;
+  /** VIP の客に話しかけた回数（話すたびに次の話題） */
+  private guestTalk: Partial<Record<VipGuestKind, number>> = {};
   private pending = new Map<string, (r: Extract<UgServerMsg, { t: 'res' }>) => void>();
   /** ゲーム台の様子（サーバーから） */
   private tables = new Map<string, UgTableView>();
@@ -1058,7 +1082,11 @@ export class UndergroundMode {
         void this.joinTable(t.table!);
         return;
       case 'merchant':
+        if (t.guest === 'broker') this.scene.vip.guestSay(t.id, '……VIP の旦那には、上の階と同じ品を同じ値で。ここなら人目もない', 'nod');
         this.openShop();
+        return;
+      case 'detective':
+        this.openIntel(t.id);
         return;
       case 'bartender':
         this.sfx.playAt('glass', UG_MAP.bar.center, this.ear(), { gain: 1.2 });
@@ -1066,6 +1094,15 @@ export class UndergroundMode {
         return;
       case 'npc':
         this.sfx.play('uiOpen');
+        if (t.guest && t.guest !== 'detective' && t.guest !== 'broker') {
+          // VIP の客: 話しかけるたびに次の話題。頭の上に吹き出し、うなずく・手を振る
+          const n = this.guestTalk[t.guest] ?? 0;
+          this.guestTalk[t.guest] = n + 1;
+          const line = vipGuestLine(t.guest, n);
+          this.scene.vip.guestSay(t.id, line, n % 2 === 0 ? 'nod' : 'talk');
+          toast(this.o.root, `${t.name}「${line}」`, 'info', 4200);
+          return;
+        }
         toast(this.o.root, t.say ?? '', 'info', 4200);
         return;
       case 'gate':
@@ -1264,7 +1301,7 @@ export class UndergroundMode {
 
   frame(dt: number, t: number): void {
     const c = this.o.controls;
-    c.enabled = this.welcomed && !this.leaving && !this.traveling && !this.shop && !this.trade?.ui;
+    c.enabled = this.welcomed && !this.leaving && !this.traveling && !this.shop && !this.intel && !this.trade?.ui;
     c.update();
     let moving = false;
     // 席を立った・台にめり込んだ: いちばん近い歩ける所へ出す（椅子にめり込んで動けなくなっていた。オーナーの指摘 2026-12-02）
@@ -1396,7 +1433,7 @@ export class UndergroundMode {
                 ? ['💼', '取引']
                 : f.kind === 'player'
                   ? ['🤝', '取引を申し込む']
-                  : f.kind === 'npc'
+                  : f.kind === 'npc' || f.kind === 'detective'
                     ? ['💬', '話す']
                     : f.kind === 'lounge'
                       ? ['🛋️', '座る']
@@ -1437,6 +1474,41 @@ export class UndergroundMode {
       );
       this.card.hidden = false;
     }
+  }
+
+  // ───────────── VIP の探偵（統合修正 v2.0 VIP-001〜003） ─────────────
+
+  private requestIntel(op: IntelOp): Promise<Extract<UgServerMsg, { t: 'res' }>> {
+    const rid = `i${Date.now().toString(36)}${(++this.ridSeq).toString(36)}`;
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        this.pending.delete(rid);
+        resolve({ t: 'res', rid, ok: false, reason: '応答がありません。通信を確かめてください（頼めていれば、もう一度話しかけると報告書に出ます）' });
+      }, 10_000);
+      this.pending.set(rid, (r) => {
+        window.clearTimeout(timer);
+        resolve(r);
+      });
+      this.conn.intel(rid, op);
+    });
+  }
+
+  /** 探偵（客に紛れた紳士）に話しかける: 依頼の画面を開く。お金・報告・秘匿はサーバーが決める */
+  private openIntel(id: string): void {
+    if (this.intel) return;
+    this.o.controls.releaseAll();
+    this.sfx.play('uiOpen');
+    this.scene.vip.guestSay(id, '……どうぞ、お掛けにならずに。話は小声で', 'nod');
+    const ui: IntelUi = new IntelUi(
+      this.o.root,
+      { send: (op) => this.requestIntel(op), sfx: (k) => this.sfx.play(k === 'cash' ? 'cash' : k === 'paper' ? 'page' : 'uiOpen') },
+      () => {
+        if (this.intel === ui) this.intel = null;
+      },
+    );
+    this.intel = ui;
+    this.el.append(ui.el);
+    void ui.load();
   }
 
   // ───────────── 闇取引所（地下の計画 2026-12-01） ─────────────

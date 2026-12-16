@@ -38,6 +38,10 @@ import {
   ugLevelOf,
   ugWalkable,
   ugAreaAt,
+  ugNearDetective,
+  parseIntelOp,
+  type IntelOp,
+  type IntelView,
   ugLoungeNear,
   ugLoungeSeatAt,
   UG_IDLE_MS,
@@ -385,6 +389,17 @@ export class UndergroundRoom extends DurableObject<Env> {
       case 'buy': {
         // 闇取引所（地下の計画 2026-12-01）: お金と保管庫は市場の DO が動かす（同じ rid は一度だけ）
         const r = await this.marketBuy(a.pid, msg.item, msg.qty, `${a.pid}:${msg.rid}`);
+        this.send(ws, { t: 'res', rid: msg.rid, ...r });
+        return;
+      }
+      case 'intel': {
+        // VIP の探偵（統合修正 v2.0 VIP-001〜003）: VIP の部屋で、客に紛れた紳士（探偵）のそばでだけ。
+        // お金・報告・秘匿は市場の DO が決める（同じ rid は一度だけ払う）
+        if (!ugNearDetective(me, 0.6)) {
+          this.send(ws, { t: 'res', rid: msg.rid, ok: false, reason: '探偵のそばで話してください' });
+          return;
+        }
+        const r = await this.marketIntel(a.pid, msg.op, `${a.pid}:${msg.rid}`);
         this.send(ws, { t: 'res', rid: msg.rid, ...r });
         return;
       }
@@ -917,6 +932,25 @@ export class UndergroundRoom extends DurableObject<Env> {
     }
   }
 
+  /** 探偵への依頼を市場の DO に渡す（統合修正 v2.0 VIP-001〜003） */
+  private async marketIntel(ownerId: string, op: IntelOp, key: string): Promise<{ ok: boolean; reason?: string; money?: number; intel?: IntelView; text?: string; report?: string }> {
+    const st = this.market();
+    if (!st) return { ok: false, reason: '市場につながりません' };
+    try {
+      const res = await st.fetch('https://market/internal/underground/intel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [MARKET_IDENTITY.playerId]: 'underground' },
+        body: JSON.stringify({ ownerId, op, key }),
+      });
+      const b = (await res.json()) as { ok?: boolean; reason?: string; message?: string; money?: number; view?: IntelView; text?: string; report?: string };
+      if (b.ok === true) return { ok: true, money: b.money, intel: b.view, ...(b.text ? { text: b.text } : {}), ...(b.report ? { report: b.report } : {}) };
+      return { ok: false, reason: b.reason ?? b.message ?? '頼めませんでした', ...(b.view ? { intel: b.view } : {}) };
+    } catch (e) {
+      log('warn', 'ug_intel_failed', { error: String(e) });
+      return { ok: false, reason: '市場につながりませんでした。もう一度お試しください' };
+    }
+  }
+
   private async marketMoney(ownerId: string, delta: number, key: string, memo: string, ifKey?: string, partial?: boolean, tsuke?: boolean): Promise<{ ok: boolean; reason?: string; money?: number; paid?: number; owed?: number; duplicate?: boolean }> {
     const st = this.market();
     if (!st) return { ok: false, reason: '市場につながりません' };
@@ -1070,6 +1104,12 @@ export function parseUgMsg(v: unknown): UgClientMsg | null {
       return typeof v.rid === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v.rid) && typeof v.seat === 'number' && Number.isInteger(v.seat) && v.seat >= -1 && v.seat < UG_MAP.vip.lounge.length
         ? { t: 'lounge', rid: v.rid, seat: v.seat }
         : null;
+    case 'intel': {
+      // VIP の探偵への依頼（統合修正 v2.0 VIP-001〜003）
+      if (typeof v.rid !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(v.rid)) return null;
+      const op = parseIntelOp(v.op);
+      return op ? { t: 'intel', rid: v.rid, op } : null;
+    }
     case 'leave':
       return { t: 'leave' };
     default:

@@ -100,10 +100,16 @@ export interface UgTableDef {
   coinYen?: number;
 }
 
+export type VipGuestKind = 'tycoon' | 'socialite' | 'investor' | 'executive' | 'detective' | 'broker';
+
 export interface UgNpcDef {
   id: string;
   /** concierge: 高級カジノの VIP の受付（立っているだけ）。waiter: VIP のラウンジのウェイター（統合カジノ G9。座った人にシャンパンを運ぶ） */
-  role: 'bartender' | 'merchant' | 'dealer' | 'concierge' | 'waiter';
+  role: 'bartender' | 'merchant' | 'dealer' | 'concierge' | 'waiter' | 'guest';
+  /** VIP の客の種類（統合修正 v2.0 VIP-004。富豪・社交界の婦人・投資家・実業家・探偵〔客に紛れている〕・闇商人） */
+  guest?: VipGuestKind;
+  /** 立ち話をしている（向かい合って話す動き） */
+  chat?: boolean;
   name: string;
   pos: Vec2;
   yaw: number;
@@ -112,6 +118,24 @@ export interface UgNpcDef {
 }
 
 const yawTo = (from: Vec2, to: Vec2) => Math.atan2(to.x - from.x, to.z - from.z);
+
+/** VIP の客の位置（V は VIP の部屋の南の壁の z） */
+function vipGuests(V: number): UgNpcDef[] {
+  const tycoon = { x: 0.4, z: V + 11.6 };
+  const socialite = { x: 1.2, z: V + 12.3 };
+  const investor = { x: 3.4, z: V + 2.8 };
+  const executive = { x: -5.6, z: V + 3.4 };
+  return [
+    { id: 'vipTycoon', role: 'guest', guest: 'tycoon', name: '富豪', pos: tycoon, yaw: yawTo(tycoon, socialite), chat: true },
+    { id: 'vipSocialite', role: 'guest', guest: 'socialite', name: '社交界の婦人', pos: socialite, yaw: yawTo(socialite, tycoon), chat: true },
+    // ルーレットの台を眺める
+    { id: 'vipInvestor', role: 'guest', guest: 'investor', name: '投資家', pos: investor, yaw: yawTo(investor, { x: 6.4, z: V + 4.2 }) },
+    // ラウンジを眺める
+    { id: 'vipExecutive', role: 'guest', guest: 'executive', name: '実業家', pos: executive, yaw: yawTo(executive, { x: -9.4, z: V + 6.5 }) },
+    { id: 'vipDetective', role: 'guest', guest: 'detective', name: '紳士', pos: { x: -1.5, z: V + 12.9 }, yaw: Math.PI },
+    { id: 'vipBroker', role: 'guest', guest: 'broker', name: '闇商人', pos: { x: 9.9, z: V + 1.5 }, yaw: -Math.PI / 2 },
+  ];
+}
 
 /** 台の向き（yaw）に合わせて、台の中心からの相対位置を回す（a: 左右、b: 前後。+b はディーラーの方） */
 function local(pos: Vec2, yaw: number, a: number, b: number): Vec2 {
@@ -442,6 +466,9 @@ export const UG_MAP = (() => {
     { id: 'grandBartender', role: 'bartender', name: 'バーテンダー', pos: { x: 11.4, z: B2 + 26.7 }, yaw: Math.PI },
     { id: 'concierge', role: 'concierge', name: 'VIP 受付', pos: { x: 2.7, z: B2 + 26.7 }, yaw: Math.PI },
     { id: 'vipWaiter', role: 'waiter', name: 'ウェイター', pos: vip.waiter.home, yaw: vip.waiter.yaw },
+    // VIP の客（統合修正 v2.0 VIP-004）: 部屋のあちこちで社交する。北の中央で富豪と婦人が立ち話をし、探偵はそのそばの壁ぎわの紳士に紛れて聞き耳を立てる。
+    // 投資家はルーレットを、実業家はラウンジを眺め、闇商人は南東の角にいる（台の席・ラウンジの席・ウェイターの道はふさがない）
+    ...vipGuests(V),
     ...tables
       .filter((t) => t.dealer)
       .map((t): UgNpcDef => ({ id: `dealer:${t.id}`, role: 'dealer', name: t.host?.name ?? 'ディーラー', pos: t.dealer!, yaw: yawTo(t.dealer!, t.pos), tableId: t.id })),

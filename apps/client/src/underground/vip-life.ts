@@ -5,7 +5,7 @@
 // 部屋に入る前から座っていた人は、ウェイターを待たずに最初からグラスを持つ
 
 import * as THREE from 'three';
-import { UG_MAP, VIP_HOST, vipHostLine, type UgTableDef, type Vec2 } from '@jiro/core';
+import { UG_MAP, VIP_HOST, vipHostLine, type UgNpcDef, type UgTableDef, type Vec2 } from '@jiro/core';
 import type { CharacterAct, CharacterModel } from '../render/models/character';
 import { canvasTexture, JP_FONT } from '../render/models/textures';
 
@@ -25,6 +25,17 @@ interface Host {
   say: number;
   /** 動き（おじぎ・拍手）の残りの秒数 */
   act: number;
+}
+
+/** VIP の客（統合修正 v2.0 VIP-004）: 話しかけると吹き出し。立ち話の 2 人はときどき身ぶり・笑う */
+interface Guest {
+  def: UgNpcDef;
+  model: CharacterModel;
+  bubble: THREE.Sprite | null;
+  say: number;
+  act: number;
+  /** 次の立ち話の身ぶりまでの秒数 */
+  idle: number;
 }
 
 type WaiterState =
@@ -117,6 +128,7 @@ function disposeSprite(sp: THREE.Sprite): void {
 
 export class VipLife {
   private hosts = new Map<string, Host>();
+  private guests = new Map<string, Guest>();
   private waiter: CharacterModel | null = null;
   private wPos: Vec2 = { ...UG_MAP.vip.waiter.home };
   private wYaw: number = UG_MAP.vip.waiter.yaw;
@@ -134,6 +146,24 @@ export class VipLife {
   /** 専属ディーラー（台の名前つきの NPC） */
   addHost(def: UgTableDef, model: CharacterModel): void {
     this.hosts.set(def.id, { def, model, bubble: null, say: 0, act: 0 });
+  }
+
+  /** VIP の客（統合修正 v2.0 VIP-004） */
+  addGuest(def: UgNpcDef, model: CharacterModel): void {
+    this.guests.set(def.id, { def, model, bubble: null, say: 0, act: 0, idle: 1.5 + (def.id.length % 4) });
+  }
+
+  /** 客が話す（頭の上に名前つきの吹き出しと、うなずき・手を振る） */
+  guestSay(id: string, line: string, act: CharacterAct = 'nod'): void {
+    const g = this.guests.get(id);
+    if (!g) return;
+    g.model.setAct(act);
+    g.act = 1.5;
+    if (g.bubble) disposeSprite(g.bubble);
+    g.bubble = bubbleSprite(g.def.name, line);
+    g.bubble.position.set(0, 2.2, 0);
+    g.model.group.add(g.bubble);
+    g.say = VIP_HOST.lineSec;
   }
 
   setWaiter(model: CharacterModel): void {
@@ -254,6 +284,27 @@ export class VipLife {
         } else h.bubble.material.opacity = Math.min(1, h.say / 0.6, (VIP_HOST.lineSec - h.say) / 0.25 + 0.2);
       }
     }
+    // VIP の客: 動き・吹き出しは時間で止める。立ち話の 2 人は、部屋にいる間ときどき話す身ぶり・笑う
+    for (const g of this.guests.values()) {
+      if (g.act > 0) {
+        g.act -= dt;
+        if (g.act <= 0) g.model.setAct(null);
+      } else if (g.def.chat && visible) {
+        g.idle -= dt;
+        if (g.idle <= 0) {
+          g.model.setAct(Math.random() < 0.7 ? 'talk' : 'laugh');
+          g.act = 2.2;
+          g.idle = 3.5 + Math.random() * 5;
+        }
+      }
+      if (g.bubble) {
+        g.say -= dt;
+        if (g.say <= 0) {
+          disposeSprite(g.bubble);
+          g.bubble = null;
+        } else g.bubble.material.opacity = Math.min(1, g.say / 0.6, (VIP_HOST.lineSec - g.say) / 0.25 + 0.2);
+      }
+    }
     // ウェイター
     const w = this.ws;
     this.wMoving = false;
@@ -300,6 +351,8 @@ export class VipLife {
   dispose(): void {
     for (const h of this.hosts.values()) if (h.bubble) disposeSprite(h.bubble);
     this.hosts.clear();
+    for (const g of this.guests.values()) if (g.bubble) disposeSprite(g.bubble);
+    this.guests.clear();
     this.waiter?.dispose();
     this.waiter = null;
   }

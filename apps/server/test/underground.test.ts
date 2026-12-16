@@ -1,7 +1,7 @@
 // 地下（地下の計画 2026-12-01。UndergroundRoom Durable Object と API）:
 // 共通市場の会社だけが閉店後に入れ、同じ市場の人の位置とジェスチャーが届き、壁抜けや速すぎる動きは戻され、
 // 地下にいる間は次の日を始められない（出れば始められる）
-import { GRAND, MJ, playerCompany, SLOT, UG_MAP, UG_PROTOCOL, WEAPONS, enterpriseValue, marketView, ugGate, type BjView, type HeView, type MjTable, type MjView, type SlotMachine, type SlotView, type UgServerMsg } from '@jiro/core';
+import { GRAND, MJ, playerCompany, SLOT, UG_MAP, UG_PROTOCOL, WEAPONS, enterpriseValue, jstDateKey, marketView, ugGate, type BjView, type HeView, type MjTable, type MjView, type SlotMachine, type SlotView, type UgServerMsg } from '@jiro/core';
 import { runDurableObjectAlarm, runInDurableObject, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import type { MarketRoom } from '../src/market';
@@ -434,6 +434,91 @@ describe('地下', () => {
     await w.next('money', (x) => x.money === 1_100_000_000, 8000);
     await sleep(300);
     expect(wb.queue.filter((x) => x.t === 'vres')).toHaveLength(0);
+    expect(w.queue.some((x) => x.t === 'res' && (x.rid === 'x1' || x.rid === 'x2'))).toBe(false);
+  });
+
+  it('VIP の探偵（統合修正 v2.0 VIP-001〜003）: 客に紛れた紳士のそばでだけ頼め、調査は料金を払って報告が届き（同じ rid は一度だけ払う）、店の秘匿はほかの会社の画面の店の数から消える。記録は別の塊 intel に残る', async () => {
+    const a = await newPlayer('た');
+    const b = await newPlayer('て');
+    const m = await market(a);
+    expect((await callJson(`/api/v1/market/join`, { token: b.token, body: { code: m.code, companyName: '標的亭' } })).status).toBe(200);
+    const mstub = env.MARKETS.get(env.MARKETS.idFromName(m.marketId));
+    type MM = Parameters<typeof playerCompany>[0];
+    const ea = await enter(a, m.marketId);
+    // 今日の VIP の入場料は払ってある（入場の流れは G9 の試験で見る）。会社のお金は 10 億円
+    await runInDurableObject(mstub, (x: MarketRoom) => {
+      const mm = (x as unknown as { market: MM }).market;
+      const c = playerCompany(mm, a.playerId)!;
+      c.state.money = 1_000_000_000;
+      c.ugVipDay = jstDateKey(Date.now());
+    });
+    const w = await UgClient.open(m.marketId, ea.body.token);
+    w.send({ t: 'hello', v: UG_PROTOCOL });
+    const wel = await w.next('welcome');
+    const ug = env.UNDERGROUND.get(env.UNDERGROUND.idFromName(m.marketId));
+    const place = (x: number, z: number) =>
+      runInDurableObject(ug, (o: unknown) => {
+        const me = (o as { members: Map<string, { x: number; z: number }> }).members.get(wel.you)!;
+        me.x = x;
+        me.z = z;
+      });
+    // 探偵のそばでないと頼めない（市場にも問い合わせない）
+    w.send({ t: 'intel', rid: 'i0', op: { k: 'view' } });
+    expect((await w.next('res', (x) => x.rid === 'i0')).reason).toBe('探偵のそばで話してください');
+    const det = UG_MAP.npcs.find((n) => n.guest === 'detective')!;
+    await place(det.pos.x, det.pos.z - 1.2);
+    w.send({ t: 'intel', rid: 'i1', op: { k: 'view' } });
+    const v1 = await w.next('res', (x) => x.rid === 'i1');
+    expect(v1.ok, JSON.stringify(v1)).toBe(true);
+    const target = v1.intel!.targets.find((x) => x.name === '標的亭')!;
+    expect(target).toBeTruthy();
+    expect(v1.intel!.fees).toEqual([100_000_000, 500_000_000, 2_000_000_000, 10_000_000_000]);
+    // LEVEL 2（5 億円）を頼む: 報告が届き、お金が減る
+    w.send({ t: 'intel', rid: 'p1', op: { k: 'probe', target: target.id, level: 2 } });
+    const p1 = await w.next('res', (x) => x.rid === 'p1');
+    expect(p1.ok, JSON.stringify(p1)).toBe(true);
+    expect(p1.money).toBe(500_000_000);
+    expect(p1.report).toBeTruthy();
+    expect(p1.text).toContain('標的亭');
+    expect(p1.intel!.reports[0]).toMatchObject({ id: p1.report, level: 2, targetName: '標的亭' });
+    // 同じ rid（届き直し）は二度払わない
+    w.send({ t: 'intel', rid: 'p1', op: { k: 'probe', target: target.id, level: 2 } });
+    const p1b = await w.next('res', (x) => x.rid === 'p1');
+    expect([p1b.ok, p1b.money]).toEqual([true, 500_000_000]);
+    // 足りなければ頼めない（LEVEL 3 は 20 億円）
+    w.send({ t: 'intel', rid: 'p2', op: { k: 'probe', target: target.id, level: 3 } });
+    expect((await w.next('res', (x) => x.rid === 'p2')).reason).toContain('お金が足りません');
+    // 本店を 3 日 秘匿する（1 日 5,000 万円）
+    const home = v1.intel!.stores[0]!;
+    w.send({ t: 'intel', rid: 'h1', op: { k: 'hide', store: home.id, days: 3 } });
+    const h1 = await w.next('res', (x) => x.rid === 'h1');
+    expect(h1.ok, JSON.stringify(h1)).toBe(true);
+    expect(h1.money).toBe(350_000_000);
+    expect(h1.intel!.stores[0]!.hideEnd).toBeGreaterThan(Date.now() + 2.9 * 86_400_000);
+    // 市場: 料金は会社の取引に残り（端末からはできない種類）、ほかの会社の画面では店の数に入らず本店の地域も出ない。記録は別の塊に保存してある
+    const got = await runInDurableObject(mstub, (x: MarketRoom) => {
+      const mm = (x as unknown as { market: MM }).market;
+      const c = playerCompany(mm, a.playerId)!;
+      const other = marketView(mm, b.playerId, Date.now()).companies.find((y) => y.id === c.id)!;
+      const self = marketView(mm, a.playerId, Date.now());
+      const blob = (x as unknown as { readBlob(k: string): string | null }).readBlob('intel');
+      return {
+        fees: c.state.transactions.filter((t) => t.type === 'intel').map((t) => t.amount),
+        other: [other.storeCount, other.homeArea],
+        selfCount: self.companies.find((y) => y.id === c.id)!.storeCount,
+        hides: Object.keys(self.mine?.hides ?? {}),
+        blob: blob ? (JSON.parse(blob) as { reports: unknown[]; hides: unknown[] }) : null,
+      };
+    });
+    expect(got.fees).toEqual([-500_000_000, -150_000_000]);
+    expect(got.other).toEqual([0, '非公開']);
+    expect(got.selfCount).toBe(1);
+    expect(got.hides).toEqual([home.id]);
+    expect([got.blob?.reports.length, got.blob?.hides.length]).toEqual([1, 1]);
+    // 形の不正な依頼は無視する（答えない）
+    w.send({ t: 'intel', rid: 'x1', op: { k: 'probe', target: target.id, level: 5 } });
+    w.send({ t: 'intel', rid: 'x2', op: { k: 'hide', store: home.id, days: 91 } });
+    await sleep(200);
     expect(w.queue.some((x) => x.t === 'res' && (x.rid === 'x1' || x.rid === 'x2'))).toBe(false);
   });
 

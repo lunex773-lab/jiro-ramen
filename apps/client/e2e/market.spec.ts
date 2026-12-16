@@ -153,6 +153,9 @@ import {
   joinMarket as joinMarketCore,
   tradeExecute,
   ugEnter as ugEnterCore,
+  intelOp,
+  hiddenStoreIds,
+  type IntelOp,
   ugLeave as ugLeaveCore,
   ugGate,
   ugGateCheck,
@@ -4573,6 +4576,164 @@ test('VIP HIGH ROLLER（統合カジノ G9 2026-12-15）: 24m×14m の部屋に�
   // 自分が大きく勝ったときは、画面にもディーラーの言葉を出す
   push!({ t: 'vres', tb: 'vbj1', r: [{ pid: 'u1', name: '大富豪亭', net: 500_000_000 }] });
   await expect(page.locator('.toast').filter({ hasText: '♛ エレナ「' }).filter({ hasText: '大富豪亭' })).toBeVisible();
+});
+
+test('VIP の客と探偵（統合修正 v2.0 VIP-001〜004）: VIP の部屋で富豪と婦人が立ち話をし、壁ぎわの紳士（探偵）に話しかけると依頼の画面。LEVEL 3 の調査を頼むと料金が引かれて報告書が届き、自分の店を秘匿すると、ほかの会社の画面の店の数から消え、会社のタブに「秘匿中」が出る。客は話しかけると吹き出しで世間話、闇商人は闇取引所の品を出す', async ({ page }) => {
+  test.setTimeout(240_000);
+  const mock = mockMarket(page);
+  await mock.install();
+  const V = UG_MAP.floors.find((f) => f.id === 'vip')!.z0;
+  const me = { pid: 'u1', name: '大富豪亭', x: 0, z: -3.8, yaw: 0, mv: false, g: null as string | null, gs: 0 };
+  const ops: IntelOp[] = [];
+  await page.routeWebSocket(/\/underground\/ws/, (ws) => {
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw)) as { t: string; [k: string]: unknown };
+      if (m.t === 'hello') ws.send(JSON.stringify({ t: 'welcome', you: 'u1', name: '大富豪亭', spawn: { x: 0, z: -3.8, yaw: 0 }, members: [me] }));
+      if (m.t === 'intel') {
+        // 本物のサーバーと同じく、市場（core の intelOp）が料金・報告・秘匿を決める（同じ rid は一度だけ）
+        const o = m as unknown as { rid: string; op: IntelOp };
+        ops.push(o.op);
+        const r = intelOp(mock.market!, 'u1', o.op, `u1:${o.rid}`, mock.now());
+        ws.send(JSON.stringify(r.ok ? { t: 'res', rid: o.rid, ok: true, money: r.money, intel: r.view, text: r.text, report: r.report } : { t: 'res', rid: o.rid, ok: false, reason: r.reason }));
+      }
+      if (m.t === 'leave') {
+        ws.close();
+        setTimeout(() => ugLeaveCore(mock.market!, playerCompany(mock.market!, 'u1')!.id), 400);
+      }
+    });
+  });
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('大富豪亭');
+  await lobby.locator('[data-create-market]').click();
+  await page.locator('.screen.market [data-market-play]').click();
+  await expect(page.locator('.hud-top')).toBeVisible();
+  type App = { host: { state: GameState; speed: number; tick(dt: number): void; act(a: Action): Promise<{ ok: boolean }> }; debugFace(id: string): boolean; ug: { pos: { x: number; z: number }; area: string | null; leave(): void } | null; controls: { yaw: number; pitch: number } };
+  await page.evaluate(async () => {
+    const h = (window as unknown as { __jiro: App }).__jiro.host;
+    await h.act({ type: 'openShop' });
+    h.speed = 3;
+    for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
+  });
+  await expect.poll(() => mock.commits.length).toBe(1);
+  await expect.poll(() => playerCompany(mock.market!, 'u1')!.openDay?.gameDate ?? null).toBe(2);
+  const company = () => playerCompany(mock.market!, 'u1')!;
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('elevator'))).toBe(true);
+  await page.locator('.act[aria-label^="エレベーターに乗る"]').click();
+  const ug = page.locator('[data-underground]');
+  await expect(ug).toBeVisible();
+  await expect(ug.locator('.ug-fade')).toBeHidden();
+  // 会社のお金は 300 億円（VIP の常連。入ったときの端末との差はなし）。今日の VIP の入場料は払ってある（入場の流れは G1 の試験で見る）
+  company().state.money = 30_000_000_000;
+  delete company().underground!.offset;
+  company().ugVipDay = jstDateKey(mock.now());
+  const goTo = async (x: number, z: number, yaw: number, pitch: number, wait = 900) => {
+    await page.evaluate(
+      ([x, z, yaw, pitch]) => {
+        const a = (window as unknown as { __jiro: App }).__jiro;
+        a.ug!.pos = { x, z };
+        a.controls.yaw = yaw;
+        a.controls.pitch = pitch;
+      },
+      [x, z, yaw, pitch] as const,
+    );
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.area)).toBe('vip');
+    await page.waitForTimeout(wait);
+  };
+  const act = ug.locator('.ug-act');
+  const label = ug.locator('.focus-label');
+  const confirmOk = () => page.locator('.modal-overlay').last().locator('.modal .row.end .btn').last();
+  // 部屋の北の中央: 富豪と社交界の婦人の立ち話と、そのそばの壁ぎわの紳士（探偵）
+  await goTo(0.3, V + 7.4, 0, 0.0, 1600);
+  await shot(page, 'p5-1-vip-guests');
+  // 社交界の婦人に話しかける: 吹き出しで世間話（話すたびに次の話題。探偵のヒント）
+  const soc = UG_MAP.npcs.find((n) => n.id === 'vipSocialite')!;
+  await goTo(soc.pos.x, soc.pos.z - 1.6, 0, 0.1, 300);
+  await expect(label).toHaveText('社交界の婦人');
+  await expect(act).toHaveAttribute('aria-label', '話す');
+  await act.click();
+  await expect(page.locator('.toast').filter({ hasText: '社交界の婦人「' })).toBeVisible();
+  await act.click();
+  await expect(page.locator('.toast').filter({ hasText: '壁ぎわの紳士' })).toBeVisible();
+  await page.waitForTimeout(400);
+  await shot(page, 'p5-2-socialite-talk');
+  // 紳士（探偵）に話しかける: 依頼の画面（調べる会社・精度 LEVEL 1〜4 と料金）
+  const det = UG_MAP.npcs.find((n) => n.guest === 'detective')!;
+  await goTo(det.pos.x, det.pos.z - 1.3, 0, -0.05, 300);
+  await expect(label).toHaveText('紳士');
+  await act.click();
+  const intel = page.locator('[data-ug-intel]');
+  await expect(intel).toBeVisible();
+  await expect(intel).toContainText('探偵 霧島');
+  await expect(intel.locator('[data-intel-level]')).toHaveCount(4);
+  await expect(intel.locator('[data-intel-level="1"]')).toContainText('1億');
+  await expect(intel.locator('[data-intel-level="4"]')).toContainText('100億');
+  expect(ops).toEqual([{ k: 'view' }]);
+  // 歩けない（画面を閉じるまで）
+  await intel.locator('[data-intel-level="3"]').click();
+  await expect(intel.locator('[data-intel-level="3"]')).toHaveClass(/on/);
+  const target = await intel.locator('[data-intel-target]').inputValue();
+  await shot(page, 'p5-3-detective-ask');
+  // LEVEL 3（20 億円）を頼む: 確かめてから、調査中の演出のあと報告書が開く
+  await intel.locator('[data-intel-probe]').click();
+  await expect(page.locator('.modal-overlay').last()).toContainText('2,000,000,000');
+  await confirmOk().click();
+  await expect(intel.locator('[data-intel-working]')).toBeVisible();
+  await expect(intel.locator('[data-intel-detail]')).toBeVisible();
+  await expect(intel.locator('[data-intel-stamp]')).toContainText('調査時点');
+  await expect(intel.locator('[data-intel-fact="stores"]')).toBeVisible();
+  await expect(intel.locator('[data-intel-fact="netAssets"]')).toBeVisible();
+  await expect(intel.locator('[data-intel-tab="reports"]')).toContainText('報告書（1）');
+  expect(ops[1]).toEqual({ k: 'probe', target, level: 3 });
+  expect(company().state.transactions.filter((t) => t.type === 'intel').map((t) => t.amount)).toEqual([-2_000_000_000]);
+  await expect(ug.locator('[data-ug-money]')).toHaveText('¥28,000,000,000');
+  await page.waitForTimeout(300);
+  await shot(page, 'p5-4-detective-report');
+  // 店の秘匿: 本店を 3 日（1 日 5,000 万円）。ほかの会社の画面では店の数に入らず、本店の地域も出ない
+  await intel.locator('[data-intel-tab="hide"]').click();
+  const home = company().state.company.stores[0]!.id;
+  await expect(intel.locator(`[data-intel-hide-state="${home}"]`)).toHaveText('公開中');
+  await intel.locator(`[data-intel-days="${home}"]`).evaluate((el) => {
+    const i = el as HTMLInputElement;
+    i.value = '3';
+    i.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect(intel.locator(`[data-intel-store="${home}"]`)).toContainText('1.5億');
+  await intel.locator(`[data-intel-hide="${home}"]`).click();
+  await expect(page.locator('.modal-overlay').last()).toContainText('150,000,000');
+  await confirmOk().click();
+  await expect(intel.locator(`[data-intel-hide-state="${home}"]`)).toContainText('秘匿中');
+  await expect(intel.locator(`[data-intel-hide="${home}"]`)).toHaveText('延ばす');
+  await expect(intel.locator('[data-intel-contract]')).toHaveCount(1);
+  expect([...hiddenStoreIds(mock.market!, company().id, mock.now())]).toEqual([home]);
+  const others = marketView(mock.market!, null, mock.now()).companies.find((c) => c.id === company().id)!;
+  expect([others.storeCount, others.homeArea]).toEqual([0, '非公開']);
+  await expect(ug.locator('[data-ug-money]')).toHaveText('¥27,850,000,000');
+  await shot(page, 'p5-5-hide-store');
+  await intel.locator('[data-intel-close]').click();
+  await expect(intel).toBeHidden();
+  // 闇商人（南東の角）: 闇取引所と同じ品
+  const br = UG_MAP.npcs.find((n) => n.guest === 'broker')!;
+  await goTo(br.pos.x - 1.3, br.pos.z, Math.PI / 2, -0.05, 300);
+  await expect(label).toHaveText('闇商人（闇取引所）');
+  await expect(act).toHaveAttribute('aria-label', '取引');
+  await act.click();
+  await expect(page.locator('[data-ug-shop]')).toBeVisible();
+  await expect(page.locator('[data-ug-shop] [data-ug-item]')).toHaveCount(11);
+  await page.locator('[data-ug-shop-close]').click();
+  // 地上へ戻ると、会社のタブの店の一覧に「秘匿中」の印
+  await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.leave());
+  await expect(ug).toBeHidden({ timeout: 15_000 });
+  await page.locator('.chip.menu').click();
+  await page.getByRole('button', { name: '会社', exact: true }).click();
+  await expect(page.locator(`.manage-body [data-store-hidden="${home}"]`)).toContainText('秘匿中（あと3日）');
+  await shot(page, 'p5-6-company-hidden');
 });
 
 test('16 人の地下（統合カジノ G10）: 地下1階に自分と 15 人がいて、15 人が 1 秒に 4 回動いても止まらずに描け、1 人ふえるごとの描画の回数が決まった数におさまる（iPhone の重さの目安）', async ({ page }) => {

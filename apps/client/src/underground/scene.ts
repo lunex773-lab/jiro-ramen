@@ -836,6 +836,9 @@ const VIP_LIGHTS: (readonly [number, number, number, string, number, number])[] 
   ] as const;
 })();
 
+/** VIP の客の見た目（統合修正 v2.0 VIP-004。闇商人は闇取引所の商人と同じ服） */
+const GUEST_LOOK = { tycoon: 'tycoon', socialite: 'socialite', investor: 'investor', executive: 'executive', detective: 'detective', broker: 'merchant' } as const;
+
 const GESTURE_ACT: Record<UgGesture, CharacterAct | null> = { greet: 'bow', wave: 'wave', clap: 'clap', yes: 'nod', no: 'shake', sit: null };
 
 function hashId(id: string): number {
@@ -971,10 +974,11 @@ export class UgScene {
     for (const def of UG_MAP.npcs) {
       // 高級カジノのディーラーはタキシード（統合カジノ G4）。VIP の専属ディーラーは白のジャケットで、名札は名前（G9）
       const host = def.role === 'dealer' ? UG_MAP.tables.find((t) => t.id === def.tableId && t.host) : undefined;
-      const look = def.role === 'merchant' ? 'merchant' : host ? 'vip_dealer' : def.role === 'waiter' ? 'waiter' : def.role === 'dealer' && ugLevelOf(def.pos) === 2 ? 'croupier' : 'bartender';
+      const look = def.role === 'guest' && def.guest ? GUEST_LOOK[def.guest] : def.role === 'merchant' ? 'merchant' : host ? 'vip_dealer' : def.role === 'waiter' ? 'waiter' : def.role === 'dealer' && ugLevelOf(def.pos) === 2 ? 'croupier' : 'bartender';
       const model = createCharacter({ kind: 'customer', seed: hashId(def.id), look, ...(host?.host ? { female: host.host.female } : {}) });
-      model.setLabel(def.role === 'merchant' ? '商人' : def.role === 'bartender' ? 'バーテンダー' : def.role === 'concierge' ? 'VIP 受付' : def.role === 'waiter' ? 'ウェイター' : host ? host.host!.name : null);
+      model.setLabel(def.role === 'guest' ? def.name : def.role === 'merchant' ? '商人' : def.role === 'bartender' ? 'バーテンダー' : def.role === 'concierge' ? 'VIP 受付' : def.role === 'waiter' ? 'ウェイター' : host ? host.host!.name : null);
       if (host) this.vip.addHost(host, model);
+      if (def.role === 'guest') this.vip.addGuest(def, model);
       if (def.role === 'waiter') {
         this.vip.setWaiter(model);
         this.levels[2].add(model.group);

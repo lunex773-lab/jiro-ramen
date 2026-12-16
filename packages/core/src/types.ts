@@ -952,7 +952,9 @@ export type TxnType =
   | 'stock'
   | 'dividend'
   | 'mgmtFee'
-  | 'shareIssue';
+  | 'shareIssue'
+  /** VIP の探偵の調査・店の秘匿の料金（統合修正 v2.0 VIP-001〜003。市場のサーバーだけが動かす） */
+  | 'intel';
 
 /** 取引の台帳の1行: [入金の合計, 出金の合計（0以下）, 件数] */
 export type TxnLedgerRow = [number, number, number];

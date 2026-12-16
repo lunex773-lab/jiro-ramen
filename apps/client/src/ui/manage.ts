@@ -877,6 +877,8 @@ export class ManageMenu {
     const c = s.company;
     const last = c.history.at(-1) ?? null;
     const MODE_LABEL = { self: '🧑‍🍳 自分', manager: '👔 店長', closed: '⛔ 休業', prep: '🛠 準備中' } as const;
+    // 秘匿中の店（統合修正 v2.0 VIP-003。共通市場だけ。市場の今は貸し借りの欄と同じく読む）
+    const hides = this.host instanceof MarketHost ? (this.creditView?.mine?.hides ?? {}) : {};
     return h(
       'section',
       { class: 'card wide store-list', 'data-store-list': '' },
@@ -898,6 +900,9 @@ export class ManageMenu {
               'div',
               { class: 'tname' },
               h('button', { class: 'linklike store-open', type: 'button', 'data-store-open': entry.id, onclick: () => this.openCompanyStore(entry.id) }, `${storeDisplayName(s, entry)} ›`),
+              (hides[entry.id] ?? 0) > Date.now()
+                ? h('span', { class: 'store-hidden', 'data-store-hidden': entry.id, title: 'ほかの会社の画面と探偵の調査（LEVEL 1〜3）に出ません' }, `🕶 秘匿中（あと${Math.ceil((hides[entry.id]! - Date.now()) / 86_400_000)}日）`)
+                : null,
               h('small', null, [STAGES[st.stage]?.name ?? '', `${stars(st.reputation)} ${st.reputation.toFixed(2)}`, `従業員${st.employees.length}人`, who].filter(Boolean).join('・')),
               r ? h('small', { class: r.operatingProfit < 0 ? 'tone-bad' : '' }, `${r.day}日目 純売上 ${yenStr(r.netSales ?? r.sales - r.refunds)}・営業利益 ${yenSigned(r.operatingProfit, true)}・${r.served}杯`) : null,
             ),

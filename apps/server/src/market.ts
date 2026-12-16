@@ -43,6 +43,10 @@ import {
   startDay,
   syncPending,
   blackMarketBuy,
+  intelOp,
+  parseIntelOp,
+  refreshIntel,
+  type IntelBook,
   casinoMoney,
   giveShapeProblem,
   tradeExecute,
@@ -143,8 +147,8 @@ async function bodyText(req: Request): Promise<string | Response> {
   }
 }
 
-/** 企業の状態と株式を除いた市場（共通部分として保存する形）。株式は別の塊（'stocks'）に保存する */
-type MarketShell = Omit<MarketState, 'companies' | 'stocks'> & { companies: Omit<MarketCompany, 'state'>[] };
+/** 企業の状態と株式・探偵の記録を除いた市場（共通部分として保存する形）。株式は別の塊（'stocks'）、探偵の報告と店の秘匿は 'intel' に保存する */
+type MarketShell = Omit<MarketState, 'companies' | 'stocks' | 'intel'> & { companies: Omit<MarketCompany, 'state'>[] };
 
 export class MarketRoom extends DurableObject<Env> {
   private sql: SqlStorage;
@@ -238,6 +242,16 @@ export class MarketRoom extends DurableObject<Env> {
       if (isObj(lg) && Array.isArray(lg.events)) sm.events = lg.events;
       if (cd) sm.candles = cd;
       this.market.stocks = orderStockKeys(sm as unknown as StockMarket);
+    }
+    // 探偵の報告と店の秘匿の契約（統合修正 v2.0 VIP-001〜003）。古い市場にはない（初めて頼んだときに作る）
+    const intelText = this.readBlob('intel');
+    if (intelText !== null) {
+      const ib = safeJsonParse(intelText);
+      if (!isObj(ib) || !Array.isArray(ib.reports) || !Array.isArray(ib.hides)) {
+        this.fail('market_intel_corrupt');
+        return;
+      }
+      this.market.intel = ib as unknown as IntelBook;
     }
     const cids = this.readBlob('cids');
     const raw = cids === null ? {} : safeJsonParse(cids);
@@ -441,7 +455,8 @@ export class MarketRoom extends DurableObject<Env> {
     const m = this.market;
     // サーバーが会社の状態を動かした差分の記録（m.journals。company-money.ts）は共通部分の最後に入る。差分を足すと会社の版も変わるので
     // 共通部分はどのみち書き直す。最後に足すので、書き直す断片は増えない（別の塊にすると、お金を動かすたびに 2〜3 行増えた）
-    const { stocks, ...rest } = m;
+    // 探偵の報告・店の秘匿（統合修正 v2.0 VIP-001〜003）も別の塊（頼んだときだけ変わる。共通部分に入れると 0 時のたびに書き直す断片が増える）
+    const { stocks, intel, ...rest } = m;
     const shell: MarketShell = { ...rest, companies: m.companies.map(({ state: _s, ...r }) => r) };
     const shellText = JSON.stringify(shell);
     // 株式は別の塊（変わっていなければ書かない。売買のたびに共通部分を書き直さない）。注文のたびに変わる所と、
@@ -463,6 +478,7 @@ export class MarketRoom extends DurableObject<Env> {
       if (stocksText !== null) this.writeBlob('stocks', stocksText);
       if (stockLogText !== null) this.writeBlob('stockLog', stockLogText);
       if (candlesText !== null) this.writeBlob('stockCandles', candlesText);
+      if (intel) this.writeBlob('intel', JSON.stringify(intel));
       this.writeBlob('cids', JSON.stringify(Object.fromEntries([...this.cids.entries()].map(([k, c]) => [k, c.entries()]))));
       this.kvPut('meta', JSON.stringify(this.meta));
     });
@@ -870,6 +886,22 @@ export class MarketRoom extends DurableObject<Env> {
         this.dirtyCompanies.add(c.id);
         this.save();
       }
+      return json(r);
+    }
+    // VIP の探偵への依頼（統合修正 v2.0 VIP-001〜003。地下の DO から。探偵のそばかは地下の DO が確かめる）:
+    // 様子を見る・調査を頼む・店を秘匿する。会社は地下にいて今日の VIP の入場料を払った会社。key で二重に払わない
+    if (url.pathname === '/internal/underground/intel' && req.method === 'POST') {
+      const body = safeJsonParse(await req.text());
+      const op = isObj(body) ? parseIntelOp(body.op) : null;
+      if (!isObj(body) || typeof body.ownerId !== 'string' || typeof body.key !== 'string' || body.key.length > 120 || !op) return json({ error: 'bad_request', message: '形式が不正です' }, 400);
+      if (op.k !== 'view' && this.syncBusy) return json({ ok: false, reason: '0時の計算中です。少しあとでもう一度お試しください' });
+      // 期限の切れた秘匿・いなくなった会社の報告を片づける（変わったら保存する）
+      const changed = refreshIntel(m, now);
+      const r = intelOp(m, body.ownerId, op, body.key, now);
+      const c = playerCompany(m, body.ownerId);
+      const paid = r.ok && op.k !== 'view' && !r.duplicate;
+      if (paid && c) this.dirtyCompanies.add(c.id);
+      if (paid || changed) this.save();
       return json(r);
     }
     // 本人の「地下から出る」: その人の会社の「地下にいる」札を外す（地下の DO で席を立たせたあと）

@@ -232,6 +232,8 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
   {
     if (flows.out('weapon') < 0 || flows.count('weapon') > 0) reject.push('武器は地下の闇取引所でしか買えません');
     if (flows.count('blackmarket') > 0) reject.push('闇取引所の取引は端末ではできません');
+    // 探偵の調査・店の秘匿の料金（統合修正 v2.0 VIP-001〜003）は地下の VIP で市場のサーバーだけが動かす
+    if (flows.count('intel') > 0) reject.push('探偵・秘匿の料金は端末ではできません');
     // カジノの取引は、サーバーが届けた配当（届けた額まで。上の DELIVERED_TYPES）と払い（減るだけ）のほかは端末では起きない
     if (flows.count('trade') > 0) reject.push('プレイヤー間取引は端末ではできません');
     const pa = prev.armory;
