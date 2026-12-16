@@ -203,8 +203,14 @@ export class Api {
 
   /** 核ミサイル（じろ8）: ライバル企業の店を選んで撃つ（その都道府県の店すべてが対象） */
   /** 核ミサイルを撃つ（保管庫の核ミサイルで、着弾させる都道府県を選ぶ。地下の計画 2026-12-01） */
-  missileMarket(token: string, marketId: string, pref: string): Promise<{ ok: boolean; reason?: string; prefName?: string; targets?: number; missiles?: number }> {
-    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/missile`, { method: 'POST', token, body: JSON.stringify({ pref }) });
+  /** ミサイルを撃つ（弾道ミサイルZは都道府県のコード、核ミサイル超は地方。統合修正 v2.0） */
+  missileMarket(
+    token: string,
+    marketId: string,
+    area: string,
+    weapon: 'z' | 'super' = 'z',
+  ): Promise<{ ok: boolean; reason?: string; prefName?: string; targets?: number; missiles?: number; superNukes?: number }> {
+    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/missile`, { method: 'POST', token, body: JSON.stringify(weapon === 'super' ? { weapon, region: area } : { pref: area }) });
   }
 
   /** 月間ラーメン大賞（じろ8）: 出品（メニューの設定）・投票 */

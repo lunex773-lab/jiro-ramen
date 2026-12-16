@@ -11,6 +11,8 @@ import {
   policeCarSeat,
   elevatorDoorPos,
   type ArmorySummary,
+  type StrikeWeaponId,
+  strikeWeaponName,
   stageOf,
   CELL,
   locationProblem,
@@ -632,13 +634,15 @@ export class App {
     void this.cloudSave('event');
   }
 
-  /** 核ミサイルの警報（じろ8）: 向かっている核ミサイルを、日の始めに知らせる */
+  /** ミサイルの警報（じろ8。統合修正 v2.0: 弾道ミサイルZ・核ミサイル超）: 向かっているミサイルを、日の始めに知らせる */
   private strikeAlertToast(s: GameState): void {
     const alerts = s.strikeAlerts ?? [];
     if (alerts.length === 0) return;
     const a = alerts[0]!;
     const when = a.daysLeft <= 0 ? '今日の営業中' : `あと${a.daysLeft}営業日（${a.day}日目）`;
-    toast(this.uiLayer, `☢ 核ミサイル警報: ${a.attackerName}が${a.prefName}に撃った核ミサイルが、${when}に${a.stores.join('・')}に着弾します。核シェルターで守れます`, 'danger', 9000);
+    const w = strikeWeaponName(a.weapon);
+    const guard = a.weapon === 'super' ? '核シェルターでは防げず、被害が半分になります' : '核シェルターで守れます';
+    toast(this.uiLayer, `☢ ミサイル警報: ${a.attackerName}が${a.prefName}に撃った${w}が、${when}に${a.stores.join('・')}に着弾します。${guard}`, 'danger', 9000);
   }
 
   private strikeFlashEl: HTMLElement | null = null;
@@ -787,7 +791,7 @@ export class App {
       onResults: () => this.showResults(),
       resultsLabel: () => (this.reportSeen ? '📋 営業報告へ' : '🔒 お店を閉める'),
       // 共通市場の会社だけ保管庫に出る（市場の営業はゲームを始めたあとにつなぐので、押したときに確かめる）
-      onLaunchMissile: (pref) => this.launchMissile(pref),
+      onLaunchMissile: (area, weapon) => this.launchMissile(area, weapon),
     });
     this.hud.attachHint(this.hintEl);
     this.tutorial = new TutorialPanel(this.uiLayer, host, {
@@ -1081,7 +1085,7 @@ export class App {
         url: mp.api.undergroundWsUrl(mp.marketId, r.token),
         companyName: r.companyName,
         money: r.money,
-        armory: r.armory ?? { owned: [], ammo: {}, bombs: 0, missiles: 0 },
+        armory: r.armory ?? { owned: [], ammo: {}, bombs: 0, missiles: 0, superNukes: 0 },
         onExit: (reason, bought) => this.ascend(reason, bought),
         sound: {
           enabled: () => this.settings.sound,
@@ -1116,19 +1120,19 @@ export class App {
   }
 
   /**
-   * 保管庫から核ミサイルを撃つ（共通市場・閉店後。地下の計画 2026-12-01）。撃つのは市場のサーバーで、会社の状態の版が進むので、
+   * 保管庫からミサイル（弾道ミサイルZ・核ミサイル超）を撃つ（共通市場・閉店後。地下の計画 2026-12-01）。撃つのは市場のサーバーで、会社の状態の版が進むので、
    * 次の日を始めるときに読み直す。前もってもらった次の日の条件はサーバーが取り消す。手元の保管庫の数はすぐ減らす
    */
-  private async launchMissile(pref: string): Promise<{ ok: boolean; reason?: string; prefName?: string; targets?: number }> {
+  private async launchMissile(area: string, weapon: StrikeWeaponId): Promise<{ ok: boolean; reason?: string; prefName?: string; targets?: number }> {
     const mp = this.marketPlay;
     const host = this.host;
     if (!mp || !host) return { ok: false, reason: '共通市場だけで撃てます' };
     if (host.state.phase !== 'closed' || mp.session.committedDay !== host.state.day || mp.session.hasPending()) return { ok: false, reason: '撃てるのは、その日の営業を送ったあと（閉店後）だけです' };
     try {
-      const r = await mp.api.missileMarket(mp.auth.token, mp.marketId, pref);
+      const r = await mp.api.missileMarket(mp.auth.token, mp.marketId, area, weapon);
       if (r.ok) {
         mp.session.ticket = null;
-        // 保管庫の核ミサイルは、サーバーの差分を受け取って減らす（company-money.ts。閉店後の手元の変更は消さない）。
+        // 保管庫のミサイルは、サーバーの差分を受け取って減らす（company-money.ts。閉店後の手元の変更は消さない）。
         // 受け取れなかったときは、開店するときにもう一度受け取る（手元で先に減らすと、あとで受け取る差分と二重になる）
         const c = await mp.session.catchUp(host.state);
         if (c === 'ok' && this.host === host && !mp.session.ticket && mp.session.committedDay === host.state.day) await mp.session.startTicketSynced(host.state);

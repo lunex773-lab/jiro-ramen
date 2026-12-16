@@ -496,8 +496,13 @@ export interface ArmoryState {
   ammo?: Record<string, number>;
   /** 爆弾の数（武器庫にある分） */
   bombStock?: number;
-  /** 核ミサイルの数（地下の闇取引所で買って保管庫に入る。保管庫から地域を選んで撃つ。共通市場だけ。地下の計画 2026-12-01） */
+  /**
+   * 弾道ミサイルZの数（地下の闇取引所で買って保管庫に入る。保管庫から都道府県を選んで撃つ。共通市場だけ。地下の計画 2026-12-01）。
+   * 統合修正 v2.0（オーナーの判断 Q8）: 前の「核ミサイル」の数をそのまま弾道ミサイルZの数として読む（1:1 の置き換え）
+   */
   missiles?: number;
+  /** 核ミサイル超の数（統合修正 v2.0 WAR-003。保管庫から地方を選んで撃つ） */
+  superNukes?: number;
   /** 人ごとに最後に武器を使った営業の秒（連続で使える間隔） */
   lastUse?: Record<Id, number>;
 }
@@ -1917,7 +1922,7 @@ export interface StoreEntry {
   /** 核シェルター（じろ8） */
   shelter?: StoreShelter;
   /** 核ミサイルが当たった（復旧工事で休業。pendingClose: 今いる店で、次の日から休業を始める） */
-  strikeHit?: { strikeId: Id; day: number; pendingClose?: boolean };
+  strikeHit?: { strikeId: Id; day: number; pendingClose?: boolean; /** 休業の日数（核ミサイル超をシェルターで半分にした。ないときは BALANCE.missile.closeDays） */ closeDays?: number };
   /**
    * 休業にした（オーナーの判断 2026-12-08: 会社のタブで「自分・店長・休業」から選ぶ）。店長がいても営業しない。家賃などはかかる。
    * プレイヤーが入ると外れる。プレイヤーがいる店は休業にできない
@@ -1930,10 +1935,13 @@ export interface StrikeOrder {
   id: Id;
   gameDate: number;
   at: number;
-  /** 対象の店（その都道府県にある店） */
+  /** 対象の店（その都道府県〔核ミサイル超は地方〕にある店） */
   stores: Id[];
   attackerName: string;
+  /** 対象の地域の名前（都道府県。核ミサイル超は「関東地方」など） */
   prefName: string;
+  /** 兵器（ない = 弾道ミサイルZ。前の保存の核ミサイルも Z として着弾する） */
+  weapon?: 'super';
 }
 
 /** 向かっている核ミサイルの知らせ */
@@ -1941,6 +1949,8 @@ export interface StrikeAlert {
   id: Id;
   attackerName: string;
   prefName: string;
+  /** 兵器（ない = 弾道ミサイルZ） */
+  weapon?: 'super';
   /** 着弾する営業日と、あと何営業日か */
   day: number;
   daysLeft: number;

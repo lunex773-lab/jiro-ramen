@@ -566,7 +566,7 @@ describe('共通市場: 核ミサイル（じろ8・地下の計画 2026-12-01�
     const fire = (pref: unknown) => callJson<{ ok: boolean; reason?: string; prefName?: string; missiles?: number }>(`/api/v1/market/${m.marketId}/missile`, { token: a.token, body: { pref } });
     const none = await fire('13');
     expect(none.body.ok).toBe(false);
-    expect(none.body.reason).toContain('核ミサイルがありません');
+    expect(none.body.reason).toContain('弾道ミサイルZがありません');
     await inMarket(m.marketId, (x) => {
       const c = x.market!.companies.find((y) => y.kind === 'player' && y.ownerId === a.playerId)!;
       c.state.armory = { doorOpen: false, bombs: [], missiles: 1 };
@@ -582,6 +582,36 @@ describe('共通市場: 核ミサイル（じろ8・地下の計画 2026-12-01�
     // ほかの会社の店の場所は出さない（店舗の数だけ）
     expect(after.companies.every((c) => typeof c.storeCount === 'number' && !('stores' in c))).toBe(true);
     expect((await callJson(`/api/v1/market/${m.marketId}/missile`, { token: a.token, body: { pref: 13 } })).status).toBe(400);
+  });
+
+  it('統合修正 v2.0 WAR-003: 核ミサイル超は地方を選んで撃つ。地方の名前が不正なら 400。保管庫になければ撃てない', async () => {
+    const a = await newPlayer('超を撃つ人');
+    const b = await newPlayer('神奈川の人');
+    const m = await create(a, '超の亭', { cityCode: '13101' });
+    const code = (await view(a, m.marketId)).body.code;
+    expect((await callJson('/api/v1/market/join', { token: b.token, body: { code, companyName: '神奈川亭' } })).status).toBe(200);
+    const fire = (body: unknown) => callJson<{ ok: boolean; reason?: string; prefName?: string; targets?: number; missiles?: number; superNukes?: number }>(`/api/v1/market/${m.marketId}/missile`, { token: a.token, body });
+    expect((await fire({ weapon: 'super', region: '火星' })).status).toBe(400);
+    expect((await fire({ weapon: 'super', region: 13 })).status).toBe(400);
+    expect((await fire({ weapon: 'nuke', pref: '13' })).status).toBe(400);
+    const none = await fire({ weapon: 'super', region: '関東' });
+    expect(none.body.ok).toBe(false);
+    expect(none.body.reason).toContain('核ミサイル超がありません');
+    await inMarket(m.marketId, (x) => {
+      const c = x.market!.companies.find((y) => y.kind === 'player' && y.ownerId === a.playerId)!;
+      c.state.armory = { doorOpen: false, bombs: [], missiles: 1, superNukes: 1 };
+      const kb = x.market!.companies.find((y) => y.kind === 'player' && y.ownerId === b.playerId)!;
+      kb.state.company.stores[0]!.location = '14100';
+    });
+    const r = await fire({ weapon: 'super', region: '関東' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ ok: true, prefName: '関東地方', missiles: 1, superNukes: 0 });
+    const after = (await view(b, m.marketId)).body as unknown as { strikes: { incoming: { attackerName: string; weapon?: string; prefName: string }[]; news: { weapon?: string; prefName: string }[]; superPrice: number } };
+    expect(after.strikes.incoming[0]).toMatchObject({ attackerName: '超の亭', weapon: 'super', prefName: '関東地方' });
+    expect(after.strikes.news[0]).toMatchObject({ weapon: 'super', prefName: '関東地方' });
+    expect(after.strikes.superPrice).toBe(1_000_000_000_000);
+    // 二重には撃てない
+    expect((await fire({ weapon: 'super', region: '関東' })).body.ok).toBe(false);
   });
 });
 

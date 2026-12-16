@@ -4,8 +4,12 @@
 //   シェルターがある → シェルターが守り、shelterDays 日のあいだ起動したまま営業する（来客には影響しない）。シェルターは消える
 //   ない → 店と街が吹き飛ぶ。closeDays 営業日の休業（復旧工事）、設備は壊れ、在庫は燃える。今いる店ならその日の営業も終わる
 // 0時の自動営業で進む日は、その日の朝に当たる（applyStrike の mode 'auto'）。
+// 統合修正 v2.0 WAR-001〜003（オーナーの判断 Q8・Q9）: 兵器は弾道ミサイルZ（都道府県）と核ミサイル超（地方）。
+//   弾道ミサイルZ: シェルターが 1 発防ぐ（今までの核ミサイルと同じ）
+//   核ミサイル超: シェルターがあっても当たるが、休業の日数と壊れる設備が半分（シェルターはそのとき使い切る）。在庫は燃える
 
 import { BALANCE } from '../data/balance';
+import { strikeWeaponName } from '../data/weapons';
 import type { GameState, Id, StoreEntry, StrikeOrder } from '../types';
 import { flee } from './armory';
 import { activeStore } from './company';
@@ -38,7 +42,7 @@ export function shelterProblem(s: GameState, storeId: Id): string | null {
   return null;
 }
 
-/** 核シェルターを買う（店ごと。ミサイルを1発防ぐ） */
+/** 核シェルターを買う（店ごと。弾道ミサイルZを1発防ぐ・核ミサイル超は被害を半分にする） */
 export function buyShelter(s: GameState, ctx: SimCtx, storeId: Id): { ok: boolean; reason?: string } {
   const bad = shelterProblem(s, storeId);
   if (bad) return { ok: false, reason: bad };
@@ -46,7 +50,7 @@ export function buyShelter(s: GameState, ctx: SimCtx, storeId: Id): { ok: boolea
   if (!cash(s, 'shelter', -X().shelterPrice, `${storeDisplayName(s, entry)}の核シェルター`, `shelter:${storeId}:${s.day}:${s.nextId}`)) return { ok: false, reason: '資金が足りません' };
   recordPL(s, 'capex', X().shelterPrice);
   entry.shelter = { status: 'ready', boughtDay: s.day };
-  notify(s, ctx, `shelter:${storeId}`, 'good', `${storeDisplayName(s, entry)}に核シェルターを備えました（核ミサイルを1発防ぎます）`);
+  notify(s, ctx, `shelter:${storeId}`, 'good', `${storeDisplayName(s, entry)}に核シェルターを備えました（弾道ミサイルZを1発防ぎます。核ミサイル超は被害を半分にします）`);
   return { ok: true };
 }
 
@@ -68,37 +72,58 @@ export function applyStrike(s: GameState, ctx: SimCtx, order: StrikeOrder, mode:
   const hit: Id[] = [];
   const sheltered: Id[] = [];
   const activeId = s.company?.activeStoreId;
+  const wname = strikeWeaponName(order.weapon);
+  const superNuke = order.weapon === 'super';
   for (const id of order.stores) {
     const entry = s.company?.stores.find((x) => x.id === id);
     if (!entry) continue;
     const name = storeDisplayName(s, entry);
+    // 核ミサイル超: シェルターがあっても当たるが、被害は半分（シェルターは使い切る）
+    let half = false;
     if (entry.shelter?.status === 'ready') {
-      entry.shelter = { status: 'active', until: s.day + X().shelterDays, strikeId: order.id };
-      sheltered.push(id);
-      notify(s, ctx, `strike:shelter:${order.id}:${id}`, 'good', `🛡 核シェルターが${name}を${order.attackerName}の核ミサイルから守りました（${X().shelterDays}日のあいだ起動したまま営業します）`);
-      continue;
+      if (superNuke) {
+        delete entry.shelter;
+        half = true;
+      } else {
+        entry.shelter = { status: 'active', until: s.day + X().shelterDays, strikeId: order.id };
+        sheltered.push(id);
+        notify(s, ctx, `strike:shelter:${order.id}:${id}`, 'good', `🛡 核シェルターが${name}を${order.attackerName}の${wname}から守りました（${X().shelterDays}日のあいだ起動したまま営業します）`);
+        continue;
+      }
     }
     hit.push(id);
+    const closeDays = half ? Math.ceil(X().closeDays * X().superShelterFactor) : X().closeDays;
     const active = id === activeId;
     const st = active ? s : entry.snapshot;
     if (!st) continue;
-    // 設備は壊れ、在庫は燃える
-    for (const e of st.equipment) {
+    // 設備は壊れ、在庫は燃える（シェルターで半分にしたときは、設備の半分〔1 台おき〕だけ壊れる）
+    const every = half ? Math.round(1 / X().superShelterFactor) : 1;
+    st.equipment.forEach((e, i) => {
+      if (i % every !== 0) return;
       e.condition = Math.min(e.condition, X().conditionAfter);
       e.status = 'broken';
       e.maintenanceBooked = false;
-    }
+    });
     const stock = Math.round(st.inventory.reduce((a, l) => a + l.qty * l.unitCost, 0));
     if (active) for (const l of st.inventory) noteDisposed(s, l.itemId, l.qty);
     st.inventory = [];
     if (active && stock > 0) recordPL(s, 'waste', stock);
     // 休業（復旧工事）: 今いる店で営業中なら次の日から、ほかの店・自動営業の朝はその日から
-    if (active && mode === 'live') entry.strikeHit = { strikeId: order.id, day: s.day, pendingClose: true };
+    const days = half ? { closeDays } : {};
+    if (active && mode === 'live') entry.strikeHit = { strikeId: order.id, day: s.day, pendingClose: true, ...days };
     else {
-      entry.strikeHit = { strikeId: order.id, day: s.day };
-      st.closedForConstruction = Math.max(st.closedForConstruction, X().closeDays + (mode === 'auto' ? 0 : 1));
+      entry.strikeHit = { strikeId: order.id, day: s.day, ...days };
+      st.closedForConstruction = Math.max(st.closedForConstruction, closeDays + (mode === 'auto' ? 0 : 1));
     }
-    notify(s, ctx, `strike:hit:${order.id}:${id}`, 'danger', `☢ ${order.attackerName}の核ミサイルが${name}に着弾しました。店は${X().closeDays}営業日の休業（復旧工事）、設備は壊れ、在庫は燃えました`);
+    notify(
+      s,
+      ctx,
+      `strike:hit:${order.id}:${id}`,
+      'danger',
+      half
+        ? `☢ ${order.attackerName}の${wname}が${order.prefName}の${name}に着弾しました。核シェルターで被害は半分になり、店は${closeDays}営業日の休業（復旧工事）、設備の半分が壊れ、在庫は燃えました（シェルターは使い切りました）`
+        : `☢ ${order.attackerName}の${wname}が${order.prefName}の${name}に着弾しました。店は${closeDays}営業日の休業（復旧工事）、設備は壊れ、在庫は燃えました`,
+    );
   }
   if (mode === 'live' && activeId && order.stores.includes(activeId)) {
     const protectedHere = sheltered.includes(activeId);
@@ -147,7 +172,7 @@ export function strikeMorning(s: GameState, ctx: SimCtx): void {
   const entry = s.company ? activeStore(s) : null;
   if (entry?.strikeHit?.pendingClose) {
     entry.strikeHit.pendingClose = false;
-    s.closedForConstruction = Math.max(s.closedForConstruction, X().closeDays);
+    s.closedForConstruction = Math.max(s.closedForConstruction, entry.strikeHit.closeDays ?? X().closeDays);
   } else if (entry?.strikeHit && s.closedForConstruction <= 0) {
     // 復旧工事が終わった
     delete entry.strikeHit;

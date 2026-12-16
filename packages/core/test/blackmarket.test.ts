@@ -11,21 +11,23 @@ describe('闇取引所', () => {
   it('地下にいるときだけ買え、保管庫に入る。お金は闇取引所の取引として減る。同じ鍵は二度払わない', () => {
     const m = mk();
     const c = playerCompany(m, 'u1')!;
-    c.state.money = 600_000_000;
+    // 統合修正 v2.0: 弾道ミサイルZ（¥100億）を 1 発だけ買える所持金
+    const START = BALANCE.missile.price + 600_000_000;
+    c.state.money = START;
     // 地下にいないと買えない
     expect(blackMarketBuy(m, 'u1', 'pistol', 1, 'k0', T0).ok).toBe(false);
     expect(ugEnter(m, 'u1', T0).ok).toBe(true);
     const v0 = c.progress.stateVersion;
     const r = blackMarketBuy(m, 'u1', 'pistol', 1, 'k1', T0);
     expect(r.ok).toBe(true);
-    expect(c.state.money).toBe(600_000_000 - WEAPONS.pistol!.price);
+    expect(c.state.money).toBe(START - WEAPONS.pistol!.price);
     expect(c.state.armory?.owned).toContain('pistol');
     expect(c.state.ledger?.blackmarket?.[1]).toBe(-WEAPONS.pistol!.price);
     expect(c.progress.stateVersion).toBe(v0 + 1);
     // 同じ鍵（届き直し）は二度払わない
     const again = blackMarketBuy(m, 'u1', 'pistol', 1, 'k1', T0);
     expect(again.ok && again.duplicate).toBe(true);
-    expect(c.state.money).toBe(600_000_000 - WEAPONS.pistol!.price);
+    expect(c.state.money).toBe(START - WEAPONS.pistol!.price);
     // 持っている武器は買えない。弾は銃を持っていれば買える（何発でも）
     expect(blackMarketBuy(m, 'u1', 'pistol', 1, 'k2', T0).ok).toBe(false);
     expect(blackMarketBuy(m, 'u1', 'ammo:shotgun', 3, 'k3', T0).ok).toBe(false);
@@ -33,12 +35,12 @@ describe('闇取引所', () => {
     expect(c.state.armory?.ammo?.pistol).toBe(12);
     expect(blackMarketBuy(m, 'u1', 'bomb', 3, 'k5', T0).ok).toBe(true);
     expect(c.state.armory?.bombStock).toBe(3);
-    // 核ミサイル（5億円）
+    // 弾道ミサイルZ（¥100億。統合修正 v2.0。前の核ミサイルの置き換えで、品物の id は同じ）
     expect(blackMarketBuy(m, 'u1', 'missile', 1, 'k6', T0).ok).toBe(true);
     expect(c.state.armory?.missiles).toBe(1);
     // お金が足りなければ買えない
     expect(blackMarketBuy(m, 'u1', 'missile', 1, 'k7', T0).ok).toBe(false);
-    expect(c.state.money).toBe(600_000_000 - WEAPONS.pistol!.price - WEAPONS.pistol!.ammoPrice! * 12 - WEAPONS.bomb!.price * 3 - BALANCE.missile.price);
+    expect(c.state.money).toBe(START - WEAPONS.pistol!.price - WEAPONS.pistol!.ammoPrice! * 12 - WEAPONS.bomb!.price * 3 - BALANCE.missile.price);
     ugLeave(m, c.id);
     expect(blackMarketBuy(m, 'u1', 'knife', 1, 'k8', T0).ok).toBe(false);
   });
@@ -69,7 +71,7 @@ describe('闇取引所', () => {
     expect(applyAction(tampered, 'p1', { type: 'finalizeDay' }, ctx).ok).toBe(true);
     const v = verifyCommit(c.state, tampered, { gameDate: t.ticket.gameDate, demand: t.ticket.demand });
     expect(v.reject).toContain('買っていない武器が保管庫にある');
-    expect(v.reject).toContain('核ミサイルの数が変わっている');
+    expect(v.reject).toContain('弾道ミサイルZの数が変わっている');
     const r = commitDay(m, 'u1', T0 + 60_000, 'tok1', tampered);
     expect(r.ok).toBe(false);
     void nextDay;

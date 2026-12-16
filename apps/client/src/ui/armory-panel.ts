@@ -1,7 +1,23 @@
 // 武器の棚（隠し扉の武器庫。じろ2: 改修設計書05。オーナーの判断「案の2倍の値段」→ 2026-11-13 に半額）。
 // 武器の種類が多く、操作のボタン（5つまで）に入りきらないため、棚を見ると一覧を開く。
 // 武器ごとに「持つ・買う・弾を買う」。買うのは高い買い物なので確かめてから。一度買った武器は武器庫に残り、弾と爆弾は使うとなくなる
-import { ARMORY_RACK_ID, BALANCE, listVerbs, PREFECTURES, storeDisplayName, WEAPON_IDS, WEAPONS, type GameState, type VerbInfo } from '@jiro/core';
+import {
+  ARMORY_RACK_ID,
+  BALANCE,
+  listVerbs,
+  PREFECTURES,
+  REGION_PREFS,
+  regionLabel,
+  storeDisplayName,
+  STRIKE_WEAPONS,
+  strikeAreaName,
+  strikeAreaPrefs,
+  WEAPON_IDS,
+  WEAPONS,
+  type GameState,
+  type StrikeWeaponId,
+  type VerbInfo,
+} from '@jiro/core';
 import { confirmDialog, h, replace, toast, yenStr } from './dom';
 
 export interface ArmoryHost {
@@ -9,12 +25,15 @@ export interface ArmoryHost {
   act(a: { type: 'interact'; targetId: string; verb: string }): Promise<{ ok: boolean; reason?: string }>;
 }
 
-/** 共通市場の保管庫から核ミサイルを撃つ（都道府県のコード。地下の計画 2026-12-01）。答えは市場のサーバーから */
-export type LaunchMissile = (pref: string) => Promise<{ ok: boolean; reason?: string; prefName?: string; targets?: number }>;
+/**
+ * 共通市場の保管庫からミサイルを撃つ（地下の計画 2026-12-01）。答えは市場のサーバーから。
+ * 統合修正 v2.0: 弾道ミサイルZは都道府県のコード、核ミサイル超は地方（REGION_PREFS のキー）
+ */
+export type LaunchMissile = (area: string, weapon: StrikeWeaponId) => Promise<{ ok: boolean; reason?: string; prefName?: string; targets?: number }>;
 
 export function openArmoryPanel(root: HTMLElement, host: ArmoryHost, meId: string, launch?: LaunchMissile): void {
   const list = h('div', { class: 'armory-list' });
-  const missileRow = h('div', { class: 'armory-missile', 'data-armory-missile': '' });
+  const missileRow = h('div', { class: 'armory-missiles', 'data-armory-missile': '' });
   const money = h('p', { class: 'note' });
   const close = () => overlay.remove();
   const overlay = h(
@@ -26,7 +45,7 @@ export function openArmoryPanel(root: HTMLElement, host: ArmoryHost, meId: strin
       h('div', { class: 'armory-head' }, h('h3', null, '武器の保管庫'), money, h('button', { class: 'btn ghost', 'data-armory-close': '', onclick: close }, '閉じる')),
       list,
       missileRow,
-      h('p', { class: 'note' }, host.state.onlineMarket ? '共通市場では、武器・弾・爆弾・核ミサイルは地下の闇取引所で買えます（買った物はこの保管庫に入ります）。弾と爆弾は使うとなくなる。' : '買った武器は保管庫に残る。弾と爆弾は使うとなくなる。'),
+      h('p', { class: 'note' }, host.state.onlineMarket ? '共通市場では、武器・弾・爆弾・ミサイルは地下の闇取引所で買えます（買った物はこの保管庫に入ります）。弾と爆弾とミサイルは使うとなくなる。' : '買った武器は保管庫に残る。弾と爆弾は使うとなくなる。'),
     ),
   );
   const run = async (v: VerbInfo, confirmText: string | null) => {
@@ -71,41 +90,62 @@ export function openArmoryPanel(root: HTMLElement, host: ArmoryHost, meId: strin
       }),
     );
   };
-  // 核ミサイル（共通市場だけ。地下の闇取引所で買い、ここから都道府県を選んで撃つ。地下の計画 2026-12-01）
+  // ミサイル（共通市場だけ。地下の闇取引所で買い、ここから地域を選んで撃つ。地下の計画 2026-12-01）。
+  // 統合修正 v2.0 WAR-002/003: 弾道ミサイルZ（都道府県）と核ミサイル超（地方）の 2 段
   const renderMissile = () => {
     const s = host.state;
     if (!s.onlineMarket) {
       missileRow.hidden = true;
       return;
     }
-    const n = s.armory?.missiles ?? 0;
-    replace(
-      missileRow,
-      h('b', null, '☢ 核ミサイル'),
-      h('small', null, n > 0 ? `保管庫に ${n}発` : 'まだない（地下の闇取引所で買える）'),
-      n > 0 && launch ? h('button', { class: 'mini danger', 'data-missile-launch': '', onclick: () => void fire() }, '撃つ…') : null,
-    );
+    const row = (w: StrikeWeaponId, n: number) =>
+      h(
+        'div',
+        { class: 'armory-missile', 'data-strike-weapon': w },
+        h('b', null, `${STRIKE_WEAPONS[w].icon} ${STRIKE_WEAPONS[w].name}`),
+        h('small', null, n > 0 ? `保管庫に ${n}発（${STRIKE_WEAPONS[w].scopeLabel}を選んで撃つ）` : `まだない（地下の闇取引所で ${yenStr(w === 'super' ? BALANCE.missile.superPrice : BALANCE.missile.price)}）`),
+        n > 0 && launch ? h('button', { class: 'mini danger', 'data-missile-launch': w, onclick: () => void fire(w) }, '撃つ…') : null,
+      );
+    replace(missileRow, row('z', s.armory?.missiles ?? 0), row('super', s.armory?.superNukes ?? 0));
   };
-  const fire = async () => {
+  // 撃つ操作は 1 つずつ（返事を待つ間にもう一度押しても、二重には送らない）
+  let busy = false;
+  const fire = async (w: StrikeWeaponId) => {
+    if (busy) return;
+    busy = true;
+    try {
+      await fireOnce(w);
+    } finally {
+      busy = false;
+    }
+  };
+  const fireOnce = async (w: StrikeWeaponId) => {
     const s = host.state;
-    const pick = await prefDialog(root);
+    const pick = await areaDialog(root, w);
     if (!pick || !launch) return;
-    const prefName = PREFECTURES[pick] ?? pick;
-    const mine = s.company.stores.filter((e) => (e.location ?? '').slice(0, 2) === pick).map((e) => storeDisplayName(s, e));
+    const wname = STRIKE_WEAPONS[w].name;
+    const areaName = strikeAreaName(w, pick);
+    const prefs = strikeAreaPrefs(w, pick);
+    const mine = s.company.stores.filter((e) => prefs.includes((e.location ?? '').slice(0, 2))).map((e) => storeDisplayName(s, e));
+    const X = BALANCE.missile;
+    const effect =
+      w === 'super'
+        ? `シェルターのない店は${X.closeDays}営業日休業し、設備が壊れ、在庫が燃えます。シェルターのある店にも当たり、休業と壊れる設備が半分になります（シェルターは使い切り）`
+        : `シェルターのない店は${X.closeDays}営業日休業し、設備が壊れ、在庫が燃えます。シェルターのある店は 1 発防ぎます`;
     const ok = await confirmDialog(
       root,
-      '☢ 核ミサイルを撃つ',
-      `${prefName}に核ミサイルを撃ちます。${prefName}に店がある会社すべてに、各社の${BALANCE.missile.delayDays}営業日後の営業中に着弾します（シェルターのない店は${BALANCE.missile.closeDays}営業日休業し、設備が壊れます）。撃った会社の名前（あなたの会社）が全社に知らされます。${mine.length > 0 ? `あなたの店（${mine.join('・')}）も巻き込まれます。` : ''}`,
+      `${STRIKE_WEAPONS[w].icon} ${wname}を撃つ`,
+      `${areaName}に${wname}を撃ちます。${areaName}に店がある会社すべてに、各社の${X.delayDays}営業日後の営業中に着弾します（${effect}）。撃った会社の名前（あなたの会社）が全社に知らされます。${mine.length > 0 ? `あなたの店（${mine.join('・')}）も巻き込まれます。` : ''}`,
       '撃つ',
       true,
     );
     if (!ok) return;
-    const r = await launch(pick);
+    const r = await launch(pick, w);
     if (!r.ok) {
       toast(root, r.reason ?? '撃てませんでした', 'warn', 5000);
       return;
     }
-    toast(root, `☢ ${r.prefName ?? prefName}に核ミサイルを撃ちました（${r.targets ?? 0}社が対象）`, 'warn', 5000);
+    toast(root, `${STRIKE_WEAPONS[w].icon} ${r.prefName ?? areaName}に${wname}を撃ちました（${r.targets ?? 0}社が対象）`, 'warn', 5000);
     render();
     renderMissile();
   };
@@ -114,11 +154,17 @@ export function openArmoryPanel(root: HTMLElement, host: ArmoryHost, meId: strin
   root.appendChild(overlay);
 }
 
-/** 着弾させる都道府県を選ぶ（47 都道府県。選ばなければ null） */
-function prefDialog(root: HTMLElement): Promise<string | null> {
+/** 着弾させる地域を選ぶ（弾道ミサイルZは 47 都道府県、核ミサイル超は 8 地方。選ばなければ null） */
+function areaDialog(root: HTMLElement, w: StrikeWeaponId): Promise<string | null> {
   return new Promise((resolve) => {
-    const codes = Object.keys(PREFECTURES).sort();
-    const sel = h('select', { 'data-missile-pref': '' }, h('option', { value: '' }, '都道府県を選ぶ'), codes.map((c) => h('option', { value: c }, PREFECTURES[c]!))) as HTMLSelectElement;
+    const label = STRIKE_WEAPONS[w].scopeLabel;
+    const options =
+      w === 'super'
+        ? Object.keys(REGION_PREFS).map((r) => h('option', { value: r }, `${regionLabel(r)}（${REGION_PREFS[r]!.length}都道府県）`))
+        : Object.keys(PREFECTURES)
+            .sort()
+            .map((c) => h('option', { value: c }, PREFECTURES[c]!));
+    const sel = h('select', { 'data-missile-pref': w }, h('option', { value: '' }, `${label}を選ぶ`), options) as HTMLSelectElement;
     const done = (v: string | null) => {
       overlay.remove();
       resolve(v);
@@ -131,8 +177,12 @@ function prefDialog(root: HTMLElement): Promise<string | null> {
       h(
         'div',
         { class: 'modal' },
-        h('h3', null, '☢ 着弾させる都道府県'),
-        h('p', { class: 'modal-body' }, `選んだ都道府県に店がある会社すべて（あなたの店も）に、各社の${BALANCE.missile.delayDays}営業日後の営業中に着弾します。店のない都道府県なら誰にも当たりません。`),
+        h('h3', null, `${STRIKE_WEAPONS[w].icon} 着弾させる${label}`),
+        h(
+          'p',
+          { class: 'modal-body' },
+          `選んだ${label}${w === 'super' ? '（その地方のすべての都道府県）' : ''}に店がある会社すべて（あなたの店も）に、各社の${BALANCE.missile.delayDays}営業日後の営業中に着弾します。店のない${label}なら誰にも当たりません。`,
+        ),
         sel,
         h('div', { class: 'row end wrap' }, h('button', { class: 'btn ghost', onclick: () => done(null) }, 'やめる'), go),
       ),

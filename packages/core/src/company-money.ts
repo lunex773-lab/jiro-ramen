@@ -29,7 +29,10 @@ export interface ArmoryDelta {
   /** 弾（武器の id → 増減） */
   ammo?: Record<string, number>;
   bombs?: number;
+  /** 弾道ミサイルZ */
   missiles?: number;
+  /** 核ミサイル超 */
+  superNukes?: number;
 }
 
 /** サーバーが会社の状態を動かした 1 回分の差分（版 f → t） */
@@ -71,6 +74,7 @@ function applyArmory(s: GameState, d: ArmoryDelta): void {
   }
   if (d.bombs) a.bombStock = Math.max(0, (a.bombStock ?? 0) + d.bombs);
   if (d.missiles) a.missiles = Math.max(0, (a.missiles ?? 0) + d.missiles);
+  if (d.superNukes) a.superNukes = Math.max(0, (a.superNukes ?? 0) + d.superNukes);
 }
 
 /**

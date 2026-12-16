@@ -15,7 +15,7 @@ import { STAGES } from './data/stages';
 import { addDays, jstDateKey, jstMidnight, nextJstMidnight, type DateKey } from './jst';
 import { createGame } from './state';
 import { contestView, ensureContests, withAward, type ContestView, type RamenContest } from './contest';
-import { applyAutoStrike, markStrikesDone, strikeAlertsFor, strikeOrderFor, strikeView, type MissileStrike, type StrikeView } from './market-missile';
+import { applyAutoStrike, logStrikeLanded, markStrikesDone, strikeAlertsFor, strikeOrderFor, strikeView, type MissileStrike, type StrikeView } from './market-missile';
 import type { StrikeAlert, StrikeOrder } from './types';
 import type { GameState, Id, MarketScope, StoreEntry } from './types';
 import { hashString } from './util';
@@ -1039,6 +1039,8 @@ export function commitDay(m: MarketState, ownerId: string, now: number, token: s
   c.progress.lastProcessedGameDate = o.gameDate;
   c.progress.manualProgressDays += 1;
   markStrikesDone(m, c, o.gameDate);
+  // 着弾の被害を市場の記録に残す（統合修正 v2.0。0時の自動営業の日は applyAutoStrike が残す）
+  if (o.strike && (c.state.strikesTaken ?? []).includes(o.strike.id)) logStrikeLanded(m, c, o.strike, c.state, o.gameDate);
   c.progress.totalManualDays += 1;
   c.days.push(dayRecord(c.state, o.gameDate, o.periodId, 'manual', v.flags, valueStart));
   refreshMarketRange(m, c, o.gameDate);

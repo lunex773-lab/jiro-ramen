@@ -1997,8 +1997,19 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .ug-shop-main .ug-shop-have { color: #9fd08a; }
 .ug-shop-buy { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: 0 0 auto; }
 .ug-shop-qty { font-size: 12px; }
+.armory-missiles[hidden] { display: none; }
 .armory-missile { display: flex; gap: 10px; align-items: center; margin-top: 8px; padding: 6px 8px; border: 1px solid rgba(231, 76, 60, 0.5); border-radius: 10px; }
-.armory-missile[hidden] { display: none; }
+.armory-missile[data-strike-weapon='super'] { border-color: rgba(255, 213, 74, 0.6); background: rgba(80, 10, 6, 0.35); }
+.armory-missile b { white-space: nowrap; }
+/* 横向きのスマホ（低い画面）: 弾道ミサイルZ と 核ミサイル超 を横に並べ、武器の一覧の高さを残す */
+@container app (max-height: 500px) {
+  .armory-missiles:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 4px; }
+  .armory-missiles .armory-missile { margin-top: 0; padding: 4px 6px; gap: 6px; flex-wrap: wrap; }
+  .armory-missiles .armory-missile b { font-size: 13px; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .armory-missiles .armory-missile small { flex: 1 1 100%; order: 3; font-size: 11px; line-height: 1.3; }
+  .armory-missiles .armory-missile button { padding: 2px 8px; }
+  .armory-panel > .note { font-size: 11px; }
+}
 .armory-missile small { flex: 1 1 auto; }
 /* 核ミサイルの知らせ（市場の画面の上） */
 .strike-banner { margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: linear-gradient(90deg, rgba(120, 16, 10, 0.9), rgba(60, 8, 6, 0.9)); border: 1px solid #e74c3c; color: #ffe9e4; font-weight: 700; }

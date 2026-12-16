@@ -1,8 +1,9 @@
 // 核ミサイルの知らせ（じろ8。地下の計画 2026-12-01 でオーナーの判断により変えた）: 市場の画面の「☢ 核」欄は廃止し、
 // 誰かが撃ったら市場の画面の上の目立つ所に「○○亭が東京都に核ミサイルを発射」と撃った会社の名前で知らせる。
 // 自分の店に向かっているものは警報として出す。核ミサイルは地下の闇取引所で買い、地上の保管庫から撃つ。
-// 核シェルターは経営メニューの「会社」で備える
-import type { StrikeView } from '@jiro/core';
+// 核シェルターは経営メニューの「会社」で備える。
+// 統合修正 v2.0 WAR-002/003: 兵器の名前（弾道ミサイルZ・核ミサイル超）・撃った会社・地域・日時を出す
+import { strikeWeaponName, type StrikeView } from '@jiro/core';
 import { h } from './dom';
 
 /** 最近の発射の知らせを出す期間（これより古いものは出さない） */
@@ -15,6 +16,11 @@ const NEWS_MS = 7 * 86_400_000;
 const HIDDEN_KEY = 'jiro.strikeNewsHidden';
 const hiddenMem = new Set<string>();
 const newsKey = (x: { id: string; launchedAt: number }) => `${x.id}@${x.launchedAt}`;
+/** 撃った日時（端末の時刻で「12/16 21:05」） */
+function whenStr(at: number): string {
+  const d = new Date(at);
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
 function hiddenNews(): Set<string> {
   const out = new Set(hiddenMem);
   try {
@@ -52,7 +58,11 @@ export function strikeBanner(v: StrikeView | undefined, now: number): HTMLElemen
             const row: HTMLElement = h(
               'p',
               { class: 'strike-news', 'data-strike-news': x.id },
-              h('span', null, `☢ ${x.attackerName}が${x.prefName}に核ミサイルを発射しました（${x.prefName}に店がある会社すべてに、各社の${v.delayDays}営業日後に着弾）`),
+              h(
+                'span',
+                null,
+                `${x.weapon === 'super' ? '☢' : '🚀'} ${x.attackerName}が${x.prefName}に${strikeWeaponName(x.weapon)}を発射しました（${whenStr(x.launchedAt)}。${x.prefName}に店がある会社すべて${x.targets !== undefined ? `〔${x.targets}社〕` : ''}に、各社の${v.delayDays}営業日後に着弾）`,
+              ),
               h(
                 'button',
                 {
@@ -83,7 +93,11 @@ export function strikeBanner(v: StrikeView | undefined, now: number): HTMLElemen
             h(
               'p',
               { class: 'strike-alert' },
-              `⚠ ${a.attackerName}が${a.prefName}に撃った核ミサイルが、${a.daysLeft <= 0 ? '次の営業日の営業中' : `あと${a.daysLeft}営業日（${a.day}日目）の営業中`}に あなたの ${a.stores.join('・')} に着弾します。シェルター（経営メニューの「会社」）のない店は${v.closeDays}営業日休業し、設備が壊れます。`,
+              `⚠ ${a.attackerName}が${a.prefName}に撃った${strikeWeaponName(a.weapon)}が、${a.daysLeft <= 0 ? '次の営業日の営業中' : `あと${a.daysLeft}営業日（${a.day}日目）の営業中`}に あなたの ${a.stores.join('・')} に着弾します。${
+                a.weapon === 'super'
+                  ? `シェルターでは防げません（シェルターのある店は休業と壊れる設備が半分）。シェルターのない店は${v.closeDays}営業日休業し、設備が壊れます。`
+                  : `シェルター（経営メニューの「会社」）のない店は${v.closeDays}営業日休業し、設備が壊れます。`
+              }`,
             ),
           ),
         )

@@ -113,7 +113,7 @@ describe('核ミサイル', () => {
     const dropped = deviceDay(m, 'u2', now, { drop: true });
     expect(dropped.ticket.strike?.stores).toEqual([b.state.company.stores[0]!.id]);
     expect(dropped.result.ok).toBe(false);
-    expect(dropped.result.reject?.some((x) => x.includes('核ミサイル'))).toBe(true);
+    expect(dropped.result.reject?.some((x) => x.includes('ミサイル'))).toBe(true);
     now += 3_600_000;
     const d5 = deviceDay(m, 'u2', now);
     expect(d5.result.ok, JSON.stringify(d5.result)).toBe(true);
@@ -134,7 +134,7 @@ describe('核ミサイル', () => {
 
   it('シェルターがあれば守られ、7日のあいだ起動したまま営業して消える。休業も設備の故障もない', { timeout: 180_000 }, () => {
     const { m, a, b } = setup();
-    b.state.money = 300_000_000;
+    b.state.money = X.shelterPrice + 300_000_000;
     // 開店前に市場の画面からシェルターを買う
     const sid = b.state.company.stores[0]!.id;
     expect(launchMissile(m, 'u1', '13', T0).ok).toBe(true);

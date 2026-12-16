@@ -543,7 +543,7 @@ export function startNextDay(s: GameState, ctx: SimCtx, takeSnapshot = true): { 
     // 工事で休業: 営業せずに精算だけ行う
     s.closedForConstruction -= 1;
     const nuked = s.company ? activeStore(s).strikeHit : undefined;
-    notify(s, ctx, 'construction', nuked ? 'warn' : 'info', `${nuked ? '核ミサイルの被害の復旧工事' : '工事'}のため休業日です（残り${s.closedForConstruction}日）`);
+    notify(s, ctx, 'construction', nuked ? 'warn' : 'info', `${nuked ? 'ミサイルの被害の復旧工事' : '工事'}のため休業日です（残り${s.closedForConstruction}日）`);
     s.phase = 'closing';
     settleDay(s, ctx);
     return { ok: true };

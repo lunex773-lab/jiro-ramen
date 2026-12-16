@@ -4,7 +4,7 @@
 // 手動の営業は端末で処理し、1日ごとにサーバーへ送る（Worker は本文を解釈せずに Durable Object へ渡す。CPU を使わない）。
 // 本文は gzip で圧縮して送られることがある（GZIP_JSON。圧縮を戻すのも Durable Object）。
 
-import { BALANCE, locationInfo, locationLabel, locationProblem } from '@jiro/core';
+import { BALANCE, locationInfo, locationLabel, locationProblem, REGION_PREFS } from '@jiro/core';
 import { audit } from '../audit';
 import { signJoinToken, verifyJoinToken, type AuthedPlayer } from '../auth';
 import type { Env } from '../env';
@@ -658,23 +658,27 @@ export async function stocksMarketApi(req: Request, env: Env, player: AuthedPlay
   );
 }
 
-/** 核ミサイル（じろ8）: POST /api/v1/market/:id/missile {targetCompanyId, targetStoreId}。決まり（5億円・営業中は撃てない など）は Durable Object が確かめる */
+/**
+ * ミサイル（じろ8）: POST /api/v1/market/:id/missile。決まり（保管庫にあるか・営業中は撃てない など）は Durable Object が確かめる。
+ * 統合修正 v2.0 WAR-002/003: 弾道ミサイルZは {pref}（都道府県の 2 桁のコード）、核ミサイル超は {weapon:'super', region}（地方。REGION_PREFS のキー）
+ */
 export async function missileMarketApi(req: Request, env: Env, ctx: ExecutionContext, player: AuthedPlayer, marketId: string): Promise<Response> {
   if (!isUuid(marketId)) throw new HttpError(404, 'market_not_found', '市場が見つかりません');
   const body = await readJson(req, MARKET_BODY_LIMIT);
-  // 着弾させる都道府県（2桁のコード）。地下の計画 2026-12-01: 会社は指定しない。核ミサイルは保管庫のもの
-  if (!isObj(body) || typeof body.pref !== 'string' || !/^\d{2}$/.test(body.pref)) {
-    throw new HttpError(400, 'bad_missile', '核ミサイルの指定の形式が不正です');
-  }
+  // 地下の計画 2026-12-01: 会社は指定しない。兵器は保管庫のもの
+  const superNuke = isObj(body) && body.weapon === 'super';
+  const ok = isObj(body) && (superNuke ? typeof body.region === 'string' && Object.hasOwn(REGION_PREFS, body.region) : (body.weapon === undefined || body.weapon === 'z') && typeof body.pref === 'string' && /^\d{2}$/.test(body.pref));
+  if (!ok) throw new HttpError(400, 'bad_missile', 'ミサイルの指定の形式が不正です');
   await requireMember(env, marketId, player.id);
+  const send = superNuke ? { weapon: 'super', region: body.region } : { pref: body.pref };
   const r = await readBody(
     await stub(env, marketId).fetch('https://market/internal/missile', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...identity(player) },
-      body: JSON.stringify({ pref: body.pref }),
+      body: JSON.stringify(send),
     }),
   );
-  if (r.ok === true) ctx.waitUntil(audit(env.DB, { kind: 'market_missile', playerId: player.id, detail: { marketId, pref: body.pref, prefName: r.prefName ?? null } }));
+  if (r.ok === true) ctx.waitUntil(audit(env.DB, { kind: 'market_missile', playerId: player.id, detail: { marketId, weapon: superNuke ? 'super' : 'z', area: superNuke ? body.region : body.pref, prefName: r.prefName ?? null, strikeId: r.strikeId ?? null } }));
   return json(r);
 }
 

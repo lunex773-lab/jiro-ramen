@@ -36,3 +36,27 @@ export const WEAPONS: Record<string, WeaponDef> = {
 };
 
 export const WEAPON_IDS = Object.keys(WEAPONS);
+
+/**
+ * 大規模兵器（統合修正 v2.0 WAR-001〜003。オーナーの判断 Q8・Q9）。地下の闇取引所で買って保管庫に入れ、地上の保管庫から地域を選んで撃つ（共通市場だけ）。
+ * - 弾道ミサイルZ（¥100億）: 都道府県。今までの核ミサイル（¥5億）の置き換え（保管庫の旧ミサイルは 1:1 で Z になる。着弾待ちはそのまま着弾）
+ * - 核ミサイル超（¥1兆）: 地方（北海道・東北・関東・中部・近畿・中国・四国・九州・沖縄。出店の範囲と同じ区分）
+ * 値段は BALANCE.missile（price・superPrice）
+ */
+export type StrikeWeaponId = 'z' | 'super';
+export interface StrikeWeaponDef {
+  id: StrikeWeaponId;
+  name: string;
+  icon: string;
+  /** 効果範囲 */
+  scope: 'pref' | 'region';
+  scopeLabel: string;
+}
+export const STRIKE_WEAPONS: Record<StrikeWeaponId, StrikeWeaponDef> = {
+  z: { id: 'z', name: '弾道ミサイルZ', icon: '🚀', scope: 'pref', scopeLabel: '都道府県' },
+  super: { id: 'super', name: '核ミサイル超', icon: '☢️', scope: 'region', scopeLabel: '地方' },
+};
+/** 兵器の名前（前の保存の着弾待ち〔兵器の種類がない〕は弾道ミサイルZ） */
+export function strikeWeaponName(w: StrikeWeaponId | undefined): string {
+  return STRIKE_WEAPONS[w ?? 'z'].name;
+}

@@ -242,7 +242,8 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
     // 爆弾は手に持って戻すと数が戻るので、その日のはじめの数＋手に持っていた分まで
     const heldBombs = (prev.players ?? []).filter((p) => p.hand.kind === 'weapon' && p.hand.weaponId === 'bomb').length;
     if ((na?.bombStock ?? 0) > (pa?.bombStock ?? 0) + heldBombs) reject.push('買っていない爆弾が保管庫にある');
-    if ((na?.missiles ?? 0) !== (pa?.missiles ?? 0)) reject.push('核ミサイルの数が変わっている');
+    if ((na?.missiles ?? 0) !== (pa?.missiles ?? 0)) reject.push('弾道ミサイルZの数が変わっている');
+    if ((na?.superNukes ?? 0) !== (pa?.superNukes ?? 0)) reject.push('核ミサイル超の数が変わっている');
   }
   // 核シェルター（じろ8）: 新しく備えたシェルターは支払いがある。起動したシェルターはその日の核ミサイルで起動したもの
   {
@@ -252,7 +253,7 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
       const p = prev.company.stores.find((x) => x.id === e.id);
       if (e.shelter?.status === 'ready' && p?.shelter?.status !== 'ready') bought += 1;
       if (e.shelter?.status === 'active' && !(p?.shelter?.status === 'active' && p.shelter.strikeId === e.shelter.strikeId)) {
-        if (!ticket.strike || e.shelter.strikeId !== ticket.strike.id) reject.push('核ミサイルを防いでいないシェルターが起動している');
+        if (!ticket.strike || e.shelter.strikeId !== ticket.strike.id || ticket.strike.weapon === 'super') reject.push('ミサイルを防いでいないシェルターが起動している');
         // その日に買ってすぐ起動したシェルターも、支払いがある
         else if (p?.shelter?.status !== 'ready') bought += 1;
       }
@@ -262,13 +263,13 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
   // その日の核ミサイル（じろ8）: 端末が当てたか（対象の店は、シェルターが守ったか、当たった記録がある）
   if (ticket.strike) {
     const sk = ticket.strike;
-    if (!(next.strikesTaken ?? []).includes(sk.id)) reject.push('核ミサイルの着弾が入っていない');
+    if (!(next.strikesTaken ?? []).includes(sk.id)) reject.push('ミサイルの着弾が入っていない');
     else {
       for (const id of sk.stores) {
         const e = next.company.stores.find((x) => x.id === id);
         if (!e) continue;
         const ok = (e.shelter?.status === 'active' && e.shelter.strikeId === sk.id) || e.strikeHit?.strikeId === sk.id;
-        if (!ok) reject.push('核ミサイルの着弾が店に入っていない');
+        if (!ok) reject.push('ミサイルの着弾が店に入っていない');
       }
     }
   }

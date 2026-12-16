@@ -2182,7 +2182,7 @@ export class ManageMenu {
       { class: 'kv', 'data-shelter': entry.id },
       h('span', null, '🛡 核シェルター'),
       st !== 'none'
-        ? h('b', null, st === 'ready' ? '備えあり（1発防ぐ）' : '起動中')
+        ? h('b', null, st === 'ready' ? '備えあり（弾道ミサイルZを1発防ぐ）' : '起動中')
         : editable
           ? h(
               'button',
@@ -2191,7 +2191,7 @@ export class ManageMenu {
                 'data-shelter-buy': entry.id,
                 disabled: s.money < price,
                 onclick: async () => {
-                  if (await confirmDialog(this.root, '核シェルター', `${storeDisplayName(s, entry)}に核シェルターを備えます（${yenStr(price)}）。核ミサイルを1発防ぎ、そのあと7日のあいだ起動したまま営業します。`, '備える')) await this.act({ type: 'buyShelter', storeId: entry.id }, '核シェルターを備えました');
+                  if (await confirmDialog(this.root, '核シェルター', `${storeDisplayName(s, entry)}に核シェルターを備えます（${yenStr(price)}）。弾道ミサイルZを1発防ぎ、そのあと${BALANCE.missile.shelterDays}日のあいだ起動したまま営業します。核ミサイル超は防げませんが、休業の日数と壊れる設備が半分になります（そのときシェルターは使い切ります）。`, '備える')) await this.act({ type: 'buyShelter', storeId: entry.id }, '核シェルターを備えました');
                 },
               },
               `備える ${yenStr(price)}`,

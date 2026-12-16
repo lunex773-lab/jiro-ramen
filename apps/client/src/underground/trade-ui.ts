@@ -82,7 +82,7 @@ export class TradeUi {
     replace(
       this.body,
       h('div', { class: 'ug-shop-head' }, h('h3', null, `🤝 ${theirs.name}と取引`), h('button', { class: 'btn ghost', 'data-trade-cancel': '', onclick: () => this.ops.cancel() }, 'やめる')),
-      h('p', { class: 'note' }, '渡す物を決めて「この内容にする」。双方が「承認」すると成立します（どちらかが中身を変えると、承認はやり直し）。核ミサイルは渡せません。'),
+      h('p', { class: 'note' }, '渡す物を決めて「この内容にする」。双方が「承認」すると成立します（どちらかが中身を変えると、承認はやり直し）。ミサイル（弾道ミサイルZ・核ミサイル超）は渡せません。'),
       h(
         'div',
         { class: 'ug-trade-cols' },

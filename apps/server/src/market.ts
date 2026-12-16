@@ -717,17 +717,28 @@ export class MarketRoom extends DurableObject<Env> {
       this.save();
       return json({ ok: true, name: m.name, settings: m.settings, changed: r.changed });
     }
-    // 核ミサイル（じろ8）: 撃つ（撃った会社のお金・AI 企業のシェルターなど、いくつもの会社の状態が変わる）
+    // ミサイル（じろ8。統合修正 v2.0: 弾道ミサイルZ・核ミサイル超）: 撃つ（撃った会社の保管庫・AI 企業のシェルターなど、いくつもの会社の状態が変わる）。
+    // DO の中は 1 つずつ動くので、同じ兵器を二重に撃つことはない（保管庫の数は launchMissile が確かめて減らす）
     if (url.pathname === '/internal/missile' && req.method === 'POST') {
       if (this.syncBusy) return json({ error: 'market_syncing', message: '0時の計算中です。少しあとでもう一度お試しください' }, 409);
       const body = safeJsonParse(await req.text());
-      if (!isObj(body) || typeof body.pref !== 'string') return json({ error: 'bad_request', message: '形式が不正です' }, 400);
-      const r = launchMissile(m, playerId, body.pref, now);
+      const superNuke = isObj(body) && body.weapon === 'super';
+      const area = isObj(body) ? (superNuke ? body.region : body.pref) : undefined;
+      if (typeof area !== 'string') return json({ error: 'bad_request', message: '形式が不正です' }, 400);
+      const r = launchMissile(m, playerId, area, now, superNuke ? 'super' : 'z');
       if (!r.ok) return json({ ok: false, reason: r.reason });
       this.markAll();
       this.save();
       const me = playerCompany(m, playerId);
-      return json({ ok: true, strikeId: r.strike.id, prefName: r.strike.prefName, targets: Object.keys(r.strike.schedule).length, missiles: me?.state.armory?.missiles ?? 0, stateVersion: me?.progress.stateVersion ?? null });
+      return json({
+        ok: true,
+        strikeId: r.strike.id,
+        prefName: r.strike.prefName,
+        targets: Object.keys(r.strike.schedule).length,
+        missiles: me?.state.armory?.missiles ?? 0,
+        superNukes: me?.state.armory?.superNukes ?? 0,
+        stateVersion: me?.progress.stateVersion ?? null,
+      });
     }
     // 株式（docs/STOCK_PLAN.md）: 様子（証券の画面を開いたときだけ）と操作（要求 ID で一度だけ）
     if (url.pathname === '/internal/stocks' && req.method === 'GET') {

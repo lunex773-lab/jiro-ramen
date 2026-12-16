@@ -1468,6 +1468,8 @@ export class UndergroundMode {
         return `保管庫に ${a.bombs}個`;
       case 'missile':
         return `保管庫に ${a.missiles}発`;
+      case 'super':
+        return `保管庫に ${a.superNukes ?? 0}発`;
     }
   }
 
@@ -1511,7 +1513,7 @@ export class UndergroundMode {
     const buy = async (it: BlackItem, getQty: () => number) => {
       const qty = getQty();
       const total = it.price * qty;
-      const ok = await confirmDialog(this.o.root, '闇取引所で買う', `${it.name}${qty > 1 ? `を${qty}${it.kind === 'ammo' || it.kind === 'missile' ? '発' : '個'}` : 'を'} ${yenStr(total)}で買います。買った物は地上の保管庫（エレベーターの横）に入ります。`, '買う', true);
+      const ok = await confirmDialog(this.o.root, '闇取引所で買う', `${it.name}${qty > 1 ? `を${qty}${it.kind === 'ammo' || it.kind === 'missile' || it.kind === 'super' ? '発' : '個'}` : 'を'} ${yenStr(total)}で買います。買った物は地上の保管庫（エレベーターの横）に入ります。`, '買う', true);
       if (!ok) return;
       const r = await this.request(it.id, qty);
       if (!r.ok) toast(this.o.root, r.reason ?? '買えませんでした', 'warn', 3500);
