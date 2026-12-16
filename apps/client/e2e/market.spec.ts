@@ -4674,12 +4674,14 @@ test('VIP の客と探偵（統合修正 v2.0 VIP-001〜004）: VIP の部屋で
   await expect(intel).toBeVisible();
   await expect(intel).toContainText('探偵 霧島');
   await expect(intel.locator('[data-intel-level]')).toHaveCount(4);
-  await expect(intel.locator('[data-intel-level="1"]')).toContainText('1億');
-  await expect(intel.locator('[data-intel-level="4"]')).toContainText('100億');
+  // レベルのカードには額を出さない（2026-12-16）。料金は頼むボタンと確認の画面で分かる
+  await expect(intel.locator('[data-intel-level="1"]')).not.toContainText('億');
+  await expect(intel.locator('[data-intel-level="4"]')).not.toContainText('億');
   expect(ops).toEqual([{ k: 'view' }]);
   // 歩けない（画面を閉じるまで）
   await intel.locator('[data-intel-level="3"]').click();
   await expect(intel.locator('[data-intel-level="3"]')).toHaveClass(/on/);
+  await expect(intel.locator('[data-intel-probe]')).toContainText('20億');
   const target = await intel.locator('[data-intel-target]').inputValue();
   await shot(page, 'p5-3-detective-ask');
   // LEVEL 3（20 億円）を頼む: 確かめてから、調査中の演出のあと報告書が開く
@@ -4821,15 +4823,27 @@ test('VIP の緑色の魔人（統合修正 v2.0 VIP-005・006）: VIP の部屋
   await expect(sab).toBeVisible();
   await expect(sab).toContainText('緑色の魔人');
   await expect(sab.locator('[data-sab-level]')).toHaveCount(3);
-  await expect(sab.locator('[data-sab-level="1"]')).toContainText('10億');
-  await expect(sab.locator('[data-sab-level="2"]')).toContainText('50億');
-  await expect(sab.locator('[data-sab-level="3"]')).toContainText('300億');
+  // レベルのカードには額を出さない（2026-12-16）。料金は「払う額」・頼むボタン・確認の画面で分かる
+  for (const lv of [1, 2, 3]) await expect(sab.locator(`[data-sab-level="${lv}"]`)).not.toContainText('億');
   expect(ops).toEqual([{ k: 'view' }]);
-  // 狙う会社（ほかの会社。自分は出ない）と、その店（秘匿中の店は出ない）
+  // 狙う会社（ほかの会社。自分は出ない）。探偵に調べてもらう前は、店を選べない（LEVEL 3・4 の報告に載った店だけ。2026-12-16）
   const target = await sab.locator('[data-sab-target]').inputValue();
   expect(target).not.toBe(company().id);
+  await expect(sab.locator('[data-sab-nostore]')).toContainText('探偵の LEVEL 3・4');
+  await expect(sab.locator('[data-sab-store]')).toHaveCount(0);
+  await shot(page, 'p6-1b-demon-nostore');
+  // 探偵の LEVEL 3 で調べた（探偵の画面の流れは PHASE 5 の試験で見る）: 魔人の画面を開き直すと、その会社の店（場所つき）が選べる
+  await sab.locator('[data-sab-close]').click();
+  await expect(sab).toBeHidden();
+  const probed = intelOp(mock.market!, 'u1', { k: 'probe', target, level: 3 }, 'u1:scout', mock.now());
+  expect(probed.ok, JSON.stringify(probed.ok ? null : probed.reason)).toBe(true);
+  company().state.money = 30_000_000_000;
+  await act.click();
+  await expect(sab).toBeVisible();
+  await sab.locator('[data-sab-target]').selectOption(target);
   const store = sab.locator('[data-sab-store]').first();
   await expect(store).toContainText('本店');
+  await expect(store.locator('.sab-place')).not.toBeEmpty();
   await store.click();
   await expect(store).toHaveClass(/on/);
   // L2 強盗を最低料金の 3 倍（150 億円・成功率 42%）で
@@ -4851,8 +4865,9 @@ test('VIP の緑色の魔人（統合修正 v2.0 VIP-005・006）: VIP の部屋
   await shot(page, 'p6-3-demon-working');
   await expect(sab.locator('[data-sab-working]')).toBeHidden();
   await expect(page.locator('.toast').filter({ hasText: '緑色の魔人が引き受けました' })).toBeVisible();
-  const token = (ops[1] as Extract<SabotageOp, { k: 'order' }>).store;
-  expect(ops[1]).toEqual({ k: 'order', target, store: token, level: 2, mult: 3 });
+  const placed = ops.find((o): o is Extract<SabotageOp, { k: 'order' }> => o.k === 'order')!;
+  const token = placed.store;
+  expect(placed).toEqual({ k: 'order', target, store: token, level: 2, mult: 3 });
   expect(company().state.transactions.filter((t) => t.type === 'sabotage').map((t) => t.amount)).toEqual([-15_000_000_000]);
   await expect(ug.locator('[data-ug-money]')).toHaveText('¥15,000,000,000');
   const job = sab.locator('[data-sab-job]');

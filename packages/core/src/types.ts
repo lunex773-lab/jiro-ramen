@@ -2036,6 +2036,8 @@ export interface SabotageCard {
   rebuild?: number;
   /** 営業妨害が続く最後の営業日 */
   harassUntil?: number;
+  /** 知らせのカードを閉じた（見た）。状態に残すので、セーブ・日の確定でほかの端末にも届き、二度出さない（2026-12-16） */
+  seen?: boolean;
 }
 
 /** 核ミサイルの演出の状態（今いる店に来た日） */

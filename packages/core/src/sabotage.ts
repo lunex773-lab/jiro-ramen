@@ -4,15 +4,18 @@
 //   ・成功するかは依頼のときにサーバーが決める（端末には言わない）。実行は狙われた会社の次の営業日の、営業中のランダムな時刻（Q15）
 //   ・依頼者は伏せる。狙われた会社には「緑色の魔人による工作」と被害だけを知らせる（失敗も知らせる。料金は戻らない。Q12・Q23）
 //   ・秘匿中の店は選べない（Q21）。1 店につき実行待ちは 1 件まで、実行されたら 3 営業日はその店への依頼を受けない（Q22）
+//   ・選べるのは、頼んだ会社が探偵の LEVEL 3・4 の報告（残っている新しい 10 件）で店ごとに知った店だけ（オーナーの判断 2026-12-16）。
+//     報告のあとに出した店は調べ直すまで選べない。L4 で「秘匿中」と分かった店も、秘匿している間は選べない
 //   ・強盗で奪った売上は依頼者の会社に入る（Q17）。額は直近に確定した営業日の売上（同じ日は二度奪えない。Q16）
 //   ・お金は company-money.ts の serverCash（種類 'sabotage'。端末の 1 日には入らない）と credit.ts の payInCompany（奪った売上の入金）。
 //     同じ鍵の依頼は一度だけ払う。工作のことは市場の記録（ほかの会社にも見える）には書かない
 
 import { SABOTAGE, SABOTAGE_INFO, SABOTAGE_LEVELS, sabotageFee, sabotageRate, type SabotageLevel } from './data/sabotage';
-import { playerCompany, syncPending, type MarketCompany, type MarketState } from './market';
+import { areaName, playerCompany, storeArea, storeLocationIn, syncPending, type MarketCompany, type MarketState } from './market';
 import { serverCash } from './company-money';
 import { payInCompany } from './credit';
-import { hiddenStoreIds } from './intel';
+import { hiddenStoreIds, scoutedStoreIds } from './intel';
+import { locationLabel } from './sim/location';
 import { jstDateKey } from './jst';
 import { storeReport } from './sim/company';
 import { netSales } from './sim/economy';
@@ -101,6 +104,17 @@ function storeBusy(m: MarketState, t: MarketCompany, storeId: Id): { code: 'pend
   for (const j of jobs) if (j.targetId === t.id && j.storeId === storeId && j.status === 'done' && j.result) last = Math.max(last, j.result.day);
   if (next <= last + SABOTAGE.cooldownDays) return { code: 'cool', days: last + SABOTAGE.cooldownDays - next + 1 };
   return null;
+}
+
+/** 頼んだ会社が魔人に頼める、相手の店（見える店のうち、探偵の LEVEL 3・4 の報告で知った店。呼び名は見える店で数える） */
+function targetStores(m: MarketState, c: MarketCompany, t: MarketCompany, now: number): { id: Id; token: string; label: string; place: string }[] {
+  const scouted = scoutedStoreIds(m, c.id, t);
+  return publicStores(m, t, now)
+    .filter((st) => scouted.has(st.id))
+    .map((st) => {
+      const e = t.state.company.stores.find((x) => x.id === st.id)!;
+      return { ...st, place: [locationLabel(storeLocationIn(m, e)), areaName(storeArea(t, e))].filter(Boolean).join(' ') };
+    });
 }
 
 /**
@@ -284,8 +298,8 @@ export interface SabotageView {
   minRate: number;
   maxRate: number;
   cooldownDays: number;
-  /** 依頼できる会社と店（秘匿中の店は出さない） */
-  targets: { id: Id; name: string; ai: boolean; stores: { token: string; label: string; busy: 'pending' | 'cool' | 'wreck' | null; days?: number }[] }[];
+  /** 依頼できる会社と店（探偵の LEVEL 3・4 の報告で知った店だけ。秘匿中の店は出さない。place は店の場所） */
+  targets: { id: Id; name: string; ai: boolean; stores: { token: string; label: string; place: string; busy: 'pending' | 'cool' | 'wreck' | null; days?: number }[] }[];
   /** 自分の依頼（新しい順） */
   jobs: SabotageJobView[];
 }
@@ -322,9 +336,9 @@ export function sabotageView(m: MarketState, c: MarketCompany, now: number): Sab
         id: t.id,
         name: t.name,
         ai: t.kind === 'ai',
-        stores: publicStores(m, t, now).map((st) => {
+        stores: targetStores(m, c, t, now).map((st) => {
           const busy = storeBusy(m, t, st.id);
-          return { token: st.token, label: st.label, busy: busy?.code ?? null, ...(busy?.days !== undefined ? { days: busy.days } : {}) };
+          return { token: st.token, label: st.label, place: st.place, busy: busy?.code ?? null, ...(busy?.days !== undefined ? { days: busy.days } : {}) };
         }),
       })),
     jobs,
@@ -362,8 +376,8 @@ function order(m: MarketState, c: MarketCompany, op: Extract<SabotageOp, { k: 'o
   if (!SABOTAGE_LEVELS.includes(op.level)) return fail('工作の内容を選んでください');
   const t = m.companies.find((x) => x.id === op.target);
   if (!t || t.id === c.id || t.status !== 'active') return fail('工作を頼める会社ではありません');
-  const st = publicStores(m, t, now).find((x) => x.token === op.store);
-  if (!st) return fail('その店は選べません（閉めた店・秘匿中の店は選べません）');
+  const st = targetStores(m, c, t, now).find((x) => x.token === op.store);
+  if (!st) return fail('その店は選べません（探偵の LEVEL 3・4 の調査で分かった店だけ頼めます。閉めた店・秘匿中の店は選べません）');
   const busy = storeBusy(m, t, st.id);
   if (busy?.code === 'pending') return fail('その店にはほかの工作が実行を待っています（1店につき1件まで）');
   if (busy?.code === 'cool') return fail(`その店はしばらく警戒されています（あと${busy.days ?? SABOTAGE.cooldownDays}営業日は頼めません）`);

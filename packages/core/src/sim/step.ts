@@ -232,14 +232,18 @@ function periodicChecks(s: GameState, ctx: SimCtx): void {
     if (e.fill >= defOf(e).capacity) notify(s, ctx, `trash:${e.id}`, 'warn', 'ゴミ箱がいっぱいです');
     else clearNotice(s, `trash:${e.id}`);
   }
-  // 冷蔵庫の故障で食材が傷む
+  // 冷蔵庫の故障で食材が傷む（冷蔵の食材がないとき〔店舗破壊で在庫が燃えた など〕は知らせない。2026-12-16）
   const fridges = s.equipment.filter((e) => e.placed && roleOf(e) === 'fridge');
+  let spoiling = false;
   if (fridges.length > 0 && fridges.every((e) => e.status === 'broken' || e.status === 'repairing')) {
     for (const l of s.inventory) {
-      if (INGREDIENTS[l.itemId]?.storage === 'fridge') l.quality = Math.max(0.3, l.quality - 0.002);
+      if (INGREDIENTS[l.itemId]?.storage !== 'fridge' || l.qty <= 0) continue;
+      l.quality = Math.max(0.3, l.quality - 0.002);
+      spoiling = true;
     }
-    notify(s, ctx, 'fridge:down', 'danger', '冷蔵庫が使えず、食材が傷み始めています！');
   }
+  if (spoiling) notify(s, ctx, 'fridge:down', 'danger', '冷蔵庫が使えず、食材が傷み始めています！');
+  else clearNotice(s, 'fridge:down');
   // 停滞した従業員
   for (const e of s.employees) {
     if (e.presentToday && e.ai.state === 'idle' && e.ai.idleTime > 60 && (s.phase === 'open')) {

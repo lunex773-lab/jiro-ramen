@@ -140,11 +140,16 @@ export class SabotageUi {
           this.render();
         },
       },
-      v.targets.map((x) => h('option', { value: x.id, selected: x.id === t.id }, `${x.name}${x.ai ? '（AI）' : ''}${x.stores.length === 0 ? '（選べる店なし）' : ''}`)),
+      v.targets.map((x) => h('option', { value: x.id, selected: x.id === t.id }, `${x.name}${x.ai ? '（AI）' : ''}${x.stores.length === 0 ? '（狙える店なし）' : ''}`)),
     );
     const stores =
       t.stores.length === 0
-        ? h('p', { class: 'note sab-nostore' }, '魔人「この会社の店は見当たらぬ（閉めたか、秘匿しておるな）」')
+        ? h(
+            'div',
+            { class: 'sab-nostore', 'data-sab-nostore': '' },
+            h('p', { class: 'note' }, '魔人「この会社の店は、まだ分からぬ。探偵に店ごとに調べさせてから来い」'),
+            h('small', { class: 'note' }, '探偵の LEVEL 3・4 の報告に載った店だけ頼めます（報告は新しい10件まで。報告のあとに出した店・閉めた店・秘匿中の店は選べません）。'),
+          )
         : h(
             'div',
             { class: 'sab-stores' },
@@ -158,13 +163,14 @@ export class SabotageUi {
                   onclick: () => ((this.store = s.token), this.render()),
                 },
                 h('b', null, `🏪 ${s.label}`),
+                s.place ? h('small', { class: 'sab-place' }, s.place) : null,
                 s.busy ? h('small', { class: 'sab-busy' }, `${BUSY_TEXT[s.busy]}${s.busy === 'cool' && s.days ? `（あと${s.days}営業日）` : ''}`) : h('small', null, '狙える'),
               ),
             ),
           );
+    // レベルのカードには額を出さない（オーナーの判断 2026-12-16。料金は下の「払う額」・頼むボタン・確認の画面で分かる）
     const cards = SABOTAGE_LEVELS.map((lv) => {
       const info = SABOTAGE_INFO[lv];
-      const min = SABOTAGE.minFee[lv];
       return h(
         'button',
         {
@@ -174,7 +180,6 @@ export class SabotageUi {
           onclick: () => ((this.level = lv), this.render()),
         },
         h('span', { class: 'intel-level-head' }, h('b', null, `${info.icon} ${info.name}`), h('span', { class: 'intel-grade' }, `LEVEL ${lv}`)),
-        h('span', { class: 'intel-fee' }, `${yenShort(min)}〜`),
         h('small', null, info.brief),
       );
     });

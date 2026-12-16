@@ -16,6 +16,7 @@ export const ACTION_TYPES = [
   'fire', 'setRole', 'setPriority', 'setShift', 'setRestDays', 'setDateShift', 'appointDeputy', 'finalizeDay', 'setAutoOrderMode', 'setAutoOrderItem', 'promote', 'promoteLeader', 'setPrepTarget', 'setPrepPlan', 'setPrepSchedule', 'answerRequest', 'expand', 'setPrice', 'pauseMenu', 'takeLoan', 'payArrears', 'rename', 'renameStore', 'giveUp',
   'accidentReset', 'openStore', 'setStoreLocation', 'enterStore', 'assignManager', 'setStoreSuspended', 'transferEmployee', 'setStorePolicy', 'setStoreHours', 'autoShifts', 'setCompanyPolicy',
   'buildAmenity', 'removeAmenity', 'closeStore', 'takeFromWarehouse', 'buyShelter', 'rebuildStore', 'cancelDelivery', 'disposeStock',
+  'sabotageSeen',
 ] as const satisfies readonly ActionType[];
 
 /**
@@ -218,6 +219,7 @@ const RULES: Record<AcceptedActionType, FieldRules> = {
   buyShelter: { storeId: isId },
   // 緑色の魔人に壊された店の再建費（統合修正 v2.0 VIP-006。中身の検証は core）
   rebuildStore: { storeId: isId },
+  sabotageSeen: { id: isId },
   removeAmenity: { storeId: isId, amenityId: isId },
   giveUp: {},
   // 事故の ID（違えばサーバーは何もしない。同時に届いた2回目以降も何もしない）

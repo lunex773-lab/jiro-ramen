@@ -659,7 +659,8 @@ export class App {
     const scope = this.marketPlay?.marketId ?? 'local';
     const key = `${scope}:${s.day}:${log.length}:${log[log.length - 1]!.id}`;
     if (key === this.sabKey) return;
-    const next = log.find((c) => c.day >= s.day - 3 && !sabotageSeen(scope, c));
+    // 見たか: 状態の印（ほかの端末で閉じたものもセーブ・日の確定で届く）か、この端末の記録
+    const next = log.find((c) => c.day >= s.day - 3 && !c.seen && !sabotageSeen(scope, c));
     if (!next) {
       this.sabKey = key;
       return;
@@ -668,6 +669,7 @@ export class App {
     const el = sabotageCardEl(next, {
       onClose: () => {
         markSabotageSeen(scope, next);
+        void this.host?.act({ type: 'sabotageSeen', id: next.id });
         this.sabCardEl = null;
         this.sabKey = '';
       },

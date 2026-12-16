@@ -122,6 +122,11 @@ export interface IntelReport {
   /** 調べたときの相手の確定した営業日 */
   day: number;
   facts: IntelFacts;
+  /**
+   * LEVEL 3・4: 報告に店ごとに載せた相手の店の id（サーバーだけが持つ。画面には渡さない）。
+   * 緑色の魔人に頼めるのは、報告が残っている間のこの店だけ（オーナーの判断 2026-12-16）
+   */
+  seen?: Id[];
 }
 
 /** 店の秘匿の契約（VIP-003 のデータ: 会社・店・始め・終わり・払った額・状態） */
@@ -259,11 +264,52 @@ export function grossAssets(m: MarketState, c: MarketCompany): number {
 
 const pct = (r: number, digits: number) => Math.round(r * 100 * 10 ** digits) / 10 ** digits;
 
+/** その LEVEL の報告に載る店（LEVEL 4 は秘匿中の店も。1〜3 は秘匿中の店を除く） */
+function intelShown(m: MarketState, t: MarketCompany, level: IntelLevel, hidden: ReadonlySet<Id>): StoreEntry[] {
+  return level === 4 ? t.state.company.stores : t.state.company.stores.filter((x) => !hidden.has(x.id));
+}
+
+/** 店の 1 行の場所（都道府県・市区町村・店のある所） */
+function storePlace(m: MarketState, t: MarketCompany, e: StoreEntry): Pick<IntelStoreLine, 'pref' | 'city' | 'site'> {
+  const l = locationInfo(storeLocationIn(m, e));
+  return { pref: l?.prefName ?? (PREFECTURES[storeLocationIn(m, e).slice(0, 2)] ?? '不明'), city: l?.name ?? '', site: areaName(storeArea(t, e)) };
+}
+
+/**
+ * 頼んだ会社が探偵の報告（LEVEL 3・4。残っている報告だけ）で店ごとに知った、相手の会社の店の id。
+ * 緑色の魔人に頼めるのはこの店だけ（閉めた店は入らない。秘匿中かは魔人の側で見る）。
+ * 店の id を持たない古い報告（この決まりの前のもの）は、店の行の場所（都道府県・市区町村・店のある所・LEVEL 4 は開店した日）で今の店と突き合わせる
+ */
+export function scoutedStoreIds(m: MarketState, byId: Id, t: MarketCompany): Set<Id> {
+  const out = new Set<Id>();
+  const alive = new Set(t.state.company.stores.map((e) => e.id));
+  for (const r of m.intel?.reports ?? []) {
+    if (r.by !== byId || r.target !== t.id || r.level < 3) continue;
+    if (r.seen) {
+      for (const id of r.seen) if (alive.has(id)) out.add(id);
+      continue;
+    }
+    const used = new Set<Id>();
+    for (const line of r.facts.stores ?? []) {
+      const e = t.state.company.stores.find((x) => {
+        if (used.has(x.id)) return false;
+        if (line.opened !== undefined && x.openedDay !== line.opened) return false;
+        const p = storePlace(m, t, x);
+        return p.pref === line.pref && p.city === line.city && p.site === line.site;
+      });
+      if (!e) continue;
+      used.add(e.id);
+      out.add(e.id);
+    }
+  }
+  return out;
+}
+
 /** 調べる（調べた時点の値を作る。seed で LEVEL 2・3 の幅の位置を決める） */
 export function intelFacts(m: MarketState, t: MarketCompany, level: IntelLevel, seed: string, now: number): IntelFacts {
   const s = t.state;
   const hidden = hiddenStoreIds(m, t.id, now);
-  const shown = level === 4 ? s.company.stores : s.company.stores.filter((x) => !hidden.has(x.id));
+  const shown = intelShown(m, t, level, hidden);
   const u = (k: string) => (hashString(`${seed}:${k}`) % 10_000) / 10_000;
   const money = (k: string, v: number): IntelRange =>
     level === 1 ? intelBand(v) : level === 4 ? [Math.round(v), Math.round(v)] : intelSpread(v, INTEL.spread[level], u(k), level === 2 ? 2 : 3);
@@ -294,8 +340,7 @@ export function intelFacts(m: MarketState, t: MarketCompany, level: IntelLevel, 
   } else {
     const day = t.progress.lastProcessedGameDate;
     facts.stores = shown.map((e): IntelStoreLine => {
-      const l = loc(e);
-      const line: IntelStoreLine = { pref: l?.prefName ?? (PREFECTURES[storeLocationIn(m, e).slice(0, 2)] ?? '不明'), city: l?.name ?? '', site: areaName(storeArea(t, e)) };
+      const line: IntelStoreLine = storePlace(m, t, e);
       if (level === 4) {
         line.name = storeDisplayName(s, e);
         line.staff = staffOf(e);
@@ -364,7 +409,7 @@ export function parseIntelOp(v: unknown): IntelOp | null {
 }
 
 /** 報告（画面に出す形）: later = 相手がその後に進んだ営業日（相手がもういなければ null） */
-export type IntelReportView = Omit<IntelReport, 'by'> & { later: number | null };
+export type IntelReportView = Omit<IntelReport, 'by' | 'seen'> & { later: number | null };
 
 /** 探偵の画面（頼んだ会社だけに見せる） */
 export interface IntelView {
@@ -399,7 +444,7 @@ export function intelView(m: MarketState, c: MarketCompany, now: number): IntelV
     reports: (b?.reports ?? [])
       .filter((r) => r.by === c.id)
       .reverse()
-      .map(({ by: _b, ...r }) => {
+      .map(({ by: _b, seen: _s, ...r }) => {
         const t = m.companies.find((x) => x.id === r.target && x.status === 'active');
         return { ...r, later: t ? Math.max(0, t.progress.lastProcessedGameDate - r.day) : null };
       }),
@@ -456,7 +501,9 @@ function probe(m: MarketState, c: MarketCompany, targetId: Id, level: IntelLevel
   const facts = intelFacts(m, t, level, `${m.id}:${id}:${key}`, now);
   if (!serverCash(m, c, 'intel', -fee, `探偵への調査の依頼（${t.name}・LEVEL ${level}）`, `intel:${key}`)) return { ok: false, reason: '頼めませんでした' };
   b.seq++;
-  b.reports.push({ id, by: c.id, target: t.id, targetName: t.name, level, paid: fee, at: now, day: t.progress.lastProcessedGameDate, facts });
+  const report: IntelReport = { id, by: c.id, target: t.id, targetName: t.name, level, paid: fee, at: now, day: t.progress.lastProcessedGameDate, facts };
+  if (level >= 3) report.seen = intelShown(m, t, level, hiddenStoreIds(m, t.id, now)).map((e) => e.id);
+  b.reports.push(report);
   // 頼んだ会社ごとに新しい keepReports 件まで
   const mine = b.reports.filter((r) => r.by === c.id);
   if (mine.length > INTEL.keepReports) {

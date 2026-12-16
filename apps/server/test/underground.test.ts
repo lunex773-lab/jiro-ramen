@@ -530,11 +530,11 @@ describe('地下', () => {
     const mstub = env.MARKETS.get(env.MARKETS.idFromName(m.marketId));
     type MM = Parameters<typeof playerCompany>[0];
     const ea = await enter(a, m.marketId);
-    // 今日の VIP の入場料は払ってある。会社のお金は 20 億円
+    // 今日の VIP の入場料は払ってある。会社のお金は 40 億円（探偵の LEVEL 3 に 20 億円）
     await runInDurableObject(mstub, (x: MarketRoom) => {
       const mm = (x as unknown as { market: MM }).market;
       const c = playerCompany(mm, a.playerId)!;
-      c.state.money = 2_000_000_000;
+      c.state.money = 4_000_000_000;
       c.ugVipDay = jstDateKey(Date.now());
     });
     const w = await UgClient.open(m.marketId, ea.body.token);
@@ -556,7 +556,17 @@ describe('地下', () => {
     expect(demon.name).toBe('緑色の魔人');
     await place(demon.pos.x - 1.2, demon.pos.z - 0.6);
     w.send({ t: 'sabotage', rid: 's1', op: { k: 'view' } });
-    const v1 = await w.next('res', (x) => x.rid === 's1');
+    const v0 = await w.next('res', (x) => x.rid === 's1');
+    expect(v0.ok, JSON.stringify(v0)).toBe(true);
+    // 探偵に調べてもらうまでは、店を選べない（LEVEL 3・4 の報告で店ごとに分かった店だけ）
+    expect(v0.sabotage!.targets.find((x) => x.name === '狙われ亭')!.stores).toEqual([]);
+    await place(det.pos.x, det.pos.z - 1.2);
+    w.send({ t: 'intel', rid: 'p3', op: { k: 'probe', target: v0.sabotage!.targets.find((x) => x.name === '狙われ亭')!.id, level: 3 } });
+    const p3 = await w.next('res', (x) => x.rid === 'p3');
+    expect(p3.ok, JSON.stringify(p3)).toBe(true);
+    await place(demon.pos.x - 1.2, demon.pos.z - 0.6);
+    w.send({ t: 'sabotage', rid: 's2', op: { k: 'view' } });
+    const v1 = await w.next('res', (x) => x.rid === 's2');
     expect(v1.ok, JSON.stringify(v1)).toBe(true);
     const target = v1.sabotage!.targets.find((x) => x.name === '狙われ亭')!;
     expect(target.stores).toHaveLength(1);

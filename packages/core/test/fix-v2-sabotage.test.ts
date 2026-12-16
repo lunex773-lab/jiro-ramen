@@ -2,6 +2,7 @@
 //   料金と成功率・依頼の決まり（秘匿中の店は選べない・1 店 1 件・実行のあと 3 営業日）・依頼者を伏せる・
 //   L1 営業妨害（来客 ×0.7 を 7 営業日・評判 −0.3）・L2 強盗（直近の売上を奪い依頼者へ・従業員がけが）・
 //   L3 店舗破壊（設備が壊れ在庫が燃え、再建費を払うまで休業・払うと 7 営業日の工事）・失敗の知らせ・自動営業の朝・確かめ
+//   選べる店は、頼んだ会社が探偵の LEVEL 3・4 の報告（残っている 10 件）で知った店だけ（オーナーの判断 2026-12-16）
 import { describe, expect, it } from 'vitest';
 import {
   applyAction,
@@ -10,8 +11,12 @@ import {
   commitDay,
   createMarket,
   demonPose,
+  diff,
+  applyPatch,
+  syncView,
   hideEnds,
   intelOp,
+  intelView,
   joinMarket,
   jstMidnight,
   makeCtx,
@@ -25,6 +30,7 @@ import {
   sabotageFee,
   sabotageOp,
   sabotageRate,
+  sabotageStoreToken,
   startDay,
   step,
   takeStore,
@@ -50,8 +56,8 @@ function addStore(c: MarketCompany, id: string, location: string, propertyId = '
   return e;
 }
 
-/** u1 = 頼む会社（VIP に入ってある）、u2 = 狙われる会社 */
-function setup() {
+/** u1 = 頼む会社（VIP に入ってある）、u2 = 狙われる会社。scout: u1 が探偵の LEVEL 3 で u2 の店を調べておく */
+function setup(opts: { scout?: boolean } = {}) {
   const m: MarketState = createMarket({ id: 'm', name: '魔人の市場', seed: 7, now: T0, settings: { aiFill: false, maxCompanies: 3, cityCode: '13101' }, creator: { ownerId: 'u1', companyName: '依頼亭' } });
   expect(joinMarket(m, 'u2', '標的亭', T0).ok).toBe(true);
   const a = playerCompany(m, 'u1')!;
@@ -59,7 +65,15 @@ function setup() {
   a.state.money = 2_000_000_000_000;
   b.state.money = 50_000_000;
   vipAt(m, 'u1', T0);
+  if (opts.scout !== false) scout(m, b);
   return { m, a, b };
+}
+
+let scoutN = 0;
+/** u1 が探偵に u2 を調べてもらう（LEVEL 3・4 なら店ごとに分かり、魔人に頼めるようになる） */
+function scout(m: MarketState, b: MarketCompany, level: 1 | 2 | 3 | 4 = 3, now = T0): void {
+  const r = intelOp(m, 'u1', { k: 'probe', target: b.id, level }, `scout${++scoutN}`, now);
+  if (!r.ok) throw new Error(r.reason);
 }
 
 function vipAt(m: MarketState, owner: string, t: number): void {
@@ -186,6 +200,42 @@ describe('VIP-005 依頼', () => {
     expect(m.sabotage!.jobs[0]!.success).toBe(true);
   });
 
+  it('選べるのは探偵の LEVEL 3・4 の報告で知った店だけ（報告のあとに出した店は調べ直すまで選べない。報告が 10 件から押し出されたら選べない）', () => {
+    const { m, b } = setup({ scout: false });
+    const storesOf = () => ok(sabotageOp(m, 'u1', { k: 'view' }, 'v', T0, 0)).view.targets.find((x) => x.id === b.id)!.stores;
+    const home = sabotageStoreToken(m, b.id, b.state.company.stores[0]!.id);
+    // 調べていない: 会社は出るが、店は出ない。印を知っていても頼めない
+    expect(storesOf()).toEqual([]);
+    const blind = sabotageOp(m, 'u1', { k: 'order', target: b.id, store: home, level: 1, mult: 1 }, 'blind', T0, 0);
+    expect(blind.ok).toBe(false);
+    if (!blind.ok) expect(blind.reason).toContain('探偵の LEVEL 3・4');
+    // LEVEL 1・2（地方・都道府県まで）では店は分からない
+    scout(m, b, 1);
+    scout(m, b, 2);
+    expect(storesOf()).toEqual([]);
+    // LEVEL 3: 店ごとの場所が分かり、頼めるようになる（場所も出す）
+    scout(m, b, 3);
+    expect(storesOf().map((x) => x.label)).toEqual(['本店']);
+    expect(storesOf()[0]!.place).toContain('千代田区');
+    // 店の id はサーバーだけが持つ（探偵の画面には出さない）
+    expect(m.intel!.reports.at(-1)!.seen).toEqual([b.state.company.stores[0]!.id]);
+    expect(JSON.stringify(intelView(m, playerCompany(m, 'u1')!, T0).reports)).not.toContain('"seen"');
+    // 報告のあとに出した店は、調べ直すまで選べない
+    addStore(b, 'b2', '13101');
+    expect(storesOf().map((x) => x.label)).toEqual(['本店']);
+    const fresh = sabotageOp(m, 'u1', { k: 'order', target: b.id, store: sabotageStoreToken(m, b.id, 'b2'), level: 1, mult: 1 }, 'fresh', T0, 0);
+    expect(fresh.ok).toBe(false);
+    scout(m, b, 3);
+    expect(storesOf().map((x) => x.label)).toEqual(['本店', '2号店']);
+    // 店の id を持たない古い報告（この決まりの前）も、店の行の場所で今の店と突き合わせる
+    for (const r of m.intel!.reports) delete r.seen;
+    expect(storesOf().map((x) => x.label)).toEqual(['本店', '2号店']);
+    // 新しい報告（LEVEL 1）で 10 件から押し出されると、選べなくなる
+    for (let i = 0; i < 10; i++) scout(m, b, 1);
+    expect(m.intel!.reports.filter((r) => r.by === playerCompany(m, 'u1')!.id)).toHaveLength(10);
+    expect(storesOf()).toEqual([]);
+  });
+
   it('秘匿中の店は選べない。1 店につき実行待ちは 1 件まで。お金が足りなければ頼めない', () => {
     const { m, a, b } = setup();
     addStore(b, 'b2', '13101');
@@ -196,6 +246,12 @@ describe('VIP-005 依頼', () => {
     const view = ok(sabotageOp(m, 'u1', { k: 'view' }, 'v', T0, 0)).view;
     const t = view.targets.find((x) => x.id === b.id)!;
     expect(t.stores.map((x) => x.label)).toEqual(['本店']);
+    // LEVEL 4 で「秘匿中」と分かっても、秘匿している間は選べない
+    scout(m, b, 4);
+    expect(m.intel!.reports.at(-1)!.facts.stores!.some((x) => x.hidden)).toBe(true);
+    expect(ok(sabotageOp(m, 'u1', { k: 'view' }, 'v', T0, 0)).view.targets.find((x) => x.id === b.id)!.stores.map((x) => x.label)).toEqual(['本店']);
+    const hiddenTry = sabotageOp(m, 'u1', { k: 'order', target: b.id, store: sabotageStoreToken(m, b.id, 'b2'), level: 1, mult: 1 }, 'hid', T0, 0);
+    expect(hiddenTry.ok).toBe(false);
     ok(order(m, b, 1, 0));
     const second = order(m, b, 2, 0);
     expect(second.ok).toBe(false);
@@ -213,8 +269,16 @@ describe('VIP-005・006 被害（端末の営業日）', () => {
     const { m, b } = setup();
     ok(order(m, b, 1, 0));
     const rep0 = b.state.reputation;
-    const d = deviceDay(m, 'u2', T0 + 3_600_000);
+    // 端末で知らせのカードを閉じる（見た）: 状態に印が残り、日を確定するとサーバーの会社にも届く（ほかの端末で二度出さない）
+    const d = deviceDay(m, 'u2', T0 + 3_600_000, {
+      after: (s) => {
+        const id = s.sabotageLog!.at(-1)!.id;
+        expect(applyAction(s, 'p1', { type: 'sabotageSeen', id }, makeCtx()).ok).toBe(true);
+        expect(applyAction(s, 'p1', { type: 'sabotageSeen', id: 'nope' }, makeCtx()).ok).toBe(false);
+      },
+    });
     expect(d.result.ok, JSON.stringify(d.result)).toBe(true);
+    expect(b.state.sabotageLog!.at(-1)!.seen).toBe(true);
     expect(d.ticket.sabotage).toHaveLength(1);
     expect(JSON.stringify(d.ticket.sabotage)).not.toContain('依頼亭');
     expect(d.fxSeen).toHaveLength(1);
@@ -270,8 +334,17 @@ describe('VIP-005・006 被害（端末の営業日）', () => {
     const { m, b } = setup();
     b.state.money = 10_000_000;
     ok(order(m, b, 3, 0));
-    const d = deviceDay(m, 'u2', T0 + 3_600_000);
+    // 壊されたあと: 冷蔵庫も壊れているが、在庫は燃えて冷蔵の食材がないので「食材が傷み始めています」は出さない
+    let fridgeNotice: boolean | null = null;
+    const d = deviceDay(m, 'u2', T0 + 3_600_000, {
+      after: (s) => {
+        const c2 = makeCtx();
+        for (let i = 0; i < 20; i++) step(s, 0.5, c2);
+        fridgeNotice = s.notices.some((n) => n.code === 'fridge:down');
+      },
+    });
     expect(d.result.ok, JSON.stringify(d.result)).toBe(true);
+    expect(fridgeNotice).toBe(false);
     const entry = b.state.company.stores[0]!;
     const cost = rebuildCost(entry.propertyId, b.state.career.stage);
     expect(entry.wreck).toMatchObject({ cost, day: d.ticket.gameDate });
@@ -305,9 +378,34 @@ describe('VIP-005・006 被害（端末の営業日）', () => {
     expect(b.state.company.stores[0]!.wreck).toBeUndefined();
   });
 
+  it('共同経営のゲストにも見える（残りの課題 g）: 魔人の演出は状態（sabotageFx）にあり、差分の配信でゲストの端末にも同じ姿で届く', () => {
+    // 共同経営（GameRoom）は共通市場に入らないので、今は魔人が来ることはない。来ても状態の差分で同じ演出が届くことを確かめる
+    const { m, b } = setup();
+    ok(order(m, b, 1, 0));
+    const t = startDay(m, 'u2', T0 + 3_600_000, 'coop', b.progress.stateVersion);
+    if (!t.ok) throw new Error(t.reason);
+    const host = clone(b.state);
+    const ctx = makeCtx();
+    if (host.phase === 'closed') expect(nextDay(host, ctx).ok).toBe(true);
+    host.marketDemand = { ...t.ticket.demand };
+    host.sabotageOrders = t.ticket.sabotage!.map((x) => ({ ...x }));
+    host.tutorial = null;
+    expect(applyAction(host, 'p1', { type: 'openShop' }, ctx).ok).toBe(true);
+    const guest = clone(syncView(host));
+    for (let i = 0; i < 40000 && !host.sabotageFx; i++) step(host, 0.25, ctx);
+    expect(host.sabotageFx).toBeTruthy();
+    for (let i = 0; i < 12; i++) step(host, 0.25, ctx);
+    const before = clone(guest);
+    applyPatch(guest, diff(before as never, clone(syncView(host)) as never));
+    expect(guest.sabotageFx).toEqual(host.sabotageFx);
+    expect(demonPose(guest.sabotageFx!, guest.t)).toEqual(demonPose(host.sabotageFx!, host.t));
+    expect(demonPose(guest.sabotageFx!, guest.t)).not.toBeNull();
+  });
+
   it('今いない店: 演出は出ず、その日を確定するときに同じ被害が入る（店舗破壊はその店の休業。依頼者には結果が出る）', () => {
     const { m, b } = setup();
     const e2 = addStore(b, 'b2', '13101');
+    scout(m, b);
     const view = ok(sabotageOp(m, 'u1', { k: 'view' }, 'v', T0, 0)).view;
     const st = view.targets.find((x) => x.id === b.id)!.stores.find((x) => x.label === '2号店')!;
     ok(order(m, b, 3, 0, { store: st.token }));

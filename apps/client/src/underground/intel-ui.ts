@@ -180,6 +180,7 @@ export class IntelUi {
       { class: 'intel-target', 'data-intel-target': '', onchange: (ev: Event) => (this.target = (ev.target as HTMLSelectElement).value) },
       v.targets.map((t) => h('option', { value: t.id, selected: t.id === this.target }, `${t.name}${t.ai ? '（AI）' : ''}`)),
     );
+    // レベルのカードには額を出さない（オーナーの判断 2026-12-16。料金は頼むボタンと確認の画面で分かる）
     const cards = INTEL_LEVELS.map((lv) => {
       const info = INTEL_LEVEL_INFO[lv];
       const fee = v.fees[lv - 1] ?? 0;
@@ -198,7 +199,6 @@ export class IntelUi {
           },
         },
         h('span', { class: 'intel-level-head' }, h('b', null, `LEVEL ${lv}`), h('span', { class: 'intel-grade' }, `精度 ${info.grade}・${info.name}`)),
-        h('span', { class: 'intel-fee' }, yenShort(fee)),
         h('small', null, info.brief),
       );
     });
@@ -209,7 +209,7 @@ export class IntelUi {
       h(
         'div',
         { class: 'intel-actions' },
-        h('small', { class: 'note' }, '結果は調べた時点の情報です。時間がたつと古くなります。秘匿中の店は LEVEL 4 でだけ「秘匿中」と分かります。'),
+        h('small', { class: 'note' }, '結果は調べた時点の情報です。時間がたつと古くなります。秘匿中の店は LEVEL 4 でだけ「秘匿中」と分かります。LEVEL 3・4 で店ごとに分かった店は、緑色の魔人に工作を頼めます（報告が残っている間）。'),
         h('button', { class: 'btn primary', 'data-intel-probe': '', disabled: v.money < fee || this.busy, onclick: () => void this.probe() }, `${yenShort(fee)}で頼む`),
       ),
     ];

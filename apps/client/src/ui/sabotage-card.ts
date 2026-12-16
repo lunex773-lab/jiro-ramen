@@ -1,6 +1,6 @@
 // 緑色の魔人による工作の知らせのカード（統合修正 v2.0 VIP-006）。被害を受けた店の会社だけに出す（依頼者の名前は出さない）。
 //   成功: 何をされたか（来客の減少・奪われた額とけが人・壊された店と再建費）。失敗: 追い返した（被害はない）
-//   見たカードは端末に覚え、二度出さない（店の中の演出が終わってから出す）
+//   見たカードは状態に印をつけ（セーブ・日の確定でほかの端末にも届く）、この端末にも覚えて、二度出さない（店の中の演出が終わってから出す）
 import { SABOTAGE, SABOTAGE_INFO, type SabotageCard } from '@jiro/core';
 import { h, yenStr } from './dom';
 import { demonPortrait } from './demon-portrait';

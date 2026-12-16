@@ -102,6 +102,8 @@ export type Action =
   | { type: 'buyShelter'; storeId: Id }
   /** 緑色の魔人に壊された店の再建費を払う（統合修正 v2.0 VIP-006） */
   | { type: 'rebuildStore'; storeId: Id }
+  /** 緑色の魔人の工作の知らせのカードを見た（閉じた）。ほかの端末でも二度出さない */
+  | { type: 'sabotageSeen'; id: Id }
   | { type: 'buildAmenity'; storeId: Id; amenityId: string }
   | { type: 'removeAmenity'; storeId: Id; amenityId: string }
   | { type: 'giveUp' }
@@ -443,6 +445,13 @@ function applyActionInner(s: GameState, actorId: Id, a: Action, ctx: SimCtx, now
       const r = rebuildStore(s, ctx, a.storeId);
       updateFinanceWarnings(s, ctx);
       return r.ok ? { ok: true } : fail(r.reason ?? '払えません');
+    }
+    case 'sabotageSeen': {
+      if (typeof a.id !== 'string') return fail('不正な指定');
+      const cards = (s.sabotageLog ?? []).filter((x) => x.id === a.id);
+      if (cards.length === 0) return fail('その知らせはありません');
+      for (const c of cards) c.seen = true;
+      return { ok: true };
     }
     case 'takeFromWarehouse': {
       // 会社の倉庫の設備を今いる店へ移し、空いている場所に置く（置けなければ今いる店の倉庫のまま。じろ8）
