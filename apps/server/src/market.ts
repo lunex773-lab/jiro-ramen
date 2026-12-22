@@ -45,6 +45,8 @@ import {
   SP,
   spMarketCharge,
   spMarketLimit,
+  spMarketMove,
+  spMarketStores,
   syncPending,
   blackMarketBuy,
   intelOp,
@@ -951,7 +953,8 @@ export class MarketRoom extends DurableObject<Env> {
       // 端末の今の所持金（閉店後に手元で使った分を含む。地下の画面に地上と同じ所持金を出す。company-money.ts）
       const body = safeJsonParse(await req.text());
       const deviceMoney = isObj(body) && typeof body.money === 'number' ? body.money : undefined;
-      const r = ugEnter(m, playerId, now, deviceMoney);
+      // 端末の店ごとの中身の印（閉店後に手を加えた店を見つける。SELECTION POKER の店舗の卓。store-move.ts）
+      const r = ugEnter(m, playerId, now, deviceMoney, isObj(body) && isObj(body.stores) ? body.stores : undefined);
       if (!r.ok) return json({ error: 'underground_refused', message: r.reason }, 409);
       this.dirtyCompanies.add(r.companyId);
       this.save();
@@ -1005,9 +1008,25 @@ export class MarketRoom extends DurableObject<Env> {
       const body = safeJsonParse(await req.text());
       if (!isObj(body)) return json({ error: 'bad_request', message: '形式が不正です' }, 400);
       if (body.op === 'limit' && typeof body.ownerId === 'string') return json(spMarketLimit(m, body.ownerId, now));
+      // 店舗の卓: 賭けられる店を調べる（読むだけ）・負けた人の店を勝った人へ移す（key で二重にしない。営業中の会社があれば、終わってから続ける）
+      if (body.op === 'stores' && typeof body.ownerId === 'string') return json(spMarketStores(m, body.ownerId, now));
+      if (body.op === 'move' && typeof body.key === 'string' && body.key.length <= 120 && typeof body.to === 'string' && Array.isArray(body.from) && body.from.length < SP.seats) {
+        if (this.syncBusy) return json({ ok: false, reason: '0時の計算中です' });
+        const from: { pid: string; stores: string[] }[] = [];
+        for (const f of body.from) if (isObj(f) && typeof f.pid === 'string' && Array.isArray(f.stores)) from.push({ pid: f.pid, stores: f.stores.filter((x): x is string => typeof x === 'string') });
+        const r = spMarketMove(m, { key: body.key, to: body.to, from }, now);
+        if (r.moved > 0 || r.queued) {
+          for (const o of [body.to, ...from.map((f) => f.pid)]) {
+            const c = playerCompany(m, o);
+            if (c) this.dirtyCompanies.add(c.id);
+          }
+          this.save();
+        }
+        return json(r);
+      }
       if (body.op === 'charge' && typeof body.key === 'string' && body.key.length <= 120 && Array.isArray(body.rows) && body.rows.length <= SP.seats) {
-        const rows: { ownerId: string; amount: number }[] = [];
-        for (const r of body.rows) if (isObj(r) && typeof r.ownerId === 'string' && typeof r.amount === 'number') rows.push({ ownerId: r.ownerId, amount: r.amount });
+        const rows: { ownerId: string; amount: number; stores?: string[] }[] = [];
+        for (const r of body.rows) if (isObj(r) && typeof r.ownerId === 'string' && typeof r.amount === 'number') rows.push({ ownerId: r.ownerId, amount: r.amount, ...(Array.isArray(r.stores) ? { stores: r.stores.filter((x): x is string => typeof x === 'string') } : {}) });
         const r = spMarketCharge(m, body.key, rows, now);
         if (r.changed.length > 0) {
           for (const id of r.changed) this.dirtyCompanies.add(id);

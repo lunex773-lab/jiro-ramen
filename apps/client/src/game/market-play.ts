@@ -6,7 +6,7 @@
 // 営業の途中の状態はサーバーに「途中のセーブ」として保存でき（じろ7 4）、次に始めるときはそこから続ける。
 // 会社の状態はサーバーにあり、端末のセーブのスロットには保存しない。
 
-import { applyDeliveries, applyServerOp, checksum, ensureStartingUnlocks, hasPrepSnapshot, takePrepSnapshot, type Action, type ActionResult, type CheckpointMeta, type CommitResult, type DayTicket, type DeliveryView, type GameState } from '@jiro/core';
+import { applyDeliveries, applyServerOp, checksum, ensureStartingUnlocks, hasPrepSnapshot, serverOpConflict, storeDisplayName, takePrepSnapshot, type Action, type ActionResult, type CheckpointMeta, type CommitResult, type DayTicket, type DeliveryView, type GameState } from '@jiro/core';
 import { Api, ApiError, type Auth } from '../net/api';
 import { packJson, type PackedBody } from '../net/packed';
 import { LocalHost } from './host';
@@ -104,6 +104,8 @@ export class MarketSession {
   onStale: (() => void) | null = null;
   /** 企業間の貸し借りのお金を入れた・断ったとき（知らせる。App が入れる） */
   onCredit: ((r: { amount: number; memo: string; applied: boolean }[]) => void) | null = null;
+  /** サーバーで店の持ち主が変わったとき（SELECTION POKER の店舗の卓。失った店・手に入れた店の名前。App が入れる） */
+  onStores: ((lost: string[], got: string[]) => void) | null = null;
   private creditSyncing = false;
   private catching: Promise<'ok' | 'reload' | 'network'> | null = null;
 
@@ -216,7 +218,16 @@ export class MarketSession {
         if (!sync || sync.reload || !Array.isArray(sync.ops)) return 'reload';
         // 届くまでの間に版が変わった（日を送った・読み直した）: 入れない
         if (this.ticket) return 'ok';
-        for (const op of sync.ops) applyServerOp(state, op);
+        // SELECTION POKER の店舗の卓で渡した店の中身が手元と違う（ふつうは起きない）: 途中まで入れずに、まるごと読み直す
+        const before = new Map(state.company.stores.map((e) => [e.id, storeDisplayName(state, e)]));
+        for (const op of sync.ops) {
+          if (serverOpConflict(state, op)) return 'reload';
+          applyServerOp(state, op);
+        }
+        const now = new Set(state.company.stores.map((e) => e.id));
+        const lost = [...before].flatMap(([id, name]) => (now.has(id) ? [] : [name]));
+        const got = state.company.stores.filter((e) => !before.has(e.id)).map((e) => storeDisplayName(state, e));
+        if (lost.length + got.length > 0) this.onStores?.(lost, got);
         if (sync.ops.length > 0) state.version = (state.version ?? 0) + 1;
         this.version = sync.version;
         return 'ok';

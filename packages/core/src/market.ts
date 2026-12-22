@@ -40,6 +40,7 @@ import { cleanStoreName, openStoreProblem, runAbsentStores, storeStatus } from '
 import { locationLabel, locationProblem, MARKET_SCOPE_LABEL, MARKET_SCOPES } from './sim/location';
 import { ensureStocks, stockExit, stocksAfterSync, votingShares, type StockMarket } from './stock';
 import { dropJournal, opsSince, type ServerOp } from './company-money';
+import { flushStoreMoves, type StoreMoveJob } from './underground/selection-market';
 import { ackDeliveries, creditOp, creditsFor, exitCredits, flushCredits, inboxOf, settleCredits, type CompanyCredit, type CreditDelivery, type CreditOp, type CreditResult, type DeliveryView, type PendingCredit } from './credit';
 
 export const MARKET_SCHEMA = 2;
@@ -140,7 +141,7 @@ export interface MarketCompany {
    * offset = 入ったときの端末の所持金 − サーバーの会社の所持金（閉店後に手元で使った・入れたお金。まだ送っていない分。
    * 地下の画面には端末と同じ所持金を出し、賭けられるのは少ない方まで。company-money.ts）
    */
-  underground?: { until: number; offset?: number } | null;
+  underground?: { until: number; offset?: number; /** 入ったときに端末と中身が違った店（閉店後に手を加えた店。SELECTION POKER の店舗の卓に賭けられない。store-move.ts）。端末から印が届いていなければない */ changed?: Id[] } | null;
   /**
    * お金の元手（所持金 − 台帳の合計。company-money.ts moneyBase）。取引のないお金の動きがなければ変わらない。
    * サーバーが保存のたびに確かめる（checkMoney）。前の版にはない（初めて確かめたときに入れる）
@@ -311,6 +312,9 @@ export interface MarketState {
   intel?: IntelBook;
   /** 緑色の魔人の工作の依頼（統合修正 v2.0 VIP-005・006。保存の別の塊 'sabotage'） */
   sabotage?: SabotageBook;
+  /** SELECTION POKER の店舗の卓で動く店（どちらかの会社が営業中で、まだ動かせないもの。selection-market.ts）と、店を移した回数（id の印） */
+  storeMoves?: StoreMoveJob[];
+  storeSeq?: number;
 }
 
 /** 地下のスロットのジャックポット・大当たり（MEGA WIN 以上。統合カジノ G3）の知らせ */
@@ -1015,6 +1019,8 @@ export function commitDay(m: MarketState, ownerId: string, now: number, token: s
     c.lastCommit = { ...r, token };
     // 営業が終わった: 営業中に待っていたお金（企業間の返済など）を入れる
     if (!c.openDay) flushCredits(m, c, now);
+    // 営業中で動かせなかった店（SELECTION POKER の店舗の卓）を動かす。版が進むので、端末は差分で追いつく
+    if (!c.openDay) flushStoreMoves(m);
     return r;
   };
   if (now > closeDeadline(o.periodId)) {
@@ -1326,6 +1332,8 @@ export function runSync(m: MarketState, now: number, budget: number = B().syncBu
     for (const key of Object.keys(m.ledger)) if (Number(key) <= m.commonMarketDate) delete m.ledger[key];
     // 企業間の貸し借り: 利息・期限の日の自動の返済・延滞・不履行（全社がそろい、端末で営業中の会社はない）
     settleCredits(m, now, isEnded(m, now));
+    // 待っていた店の移動（SELECTION POKER の店舗の卓）
+    flushStoreMoves(m);
     // 店の秘匿（統合修正 v2.0 VIP-003）: 期限の切れた契約・閉めた店の契約を閉じる（見せ方は時刻で決まるので、ここは記録の整理）
     refreshIntel(m, now);
     // 緑色の魔人の工作: 実行の前に店・会社がなくなった依頼を取り消し、古い記録を捨てる

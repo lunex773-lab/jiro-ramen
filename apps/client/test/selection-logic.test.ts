@@ -1,10 +1,10 @@
 // SELECTION POKER の画面の計算（selection-logic.ts。2026-12-22）: どこまで開いて見せるか・積める額・ツケの分け方・抽選の光・音。
 // 様子は core の本物の決まりで作る
 import { describe, expect, it } from 'vitest';
-import { SP, spBid, spCharged, spCharges, spChoose, spEnd, spExchange, spNewTable, spReady, spSit, spTick, spView, type SpTable, type SpView } from '@jiro/core';
+import { SP, spBid, spCharged, spCharges, spChoose, spConsent, spEnd, spExchange, spNewTable, spReady, spSetLots, spSit, spTick, spView, type SpStoreLot, type SpTable, type SpView } from '@jiro/core';
 import { SFX_IDS } from '../src/audio/casino-synth';
 import { bgmSpaceFor } from '../src/audio/bgm/engine';
-import { spBidRange, spCanBid, spCues, spDefaultBid, spFitBid, spLeaders, spLotteryAt, spOpened, spSplit } from '../src/underground/selection-logic';
+import { spBidRange, spCanBid, spCues, spDefaultBid, spFitBid, spLeaders, spLotsValue, spLotteryAt, spOpened, spPickedLots, spSplit, spStakedAll, spStarted, spStoreDelta } from '../src/underground/selection-logic';
 
 const M = 1_000_000;
 const NOW = 1_800_000_000_000;
@@ -153,5 +153,103 @@ describe('SELECTION POKER の画面の計算', () => {
 
   it('曲: 座っている間は THE SELECTION（専用の曲が届くまで）', () => {
     expect(bgmSpaceFor('grand', 'selection')).toBe('selection');
+  });
+});
+
+describe('SELECTION POKER の店舗の卓の画面の計算（2026-12-22）', () => {
+  const lot = (id: string, value: number): SpStoreLot => ({ id, name: `店${id}`, place: '千代田区', seats: 12, staff: 3, rep: 4, value: value * M, equipment: value * M, stock: 0, profit: 0 });
+  /** u1 は 3 店・u2 は 2 店・u3 は 1 店を持ち込んで参加した卓（承諾の前） */
+  function stores() {
+    const r = rng(11);
+    const t = spNewTable('gsp1');
+    const own: Record<string, SpStoreLot[]> = { u1: [lot('a3', 90), lot('a1', 10), lot('a2', 30)], u2: [lot('b1', 20), lot('b2', 50)], u3: [lot('c1', 40)] };
+    for (const p of ['u1', 'u2', 'u3']) {
+      spSit(t, p, p, 'store', NOW);
+      spSetLots(t, p, own[p]!, []);
+    }
+    const ready = () => {
+      for (const p of ['u1', 'u2', 'u3']) expect(spReady(t, p, 200 * M, 200 * M, NOW, r, own[p]!.map((x) => x.id))).toBeNull();
+      if (t.phase === 'lobby') spTick(t, t.deadline + 1, r);
+    };
+    const deal = () => {
+      for (const s of [...t.seats]) if (s && !s.consent) expect(spConsent(t, s.pid, true, NOW, r)).toBeNull();
+      for (const p of ['u1', 'u2', 'u3']) spExchange(t, p, [], NOW, r);
+      expect(t.phase).toBe('bet');
+    };
+    return { t, r, ready, deal };
+  }
+
+  it('持ち込む店: 選んだ店のうち、今も賭けられるものだけ。合計の評価額', () => {
+    const { t } = stores();
+    const v = me(t);
+    const got = spPickedLots(v, new Set(['a3', 'a1', 'もうない店']));
+    expect(got.map((x) => x.id).sort()).toEqual(['a1', 'a3']);
+    expect(spLotsValue(got)).toBe(100 * M);
+    expect(spPickedLots({ ...v, lots: null }, new Set(['a1']))).toEqual([]);
+  });
+
+  it('承諾の間は勝負が始まっていない（配った後から始まる）。入ると「店をご確認ください」、承諾の音は人ごとに 1 回', () => {
+    const { t, r, ready, deal } = stores();
+    const p0 = me(t);
+    ready();
+    const p1 = me(t);
+    expect(p1.phase).toBe('consent');
+    expect(spStarted(p1)).toBe(false);
+    expect(spCues(p0, p1).some((c) => c.say === '店をご確認ください')).toBe(true);
+    spConsent(t, 'u2', true, NOW, r);
+    const p2 = me(t);
+    expect(spCues(p1, p2).filter((c) => c.id === 'knock')).toHaveLength(1);
+    expect(spCues(p2, me(t))).toEqual([]);
+    // 誰かが断ると、参加を待つ段階に戻った音
+    const d = stores();
+    d.ready();
+    const q = me(d.t);
+    spConsent(d.t, 'u3', false, NOW, d.r);
+    const back = me(d.t);
+    expect(back.phase).toBe('lobby');
+    expect(spCues(q, back).some((c) => c.id === 'fold')).toBe(true);
+    deal();
+    expect(spStarted(me(t))).toBe(true);
+  });
+
+  it('賭ける数: 1 店ずつ、持ち込んだ店の数まで。最高より 1 店多いのがはじめの数。持っていない数は出せない', () => {
+    const { t, r, ready, deal } = stores();
+    ready();
+    deal();
+    const v = me(t);
+    expect(spBidRange(v)).toEqual({ min: 1, max: 3 });
+    expect(spDefaultBid(v)).toBe(1);
+    for (const [n, want] of [[0, 1], [2.6, 2], [99, 3], [Number.NaN, 1]] as const) expect(spFitBid(v, n), String(n)).toBe(want);
+    expect(spBid(t, 'u2', 'raise', 2, NOW, r)).toBeNull();
+    expect(spDefaultBid(me(t))).toBe(3);
+    expect(spDefaultBid(spView(t, 'u3', NOW))).toBe(1);
+    expect(spBid(t, 'u1', 'raise', 3, NOW, r)).toBeNull();
+    // 場の店の数と評価額: 見ている人にも、賭けた店は見える（持ち込んだだけの店は見えない）
+    expect(spStakedAll(me(t))).toEqual({ n: 5, value: 200 * M });
+    expect(spStakedAll(spView(t, null, NOW))).toEqual({ n: 5, value: 200 * M });
+    expect(spView(t, null, NOW).seats[2]!.stake).toEqual([]);
+  });
+
+  it('結果の店の増減: 勝った人は負けた人の店の数だけ増え、負けた人は賭けた数だけ減る。共同勝利は 0', () => {
+    const { t, r, ready, deal } = stores();
+    ready();
+    deal();
+    spBid(t, 'u1', 'raise', 3, NOW, r);
+    spBid(t, 'u2', 'bet', 1, NOW, r);
+    for (const p of ['u1', 'u2', 'u3']) spEnd(t, p, NOW, r);
+    expect(t.phase).toBe('closing');
+    spCharged(t, spCharges(t).map((c) => ({ pid: c.pid, paid: c.amount, owed: 0, stores: c.stores ?? [] })), NOW, r);
+    expect(spChoose(t, 'u1', 'strong', NOW)).toBeNull();
+    spTick(t, t.deadline + 1, r);
+    const v = me(t);
+    expect(v.phase).toBe('result');
+    const res = v.result!;
+    expect(res.winners).toHaveLength(1);
+    const bids = v.seats.map((s) => s?.bid ?? 0);
+    const w = res.winners[0]!;
+    const want = [0, 1, 2].map((i) => (i === w ? bids[0]! + bids[1]! + bids[2]! - bids[w]! : -bids[i]!));
+    expect([0, 1, 2].map((i) => spStoreDelta(res, i) + 0)).toEqual(want.map((x) => x + 0));
+    expect(want.reduce((a, x) => a + x, 0)).toBe(0);
+    expect([0, 1, 2].map((i) => spStoreDelta({ ...res, winners: [0, 1] }, i))).toEqual([0, 0, 0]);
   });
 });

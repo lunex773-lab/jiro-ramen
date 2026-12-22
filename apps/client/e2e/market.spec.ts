@@ -107,6 +107,20 @@ import {
   spBid,
   spCharged,
   spCharges,
+  spConsent,
+  spMarketMove,
+  spMarketStores,
+  spMoveDone,
+  spSetLots,
+  storeDigests,
+  storeDisplayName,
+  openStore,
+  makeEmployee,
+  makeCtx,
+  checkMoney,
+  BALANCE,
+  type MarketCompany,
+  type SpStoreLot,
   spChoose,
   spEnd,
   spExchange,
@@ -400,8 +414,8 @@ function mockMarket(page: Page) {
         // 地下（地下の計画 2026-12-01）
         if (p === '/api/v1/market/mk1/underground/enter') {
           // 端末の今の所持金（地下の画面に地上と同じ所持金を出す）
-          const b = JSON.parse(req.postData() ?? '{}') as { money?: number };
-          const r = ugEnter(market!, 'u1', now(), b.money);
+          const b = JSON.parse(req.postData() ?? '{}') as { money?: number; stores?: Record<string, string> };
+          const r = ugEnter(market!, 'u1', now(), b.money, b.stores);
           return r.ok ? send({ ...r, token: 'ugtok', expiresAt: now() + 600_000 }) : send({ error: r.reason, code: 'underground_refused' }, 409);
         }
         // ミサイル（じろ8。統合修正 v2.0: 弾道ミサイルZは {pref}、核ミサイル超は {weapon:'super', region}）
@@ -4250,7 +4264,8 @@ test('SELECTION POKER（2026-12-22）: 高級カジノの深紅の 6 人卓。�
         if (a.k === 'swap') return done(spExchange(t, 'u1', a.idx, now, rand));
         if (a.k === 'bid') return done(spBid(t, 'u1', a.kind, a.to, now, rand));
         if (a.k === 'end') return done(spEnd(t, 'u1', now, rand));
-        return done(spChoose(t, 'u1', a.choice, now));
+        if (a.k === 'choose') return done(spChoose(t, 'u1', a.choice, now));
+        return done('お金の卓では使いません');
       }
       if (m.t === 'leave') {
         ws.close();
@@ -4355,10 +4370,11 @@ test('SELECTION POKER（2026-12-22）: 高級カジノの深紅の 6 人卓。�
   expect(t.seats.every((s) => s === null)).toBe(true);
   view();
 
-  // 最初に座る人が、賭けるものを選ぶ（店舗の卓は準備中）
+  // 最初に座る人が、賭けるものを選ぶ（お金か店舗）
   await page.locator('.ug-act[aria-label="参加"]').click();
   await expect(dlg.locator('[data-sp-modepick="money"]')).toBeVisible();
-  await expect(dlg.locator('[data-sp-modepick="store"]')).toBeDisabled();
+  await expect(dlg.locator('[data-sp-modepick="store"]')).toBeEnabled();
+  await expect(dlg.locator('[data-sp-modepick="store"]')).toContainText('負けると賭けた店を失う');
   await shot(page, 'sp-5-dialog-first');
   await dlg.locator('[data-sp-modepick="money"]').click();
   await expect(sp).toBeVisible();
@@ -4466,6 +4482,295 @@ test('SELECTION POKER（2026-12-22）: 高級カジノの深紅の 6 人卓。�
   await expect(sp).toHaveCount(0);
   expect(t.seats.some((s) => s?.pid === 'u1')).toBe(false);
   await expect(ug).toHaveAttribute('data-bgm', 'grand');
+});
+
+/** 支店を持たせる（サーバーの会社の状態に直接。設備と在庫を足して、店舗の卓に賭けられる評価額にする） */
+function giveBranches(c: MarketCompany, props: string[]): string[] {
+  const s = c.state;
+  const phase = s.phase;
+  s.phase = 'closed';
+  s.tutorial = null;
+  s.money += 500_000_000;
+  s.career.stage = Math.max(s.career.stage, BALANCE.company.unlockStage);
+  s.reputation = 4.5;
+  const hire = (name: string, role: 'cook' | 'server') => {
+    const e = makeEmployee(s, { id: 'e2e', profile: { name, role, skills: { speed: 0.7, cooking: 0.7, service: 0.7, hygiene: 0.7, movement: 0.7 }, wage: 9000, hireFee: 0, experience: 0, employment: 'full', diligence: 1, patience: 1 } });
+    s.employees.push(e);
+    return e;
+  };
+  const ids = props.map((p, k) => {
+    const mgr = hire(`店長${k + 1}`, 'cook');
+    const part = hire(`店員${k + 1}`, 'server');
+    const r = openStore(s, makeCtx(), p, mgr.id);
+    if (!r.ok) throw new Error(r.reason);
+    const e = s.company.stores.find((x) => x.id === r.storeId)!;
+    s.employees = s.employees.filter((x) => x.id !== part.id);
+    e.snapshot!.employees.push(part);
+    e.snapshot!.closedForConstruction = 0;
+    e.snapshot!.inventory.push({ id: `lot${s.nextId++}`, itemId: 'bones', qty: 120_000 * (k + 1), unitCost: 100, quality: 1, createdDay: s.day, expiresDay: s.day + 90 });
+    return e.id;
+  });
+  s.phase = phase;
+  c.progress.stateVersion += 1;
+  checkMoney(c);
+  return ids;
+}
+
+test('SELECTION POKER の店舗の卓（2026-12-22）: 持っている店を選んで賭け、おたがいの店を承諾し、勝つと相手の店が自分の会社に入る。地上に戻ると店が増え、次の日もその店が営業して受け取られる', async ({ page }) => {
+  test.setTimeout(240_000);
+  page.setDefaultTimeout(30_000);
+  const mock = mockMarket(page);
+  await mock.install();
+  const t: SpTable = spNewTable('gsp1');
+  let seed = 97;
+  const rand = (n: number) => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return Math.floor((seed / 4294967296) * n);
+  };
+  const M = 1_000_000;
+  const sent: SpAction[] = [];
+  let push: ((m: unknown) => void) | null = null;
+  const c = (o = 'u1') => playerCompany(mock.market!, o)!;
+  const view = () => push?.({ t: 'table', view: spView(t, 'u1', Date.now()) });
+  let real = false;
+  // サーバー（ug-casino.ts）と同じ順番: 締め（お金と店を確かめる）→ 勝った分のお金 → 店の移動
+  const after = () => {
+    if (t.phase === 'closing' && !t.charged) {
+      const list = spCharges(t);
+      const rows = real ? spMarketCharge(mock.market!, `sp:e2e:${t.round}`, list.map((x) => ({ ownerId: x.pid, amount: x.amount, stores: x.stores })), mock.now()).rows : list.map((x) => ({ pid: x.pid, paid: x.amount, owed: 0, stores: x.stores ?? [] }));
+      spCharged(t, rows, Date.now(), rand);
+      push?.({ t: 'money', money: c().state.money });
+    }
+    for (const m of [...t.payouts]) {
+      if (real) casinoMoney(mock.market!, m.pid, m.amount, m.key, m.memo, mock.now());
+      spPayoutsDone(t, [m.key]);
+      push?.({ t: 'money', money: c().state.money });
+    }
+    for (const o of [...(t.moves ?? [])]) {
+      if (real) expect(spMarketMove(mock.market!, o, mock.now())).toMatchObject({ ok: true, queued: false });
+      spMoveDone(t, o.key);
+    }
+    view();
+  };
+  const next = () => {
+    spTick(t, t.deadline + 1, rand);
+    after();
+  };
+  await page.routeWebSocket(/\/underground\/ws/, (ws) => {
+    push = (m) => ws.send(JSON.stringify(m));
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw)) as { t: string; table?: string };
+      if (m.t === 'hello') {
+        ws.send(JSON.stringify({ t: 'welcome', you: 'u1', name: '一号屋', spawn: { x: 0, z: -3.8, yaw: 0 }, members: [{ pid: 'u1', name: '一号屋', x: 0, z: -3.8, yaw: 0, mv: false, g: null, gs: 0 }] }));
+        view();
+      }
+      if (m.t === 'table' && m.table === 'gsp1') {
+        const o = m as unknown as { rid: string; op: { k: string; mode?: SpMode; action?: SpAction } };
+        const done = (bad: string | null) => {
+          if (bad) return ws.send(JSON.stringify({ t: 'res', rid: o.rid, ok: false, reason: bad }));
+          after();
+          return ws.send(JSON.stringify({ t: 'res', rid: o.rid, ok: true }));
+        };
+        const now = Date.now();
+        if (o.op.k === 'sit') {
+          const r = spSit(t, 'u1', '一号屋', o.op.mode ?? 'money', now);
+          return done('error' in r ? r.error : null);
+        }
+        if (o.op.k === 'leave') {
+          spStand(t, 'u1', now, rand);
+          return done(null);
+        }
+        const a = o.op.action!;
+        sent.push(a);
+        if (a.k === 'stores' || a.k === 'ready') {
+          if (a.k === 'ready' && !a.on) return done(spUnready(t, 'u1', now));
+          const r = spMarketStores(mock.market!, 'u1', mock.now());
+          if (!r.ok) return done(r.reason);
+          spSetLots(t, 'u1', r.lots, r.blocked);
+          return done(a.k === 'stores' ? null : spReady(t, 'u1', r.limit, r.cash, now, rand, a.stores));
+        }
+        if (a.k === 'consent') return done(spConsent(t, 'u1', a.yes, now, rand));
+        if (a.k === 'swap') return done(spExchange(t, 'u1', a.idx, now, rand));
+        if (a.k === 'bid') return done(spBid(t, 'u1', a.kind, a.to, now, rand));
+        if (a.k === 'end') return done(spEnd(t, 'u1', now, rand));
+        return done(spChoose(t, 'u1', a.choice, now));
+      }
+      if (m.t === 'leave') {
+        ws.close();
+        ugLeaveCore(mock.market!, c().id);
+      }
+    });
+  });
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('一号屋');
+  await lobby.locator('[data-create-market]').click();
+  await expect(page.locator('.screen.market [data-market-play]')).toBeEnabled();
+  // 自分は支店 3 店、相手の会社は支店 2 店を持っている（画面を開き直して読む）
+  const mine = giveBranches(c(), ['residential', 'station', 'office']);
+  joinMarket(mock.market!, 'u2', '二号屋', mock.now());
+  const theirs = giveBranches(c('u2'), ['residential', 'station']);
+  await page.reload();
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  await page.locator('[data-open-market="mk1"]').click();
+  await page.locator('.screen.market [data-market-play]').click();
+  await expect(page.locator('.hud-top')).toBeVisible();
+  type App = { host: { state: GameState; speed: number; tick(dt: number): void; act(a: Action): Promise<{ ok: boolean }> }; debugFace(id: string): boolean; ug: { pos: { x: number; z: number }; area: string | null; leave(): void } | null; controls: { yaw: number; pitch: number } };
+  const playDay = () =>
+    page.evaluate(async () => {
+      const h = (window as unknown as { __jiro: App }).__jiro.host;
+      const r = await h.act({ type: 'openShop' });
+      h.speed = 3;
+      for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
+      return r;
+    });
+  expect(await playDay()).toMatchObject({ ok: true });
+  await expect.poll(() => mock.commits.length).toBe(1);
+  expect(mock.commits[0]).toMatchObject({ ok: true });
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('elevator'))).toBe(true);
+  await page.locator('.act[aria-label^="エレベーターに乗る"]').click();
+  const ug = page.locator('[data-underground]');
+  await expect(ug).toBeVisible();
+  await expect(ug.locator('.ug-fade')).toBeHidden();
+  // 端末とサーバーで店の中身が同じなので、どの支店も「手を加えた」にならない
+  expect(c().underground!.changed).toEqual([]);
+  expect(ugEnterCore(mock.market!, 'u2', mock.now(), c('u2').state.money, storeDigests(c('u2').state)).ok).toBe(true);
+
+  const sp1 = UG_MAP.tables.find((x) => x.id === 'gsp1')!;
+  const goTo = async (x: number, z: number, yaw: number, pitch: number) => {
+    await page.evaluate(
+      ([x, z, yaw, pitch]) => {
+        const a = (window as unknown as { __jiro: App }).__jiro;
+        a.ug!.pos = { x, z };
+        a.controls.yaw = yaw;
+        a.controls.pitch = pitch;
+      },
+      [x, z, yaw, pitch] as const,
+    );
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.area)).toBe('grand');
+    await page.waitForTimeout(900);
+  };
+  // 3D の台: 賭けた店の数だけ、小さな店の模型が席の前に並ぶ（ほかの 2 人の勝負を見る）
+  const fake = (i: number, n: number): SpStoreLot[] => Array.from({ length: n }, (_, k) => ({ id: `x${i}-${k}`, name: `支店${k + 1}`, place: '港区', seats: 12, staff: 3, rep: 4, value: (12 + k) * M, equipment: (12 + k) * M, stock: 0, profit: 0 }));
+  let now = Date.now();
+  spSit(t, 'x1', 'ラーメン大王', 'store', now);
+  spSit(t, 'x2', '麺屋こってり', 'store', now);
+  for (const [i, n] of [[1, 5], [2, 4]] as const) {
+    spSetLots(t, `x${i}`, fake(i, n), []);
+    expect(spReady(t, `x${i}`, 900 * M, 900 * M, now, rand, fake(i, n).map((x) => x.id))).toBeNull();
+  }
+  if (t.phase === 'lobby') spTick(t, t.deadline + 1, rand);
+  for (const p of ['x1', 'x2']) spConsent(t, p, true, now, rand);
+  for (const p of ['x1', 'x2']) spExchange(t, p, [], now, rand);
+  spBid(t, 'x2', 'raise', 3, now, rand);
+  spBid(t, 'x1', 'raise', 5, now, rand);
+  expect(t.phase).toBe('bet');
+  view();
+  await goTo(sp1.pos.x + 0.2, sp1.pos.z - 2.3, 0, -0.42);
+  await page.waitForTimeout(1500);
+  await shot(page, 'sps-1-table-3d');
+  for (const p of ['x1', 'x2']) spStand(t, p, now, rand);
+  for (let i = 0; i < 8 && t.phase !== 'idle'; i++) next();
+  expect(t.seats.every((s) => s === null)).toBe(true);
+  view();
+
+  // 最初に座って「店舗の卓」を選ぶ → 賭けられる店が出る（本店は賭けられない）
+  real = true;
+  await goTo(sp1.seats[2]!.x, sp1.seats[2]!.z + 0.3, 0, -0.4);
+  await page.locator('.ug-act[aria-label="参加"]').click();
+  await page.locator('[data-sp-dialog] [data-sp-modepick="store"]').click();
+  const sp = page.locator('[data-sp-panel]');
+  await expect(sp.locator('[data-sp-lot]')).toHaveCount(3);
+  expect(sent).toEqual([{ k: 'stores' }]);
+  expect(t.mode).toBe('store');
+  await sp.locator('[data-sp-blocked] summary').click();
+  await expect(sp.locator('[data-sp-blocked]')).toContainText('本店は賭けられません');
+  await sp.locator(`[data-sp-lot="${mine[0]}"]`).click();
+  await sp.locator(`[data-sp-lot="${mine[1]}"]`).click();
+  await shot(page, 'sps-2-pick');
+  await sp.locator('[data-sp-ready]').click();
+  await expect.poll(() => t.seats.find((s) => s?.pid === 'u1')?.ready).toBe(true);
+  // 相手も 2 店を持ち込む → おたがいの店を見て承諾
+  now = Date.now();
+  spSit(t, 'u2', '二号屋', 'store', now);
+  const l2 = spMarketStores(mock.market!, 'u2', mock.now());
+  if (!l2.ok) throw new Error(l2.reason);
+  spSetLots(t, 'u2', l2.lots, l2.blocked);
+  expect(spReady(t, 'u2', l2.limit, l2.cash, now, rand, theirs)).toBeNull();
+  expect(t.phase).toBe('consent');
+  view();
+  await expect(sp.locator('[data-sp-stake]')).toHaveCount(2);
+  await shot(page, 'sps-3-consent');
+  spConsent(t, 'u2', true, now, rand);
+  view();
+  await sp.locator('[data-sp-accept]').click();
+  await expect.poll(() => t.phase).toBe('exchange');
+  spExchange(t, 'u2', [], Date.now(), rand);
+  await sp.locator('[data-sp-swap]').click();
+  await expect(sp).toHaveAttribute('data-sp-phase', 'bet');
+  // 相手が 1 店 → 2 店で RAISE。締めで参加費だけが引かれる
+  const money0 = c().state.money;
+  expect(spBid(t, 'u2', 'raise', 1, Date.now(), rand)).toBeNull();
+  view();
+  await sp.locator('[data-sp-max]').click();
+  await shot(page, 'sps-4-bet');
+  await sp.locator('[data-sp-bidbtn="raise"]').click();
+  const seat = t.seats.findIndex((s) => s?.pid === 'u1');
+  await expect.poll(() => t.seats[seat]!.bid).toBe(2);
+  spEnd(t, 'u2', Date.now(), rand);
+  after();
+  if (t.phase === 'bet') await sp.locator('[data-sp-end]').click();
+  await expect(sp).toHaveAttribute('data-sp-phase', 'choice');
+  expect(c().state.money).toBe(money0 - 10 * M);
+  // 2 人なら、どちらかを選べば勝てる（引き分けの手でない限り）
+  const wins = (k: 'strong' | 'weak') => {
+    const q = structuredClone(t);
+    spChoose(q, 'u1', k, Date.now());
+    spTick(q, q.deadline + 1, rand);
+    return q.result!.winners.length === 1 && q.result!.winners[0] === seat;
+  };
+  const pick = wins('strong') ? 'strong' : 'weak';
+  expect(wins(pick)).toBe(true);
+  await sp.locator(`[data-sp-pick="${pick}"]`).click();
+  await expect(sp).toHaveAttribute('data-sp-phase', 'reveal');
+  const lostName = storeDisplayName(c('u2').state, c('u2').state.company.stores.find((e) => e.id === spView(t, 'u1', Date.now()).seats.find((s) => s?.pid === 'u2')!.stake[0]!.id)!);
+  next();
+  await expect(sp).toHaveAttribute('data-sp-phase', 'result');
+  await expect(sp.locator('[data-sp-taken]')).toHaveAttribute('data-sp-taken', '1', { timeout: 10_000 });
+  await expect(sp.locator('[data-sp-taken]')).toContainText(lostName);
+  await page.waitForTimeout(2500);
+  await shot(page, 'sps-5-result');
+  expect(c().state.money).toBe(money0 + 10 * M);
+  expect(c().state.company.stores).toHaveLength(5);
+  expect(c('u2').state.company.stores).toHaveLength(2);
+  const got = c().state.company.stores.at(-1)!.id;
+  expect(got).toContain('~');
+  await sp.locator('[data-sp-leave]').click();
+  await expect(sp).toHaveCount(0);
+
+  // 地上に戻ると、端末の会社にもその店が入り、知らせが出る。会社のタブの一覧にも並ぶ
+  await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.leave());
+  await expect(ug).toBeHidden({ timeout: 15_000 });
+  await expect(page.locator('.toast', { hasText: 'を手に入れました（1店）' })).toBeVisible({ timeout: 15_000 });
+  await shot(page, 'sps-6-ground');
+  await page.locator('.chip.menu').click();
+  await page.getByRole('button', { name: '会社', exact: true }).click();
+  await expect(page.locator('.manage-body [data-store-row]')).toHaveCount(5);
+  await page.locator(`.manage-body [data-store-row="${got}"]`).scrollIntoViewIfNeeded();
+  await shot(page, 'sps-7-company');
+  await page.keyboard.press('Escape');
+  // 次の日: もらった店も営業し、サーバーの確かめを通って受け取られる
+  await page.evaluate(async () => (window as unknown as { __jiro: App }).__jiro.host.act({ type: 'nextDay' }));
+  expect(await playDay()).toMatchObject({ ok: true });
+  await expect.poll(() => mock.commits.length).toBe(2);
+  expect(mock.commits[1]).toMatchObject({ ok: true });
+  expect(c().state.company.stores.find((e) => e.id === got)!.snapshot!.history.length).toBeGreaterThan(0);
 });
 
 test('ピットフォール（2026-12-15・盤は横 8・縦 10 に 2026-12-16）: 高級カジノの東の壁の洞窟の台。待っている人の賭け金で受けて座り、相手の盤に罠を置き（盤を押す・おまかせ・確定。通常の穴は 5）、3・2・1 で攻略（歩数などは出さない）。スタートの行を歩き、光る・沈む・ゴールの行に入り、2 人分の賭け金が入る。結果は両方の盤を見られ、もう一度で次の勝負、落ちて 2 人とも失敗なら引き分けで返り、席を立つ', async ({ page }) => {

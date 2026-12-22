@@ -1,7 +1,41 @@
 // SELECTION POKER の画面の計算（DOM を使わない部分。2026-12-22。docs/SELECTION_POKER_PLAN.md）。
 // 決まり・勝ち負けはサーバー（core の selection.ts）が決める。ここは、サーバーの様子から「今どこまで見せるか」「いくら積めるか」「何の音を鳴らすか」を出すだけ
-import { SP, spWinnersOf, type SpView } from '@jiro/core';
+import { SP, spWinnersOf, type SpStoreLot, type SpView } from '@jiro/core';
 import type { SfxId } from '../audio/casino-synth';
+
+/** 勝負が始まっている（配ってから結果まで。店舗の卓の承諾の間はまだ） */
+export function spStarted(v: SpView): boolean {
+  return v.phase !== 'idle' && v.phase !== 'lobby' && v.phase !== 'consent';
+}
+
+/** 店の評価額の合計 */
+export function spLotsValue(list: readonly { value: number }[]): number {
+  return list.reduce((a, x) => a + x.value, 0);
+}
+
+/** 店舗の卓: 場に賭けられている店の数と評価額（評価額の低い店から順に、積んだ数だけ） */
+export function spStakedAll(v: SpView): { n: number; value: number } {
+  let n = 0;
+  let value = 0;
+  for (const s of v.seats) {
+    if (!s?.inRound) continue;
+    n += s.bid;
+    value += spLotsValue(s.stake.slice(0, s.bid));
+  }
+  return { n, value };
+}
+
+/** 店舗の卓: 選んだ店のうち、今も賭けられるもの（一覧の順 = 評価額の低い順） */
+export function spPickedLots(v: SpView, picks: ReadonlySet<string>): SpStoreLot[] {
+  return (v.lots ?? []).filter((x) => picks.has(x.id));
+}
+
+/** 店舗の卓の結果: その席の店の増減（勝った人は負けた人の店の数、負けた人は賭けた店の数だけ減る。共同勝利は 0） */
+export function spStoreDelta(r: NonNullable<SpView['result']>, seat: number): number {
+  if (r.winners.length !== 1) return 0;
+  if (r.winners[0] === seat) return r.stores?.length ?? 0;
+  return -(r.stores ?? []).filter((x) => x.from === seat).length;
+}
 
 /** 公開の段階で、もう開いた席の数（サーバーの時刻 now。結果の段階なら全員） */
 export function spOpened(v: SpView, now: number): number {
@@ -81,7 +115,9 @@ export function spCues(p: SpView | null, v: SpView): SpCue[] {
       out.push({ id: 'chips', gain: 0.9 }, { id: 'shuffle', delay: 0.15, gain: 0.7 });
       for (let k = 0; k < Math.min(18, n * SP.hand); k++) out.push({ id: 'card', delay: 0.6 + k * 0.08, gain: 0.75 });
     }
-    if (p.phase === 'exchange' && v.phase !== 'lobby' && v.phase !== 'idle') {
+    if (v.phase === 'consent') out.push({ id: 'spOpen', gain: 0.8, say: '店をご確認ください' });
+    if (p.phase === 'consent' && v.phase === 'lobby') out.push({ id: 'fold', gain: 0.6 });
+    if (p.phase === 'exchange' && spStarted(v)) {
       const n = v.seats.reduce((a, s) => a + (s?.drew ?? 0), 0);
       if (n > 0) out.push({ id: 'fold', gain: 0.7 });
       for (let k = 0; k < Math.min(14, n); k++) out.push({ id: 'card', delay: 0.35 + k * 0.08, gain: 0.75 });
@@ -117,6 +153,11 @@ export function spCues(p: SpView | null, v: SpView): SpCue[] {
     v.seats.forEach((s, i) => {
       const q = p.seats[i];
       if (s?.ready && q && !q.ready && q.pid === s.pid) out.push({ id: 'chip', gain: g(i) });
+    });
+  }
+  if (v.phase === 'consent' && p.phase === 'consent') {
+    v.seats.forEach((s, i) => {
+      if (s?.consent && p.seats[i] && !p.seats[i]!.consent) out.push({ id: 'knock', gain: g(i) });
     });
   }
   if (v.phase === 'exchange' && p.phase === 'exchange') {

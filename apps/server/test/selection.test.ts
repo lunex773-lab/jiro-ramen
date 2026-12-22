@@ -126,6 +126,11 @@ describe('SELECTION POKER のサーバー', () => {
     expect(p({ k: 'bid', kind: 'raise', to: 20 * M })).toEqual({ k: 'selection', action: { k: 'bid', kind: 'raise', to: 20 * M } });
     expect(p({ k: 'end' })).toEqual({ k: 'selection', action: { k: 'end' } });
     expect(p({ k: 'choose', choice: 'weak' })).toEqual({ k: 'selection', action: { k: 'choose', choice: 'weak' } });
+    // 店舗の卓（2026-12-22）
+    expect(p({ k: 'ready', on: true, stores: ['store2', 'store1~k7'] })).toEqual({ k: 'selection', action: { k: 'ready', on: true, stores: ['store2', 'store1~k7'] } });
+    expect(p({ k: 'stores' })).toEqual({ k: 'selection', action: { k: 'stores' } });
+    expect(p({ k: 'consent', yes: false })).toEqual({ k: 'selection', action: { k: 'consent', yes: false } });
+    for (const bad of [{ k: 'ready', on: true, stores: 'store2' }, { k: 'ready', on: true, stores: [1] }, { k: 'ready', on: true, stores: [''] }, { k: 'ready', on: true, stores: ['x'.repeat(41)] }, { k: 'consent' }, { k: 'consent', yes: 1 }]) expect(p(bad), JSON.stringify(bad)).toBeNull();
     for (const bad of [null, {}, { k: 'ready' }, { k: 'swap', idx: [5] }, { k: 'swap', idx: [0, 0] }, { k: 'swap', idx: [0.5] }, { k: 'swap', idx: '01' }, { k: 'bid', kind: 'fold', to: M }, { k: 'bid', kind: 'bet', to: -M }, { k: 'bid', kind: 'bet', to: 1.5 }, { k: 'bid', kind: 'bet', to: 1e14 }, { k: 'choose', choice: 'x' }, { k: 'win' }]) expect(p(bad), JSON.stringify(bad)).toBeNull();
     expect(parseTableOp({ k: 'sit', mode: 'money' })).toEqual({ k: 'sit', amount: undefined, mode: 'money' });
     expect(parseTableOp({ k: 'sit', mode: 'x' })).toBeNull();
@@ -310,13 +315,12 @@ describe('SELECTION POKER のサーバー', () => {
     expect(recOf(c).hist).toEqual([]);
   });
 
-  it('参加費を出せない・近くにいない・店舗の卓（準備中）は断る。待っているだけなら地下のサーバーは休める', async () => {
+  it('参加費を出せない・近くにいない人は断る。待っているだけなら地下のサーバーは休める', async () => {
     const b = bank({ a: 9 * M, b: 100 * M, d: 100 * M });
     const c = new UgCasino(fakeStorage() as any, b.hooks);
     await c.load(Date.now());
     const clock = clockAt();
     expect((await op(c, 'a', { k: 'sit', mode: 'money' }, clock.f, false)).ok).toBe(false);
-    expect((await op(c, 'a', { k: 'sit', mode: 'store' }, clock.f)).reason).toContain('準備中');
     expect((await op(c, 'a', { k: 'sit', mode: 'money' }, clock.f)).ok).toBe(true);
     expect((await act(c, 'a', { k: 'ready', on: true }, clock.f)).reason).toContain('参加費');
     expect(c.busy()).toBe(false);

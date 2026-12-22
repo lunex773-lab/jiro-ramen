@@ -38,6 +38,7 @@ import {
   GAME_SPEEDS,
   makeCtx,
   updateFinanceWarnings,
+  storeDigests,
 } from '@jiro/core';
 import { Sfx } from '../audio/sfx';
 import { World } from '../render/world';
@@ -453,6 +454,12 @@ export class App {
         if (!r.applied) toast(this.uiLayer, `💴 ${r.memo}: お金が足りず、できませんでした（${yen} が要ります）`, 'warn', 4000);
         else toast(this.uiLayer, r.amount > 0 ? `💴 ${r.memo}: ${yen} が入りました` : `💴 ${r.memo}: ${yen} を払いました`, r.amount > 0 ? 'good' : 'info', 3500);
       }
+    };
+    // SELECTION POKER の店舗の卓で店の持ち主が変わった（地下から戻ったとき・営業のあとに届いたとき）
+    session.onStores = (lost, got) => {
+      const names = (l: string[]) => `${l.slice(0, 3).map((n) => `「${n}」`).join('・')}${l.length > 3 ? ` ほか ${l.length - 3}店` : ''}`;
+      if (got.length > 0) toast(this.uiLayer, `🏬 SELECTION POKER で ${names(got)}を手に入れました（${got.length}店）。会社タブの店舗の一覧から設定できます`, 'good', 7000);
+      if (lost.length > 0) toast(this.uiLayer, `🏬 SELECTION POKER で ${names(lost)}を失いました（${lost.length}店）`, 'warn', 7000);
     };
     // 届け物（企業間の貸し借りのお金）の確認は 60 秒ごと。経営の画面を開いたとき・画面に戻ったときもすぐ確かめる
     // （2026-12-02: 前は 5 秒ごとで、遊んでいる間ずっとサーバーを起こし続け、Cloudflare の無料枠を使っていた）
@@ -1122,8 +1129,9 @@ export class App {
     toast(this.uiLayer, '🛗 地下へ……', 'info', 1500);
     try {
       const wait = new Promise((r) => window.setTimeout(r, 900));
-      // 端末の今の所持金を送る（閉店後に手元で使った分を含む。地下の画面に地上と同じ所持金を出す）
-      const r = await mp.api.undergroundEnter(mp.auth.token, mp.marketId, this.host?.state.money);
+      // 端末の今の所持金を送る（閉店後に手元で使った分を含む。地下の画面に地上と同じ所持金を出す）。
+      // 店ごとの中身の印も送る: 閉店後に手を加えた店（まだサーバーに届いていない）は、SELECTION POKER の店舗の卓に賭けられない
+      const r = await mp.api.undergroundEnter(mp.auth.token, mp.marketId, this.host?.state.money, this.host ? storeDigests(this.host.state) : undefined);
       // 前もってもらっておいた次の日の条件は、地下に入るときサーバーが取り消す（次の日を始めるとき、もう一度もらう）
       mp.session.ticket = null;
       await wait;

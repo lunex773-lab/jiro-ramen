@@ -10,14 +10,17 @@ import { chargeCompany, payInCompany } from '../credit';
 import { commitServerOp, serverCash, serverTxn } from '../company-money';
 import { UG_LEASE_MS } from './protocol';
 import { armorySummary, type ArmorySummary } from './blackmarket';
+import { changedStores } from '../store-move';
+import { flushStoreMoves } from './selection-market';
 
 export type UgEnterResult = { ok: true; companyId: string; companyName: string; money: number; armory: ArmorySummary } | { ok: false; reason: string };
 
 /**
  * 地下に入る（札を付ける）。deviceMoney は端末の今の所持金（閉店後に手元で使った・入れたお金を含む。まだ送っていない分）。
- * 地下の画面には端末と同じ所持金を出し、賭け・買い物・取引に使えるのはサーバーの所持金と少ない方まで（ugSpendable）
+ * 地下の画面には端末と同じ所持金を出し、賭け・買い物・取引に使えるのはサーバーの所持金と少ない方まで（ugSpendable）。
+ * digests は端末の店ごとの中身の印（storeDigests）。サーバーと違う店（閉店後に手を加えた店）は、SELECTION POKER の店舗の卓に賭けられない
  */
-export function ugEnter(m: MarketState, ownerId: string, now: number, deviceMoney?: number): UgEnterResult {
+export function ugEnter(m: MarketState, ownerId: string, now: number, deviceMoney?: number, digests?: Record<string, unknown>): UgEnterResult {
   const c = playerCompany(m, ownerId);
   if (!c) return { ok: false, reason: 'この市場に会社がありません' };
   if (c.status !== 'active') return { ok: false, reason: c.status === 'bankrupt' ? '破産した会社は地下に入れません' : '営業していない会社は地下に入れません' };
@@ -25,7 +28,9 @@ export function ugEnter(m: MarketState, ownerId: string, now: number, deviceMone
   // 次の日をもう始めている: エレベーターは「電源が入っていない」（オーナーの指示 2026-12-02）
   if (!releaseUnstartedDay(c)) return { ok: false, reason: '電源が入っていない' };
   const offset = typeof deviceMoney === 'number' && Number.isFinite(deviceMoney) && Math.abs(deviceMoney) < 1e13 ? Math.round(deviceMoney) - c.state.money : 0;
-  c.underground = { until: now + UG_LEASE_MS, ...(offset !== 0 ? { offset } : {}) };
+  c.underground = { until: now + UG_LEASE_MS, ...(offset !== 0 ? { offset } : {}), ...(digests ? { changed: changedStores(c.state, digests) } : {}) };
+  // 始めていない日を取り消したので、待っていた店の移動（SELECTION POKER）があれば進める
+  flushStoreMoves(m);
   return { ok: true, companyId: c.id, companyName: c.name, money: ugMoney(c), armory: armorySummary(c.state) };
 }
 

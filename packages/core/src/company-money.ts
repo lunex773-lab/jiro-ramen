@@ -7,6 +7,7 @@
 //        ・地下カジノの賭け金・配当・チンチロのツケ（underground/market-link.ts casinoMoney）
 //        ・闇取引所（underground/blackmarket.ts）・プレイヤー間取引（underground/trade.ts）・核ミサイルを撃つ（market-missile.ts）
 //        ・株式の配当・経営指導料・精算（stock/corp.ts・stock/exit.ts）
+//        ・SELECTION POKER の店舗の卓で動いた店（underground/selection-market.ts。店の中身の付け直しは store-move.ts）
 //
 // サーバーが動かすと会社の状態の版が 1 つ進み、同じ動き（差分）を記録に残す。
 // 端末は、版が進んだとき（地下から戻った・開店しようとしたら版が違った）に、まるごと読み直す代わりに差分だけを受け取り、
@@ -17,8 +18,9 @@
 // （日の確定・0時の計算・経営の画面の操作など、まるごと替わった）ときだけ、まるごと読み直す
 
 import type { MarketCompany, MarketState } from './market';
-import type { Arrear, GameState, Txn, TxnType } from './types';
+import type { Arrear, GameState, Id, StoreEntry, Txn, TxnType } from './types';
 import { pushTxn, recordPL, type PLField } from './sim/economy';
+import { storeDigest } from './store-move';
 
 /** 保管庫の動き（足す・減らす） */
 export interface ArmoryDelta {
@@ -35,6 +37,16 @@ export interface ArmoryDelta {
   superNukes?: number;
 }
 
+/**
+ * 店の動き（SELECTION POKER の店舗の卓。2026-12-22）。out: 渡した店（sig は渡したときの中身の印。端末の中身と違えば、端末はまるごと読み直す）、
+ * in: 受け取った店の中身、inIds: 差分の記録に残す受け取った店の id（中身は会社の状態にあるので、端末へ送るときに入れる。記録を大きくしない）
+ */
+export interface StoreMoveDelta {
+  out?: { id: Id; sig: string }[];
+  in?: StoreEntry[];
+  inIds?: Id[];
+}
+
 /** サーバーが会社の状態を動かした 1 回分の差分（版 f → t） */
 export interface ServerOp {
   f: number;
@@ -48,6 +60,8 @@ export interface ServerOp {
   ar?: Arrear[];
   /** 企業間の貸し借りの残り（credit.ts refreshCreditBook）。owed・lent が 0 で blocked が null なら消す */
   credit?: { owed: number; lent: number; blocked: string | null };
+  /** 動いた店 */
+  st?: StoreMoveDelta;
 }
 
 export type ServerOpBody = Omit<ServerOp, 'f' | 't'>;
@@ -95,6 +109,22 @@ export function applyServerOp(s: GameState, op: ServerOpBody): void {
     if (blocked) s.creditBlocked = blocked;
     else delete s.creditBlocked;
   }
+  if (op.st) {
+    const out = new Set((op.st.out ?? []).map((x) => x.id));
+    if (out.size > 0) s.company.stores = s.company.stores.filter((e) => !out.has(e.id));
+    for (const e of op.st.in ?? []) if (!s.company.stores.some((x) => x.id === e.id)) s.company.stores.push(JSON.parse(JSON.stringify(e)) as StoreEntry);
+  }
+}
+
+/**
+ * この差分を手元の状態に入れられないなら true（端末はまるごと読み直す）: 渡した店に手元で入っている・渡した店の中身が
+ * サーバーと違う（異動・設備の売買などを手元でしていた）。ふつうは、手を加えた店は賭けられないので起きない
+ */
+export function serverOpConflict(s: GameState, op: ServerOpBody): boolean {
+  return (op.st?.out ?? []).some((x) => {
+    const e = s.company.stores.find((y) => y.id === x.id);
+    return !!e && (e.id === s.company.activeStoreId || storeDigest(e) !== x.sig);
+  });
 }
 
 /** サーバーが会社の状態を動かす（ただ一つの入口）: 入れて、状態の版を上げ、差分の記録に残す */
@@ -105,7 +135,8 @@ export function commitServerOp(m: MarketState, c: MarketCompany, body: ServerOpB
   const list = ((m.journals ??= {})[c.id] ??= []);
   // 前の差分とつながらない（記録に残さない変更で版が進んでいた）: 前の記録はもう使えない
   if (list.length > 0 && list[list.length - 1]!.t !== f) list.length = 0;
-  list.push({ f, t: f + 1, ...body });
+  const { st, ...rest } = body;
+  list.push({ f, t: f + 1, ...rest, ...(st ? { st: { ...(st.out ? { out: st.out } : {}), ...(st.in ? { inIds: st.in.map((e) => e.id) } : {}) } } : {}) });
   if (list.length > JOURNAL_MAX) list.splice(0, list.length - JOURNAL_MAX);
 }
 
@@ -132,11 +163,18 @@ export function opsSince(m: MarketState, c: MarketCompany, since: number): Serve
   for (let j = i; j < list.length; j++) {
     const o = list[j]!;
     if (o.f !== v) return null;
-    out.push(o);
+    out.push(withStores(c.state, o));
     v = o.t;
     if (v === cur) return out;
   }
   return null;
+}
+
+/** 受け取った店の中身を、今の会社の状態から入れる（そのあとまた渡した店は、もうないので入れない。渡した差分があとに続く） */
+function withStores(s: GameState, o: ServerOp): ServerOp {
+  if (!o.st?.inIds) return o;
+  const { inIds, ...st } = o.st;
+  return { ...o, st: { ...st, in: inIds.flatMap((id) => s.company.stores.find((e) => e.id === id) ?? []) } };
 }
 
 /** 会社の状態をまるごと替えた（日の確定・0時の計算）: 差分の記録を捨てる */

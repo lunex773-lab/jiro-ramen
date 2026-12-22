@@ -74,6 +74,8 @@ import {
   type SpChargeRow,
   type SpGameRecord,
   type SpLimitResult,
+  type SpMoveResult,
+  type SpStoresResult,
   type SpMode,
 } from '@jiro/core';
 import type { Env } from './env';
@@ -94,7 +96,7 @@ export const UG_IDENTITY = {
   companyId: 'X-Jiro-Company-Id',
 } as const;
 
-const MAX_MSG = 1024;
+const MAX_MSG = 4096;
 /** 接続ごとのメッセージの上限（位置 4Hz とジェスチャー・操作に十分） */
 const MSG_RATE = 12;
 const MSG_BURST = 30;
@@ -179,6 +181,9 @@ export class UndergroundRoom extends DurableObject<Env> {
         if (!r.ok || !r.rows) throw new Error(r.reason ?? 'charge refused');
         return r.rows;
       },
+      // 店舗の卓: 賭けられる店を調べる・勝った人へ移す
+      spStores: (pid) => this.marketSelection<SpStoresResult>({ op: 'stores', ownerId: pid }),
+      spMove: (o) => this.marketSelection<SpMoveResult>({ op: 'move', ...o }),
       spRecord: async (g) => {
         if (!this.env.DB || !this.marketId) return false;
         await ensureSchema(this.env.DB);
@@ -1350,7 +1355,15 @@ export function parseTableOp(o: Record<string, unknown>): UgTableOp | null {
       // SELECTION POKER（2026-12-22）: 参加・取り消し・交換（札の位置）・積む（累計）・終了・チョイス。形はここで、決まりは core で確かめる
       if (!isObj(o.action)) return null;
       const a = o.action;
-      if (a.k === 'ready') return typeof a.on === 'boolean' ? { k: 'selection', action: { k: 'ready', on: a.on } } : null;
+      if (a.k === 'ready') {
+        if (typeof a.on !== 'boolean') return null;
+        if (a.stores === undefined) return { k: 'selection', action: { k: 'ready', on: a.on } };
+        // 店舗の卓で持ち込む店（id。持っている店かは市場で確かめる）
+        if (!Array.isArray(a.stores) || a.stores.length > 500 || !a.stores.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 40)) return null;
+        return { k: 'selection', action: { k: 'ready', on: a.on, stores: [...(a.stores as string[])] } };
+      }
+      if (a.k === 'stores') return { k: 'selection', action: { k: 'stores' } };
+      if (a.k === 'consent') return typeof a.yes === 'boolean' ? { k: 'selection', action: { k: 'consent', yes: a.yes } } : null;
       if (a.k === 'swap') {
         if (!Array.isArray(a.idx) || a.idx.length > SP.hand || !a.idx.every((x) => typeof x === 'number' && Number.isInteger(x) && x >= 0 && x < SP.hand) || new Set(a.idx).size !== a.idx.length) return null;
         return { k: 'selection', action: { k: 'swap', idx: [...(a.idx as number[])] } };

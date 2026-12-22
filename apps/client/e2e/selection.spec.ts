@@ -3,7 +3,7 @@
 //   2. 決まり（core の本物）と同じ順番で様子を送り、操作が正しく送られる（交換の位置・BET と RAISE・ツケの確認・チョイス・観戦で操作が出ない）
 // 市場につないで座るところからの通しは market.spec.ts
 import type { Page } from '@playwright/test';
-import { SP, spBid, spChoose, spCharged, spCharges, spEnd, spExchange, spNewTable, spReady, spSit, spStand, spTick, spView, type SpAction, type SpChoice, type SpTable, type SpView } from '@jiro/core';
+import { SP, spBid, spChoose, spCharged, spCharges, spConsent, spEnd, spExchange, spNewTable, spReady, spSetLots, spSit, spStand, spTick, spView, spWinnersOf, type SpAction, type SpChoice, type SpStoreBlocked, type SpStoreLot, type SpTable, type SpView } from '@jiro/core';
 import { expect, test } from './fixtures';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -63,6 +63,71 @@ function make(to: string, o: { n?: number; choice?: SpChoice; chooser?: number; 
     now += SP.revealBaseMs + SP.revealEachMs * 2 + 900;
     return { t, now };
   }
+  now = t.deadline + 1;
+  spTick(t, now, rand);
+  return { t, now };
+}
+
+const PLACES = ['千代田区・駅前の大通り', '新宿区・歓楽街', '渋谷区・学生街', '港区・オフィス街', '台東区・下町の商店街', '足立区・住宅地'];
+/** 席 i の人が賭けられる店（n 店。評価額の低い順。名前は長め） */
+function lotsOf(i: number, n: number): SpStoreLot[] {
+  return Array.from({ length: n }, (_, k) => {
+    const equipment = (8 + k * 5 + i * 2) * M;
+    const stock = (k + 1) * 1_234_567;
+    const profit = k % 3 === 2 ? -420_000 : (k + 1) * 380_000;
+    return { id: `s${i}-${k}`, name: k === 0 ? `${NAMES[i]!.slice(0, 9)} ${k + 1}号店` : `${NAMES[i]!.slice(0, 5)} ${PLACES[(i + k) % 6]!.slice(0, 4)}店`, place: PLACES[(i + k) % 6]!, seats: [8, 12, 16, 20, 22][k % 5]!, staff: 2 + k, rep: 3 + (k % 3) * 0.6, value: equipment + stock + Math.max(0, profit) * 30, equipment, stock, profit };
+  });
+}
+const BLOCKED: SpStoreBlocked[] = [
+  { id: 'home', name: '大盛りラーメン大富豪亭 本店', why: 'home' },
+  { id: 'act', name: '新宿三丁目店', why: 'active' },
+  { id: 'chg', name: '池袋東口店', why: 'changed' },
+];
+
+/** 店舗の卓を、場面 to まで進める。u1 は席 me。n 人・1 人 per 店ずつ持ち込む */
+function makeStore(to: string, o: { n?: number; per?: number; tie?: boolean; win?: boolean } = {}): { t: SpTable; now: number } {
+  const n = o.n ?? 6;
+  const per = o.per ?? 5;
+  const rand = seeded(20261222);
+  const t = spNewTable('gsp1');
+  let now = Date.now();
+  for (let i = 0; i < n; i++) spSit(t, `u${i + 1}`, NAMES[i]!, 'store', now);
+  if (to === 'loading') return { t, now };
+  for (let i = 0; i < n; i++) spSetLots(t, `u${i + 1}`, lotsOf(i, per), i === 0 ? BLOCKED : []);
+  const ready = (i: number) => spReady(t, `u${i + 1}`, LIMITS[i]!, i === 0 ? 4 * M : LIMITS[i]!, now, rand, lotsOf(i, Math.max(1, per - i % 2)).map((x) => x.id));
+  if (to === 'lobby') {
+    for (let i = 1; i < 3; i++) expect(ready(i)).toBeNull();
+    return { t, now };
+  }
+  for (let i = 0; i < n; i++) expect(ready(i)).toBeNull();
+  if (t.phase === 'lobby') spTick(t, t.deadline + 1, rand);
+  expect(t.phase).toBe('consent');
+  if (to === 'consent') {
+    spConsent(t, 'u2', true, now, rand);
+    return { t, now };
+  }
+  for (let i = 0; i < n; i++) expect(spConsent(t, `u${i + 1}`, true, now, rand)).toBeNull();
+  for (let i = 0; i < n; i++) spExchange(t, `u${i + 1}`, [], now, rand);
+  expect(spBid(t, 'u2', 'raise', 2, now, rand)).toBeNull();
+  if (n > 2) {
+    expect(spBid(t, 'u3', 'raise', 3, now, rand)).toBeNull();
+    spEnd(t, 'u4', now, rand);
+  }
+  if (to === 'bet') return { t, now };
+  if (o.tie) {
+    expect(spBid(t, 'u1', 'bet', 3, now, rand)).toBeNull();
+    for (let i = 0; i < n; i++) spEnd(t, `u${i + 1}`, now, rand);
+    return { t, now };
+  }
+  expect(spBid(t, 'u1', 'raise', 4, now, rand)).toBeNull();
+  for (let i = 0; i < n; i++) spEnd(t, `u${i + 1}`, now, rand);
+  spCharged(t, spCharges(t).map((c) => ({ pid: c.pid, paid: c.amount, owed: c.pid === 'u1' ? c.amount - 4 * M : 0, stores: c.stores ?? [] })), now, rand);
+  if (to === 'choice') return { t, now };
+  // u1 が勝つ（または負ける）ほうを選ぶ
+  const hands = t.seats.map((s) => s!.hand);
+  const best = (c: SpChoice) => spWinnersOf(hands.slice(0, n), c).includes(0);
+  const pick: SpChoice = (o.win ?? true) === best('strong') ? 'strong' : 'weak';
+  spChoose(t, 'u1', pick, now);
   now = t.deadline + 1;
   spTick(t, now, rand);
   return { t, now };
@@ -131,7 +196,7 @@ function overlaps(page: Page): Promise<string[]> {
       if (r.width === 0 || r.height === 0) return false;
       // 上に重ねて出す札（チョイス・結果の表）の下に隠れている部品は数えない
       const top = document.elementFromPoint(Math.min(innerWidth - 1, Math.max(0, r.left + r.width / 2)), Math.min(innerHeight - 1, Math.max(0, r.top + r.height / 2)));
-      const over = top?.closest('.sp-board, .sp-choice');
+      const over = top?.closest('.sp-board, .sp-choice, .sp-lots');
       return !over || over.contains(e);
     });
     const name = (e: Element) => {
@@ -146,7 +211,7 @@ function overlaps(page: Page): Promise<string[]> {
         if (a.contains(b) || b.contains(a)) continue;
         if (a.classList.contains('pc') && b.classList.contains('pc') && a.closest('.sp-cards') === b.closest('.sp-cards')) continue;
         // 結果の表・チョイスは、台の上に重ねて出す（わざと。自分の札と操作には重ねない）
-        const over = [a, b].find((x) => x.closest('.sp-board, .sp-choice'));
+        const over = [a, b].find((x) => x.closest('.sp-board, .sp-choice, .sp-lots'));
         const under = over === a ? b : a;
         if (over && !under.closest('.sp-seat.mine, .cas-controls, .cas-top')) continue;
         const ra = a.getBoundingClientRect();
@@ -176,6 +241,17 @@ const SCENES: [string, string, () => { t: SpTable; now: number }, string | null]
   ['結果', 'result', () => make('result', { chooser: 0 }), 'u1'],
   ['観戦（ベット）', 'watch-bet', () => make('bet'), null],
   ['観戦（公開）', 'watch-reveal', () => make('reveal'), null],
+  ['店舗の卓: 店を選ぶ', 'store-lots', () => makeStore('lobby'), 'u1'],
+  ['店舗の卓: 店を選ぶ（12 店）', 'store-lots-many', () => makeStore('lobby', { per: 12 }), 'u1'],
+  ['店舗の卓: 調べている', 'store-loading', () => makeStore('loading'), 'u1'],
+  ['店舗の卓: 承諾（6 人）', 'store-consent', () => makeStore('consent'), 'u1'],
+  ['店舗の卓: 承諾（2 人）', 'store-consent-2', () => makeStore('consent', { n: 2, per: 2 }), 'u1'],
+  ['店舗の卓: 承諾（観戦）', 'store-consent-watch', () => makeStore('consent'), null],
+  ['店舗の卓: ベット', 'store-bet', () => makeStore('bet'), 'u1'],
+  ['店舗の卓: 追加入札', 'store-tie', () => makeStore('tie', { tie: true }), 'u1'],
+  ['店舗の卓: チョイス', 'store-choice', () => makeStore('choice'), 'u1'],
+  ['店舗の卓: 結果', 'store-result', () => makeStore('result'), 'u1'],
+  ['店舗の卓: 観戦（ベット）', 'store-watch-bet', () => makeStore('bet'), null],
 ];
 
 for (const [label, key, build, pid] of SCENES) {
@@ -333,4 +409,142 @@ test('SELECTION POKER の演出: 勝ち方の宣言・公開・総取りが動�
   const sfx = await page.evaluate(() => (window as any).__spSfx as string[]);
   for (const id of ['spWeak', 'flip', 'pot', 'spWin']) expect(sfx, id).toContain(id);
   spStand(c.t, 'u1', c.now, rand);
+});
+
+test('SELECTION POKER の店舗の卓の操作: 店を選ぶ・承諾・店の数で BET と RAISE・結果・次の店が正しく送られる', async ({ page }) => {
+  test.setTimeout(60_000);
+  // 座ると、賭けられる店を 1 回だけ調べる
+  const a = makeStore('loading');
+  await mount(page, spView(a.t, 'u1', a.now));
+  const el = page.locator('[data-sp-panel]');
+  await expect(el.locator('[data-sp-lots]')).toContainText('賭けられる店を調べています');
+  await expect.poll(() => ops(page)).toEqual([{ k: 'stores' }]);
+  await send(page, spView(a.t, 'u1', a.now));
+  expect(await ops(page)).toHaveLength(1);
+
+  // 選ぶまで参加できない。選んだ店の数と評価額、参加費がツケになる分
+  const l = makeStore('lobby');
+  await send(page, spView(l.t, 'u1', l.now));
+  await expect(el.locator('[data-sp-lot]')).toHaveCount(5);
+  const go = el.locator('[data-sp-ready]');
+  await expect(go).toBeDisabled();
+  await el.locator('[data-sp-lot="s0-2"]').click();
+  await el.locator('[data-sp-lot="s0-0"]').click();
+  await el.locator('[data-sp-lot="s0-1"]').click();
+  await el.locator('[data-sp-lot="s0-1"]').click();
+  await expect(el.locator('[data-sp-picked]')).toHaveAttribute('data-sp-picked', '2');
+  await expect(el.locator('[data-sp-lot="s0-0"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(go).toHaveText('2店で参加する');
+  await el.locator('[data-sp-blocked] summary').click();
+  await expect(el.locator('[data-sp-blocked]')).toContainText('本店は賭けられません');
+  await go.click();
+  expect((await ops(page)).at(-1)).toEqual({ k: 'ready', on: true, stores: ['s0-0', 's0-2'] });
+
+  // 承諾: 全員の店と評価額が見える。断る・承諾
+  const c = makeStore('consent');
+  await send(page, spView(c.t, 'u1', c.now));
+  await expect(el.locator('[data-sp-stake]')).toHaveCount(6);
+  await expect(el.locator('[data-sp-stake="0"]')).toContainText('（あなた）');
+  await expect(el.locator('[data-sp-consent]')).toContainText('従業員・設備・在庫ごと勝った人のものになります');
+  await expect(el.locator('[data-sp-accept]')).toContainText('最大 5店を失う可能性があります');
+  // 下のボタンは画面の中
+  for (const k of ['accept', 'decline']) {
+    const b = (await el.locator(`[data-sp-${k}]`).boundingBox())!;
+    expect(b.y + b.height, k).toBeLessThanOrEqual(page.viewportSize()!.height + 1);
+  }
+  await el.locator('[data-sp-decline]').click();
+  expect((await ops(page)).at(-1)).toEqual({ k: 'consent', yes: false });
+  await el.locator('[data-sp-accept]').click();
+  expect((await ops(page)).at(-1)).toEqual({ k: 'consent', yes: true });
+  // 見ている人には、店の中身は様子に入らない
+  const w = spView(c.t, null, c.now);
+  expect(w.seats.every((s) => !s || s.stake.length === 0)).toBe(true);
+  expect([w.lots, w.blocked]).toEqual([null, []]);
+  // ほかの人の様子に、自分の賭けられない店・賭けなかった店は入らない
+  expect(JSON.stringify(spView(c.t, 'u2', c.now))).not.toContain('池袋東口店');
+
+  // ベット: はじめは最高（3 店）より 1 店多い RAISE。並ぶと BET。店の札を押すとその店まで
+  const b = makeStore('bet');
+  await send(page, spView(b.t, 'u1', b.now));
+  const bid = el.locator('[data-sp-bidbtn]');
+  await expect(bid).toHaveAttribute('data-sp-bidbtn', 'raise');
+  await expect(bid).toContainText('4店');
+  await el.locator('[data-sp-even]').click();
+  await expect(bid).toHaveAttribute('data-sp-bidbtn', 'bet');
+  await bid.click();
+  expect((await ops(page)).at(-1)).toEqual({ k: 'bid', kind: 'bet', to: 3 });
+  await el.locator('[data-sp-max]').click();
+  await expect(el.locator('[data-sp-plus]')).toBeDisabled();
+  await expect(el.locator('.sp-stake.on')).toHaveCount(5);
+  await el.locator('[data-sp-minus]').click();
+  await expect(bid).toContainText('4店');
+  await el.locator('[data-sp-stakebtn="5"]').click();
+  await bid.click();
+  expect((await ops(page)).at(-1)).toEqual({ k: 'bid', kind: 'raise', to: 5 });
+  expect(spBid(b.t, 'u1', 'raise', 4, b.now, seeded(1))).toBeNull();
+  await send(page, spView(b.t, 'u1', b.now));
+  await expect(el.locator('.sp-stake.in')).toHaveCount(4);
+  await expect(el.locator('[data-sp-potstores]')).toHaveAttribute('data-sp-potstores', '9');
+
+  // 結果: 手に入れた店・店の増減・ツケ。「次の店を選ぶ」で、もう一度調べてから選ぶ
+  const r = makeStore('result');
+  await send(page, spView(r.t, 'u1', r.now));
+  await expect(el.locator('[data-sp-gotstores]')).toHaveAttribute('data-sp-gotstores', '5');
+  await expect(el.locator('[data-sp-taken]')).toHaveAttribute('data-sp-taken', '5');
+  await expect(el.locator('[data-sp-row="0"] [data-sp-storedelta]')).toHaveText('+5店');
+  await expect(el.locator('[data-sp-row="2"] [data-sp-storedelta]')).toHaveText('−3店');
+  await expect(el.locator('[data-sp-owed]')).toContainText('あなたのツケ ¥6,000,000');
+  const n = (await ops(page)).length;
+  await el.locator('[data-sp-nextstores]').click();
+  await expect(el.locator('[data-sp-lots]')).toBeVisible();
+  await expect(el.locator('[data-sp-board]')).toHaveCount(0);
+  await expect.poll(async () => (await ops(page)).slice(n)).toEqual([{ k: 'stores' }]);
+  await shot(page, 'sp-store-next');
+});
+
+test('SELECTION POKER の店舗の卓: 調べられなかったらやり直せる。賭けられる店がなければ理由。負けた演出・ルール・履歴', async ({ page }) => {
+  test.setTimeout(60_000);
+  const a = makeStore('loading');
+  await mount(page, spView(a.t, null, a.now));
+  await page.evaluate(() => ((window as any).__spOk = false));
+  await send(page, spView(a.t, 'u1', a.now));
+  const el = page.locator('[data-sp-panel]');
+  await expect(el.locator('[data-sp-lotsretry]')).toBeVisible();
+  await shot(page, 'sp-store-retry');
+  await page.evaluate(() => ((window as any).__spOk = true));
+  await el.locator('[data-sp-lotsretry]').click();
+  expect(await ops(page)).toEqual([{ k: 'stores' }, { k: 'stores' }]);
+  spSetLots(a.t, 'u1', [], BLOCKED);
+  await send(page, spView(a.t, 'u1', a.now));
+  await expect(el.locator('[data-sp-lots]')).toContainText('賭けられる店がありません');
+  await expect(el.locator('[data-sp-ready]')).toBeDisabled();
+  await el.locator('[data-sp-help]').click();
+  await expect(el.locator('.sp-storerule')).toContainText('賭けた店の数がいちばん多い人が、勝ち方を選びます');
+  await el.locator('.sp-storerule').scrollIntoViewIfNeeded();
+  await shot(page, 'sp-store-help');
+  await el.locator('[data-sp-sheet-close]').click();
+  await page.evaluate(() => {
+    (window as any).__spHist = [{ id: 'g1', at: Date.now() - 3_600_000, mode: 'store', pot: 20_000_000, choice: 'weak', chooser: '深夜営業まんぷく亭', lottery: false, moved: 2, movedValue: 84_000_000, rows: [{ name: '深夜営業まんぷく亭', bid: 3, hand: 'ワンペア', won: 20_000_000, net: 10_000_000 }, { name: '食欲マシマシ亭', bid: 2, hand: 'フラッシュ', won: 0, net: -10_000_000 }] }];
+  });
+  await el.locator('[data-sp-hist]').click();
+  await expect(el.locator('[data-sp-game="g1"]')).toContainText('2店（¥8,400万）が移動');
+  await expect(el.locator('[data-sp-game="g1"]')).toContainText('3店');
+  await shot(page, 'sp-store-history');
+  await el.locator('[data-sp-sheet-close]').click();
+
+  // 負け: 失った店の数を大きく出す。勝ち: 手に入れた店の数
+  await page.evaluate(() => ((window as any).__spFx = 'normal'));
+  for (const win of [false, true]) {
+    const c = makeStore('choice');
+    await send(page, spView(c.t, 'u1', c.now));
+    const r = makeStore('result', { win });
+    expect(r.t.result!.winners.includes(0)).toBe(win);
+    // 公開の途中 → 結果
+    const v = spView(r.t, 'u1', r.now);
+    await send(page, { ...v, phase: 'reveal' });
+    await send(page, v);
+    await expect(page.locator(win ? '.sp-big-st' : '.sp-lose').first()).toContainText(win ? '5店を獲得' : '−4店');
+    await page.waitForTimeout(500);
+    await shot(page, `sp-store-fx-${win ? 'win' : 'lose'}`);
+  }
 });

@@ -74,6 +74,7 @@ export * from './data/market';
 export * from './market';
 export * from './credit';
 export * from './company-money';
+export * from './store-move';
 export * from './save';
 export * from './verify';
 export * from './contest';

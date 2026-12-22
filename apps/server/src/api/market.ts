@@ -697,7 +697,8 @@ export async function undergroundEnterApi(req: Request, env: Env, ctx: Execution
   const res = await stub(env, marketId).fetch('https://market/internal/underground/enter', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...identity(player) },
-    body: JSON.stringify(money !== undefined ? { money } : {}),
+    // stores は店ごとの中身の印（SELECTION POKER の店舗の卓。数字か 'active' だけ）
+    body: JSON.stringify({ ...(money !== undefined ? { money } : {}), ...(isObj(body) && isObj(body.stores) ? { stores: body.stores } : {}) }),
   });
   const b = await readBody(res);
   if (!res.ok || b.ok !== true) throw new HttpError(409, 'underground_refused', typeof b.message === 'string' ? b.message : '地下に入れません');

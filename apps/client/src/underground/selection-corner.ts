@@ -1,6 +1,6 @@
 // 地下 2 階の部屋の SELECTION POKER の台（2026-12-22。docs/SELECTION_POKER_PLAN.md。オーナーの指示書: 黒・深紅・金の 6 人卓）。
 //   ・楕円の台（黒い漆の脚・黒革の縁・金の線・深紅の羅紗に印刷）、黒革の椅子 6 つ、吊り灯と看板、最低額の札
-//   ・動く物: 席の前の 5 枚の札（公開で表になる）・賭け額に合わせて積むチップ・まん中の王冠の印（STRONGER は金、WEAKER は逆さの銀）と光
+//   ・動く物: 席の前の 5 枚の札（公開で表になる）・賭け額に合わせて積むチップ（店舗の卓は、賭けた店の数だけ小さな店の模型）・まん中の王冠の印（STRONGER は金、WEAKER は逆さの銀）と光
 // 点光源は増やさない（iPhone の重さ）。札は席ごとに 1 枚の板（絵が変わったときだけ描き直す）、チップは 1 つのインスタンス。
 // 手札は公開の段階までサーバーから届かないので、ここにも出ない
 
@@ -10,12 +10,15 @@ import { cached, GeoBuilder, meshesFromMerged } from '../render/models/common';
 import { canvasTexture } from '../render/models/textures';
 import { G, grandChair, limitSign, rug, std, tableLamp } from './grand-scene';
 import { pfGlowTex } from './pitfall-art';
+import { spStarted } from './selection-logic';
 
 /** 羅紗の高さ */
 const TOP = 0.846;
 /** 1 席のチップの最大の枚数 */
 const CHIPS = 18;
 const CHIP_H = 0.0075;
+/** 1 席の店の模型の最大の数（店舗の卓。これより多くても増やさない） */
+const SHOPS = 10;
 const CHIP_COL = ['#7d6a4c', '#1c3f6e', '#a5142a', '#17120f', '#d9ae4d'];
 
 const M = {
@@ -109,11 +112,45 @@ interface Entry {
   /** 席ごとの積む枚数（今・目標） */
   stack: number[];
   goal: number[];
+  /** 店の模型（店舗の卓）と、席ごとの数（今・目標） */
+  shops: THREE.InstancedMesh;
+  shopN: number[];
+  shopGoal: number[];
+  /** 席の向き（模型の正面） */
+  face: number[];
   spots: THREE.Vector3[];
   crown: THREE.Mesh;
   glow: THREE.Mesh;
   view: SpView | null;
   flip: number;
+}
+
+/** 店の小さな模型（白い壁・黒い屋根・赤いのれん・明るい窓）。1 つの形に色を付けて、1 回で描く */
+function shopGeometry(): THREE.BufferGeometry {
+  const part = (g: THREE.BufferGeometry, color: string, x: number, y: number, z: number) => {
+    const n = g.index ? g.toNonIndexed() : g;
+    n.translate(x, y, z);
+    const c = new THREE.Color(color);
+    const count = n.getAttribute('position').count;
+    n.setAttribute('color', new THREE.BufferAttribute(new Float32Array(Array.from({ length: count }, () => [c.r, c.g, c.b]).flat()), 3));
+    n.deleteAttribute('uv');
+    return n;
+  };
+  const roof = new THREE.CylinderGeometry(0.0245, 0.0245, 0.052, 3, 1).rotateZ(Math.PI / 2).rotateX(-Math.PI / 6);
+  const list = [
+    part(new THREE.BoxGeometry(0.046, 0.03, 0.036), '#efe3cd', 0, 0.015, 0),
+    part(roof, '#1d1a1f', 0, 0.041, 0),
+    part(new THREE.BoxGeometry(0.036, 0.009, 0.003), '#c3142e', 0, 0.0235, 0.0195),
+    part(new THREE.BoxGeometry(0.03, 0.013, 0.002), '#ffd27a', 0, 0.0095, 0.0187),
+    part(new THREE.BoxGeometry(0.054, 0.003, 0.044), '#d9ae4d', 0, 0.0015, 0),
+  ];
+  const out = new THREE.BufferGeometry();
+  for (const k of ['position', 'normal', 'color'] as const) {
+    const arr = list.flatMap((g) => [...(g.getAttribute(k).array as Float32Array)]);
+    out.setAttribute(k, new THREE.BufferAttribute(new Float32Array(arr), 3));
+  }
+  for (const g of list) g.dispose();
+  return out;
 }
 
 export class SelectionCorner {
@@ -209,21 +246,32 @@ export class SelectionCorner {
     }
     chips.frustumCulled = false;
     this.group.add(chips);
-    return { def: t, fans, chips, stack: t.seats.map(() => 0), goal: t.seats.map(() => 0), spots, crown, glow, view: null, flip: 0 };
+    const shops = new THREE.InstancedMesh(this.own(shopGeometry()), this.own(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 })), t.seats.length * SHOPS);
+    for (let i = 0; i < t.seats.length * SHOPS; i++) shops.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0));
+    shops.frustumCulled = false;
+    // 店舗の卓でないときは描かない
+    shops.visible = false;
+    this.group.add(shops);
+    return { def: t, fans, chips, stack: t.seats.map(() => 0), goal: t.seats.map(() => 0), spots, shops, shopN: t.seats.map(() => 0), shopGoal: t.seats.map(() => 0), face: fans.map((f) => f.mesh.rotation.y + Math.PI), crown, glow, view: null, flip: 0 };
   }
 
   setView(v: SpView): void {
     const e = this.tables.get(v.id);
     if (!e) return;
     e.view = v;
-    const play = v.phase !== 'idle' && v.phase !== 'lobby';
+    const play = spStarted(v);
+    const store = v.mode === 'store';
     v.seats.forEach((s, i) => {
       const f = e.fans[i];
       if (!f) return;
       f.want = play && !!s?.inRound;
       if (f.want) this.paint(f, s!.hand);
       // 賭け額 → 枚数（100 万円で 1 枚から、桁が上がるほどゆっくり増える）
-      const m = play && s?.inRound ? s.bid / v.unit : 0;
+      // 店舗の卓: 参加費の分のチップ（2 枚）と、賭けた店の数の模型。結果では勝った人の前に集まる（共同勝利は自分の分）
+      const won = v.phase === 'result' && !!v.result?.winners.includes(i);
+      const joint = (v.result?.winners.length ?? 0) > 1;
+      e.shopGoal[i] = !store || !play || !s?.inRound ? 0 : v.phase !== 'result' ? Math.min(SHOPS, s.bid) : joint ? Math.min(SHOPS, s.bid) : won ? Math.min(SHOPS, s.bid + (v.result?.stores?.length ?? 0)) : 0;
+      const m = play && s?.inRound ? (store ? 1 : s.bid / v.unit) : 0;
       e.goal[i] = v.phase === 'result' ? (v.result?.winners.includes(i) ? CHIPS : 0) : m <= 0 ? 0 : Math.min(CHIPS, 2 + Math.round(Math.log2(m + 1) * 1.7));
     });
   }
@@ -308,6 +356,40 @@ export class SelectionCorner {
         }
         e.chips.instanceMatrix.needsUpdate = true;
       }
+      // 店の模型: 1 店ずつ台の上に置かれる（上から降りて来る）
+      let moved = false;
+      for (let i = 0; i < e.shopN.length; i++) {
+        const a = e.shopN[i]!;
+        const g = e.shopGoal[i]!;
+        if (a === g) continue;
+        e.shopN[i] = a < g ? Math.min(g, a + dt * 5) : Math.max(g, a - dt * 14);
+        moved = true;
+      }
+      if (moved) {
+        const o = this.dummy;
+        let any = false;
+        for (let i = 0; i < e.shopN.length; i++) {
+          const p = e.spots[i]!;
+          const ry = e.face[i]!;
+          const c = Math.cos(ry);
+          const s = Math.sin(ry);
+          for (let k = 0; k < SHOPS; k++) {
+            const f = Math.max(0, Math.min(1, e.shopN[i]! - k));
+            // 席の右・台の内側に、横 2 列で奥へ並べる（チップの山の隣）
+            const lx = -0.075 - (k % 2) * 0.062;
+            const lz = 0.005 - Math.floor(k / 2) * 0.05;
+            o.position.set(p.x + lx * c + lz * s, p.y + (1 - f) * 0.09, p.z - lx * s + lz * c);
+            o.rotation.set(0, ry, 0);
+            o.scale.setScalar(f > 0 ? 0.6 + f * 0.4 : 0);
+            o.updateMatrix();
+            e.shops.setMatrixAt(i * SHOPS + k, o.matrix);
+            if (f > 0) any = true;
+          }
+        }
+        o.rotation.set(0, 0, 0);
+        e.shops.visible = any;
+        e.shops.instanceMatrix.needsUpdate = true;
+      }
       // 王冠の印: 勝ち方が決まると、STRONGER は金に、WEAKER は半回転して銀に
       const choice = v && (v.phase === 'reveal' || v.phase === 'result') ? v.choice : null;
       const want = choice === 'weak' ? 1 : 0;
@@ -315,7 +397,7 @@ export class SelectionCorner {
       e.crown.rotation.y = e.def.yaw + Math.PI + e.flip * Math.PI;
       const cm = e.crown.material as THREE.MeshBasicMaterial;
       const gm = e.glow.material as THREE.MeshBasicMaterial;
-      const live = !!v && v.phase !== 'idle' && v.phase !== 'lobby';
+      const live = !!v && spStarted(v);
       if (choice === 'strong') cm.color.set('#ffd76a'), gm.color.set('#ff5a4a');
       else if (choice === 'weak') cm.color.set('#dfe7f7'), gm.color.set('#8fa6d8');
       else cm.color.set(live ? '#f0c866' : '#c79f52'), gm.color.set('#ffcf6a');
@@ -328,7 +410,10 @@ export class SelectionCorner {
 
   dispose(): void {
     for (const o of this.owned) o.dispose();
-    for (const e of this.tables.values()) e.chips.dispose();
+    for (const e of this.tables.values()) {
+      e.chips.dispose();
+      e.shops.dispose();
+    }
     this.owned = [];
     this.tables.clear();
     this.group.clear();

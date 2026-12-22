@@ -42,7 +42,7 @@ import type { SabotageOp, SabotageView } from '../sabotage';
 // 17: VIP の客（富豪・投資家・実業家・探偵・闇商人）と探偵への依頼 intel（調査・店の秘匿。統合修正 v2.0 VIP-001〜004。2026-12-16）
 // 18: VIP の緑色の魔人（ローブ姿の客）と工作の依頼 sabotage（営業妨害・強盗・店舗破壊。統合修正 v2.0 VIP-005・006。2026-12-16）
 // 19: 高級カジノの SELECTION POKER（台 gsp1・賭けるものを選んで座る mode・参加／交換／積む／終了／チョイスの操作 selection・台の画面・台の対戦履歴 sphist。2026-12-22）
-export const UG_PROTOCOL = 19;
+export const UG_PROTOCOL = 20;
 /** 地下に同時にいられる人数（オーナーの設計書 4-1） */
 export const UG_MAX_MEMBERS = 16;
 /** 位置を送る・配る間隔（秒） */
@@ -215,10 +215,11 @@ export type UgTableOp =
 export type PfAction = { k: 'draft'; p: PfPlacement } | { k: 'confirm'; p: PfPlacement } | { k: 'move'; dir: PfDir; seq: number } | { k: 'again' };
 
 /**
- * SELECTION POKER の操作。ready は次の勝負に参加（on: false は取り消し）、swap は取り替える札の位置（0〜4。空なら替えない）、
+ * SELECTION POKER の操作。ready は次の勝負に参加（on: false は取り消し。店舗の卓は stores で持ち込む店を選ぶ）、stores は店舗の卓で賭けられる店を調べる、
+ * consent は店舗の卓でおたがいの店を見て承諾する・断る、swap は取り替える札の位置（0〜4。空なら替えない）、
  * bid は累計 to まで積む（raise は今の最高額を超える。to は累計なので、同じ操作が 2 度届いても二重に積まれない）、end はベットの終了、choose は勝ち方を選ぶ
  */
-export type SpAction = { k: 'ready'; on: boolean } | { k: 'swap'; idx: number[] } | { k: 'bid'; kind: 'bet' | 'raise'; to: number } | { k: 'end' } | { k: 'choose'; choice: SpChoice };
+export type SpAction = { k: 'ready'; on: boolean; stores?: string[] } | { k: 'stores' } | { k: 'consent'; yes: boolean } | { k: 'swap'; idx: number[] } | { k: 'bid'; kind: 'bet' | 'raise'; to: number } | { k: 'end' } | { k: 'choose'; choice: SpChoice };
 
 /** ルーレットの操作（bets は足す分。今の賭けと合わせた形で決まりを確かめる） */
 export type RlAction = { k: 'bet'; bets: RlBets } | { k: 'clear' };

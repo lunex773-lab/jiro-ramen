@@ -15,12 +15,20 @@
 // ■ お金
 //   賭けている間は額だけを持ち、締め（closing）で市場の会社から全員分を 1 回で引く（地下のサーバー）。引けた額が賭け金になる（途中で資産が
 //   減っていたら、引けた分だけ。参加費に足りなければ失格で、引けた分は場に残る＝手が悪いときに資産を逃がして降りることはできない）。勝った人への支払いは payouts（鍵つきで一度だけ）
+// ■ 店舗の卓（2026-12-22。最初に座った人が選ぶ）
+//   ・参加費 ¥10,000,000（お金）は同じ。積むのは店だけで、チョイス権は賭けた店の「数」で競う（bid ＝ 店の数。単位は 1 店）
+//   ・参加するときに、賭けてもよい店を選んで持ち込む（1 店以上。賭けるのは評価額の低い順）。全員がおたがいの店と評価額を見て
+//     承諾したら（consent）配る。断った人・時間切れの人は参加を取り消して、待つ段階に戻る
+//   ・勝った人は、負けた人が賭けた店を全部もらう（従業員も設備も一緒に）。自分の賭けた店は自分のまま。
+//     共同勝利なら店は動かさず、お金だけ山分け
+//   ・店は締めで市場がもう一度確かめ、結果で 1 回で移す（地下のサーバー → 市場。selection-market.ts）
 // ■ 秘密
 //   手札・上限・所持金は本人の様子にだけ入れる（spView）。手札は公開（reveal）からみんなに見せる
 // この決まりは純粋な関数（乱数は引数）。
 
 import type { BjMoney, Rand } from './blackjack';
 import { heBest } from './holdem';
+import type { SpMoveOrder, SpStoreBlocked, SpStoreLot } from './selection-market';
 
 export const SP = {
   seats: 6,
@@ -32,6 +40,8 @@ export const SP = {
   unit: 1_000_000,
   /** 2 人が「参加」を押してから始まるまで（全員が押したらすぐ） */
   readyMs: 20_000,
+  /** 店舗の卓: おたがいの店と評価額を見て承諾する時間 */
+  consentMs: 60_000,
   /** 交換（配る演出の時間を含む） */
   exchangeMs: 35_000,
   betMs: 30_000,
@@ -62,10 +72,10 @@ export const SP = {
 export type SpMode = 'money' | 'store';
 export type SpChoice = 'strong' | 'weak';
 /**
- * idle: だれもいない / lobby: 次の勝負の参加を待つ / exchange: 配って交換 / bet: 同時のベット / tie: 並んだ人の追加入札 /
+ * idle: だれもいない / lobby: 次の勝負の参加を待つ / consent: 店舗の卓で、おたがいの店を見て承諾する / exchange: 配って交換 / bet: 同時のベット / tie: 並んだ人の追加入札 /
  * closing: 市場からお金を引く / choice: チョイス / reveal: 手札の公開 / result: 結果
  */
-export type SpPhase = 'idle' | 'lobby' | 'exchange' | 'bet' | 'tie' | 'closing' | 'choice' | 'reveal' | 'result';
+export type SpPhase = 'idle' | 'lobby' | 'consent' | 'exchange' | 'bet' | 'tie' | 'closing' | 'choice' | 'reveal' | 'result';
 export type SpAct = 'bet' | 'raise' | 'end';
 
 // ───────────────────────── 役 ─────────────────────────
@@ -114,8 +124,17 @@ export interface SpSeat {
   leaving: boolean;
   /** この勝負に出ている */
   inRound: boolean;
-  /** この勝負の累計の賭け金（参加費を含む。締めのあとは実際に引けた額） */
+  /** この勝負の累計の賭け金（参加費を含む。締めのあとは実際に引けた額）。店舗の卓では賭けた店の数 */
   bid: number;
+  /** 店舗の卓: 払った参加費（締めのあと） */
+  paid: number;
+  /** 店舗の卓: 持ち込んだ店（評価額の低い順。賭けているのは前から bid 店） */
+  stake: SpStoreLot[];
+  /** 店舗の卓: おたがいの店を見て承諾した */
+  consent: boolean;
+  /** 店舗の卓: 賭けられる店と賭けられない店（市場で調べたもの。本人にだけ見せる。調べていなければ null） */
+  lots: SpStoreLot[] | null;
+  blocked: SpStoreBlocked[];
   /** もう積めない */
   done: boolean;
   /** 締めで参加費に足りなかった（勝てない） */
@@ -154,7 +173,11 @@ export interface SpResult {
   shares: Record<number, number>;
   choice: SpChoice;
   chooser: number;
-  rows: { seat: number; pid: string; name: string; bid: number; won: number; net: number; hand: number[]; handName: string; out: boolean }[];
+  /** stores: 店舗の卓で賭けた店（won ＝ 勝って手に入れた店の数） */
+  rows: { seat: number; pid: string; name: string; bid: number; won: number; net: number; hand: number[]; handName: string; out: boolean; stores?: { name: string; value: number }[] }[];
+  /** 店舗の卓: 勝った人に移る店（共同勝利なら空）と、その評価額の合計 */
+  stores?: { from: number; name: string; value: number }[];
+  storesValue?: number;
 }
 
 export interface SpTable {
@@ -183,6 +206,8 @@ export interface SpTable {
   order: number[];
   result: SpResult | null;
   payouts: BjMoney[];
+  /** 店舗の卓: 市場に頼む店の移動（済んだら消す） */
+  moves: SpMoveOrder[];
   log: string[];
 }
 
@@ -207,11 +232,15 @@ export function spNewTable(id: string, ante: number = SP.ante): SpTable {
     order: [],
     result: null,
     payouts: [],
+    moves: [],
     log: [],
   };
 }
 
 const yen = (n: number) => `¥${n.toLocaleString('ja-JP')}`;
+
+/** 賭けの量の書き方（お金の卓は円、店舗の卓は店の数） */
+const amt = (t: SpTable, n: number) => (t.mode === 'store' ? `${n}店` : yen(n));
 
 function push(t: SpTable, line: string): void {
   t.log = [...t.log, line].slice(-6);
@@ -223,7 +252,7 @@ export function spSeatOf(t: SpTable, pid: string): number {
 
 /** 勝負の途中（参加した人が席を立てない段階） */
 export function spPlaying(t: SpTable): boolean {
-  return t.phase !== 'idle' && t.phase !== 'lobby' && t.phase !== 'result';
+  return t.phase !== 'idle' && t.phase !== 'lobby' && t.phase !== 'consent' && t.phase !== 'result';
 }
 
 function players(t: SpTable): number[] {
@@ -237,8 +266,15 @@ export function spTop(t: SpTable): { top: number; seats: number[] } {
   return { top, seats: ps.filter((i) => t.seats[i]!.bid === top) };
 }
 
+/** 場のお金（店舗の卓は参加費だけ。締めの前は、これから払う額） */
 export function spPot(t: SpTable): number {
+  if (t.mode === 'store') return players(t).reduce((a, i) => a + (t.charged ? t.seats[i]!.paid : t.ante), 0);
   return players(t).reduce((a, i) => a + t.seats[i]!.bid, 0);
+}
+
+/** 店舗の卓: その席が今賭けている店（評価額の低い順に bid 店） */
+export function spStaked(s: SpSeat): SpStoreLot[] {
+  return s.stake.slice(0, s.bid);
 }
 
 // ───────────────────────── 席 ─────────────────────────
@@ -256,6 +292,11 @@ export function spSit(t: SpTable, pid: string, name: string, mode: SpMode, now: 
     leaving: false,
     inRound: false,
     bid: 0,
+    paid: 0,
+    stake: [],
+    consent: false,
+    lots: null,
+    blocked: [],
     done: false,
     out: false,
     act: null,
@@ -302,10 +343,11 @@ export function spStand(t: SpTable, pid: string, now: number, rand: Rand): void 
   }
   t.seats[i] = null;
   if (t.seats.every((x) => !x)) {
-    if (t.phase === 'lobby' || t.phase === 'result') toIdle(t);
+    if (t.phase === 'lobby' || t.phase === 'consent' || t.phase === 'result') toIdle(t);
     return;
   }
-  if (t.phase === 'lobby') lobbyClock(t, now);
+  if (t.phase === 'consent' && s.ready) backToLobby(t, now, `${s.name} が席を立ったので、参加を待つ段階に戻ります`);
+  else if (t.phase === 'lobby') lobbyClock(t, now);
 }
 
 function toIdle(t: SpTable): void {
@@ -330,7 +372,8 @@ export function spAway(t: SpTable, pid: string, away: boolean, now: number): voi
   // 切れた人の参加は取り消す（戻らないまま参加費だけ払わせない）
   if (away && s.ready && !spPlaying(t)) {
     s.ready = false;
-    lobbyClock(t, now);
+    if (t.phase === 'consent') backToLobby(t, now, `${s.name} の通信が切れたので、参加を待つ段階に戻ります`);
+    else lobbyClock(t, now);
   }
   if (away && t.phase === 'choice' && t.chooser === i) t.deadline = Math.min(t.deadline, now + SP.choiceMs / 2);
 }
@@ -347,12 +390,34 @@ export function spReadyProblem(t: SpTable, pid: string, limit: number): string |
   return null;
 }
 
-export function spReady(t: SpTable, pid: string, limit: number, cash: number, now: number, rand: Rand): string | null {
-  const bad = spReadyProblem(t, pid, limit);
+/** 店舗の卓: 市場で調べた、賭けられる店・賭けられない店を入れる（評価額の低い順） */
+export function spSetLots(t: SpTable, pid: string, lots: readonly SpStoreLot[], blocked: readonly SpStoreBlocked[]): void {
+  const s = t.seats[spSeatOf(t, pid)];
+  if (!s) return;
+  s.lots = [...lots].sort((a, b) => a.value - b.value || (a.id < b.id ? -1 : 1));
+  s.blocked = [...blocked];
+}
+
+/** 店舗の卓で持ち込む店が正しいか（spSetLots で調べたもののうち、1 店以上） */
+export function spStakeProblem(t: SpTable, pid: string, stores: readonly string[] | undefined): string | null {
+  const s = t.seats[spSeatOf(t, pid)];
+  if (!s) return '席に座っていません';
+  if (t.mode !== 'store') return null;
+  if (!s.lots || s.lots.length === 0) return '賭けられる店がありません';
+  if (!stores || stores.length === 0) return '賭ける店を 1 つ以上選んでください';
+  if (new Set(stores).size !== stores.length || !stores.every((id) => s.lots!.some((x) => x.id === id))) return '選んだ店が賭けられなくなっています。もう一度選んでください';
+  return null;
+}
+
+/** 参加する（stores: 店舗の卓で持ち込む店の id） */
+export function spReady(t: SpTable, pid: string, limit: number, cash: number, now: number, rand: Rand, stores?: readonly string[]): string | null {
+  const bad = spReadyProblem(t, pid, limit) ?? spStakeProblem(t, pid, stores);
   if (bad) return bad;
   const s = t.seats[spSeatOf(t, pid)]!;
   s.ready = true;
-  s.limit = Math.min(SP.maxBid, Math.floor(limit));
+  s.stake = t.mode === 'store' ? s.lots!.filter((x) => stores!.includes(x.id)) : [];
+  // 店舗の卓で積めるのは、持ち込んだ店の数まで
+  s.limit = t.mode === 'store' ? s.stake.length : Math.min(SP.maxBid, Math.floor(limit));
   s.cash = Math.max(0, Math.floor(cash));
   if (t.phase === 'lobby') {
     lobbyClock(t, now);
@@ -364,9 +429,46 @@ export function spReady(t: SpTable, pid: string, limit: number, cash: number, no
 export function spUnready(t: SpTable, pid: string, now: number): string | null {
   const s = t.seats[spSeatOf(t, pid)];
   if (!s) return '席に座っていません';
-  if (t.phase !== 'lobby' && t.phase !== 'result') return 'もう始まっています';
+  if (t.phase !== 'lobby' && t.phase !== 'consent' && t.phase !== 'result') return 'もう始まっています';
+  const was = s.ready;
   s.ready = false;
   if (t.phase === 'lobby') lobbyClock(t, now);
+  else if (t.phase === 'consent' && was) backToLobby(t, now, `${s.name} が参加を取り消しました`);
+  return null;
+}
+
+// ───────────────────────── 承諾（店舗の卓） ─────────────────────────
+
+function startConsent(t: SpTable, now: number): void {
+  t.phase = 'consent';
+  t.startAt = now;
+  t.deadline = now + SP.consentMs;
+  for (const s of t.seats) if (s) s.consent = false;
+  push(t, '賭ける店がそろいました。おたがいの店を見て、承諾してください');
+}
+
+/** 待つ段階に戻る（参加したままの人は、参加したまま） */
+function backToLobby(t: SpTable, now: number, why: string): void {
+  t.phase = 'lobby';
+  t.startAt = now;
+  t.deadline = 0;
+  for (const s of t.seats) if (s) s.consent = false;
+  push(t, why);
+  lobbyClock(t, now);
+}
+
+/** おたがいの店を見て、承諾する・断る（断ると参加を取り消す）。全員が承諾したら配る */
+export function spConsent(t: SpTable, pid: string, yes: boolean, now: number, rand: Rand): string | null {
+  const s = t.seats[spSeatOf(t, pid)];
+  if (!s?.ready || t.phase !== 'consent') return '今は承諾できません';
+  if (!yes) {
+    s.ready = false;
+    backToLobby(t, now, `${s.name} が承諾しなかったので、参加を待つ段階に戻ります`);
+    return null;
+  }
+  if (s.consent) return 'もう承諾しています';
+  s.consent = true;
+  advance(t, now, rand);
   return null;
 }
 
@@ -400,7 +502,9 @@ function startRound(t: SpTable, now: number, rand: Rand): void {
     if (!s) continue;
     s.inRound = s.ready;
     s.ready = false;
-    s.bid = s.inRound ? t.ante : 0;
+    s.bid = s.inRound && t.mode !== 'store' ? t.ante : 0;
+    s.paid = 0;
+    s.consent = false;
     s.done = false;
     s.out = false;
     s.act = null;
@@ -474,7 +578,7 @@ function startBet(t: SpTable, now: number, rand: Rand): void {
     s.done = s.leaving || s.bid >= s.limit;
     if (s.done) s.act = 'end';
   }
-  push(t, 'ベット開始（最高額の人が STRONGER か WEAKER を選びます）');
+  push(t, `ベット開始（${t.mode === 'store' ? '賭けた店がいちばん多い人' : '最高額の人'}が STRONGER か WEAKER を選びます）`);
 }
 
 // ───────────────────────── ベット ─────────────────────────
@@ -485,16 +589,17 @@ export function spBidProblem(t: SpTable, pid: string, kind: 'bet' | 'raise', to:
   const s = t.seats[i];
   if (!s?.inRound) return 'この勝負には出ていません';
   if (t.phase !== 'bet' && t.phase !== 'tie') return '今は賭けられません';
+  const store = t.mode === 'store';
   if (t.phase === 'tie' && !t.tie!.seats.includes(i)) return '追加入札は、最高額が同じ人だけです';
   if (s.done) return 'ベットを終了しています';
   if (!Number.isInteger(to) || to <= 0 || to > SP.maxBid) return '金額が不正です';
-  if (to <= s.bid) return 'もうその額まで賭けています';
-  if (to > s.limit) return `この勝負に出せるのは ${yen(s.limit)} までです`;
+  if (to <= s.bid) return store ? 'もうその数まで賭けています' : 'もうその額まで賭けています';
+  if (to > s.limit) return store ? `持ち込んだ店は ${s.limit}店です` : `この勝負に出せるのは ${yen(s.limit)} までです`;
   // 単位は 100 万円（上限ちょうどまで積むときだけ、端数でもよい）
-  if (to % SP.unit !== 0 && to !== s.limit) return `${yen(SP.unit)} 単位で賭けてください`;
+  if (!store && to % SP.unit !== 0 && to !== s.limit) return `${yen(SP.unit)} 単位で賭けてください`;
   const { top } = spTop(t);
-  if (kind === 'raise' && to <= top) return `最高額が ${yen(top)} に上がっています`;
-  if (kind === 'bet' && to > top) return '最高額を超えるときは RAISE です';
+  if (kind === 'raise' && to <= top) return `${store ? '最高' : '最高額'}が ${amt(t, top)} に上がっています`;
+  if (kind === 'bet' && to > top) return `${store ? '最高の数' : '最高額'}を超えるときは RAISE です`;
   return null;
 }
 
@@ -508,8 +613,8 @@ export function spBid(t: SpTable, pid: string, kind: 'bet' | 'raise', to: number
   if (kind === 'raise') {
     const ext = t.phase === 'tie' ? SP.tieExtendMs : SP.betExtendMs;
     t.deadline = Math.min(t.capAt, Math.max(t.deadline, now + ext));
-    push(t, `${s.name} が ${yen(to)} に RAISE`);
-  } else push(t, `${s.name} が ${yen(to)} まで BET`);
+    push(t, `${s.name} が ${amt(t, to)} に RAISE`);
+  } else push(t, `${s.name} が ${amt(t, to)} まで BET`);
   if (s.bid >= s.limit) s.done = true;
   advance(t, now, rand);
   return null;
@@ -556,7 +661,7 @@ function closeBet(t: SpTable, now: number, rand: Rand): void {
     s.done = !can.includes(i);
     s.act = s.done ? 'end' : null;
   }
-  push(t, `最高額 ${yen(top)} が ${seats.length} 人: 追加入札 ${n} 回目`);
+  push(t, `${t.mode === 'store' ? '最高' : '最高額'} ${amt(t, top)} が ${seats.length} 人: 追加入札 ${n} 回目`);
 }
 
 function toClosing(t: SpTable, chooser: number, lottery: number[] | null, now: number): void {
@@ -569,24 +674,34 @@ function toClosing(t: SpTable, chooser: number, lottery: number[] | null, now: n
 
 // ───────────────────────── 締め（市場からお金を引く） ─────────────────────────
 
-/** 引く額（人ごとの累計） */
-export function spCharges(t: SpTable): { pid: string; amount: number }[] {
-  return players(t).map((i) => ({ pid: t.seats[i]!.pid, amount: t.seats[i]!.bid }));
+/** 引く額（人ごとの累計）。店舗の卓は参加費と、賭けた店（市場がもう一度確かめる） */
+export function spCharges(t: SpTable): { pid: string; amount: number; stores?: string[] }[] {
+  return players(t).map((i) => {
+    const s = t.seats[i]!;
+    return t.mode === 'store' ? { pid: s.pid, amount: t.ante, stores: spStaked(s).map((x) => x.id) } : { pid: s.pid, amount: s.bid };
+  });
 }
 
 /**
  * 市場が引いた額（paid: 現金＋ツケの合計、owed: そのうちツケ）を入れて、チョイスへ進む。
- * 途中で資産が減っていて引けた額が違えば、その額で最高額を決め直す。参加費に足りない人は失格（勝てない）
+ * 途中で資産が減っていて引けた額が違えば、その額で最高額を決め直す。参加費に足りない人は失格（勝てない）。
+ * 店舗の卓は、市場が確かめた店（stores）だけが賭けた店になる（0時の計算で店がなくなった・壊れたなど）
  */
-export function spCharged(t: SpTable, rows: readonly { pid: string; paid: number; owed: number }[], now: number, rand: Rand): void {
+export function spCharged(t: SpTable, rows: readonly { pid: string; paid: number; owed: number; stores?: readonly string[] }[], now: number, rand: Rand): void {
   if (t.phase !== 'closing' || t.charged) return;
   t.charged = true;
   for (const i of players(t)) {
     const s = t.seats[i]!;
     const r = rows.find((x) => x.pid === s.pid);
-    s.bid = r?.paid ?? 0;
+    s.paid = r?.paid ?? 0;
     s.owed = r?.owed ?? 0;
-    s.out = s.bid < t.ante;
+    s.out = s.paid < t.ante;
+    if (t.mode === 'store') {
+      const n = s.bid;
+      s.stake = spStaked(s).filter((x) => r?.stores?.includes(x.id));
+      s.bid = s.stake.length;
+      if (s.bid < n) push(t, `${s.name} の賭けた店のうち ${n - s.bid}店が賭けられなくなりました`);
+    } else s.bid = s.paid;
     if (s.out) push(t, `${s.name} は参加費を払えず失格`);
   }
   const { seats } = spTop(t);
@@ -603,14 +718,15 @@ export function spCharged(t: SpTable, rows: readonly { pid: string; paid: number
   t.phase = 'choice';
   t.startAt = now;
   t.deadline = now + (c.leaving ? SP.choiceAwayMs : SP.choiceMs) + (t.lottery ? SP.lotteryMs : 0);
-  push(t, `${c.name} がチョイス権を獲得（${yen(c.bid)}${t.lottery ? '・抽選' : ''}）`);
+  push(t, `${c.name} がチョイス権を獲得（${amt(t, c.bid)}${t.lottery ? '・抽選' : ''}）`);
 }
 
 function refund(t: SpTable, why: string): void {
   for (const i of players(t)) {
     const s = t.seats[i]!;
-    if (s.bid > 0) t.payouts.push({ key: `${t.chargeKey ?? `sp:${t.id}:${t.round}`}:back:${s.pid}`, pid: s.pid, amount: s.bid, memo: `SELECTION POKER: ${why}（賭け金を返す）` });
+    if (s.paid > 0) t.payouts.push({ key: `${t.chargeKey ?? `sp:${t.id}:${t.round}`}:back:${s.pid}`, pid: s.pid, amount: s.paid, memo: `SELECTION POKER: ${why}（賭け金を返す）` });
     s.bid = 0;
+    s.paid = 0;
   }
 }
 
@@ -654,18 +770,29 @@ function settle(t: SpTable, now: number): void {
     s.won = shares[i]!;
     if (s.won > 0) t.payouts.push({ key: `${t.chargeKey ?? `sp:${t.id}:${t.round}`}:win:${s.pid}`, pid: s.pid, amount: s.won, memo: `SELECTION POKER: ${winners.length > 1 ? `共同勝利（${winners.length} 人で等分）` : '勝ち（総取り）'}` });
   }
+  // 店舗の卓: 勝ちが 1 人なら、負けた人の賭けた店が全部その人のもの（失格の人の店も）。共同勝利なら店は動かない
+  const taken = t.mode === 'store' && winners.length === 1 ? ps.filter((i) => i !== winners[0]).flatMap((i) => spStaked(t.seats[i]!).map((x) => ({ from: i, lot: x }))) : [];
+  if (taken.length > 0) {
+    t.moves.push({
+      key: `${t.chargeKey ?? `sp:${t.id}:${t.round}`}`,
+      to: t.seats[winners[0]!]!.pid,
+      from: ps.filter((i) => i !== winners[0] && t.seats[i]!.bid > 0).map((i) => ({ pid: t.seats[i]!.pid, stores: spStaked(t.seats[i]!).map((x) => x.id) })),
+    });
+  }
   t.result = {
     winners,
     pot,
     shares,
     choice,
     chooser: t.chooser,
+    ...(t.mode === 'store' ? { stores: taken.map((x) => ({ from: x.from, name: x.lot.name, value: x.lot.value })), storesValue: taken.reduce((a, x) => a + x.lot.value, 0) } : {}),
     rows: ps.map((i) => {
       const s = t.seats[i]!;
-      return { seat: i, pid: s.pid, name: s.name, bid: s.bid, won: s.won, net: s.won - s.bid, hand: [...s.hand], handName: spScore(s.hand).name, out: s.out };
+      return { seat: i, pid: s.pid, name: s.name, bid: s.bid, won: s.won, net: s.won - s.paid, hand: [...s.hand], handName: spScore(s.hand).name, out: s.out, ...(t.mode === 'store' ? { stores: spStaked(s).map((x) => ({ name: x.name, value: x.value })) } : {}) };
     }),
   };
-  push(t, winners.length > 1 ? `共同勝利: ${winners.map((i) => t.seats[i]!.name).join('・')}（${yen(each)} ずつ）` : `${t.seats[winners[0]!]!.name} の勝ち（${yen(pot)}）`);
+  const joint = `共同勝利: ${winners.map((i) => t.seats[i]!.name).join('・')}（${yen(each)} ずつ${t.mode === 'store' ? '・店は元の持ち主へ' : ''}）`;
+  push(t, winners.length > 1 ? joint : `${t.seats[winners[0]!]!.name} の勝ち（${yen(pot)}${taken.length > 0 ? ` ＋ ${taken.length}店` : ''}）`);
   t.phase = 'result';
   t.startAt = now;
   t.deadline = now + SP.resultMs;
@@ -684,6 +811,14 @@ function toLobby(t: SpTable, now: number): void {
     }
     s.inRound = false;
     s.bid = 0;
+    s.paid = 0;
+    s.consent = false;
+    // 店の持ち主が変わったかもしれない: 賭けられる店は、参加するときにもう一度調べる
+    if (!s.ready) {
+      s.stake = [];
+      s.lots = null;
+      s.blocked = [];
+    }
     s.done = false;
     s.out = false;
     s.act = null;
@@ -706,12 +841,20 @@ function toLobby(t: SpTable, now: number): void {
   lobbyClock(t, now);
 }
 
-/** 締め切りを待たずに進められるなら進める（全員が参加・交換を決めた・ベットが終わった） */
+/** 参加がそろった: お金の卓はすぐ配る。店舗の卓は、おたがいの店を見て承諾してから */
+function begin(t: SpTable, now: number, rand: Rand): void {
+  if (t.mode === 'store') startConsent(t, now);
+  else startRound(t, now, rand);
+}
+
+/** 締め切りを待たずに進められるなら進める（全員が参加・承諾・交換を決めた・ベットが終わった） */
 function advance(t: SpTable, now: number, rand: Rand): void {
   if (t.phase === 'lobby') {
     const seated = t.seats.filter((s): s is SpSeat => !!s);
     const ready = seated.filter((s) => s.ready);
-    if (ready.length >= SP.minPlayers && ready.length === seated.length) startRound(t, now, rand);
+    if (ready.length >= SP.minPlayers && ready.length === seated.length) begin(t, now, rand);
+  } else if (t.phase === 'consent') {
+    if (t.seats.every((s) => !s?.ready || s.consent)) startRound(t, now, rand);
   } else if (t.phase === 'exchange') {
     if (players(t).every((i) => t.seats[i]!.swap !== null)) startBet(t, now, rand);
   }
@@ -733,8 +876,15 @@ export function spTick(t: SpTable, now: number, rand: Rand): boolean {
   if (t.phase === 'idle' || t.phase === 'closing' || t.deadline === 0 || now < t.deadline) return changed;
   switch (t.phase) {
     case 'lobby':
-      startRound(t, now, rand);
+      begin(t, now, rand);
       break;
+    case 'consent': {
+      // 時間切れ: 承諾しなかった人の参加を取り消す（全員の承諾がそろってから配る）
+      const late = t.seats.filter((s) => s?.ready && !s.consent).map((s) => s!);
+      for (const s of late) s.ready = false;
+      backToLobby(t, now, `${late.map((s) => s.name).join('・')} の承諾がなかったので、参加を待つ段階に戻ります`);
+      break;
+    }
     case 'exchange':
       for (const i of players(t)) t.seats[i]!.swap ??= [];
       startBet(t, now, rand);
@@ -769,12 +919,28 @@ export function spPayoutsDone(t: SpTable, keys: readonly string[]): void {
   t.payouts = t.payouts.filter((p) => !keys.includes(p.key));
 }
 
+/** 移し終わった店を消す */
+export function spMoveDone(t: SpTable, key: string): void {
+  t.moves = t.moves.filter((x) => x.key !== key);
+}
+
 /**
  * 地下のサーバーが止まって戻った: 締めの前なら何も引いていないので中止して待つ段階に戻す。締めのあと（保存してある）は、時計を今に合わせて続ける。
  * 座っていた人は、戻るまで切れている扱い
  */
 export function spRestore(t: SpTable, now: number): void {
-  for (const s of t.seats) if (s) s.awaySince ??= now;
+  // 店舗の卓の前の版で保存した台
+  t.moves ??= [];
+  for (const s of t.seats) {
+    if (!s) continue;
+    s.awaySince ??= now;
+    s.paid ??= t.charged ? s.bid : 0;
+    s.stake ??= [];
+    s.consent ??= false;
+    s.lots ??= null;
+    s.blocked ??= [];
+  }
+  if (t.phase === 'consent') backToLobby(t, now, '通信の都合で、参加を待つ段階に戻りました');
   if (t.phase === 'exchange' || t.phase === 'bet' || t.phase === 'tie') {
     toLobby(t, now);
     if ((t.phase as SpPhase) === 'lobby') t.log = ['通信の都合で勝負を中止しました（お金は動いていません）'];
@@ -810,6 +976,9 @@ export interface SpSeatView {
   /** 公開した手札（公開・結果の段階だけ） */
   hand: number[] | null;
   handName: string | null;
+  /** 店舗の卓: 持ち込んだ店（評価額の低い順。前から bid 店を賭けている）。座っている人には全部、見ている人には賭けた店だけ */
+  stake: SpStoreLot[];
+  consent: boolean;
 }
 
 export interface SpView {
@@ -833,6 +1002,9 @@ export interface SpView {
   limit: number;
   cash: number;
   owed: number;
+  /** 本人だけ（店舗の卓）: 賭けられる店（調べていなければ null）・賭けられない店 */
+  lots: SpStoreLot[] | null;
+  blocked: SpStoreBlocked[];
   top: number;
   pot: number;
   tie: { n: number; seats: number[] } | null;
@@ -857,7 +1029,7 @@ export function spView(t: SpTable, pid: string | null, now: number): SpView {
     game: 'selection',
     mode: t.mode,
     ante: t.ante,
-    unit: SP.unit,
+    unit: t.mode === 'store' ? 1 : SP.unit,
     phase: t.phase,
     round: t.round,
     startAt: t.startAt,
@@ -880,6 +1052,8 @@ export function spView(t: SpTable, pid: string | null, now: number): SpView {
             drew: s.drew,
             hand: open && s.inRound ? [...s.hand] : null,
             handName: open && s.inRound ? spScore(s.hand).name : null,
+            stake: (mine && (s.ready || s.inRound) ? s.stake : s.inRound ? spStaked(s) : []).map((x) => ({ ...x })),
+            consent: s.consent,
           }
         : null,
     ),
@@ -889,6 +1063,8 @@ export function spView(t: SpTable, pid: string | null, now: number): SpView {
     limit: mine?.limit ?? 0,
     cash: mine?.cash ?? 0,
     owed: mine?.owed ?? 0,
+    lots: mine?.lots ? mine.lots.map((x) => ({ ...x })) : null,
+    blocked: (mine?.blocked ?? []).map((x) => ({ ...x })),
     top: spTop(t).top,
     pot: spPot(t),
     tie: t.tie && t.phase === 'tie' ? { n: t.tie.n, seats: [...t.tie.seats] } : null,
@@ -902,7 +1078,7 @@ export function spView(t: SpTable, pid: string | null, now: number): SpView {
 }
 
 function structuredCloneResult(r: SpResult): SpResult {
-  return { ...r, winners: [...r.winners], shares: { ...r.shares }, rows: r.rows.map((x) => ({ ...x, hand: [...x.hand] })) };
+  return { ...r, winners: [...r.winners], shares: { ...r.shares }, rows: r.rows.map((x) => ({ ...x, hand: [...x.hand], ...(x.stores ? { stores: x.stores.map((y) => ({ ...y })) } : {}) })), ...(r.stores ? { stores: r.stores.map((x) => ({ ...x })) } : {}) };
 }
 
 // ───────────────────────── 対戦履歴（D1） ─────────────────────────
@@ -917,7 +1093,11 @@ export interface SpGameRecord {
   /** チョイス権を取った人の名前と、抽選で決まったか */
   chooser: string;
   lottery: boolean;
-  rows: { name: string; bid: number; net: number; hand: number[]; handName: string; win: boolean }[];
+  /** stores: 店舗の卓で賭けた店 */
+  rows: { name: string; bid: number; net: number; hand: number[]; handName: string; win: boolean; stores?: { name: string; value: number }[] }[];
+  /** 店舗の卓: 勝った人に移った店の数と評価額の合計（共同勝利は 0） */
+  moved?: number;
+  movedValue?: number;
 }
 
 /** 結果から記録を作る（結果が出ていなければ null） */
@@ -932,6 +1112,7 @@ export function spGameRecord(t: SpTable, at: number): SpGameRecord | null {
     choice: r.choice,
     chooser: r.rows.find((x) => x.seat === r.chooser)?.name ?? '',
     lottery: !!t.lottery,
-    rows: r.rows.map((x) => ({ name: x.name, bid: x.bid, net: x.net, hand: [...x.hand], handName: x.handName, win: r.winners.includes(x.seat) })),
+    rows: r.rows.map((x) => ({ name: x.name, bid: x.bid, net: x.net, hand: [...x.hand], handName: x.handName, win: r.winners.includes(x.seat), ...(x.stores ? { stores: x.stores.map((y) => ({ ...y })) } : {}) })),
+    ...(r.stores ? { moved: r.stores.length, movedValue: r.storesValue ?? 0 } : {}),
   };
 }

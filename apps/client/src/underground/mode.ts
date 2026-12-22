@@ -57,7 +57,7 @@ import { SicboUi } from './sicbo-ui';
 import { CrapsUi } from './craps-ui';
 import { PitfallUi } from './pitfall-ui';
 import { selectionDialog, SelectionUi } from './selection-ui';
-import { spCues } from './selection-logic';
+import { spCues, spStarted } from './selection-logic';
 import { yenShort } from './casino-ui';
 import { BaccaratUi } from './baccarat-ui';
 import { TradeUi } from './trade-ui';
@@ -666,7 +666,7 @@ export class UndergroundMode {
     }
     if (t.game === 'selection') {
       const v = this.tables.get(t.id);
-      const pick = await selectionDialog(this.o.root, t.name, v?.game === 'selection' ? v : undefined, false);
+      const pick = await selectionDialog(this.o.root, t.name, v?.game === 'selection' ? v : undefined);
       if (pick === null || this.atTable() || this.leaving) return;
       if (pick === 'watch') {
         this.watch(t.id);
@@ -1048,9 +1048,11 @@ export class UndergroundMode {
 
   /** SELECTION POKER の席を立つ（勝負の途中は確かめてから。手札と賭け金は最後まで残る） */
   private async spLeave(id: string): Promise<void> {
-    const playing = (v: UgTableView | undefined): v is SpView => v?.game === 'selection' && v.phase !== 'idle' && v.phase !== 'lobby' && v.phase !== 'result' && !!v.seats[v.me]?.inRound;
-    const mid = playing(this.tables.get(id));
-    if (mid && !(await confirmDialog(this.o.root, '席を立ちますか？', '勝負の途中です。賭け金は戻りません。ベット終了の扱いで最後まで勝敗に残り、勝てば会社のお金に入ります。', '席を立つ', true))) return;
+    const playing = (v: UgTableView | undefined): v is SpView => v?.game === 'selection' && spStarted(v) && v.phase !== 'result' && !!v.seats[v.me]?.inRound;
+    const cur = this.tables.get(id);
+    const mid = playing(cur);
+    const bet = playing(cur) && cur.mode === 'store' ? '賭けた店と参加費' : '賭け金';
+    if (mid && !(await confirmDialog(this.o.root, '席を立ちますか？', `勝負の途中です。${bet}は戻りません。ベット終了の扱いで最後まで勝敗に残り、勝てば会社に入ります。`, '席を立つ', true))) return;
     const r = await this.requestTable(id, { k: 'leave' });
     if (!r.ok) {
       toast(this.o.root, r.reason ?? 'できませんでした', 'warn', 3000);

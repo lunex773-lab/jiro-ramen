@@ -150,12 +150,15 @@ import {
   spLocked,
   spNewTable,
   spPayoutsDone,
+  spConsent,
+  spMoveDone,
   spReady,
   spReadyProblem,
   spRestore,
   spRoundResults,
   spSeatOf,
   spSit,
+  spSetLots,
   spStand,
   spTick,
   spUnready,
@@ -164,6 +167,9 @@ import {
   type SpChargeRow,
   type SpGameRecord,
   type SpLimitResult,
+  type SpMoveOrder,
+  type SpMoveResult,
+  type SpStoresResult,
   type SpTable,
   type CasinoResult,
   type CasinoStatRow,
@@ -362,7 +368,11 @@ export interface CasinoHooks {
   /** SELECTION POKER: 1 勝負に出せる上限を市場で確かめる（読むだけ） */
   spLimit?(pid: string): Promise<SpLimitResult>;
   /** SELECTION POKER: 締め。全員の賭け金を市場の会社から 1 回で引く（同じ鍵では一度だけ） */
-  spCharge?(key: string, rows: { ownerId: string; amount: number }[]): Promise<SpChargeRow[]>;
+  spCharge?(key: string, rows: { ownerId: string; amount: number; stores?: string[] }[]): Promise<SpChargeRow[]>;
+  /** SELECTION POKER の店舗の卓: 賭けられる店（と上限）を市場で調べる（読むだけ） */
+  spStores?(pid: string): Promise<SpStoresResult>;
+  /** SELECTION POKER の店舗の卓: 負けた人の店を勝った人へ移す（同じ鍵では一度だけ） */
+  spMove?(o: SpMoveOrder): Promise<SpMoveResult>;
   /** SELECTION POKER: 1 勝負の記録を D1 に残す（書けたら true。同じ記録は何度書いても 1 件） */
   spRecord?(g: SpGameRecord): Promise<boolean>;
   /** 会社のお金を動かす（市場の DO。負は払う。tsuke は払えない分を会社の未払金にする: チンチロ） */
@@ -439,7 +449,7 @@ function tableSig(r: TableRec): unknown {
     const t = r.t;
     // 締めの前は、席と賭けるものだけ（お金は動いていない。止まって戻ったら中止）。締め（引く前）・引いたあと・チョイス・配当の区切りで書く
     const late = t.phase === 'closing' || t.phase === 'choice' || t.phase === 'reveal';
-    return ['sp', t.mode, late ? [t.phase, t.chargeKey, t.charged, t.choice] : 0, t.seats.map((s) => s && [s.pid, s.leaving]), t.payouts.map((p) => p.key), r.pending, r.mark ?? null];
+    return ['sp', t.mode, late ? [t.phase, t.chargeKey, t.charged, t.choice] : 0, t.seats.map((s) => s && [s.pid, s.leaving]), t.payouts.map((p) => p.key), t.moves.map((x) => x.key), r.pending, r.mark ?? null];
   }
   if (r.kind === 'bc') {
     const t = r.t;
@@ -618,7 +628,7 @@ export class UgCasino {
   /** 会社に入れるお金が残っている（入れ終わるまで tick を続ける） */
   owes(): boolean {
     return [...this.recs.values()].some((r) =>
-      r.kind === 'bj' || r.kind === 'ch' || r.kind === 'rl' || r.kind === 'bc' || r.kind === 'sb' || r.kind === 'cr' || r.kind === 'pf' || r.kind === 'sp' ? r.t.payouts.length > 0 || (r.kind === 'sp' && r.t.phase === 'closing') : r.kind === 'he' ? r.t.cashouts.length > 0 : r.kind === 'slot' ? r.payouts.length > 0 : r.payouts.length > 0 || r.settle !== null || r.t.phase === 'ended',
+      r.kind === 'bj' || r.kind === 'ch' || r.kind === 'rl' || r.kind === 'bc' || r.kind === 'sb' || r.kind === 'cr' || r.kind === 'pf' || r.kind === 'sp' ? r.t.payouts.length > 0 || (r.kind === 'sp' && (r.t.phase === 'closing' || r.t.moves.length > 0)) : r.kind === 'he' ? r.t.cashouts.length > 0 : r.kind === 'slot' ? r.payouts.length > 0 : r.payouts.length > 0 || r.settle !== null || r.t.phase === 'ended',
     );
   }
 
@@ -700,6 +710,7 @@ export class UgCasino {
       else if (mjLeave(rec.t, pid)) this.refundDeposits(rec, [pid], '麻雀: 席を立ったので預かり金を返す');
       this.changed(rec);
       await this.payOut(rec);
+      if (rec.kind === 'sp') await this.spMoves(rec, now);
       if (this.seatOf(rec, pid) >= 0) still = rec.kind === 'bj' ? 'ブラックジャック' : rec.kind === 'ch' ? 'チンチロ' : rec.kind === 'rl' ? 'ルーレット' : rec.kind === 'bc' ? 'バカラ' : rec.kind === 'sb' ? 'シックボー' : rec.kind === 'cr' ? 'クラップス' : rec.kind === 'pf' ? 'ピットフォール' : rec.kind === 'sp' ? 'SELECTION POKER' : rec.kind === 'he' ? 'ポーカー' : rec.kind === 'slot' ? 'スロット' : '麻雀';
     }
     this.unseatCheck();
@@ -1151,7 +1162,6 @@ export class UgCasino {
     switch (op.k) {
       case 'sit': {
         const mode = op.mode ?? t.mode ?? 'money';
-        if (mode === 'store') return { ok: false, reason: '店舗を賭ける卓は準備中です（まもなく遊べるようになります）' };
         const r = spSit(t, pid, name, mode, now());
         if ('error' in r) return { ok: false, reason: r.error };
         this.companies.set(pid, companyId);
@@ -1173,8 +1183,18 @@ export class UgCasino {
           if (this.paying.has(lock)) return { ok: false, reason: '前の操作を処理しています' };
           const bad = spReadyProblem(t, pid, Number.MAX_SAFE_INTEGER);
           if (bad) return { ok: false, reason: bad };
+          // 前の勝負の店をまだ移していない（市場につながらなかった）: 同じ店をもう一度賭けられないように、済むまで待つ
+          if (t.moves.length > 0) return { ok: false, reason: '前の勝負の店の受け渡しをしています。少しあとでもう一度お試しください' };
           this.paying.add(lock);
           try {
+            if (t.mode === 'store') {
+              const r = await this.spLots(rec, pid);
+              if (!r.ok) return { ok: false, reason: r.reason };
+              const bad2 = spReady(t, pid, r.limit, r.cash, now(), cryptoRand, a.stores);
+              // 選んだ店が賭けられなくなっていた: 新しい一覧を見せる
+              if (bad2) this.changed(rec);
+              return await done(bad2);
+            }
             const r = (await this.hooks.spLimit?.(pid)) ?? { ok: false as const, reason: '市場につながりません' };
             if (!r.ok) return { ok: false, reason: r.reason };
             return await done(spReady(t, pid, r.limit, r.cash, now(), cryptoRand));
@@ -1182,6 +1202,24 @@ export class UgCasino {
             this.paying.delete(lock);
           }
         }
+        if (a.k === 'stores') {
+          // 店舗の卓: 賭けられる店の一覧（本人の様子に入れて返す。参加するときにもう一度調べる）
+          if (t.mode !== 'store' || spSeatOf(t, pid) < 0) return { ok: false, reason: '店舗を賭ける卓に座ってください' };
+          const lock = `spready:${t.id}:${pid}`;
+          if (this.paying.has(lock)) return { ok: false, reason: '前の操作を処理しています' };
+          this.paying.add(lock);
+          try {
+            const r = await this.spLots(rec, pid);
+            if (!r.ok) return { ok: false, reason: r.reason };
+            this.dirty = true;
+            if (this.hooks.onTableFor) this.hooks.onTableFor(t.id, [pid]);
+            else this.hooks.onTable(t.id);
+            return { ok: true };
+          } finally {
+            this.paying.delete(lock);
+          }
+        }
+        if (a.k === 'consent') return done(spConsent(t, pid, a.yes, now(), cryptoRand));
         if (a.k === 'swap') return done(spExchange(t, pid, a.idx, now(), cryptoRand));
         if (a.k === 'bid') return done(spBid(t, pid, a.kind, a.to, now(), cryptoRand));
         if (a.k === 'end') return done(spEnd(t, pid, now(), cryptoRand));
@@ -1189,6 +1227,39 @@ export class UgCasino {
       }
       default:
         return { ok: false, reason: 'この台ではできない操作です' };
+    }
+  }
+
+  /** SELECTION POKER の店舗の卓: 賭けられる店を市場で調べて、席に入れる */
+  private async spLots(rec: SpRec, pid: string): Promise<SpStoresResult> {
+    const r = (await this.hooks.spStores?.(pid)) ?? { ok: false as const, reason: '市場につながりません' };
+    if (r.ok) spSetLots(rec.t, pid, r.lots, r.blocked);
+    return r;
+  }
+
+  /**
+   * SELECTION POKER の店舗の卓: 負けた人の店を勝った人へ移す（市場の DO が 1 回で両方の会社を動かす）。つながらなければ間を空けてやり直す
+   * （同じ鍵なので二重に動かない。済むまでは、席を立った人の「地下にいる」札も外さない）
+   */
+  private async spMoves(rec: SpRec, now: number): Promise<void> {
+    const t = rec.t;
+    const lock = `spmove:${t.id}`;
+    if (t.moves.length === 0 || this.paying.has(lock) || this.waiting(lock, now)) return;
+    this.paying.add(lock);
+    try {
+      for (const o of [...t.moves]) {
+        const r = await this.hooks.spMove?.(o);
+        if (!r?.ok) throw new Error('move refused');
+        spMoveDone(t, o.key);
+      }
+      this.retry.delete(lock);
+      this.dirty = true;
+      await this.save();
+    } catch (e) {
+      log('warn', 'ug_selection_move_failed', { error: String(e) });
+      this.failed(lock, now);
+    } finally {
+      this.paying.delete(lock);
     }
   }
 
@@ -1207,7 +1278,7 @@ export class UgCasino {
         this.dirty = true;
         await this.save();
       }
-      const rows = await this.hooks.spCharge?.(t.chargeKey, spCharges(t).map((c) => ({ ownerId: c.pid, amount: c.amount })));
+      const rows = await this.hooks.spCharge?.(t.chargeKey, spCharges(t).map((c) => ({ ownerId: c.pid, amount: c.amount, ...(c.stores ? { stores: c.stores } : {}) })));
       if (!rows) throw new Error('no charge hook');
       this.retry.delete(lock);
       spCharged(t, rows, Date.now(), cryptoRand);
@@ -1748,6 +1819,7 @@ export class UgCasino {
       if (rec.kind === 'mj') await this.mjSettle(rec, now);
       if (rec.kind === 'sp') await this.spClose(rec, now);
       await this.payOut(rec, now);
+      if (rec.kind === 'sp') await this.spMoves(rec, now);
       if (rec.kind === 'sp') await this.spHistory(rec, now);
     }
     this.unseatCheck();
@@ -2066,6 +2138,8 @@ export class UgCasino {
   private unseatCheck(): void {
     for (const [pid, cid] of this.companies) {
       if (this.isSeated(pid)) continue;
+      // SELECTION POKER の店舗の卓: 店の受け渡しが済むまで、関わる会社の札を外さない（次の日を始めると、その日が終わるまで動かせない）
+      if ([...this.recs.values()].some((r) => r.kind === 'sp' && r.t.moves.some((o) => o.to === pid || o.from.some((f) => f.pid === pid)))) continue;
       this.companies.delete(pid);
       this.dirty = true;
       // 席を立った人の収支は、次の見回りですぐ書く

@@ -320,9 +320,9 @@ export class Api {
   }
 
   /** 地下に入る（地下の計画 2026-12-01。共通市場の会社・閉店後だけ。地下の WebSocket のトークンが返る） */
-  undergroundEnter(token: string, marketId: string, money?: number): Promise<{ ok: boolean; token: string; companyId: string; companyName: string; money: number; armory?: ArmorySummary }> {
+  undergroundEnter(token: string, marketId: string, money?: number, stores?: Record<string, string>): Promise<{ ok: boolean; token: string; companyId: string; companyName: string; money: number; armory?: ArmorySummary }> {
     // money: 端末の今の所持金（閉店後に手元で使った分を含む。地下の画面に地上と同じ所持金を出す）
-    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/underground/enter`, { method: 'POST', token, body: JSON.stringify(money !== undefined ? { money } : {}) });
+    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/underground/enter`, { method: 'POST', token, body: JSON.stringify({ ...(money !== undefined ? { money } : {}), ...(stores ? { stores } : {}) }) });
   }
 
   /** 地下から出る（地上に戻ったのに地下にいる扱いのままのとき。seated はまだ席が残っている台のゲーム） */
