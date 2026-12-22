@@ -291,7 +291,7 @@ export class SelectionUi {
     this.el.classList.toggle('watch', v.me < 0);
     this.el.classList.toggle('store', v.mode === 'store');
     // 店の一覧は、描き直しても見ていた所のまま
-    const scrolls = [...this.el.querySelectorAll<HTMLElement>('[data-scroll]')].map((e) => [e.dataset.scroll!, e.scrollTop] as const);
+    const scrolls = [...this.el.querySelectorAll<HTMLElement>('[data-scroll]')].map((e) => [e.dataset.scroll!, e.scrollLeft, e.scrollTop] as const);
     const base = v.me >= 0 ? v.me : 0;
     const n = v.seats.length;
     const leaders = v.phase === 'result' && v.result ? v.result.winners : spLeaders(v, this.opened);
@@ -302,7 +302,7 @@ export class SelectionUi {
       h('div', { class: 'cas-safe' }, h('div', { class: 'sp-table' }, h('div', { class: 'sp-rim' }), h('div', { class: 'sp-word' }, 'SELECTION')), this.center(v, lot), seats, this.choicePanel(v, lot), this.board(v), this.storePicker(v), this.consentPanel(v)),
       h('div', { class: 'cas-controls', 'data-sp-controls': '' }, this.controls(v)),
     );
-    for (const [k, top] of scrolls) if (top > 0) this.el.querySelector(`[data-scroll="${k}"]`)?.scrollTo(0, top);
+    for (const [k, left, top] of scrolls) if (left > 0 || top > 0) this.el.querySelector(`[data-scroll="${k}"]`)?.scrollTo(left, top);
     this.anim.end(this.el);
     this.tick();
   }
@@ -369,8 +369,8 @@ export class SelectionUi {
       'div',
       { class: 'sp-center' },
       potEl,
-      // 残り時間は、チョイスの札の間・結果の下の帯に出すこともある
-      verdict ?? (this.picking(v, lot) || (v.phase === 'consent' && v.seats[v.me]?.ready) ? null : this.ring),
+      // 残り時間は、チョイスの札の間・下の帯（結果・店を選ぶ・承諾）に出すこともある
+      verdict ?? (this.picking(v, lot) || (v.phase === 'consent' && v.seats[v.me]?.ready) || this.choosingStores(v) ? null : this.ring),
       h('div', { class: 'sp-line', 'data-sp-line': '' }, line),
       tops.length > 0 ? h('div', { class: 'sp-top' }, store ? '最高 ' : '最高額 ', h('b', null, store ? `${v.top}店` : yenStr(v.top)), tops.length === 1 ? `（${tops[0] === v.me ? 'あなた' : v.seats[tops[0]!]!.name}）` : `（${tops.length} 人が${store ? '同じ数' : '同額'}）`) : null,
     );
@@ -570,11 +570,16 @@ export class SelectionUi {
     ];
   }
 
-  /** 参加する前: 賭けてもよい店を選ぶ（結果の間は、押したら開く） */
-  private storePicker(v: SpView): HTMLElement | null {
+  /** 店を選ぶ画面が出ている（参加する前。結果の間は、押したら開く） */
+  private choosingStores(v: SpView): boolean {
     const s = v.seats[v.me];
-    if (v.mode !== 'store' || !s || s.ready || s.leaving || !(v.phase === 'lobby' || (v.phase === 'result' && this.pickOpen))) return null;
+    return v.mode === 'store' && !!s && !s.ready && !s.leaving && (v.phase === 'lobby' || (v.phase === 'result' && this.pickOpen));
+  }
+
+  private storePicker(v: SpView): HTMLElement | null {
+    if (!this.choosingStores(v)) return null;
     const lots = v.lots;
+    const others = v.seats.filter((x) => x?.ready);
     const el = h(
       'div',
       { class: 'sp-lots', 'data-sp-lots': '' },
@@ -583,6 +588,7 @@ export class SelectionUi {
         { class: 'sp-lots-t' },
         h('b', null, '賭けてもよい店を選ぶ'),
         h('span', null, '選んだ店の数が、この勝負で賭けられる上限です。評価額の低い店から順に賭けます'),
+        others.length > 0 ? h('small', { 'data-sp-others': String(others.length) }, `参加 ${others.length}人: ${others.map((x) => x!.name).join('・')}`) : null,
         v.phase === 'result' ? h('button', { class: 'cas-btn ghost sq', type: 'button', 'aria-label': '閉じる', onclick: () => this.openPicker(false) }, '✕') : null,
       ),
       h(
@@ -645,7 +651,7 @@ export class SelectionUi {
       h(
         'div',
         { class: 'cas-bar sp-bar' },
-        next ? h('div', { class: 'sp-next', title: '次の勝負まで' }, this.ring) : null,
+        next || v.deadline > 0 ? h('div', { class: 'sp-next', title: next ? '次の勝負まで' : '参加の残り時間' }, this.ring) : null,
         h(
           'span',
           { class: 'cas-bar-label', 'data-sp-picked': String(picked.length) },

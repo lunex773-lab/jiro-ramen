@@ -3924,6 +3924,7 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .sp-lots-t { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; border-bottom: 1px solid rgba(226, 189, 107, 0.35); padding-bottom: 5px; margin-bottom: 6px; }
 .sp-lots-t b { font-size: clamp(14px, 4cqh, 19px); color: #ffe39a; }
 .sp-lots-t span { flex: 1; min-width: 200px; font-size: 12px; line-height: 1.4; color: #dccdb2; }
+.sp-lots-t small { width: 100%; font-size: 11.5px; font-weight: 800; color: #8df09a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sp-lots-g, .sp-consent-g { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; display: grid; gap: 7px; align-content: start; }
 .sp-lots-g { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
 .sp-consent-g { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); align-items: start; }
@@ -3992,7 +3993,7 @@ details.amenities:not([open]) > :not(summary) { display: none; }
   .sp-modal { padding: 10px 14px; width: min(660px, 100%); }
   .sp-modecard { padding: 6px 8px; }
   .sp-lots { top: 32px; padding: 5px 9px; width: min(820px, 98%); }
-  .sp-lots-t { flex-wrap: nowrap; margin-bottom: 4px; padding-bottom: 3px; }
+  .sp-lots-t { margin-bottom: 4px; padding-bottom: 3px; gap: 0 10px; }
   .sp-lots-t b { white-space: nowrap; }
   .sp-lots-t span { font-size: 11px; line-height: 1.3; }
   .sp-lot { padding: 3px 8px 3px 6px; }
