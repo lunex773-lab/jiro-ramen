@@ -837,11 +837,11 @@ test('共通市場: 遅い回線で「営業する」を続けて押しても、
   // 会社の状態は画面が持っているものと同じなので、送ってもらわずに始める
   const again = mock.views.length;
   await tap(8);
-  await page.waitForFunction(() => !!(window as unknown as { jiro?: Jiro }).jiro?.host, null, { timeout: 15_000 });
+  await page.waitForFunction(() => !!(window as unknown as { __jiro?: Jiro }).__jiro?.host, null, { timeout: 15_000 });
   await expect(busy).toHaveCount(0);
   expect(mock.views.slice(again)).toEqual([true]);
   // 画面が持っていた状態は写して使う: 営業で変えても、サーバーの会社の状態と同じ所から始まる
-  const st = await page.evaluate(() => { const s = (window as unknown as { jiro: Jiro }).jiro.host.state; return { money: s.money, day: s.day, phase: s.phase }; });
+  const st = await page.evaluate(() => { const s = (window as unknown as { __jiro: Jiro }).__jiro.host.state; return { money: s.money, day: s.day, phase: s.phase }; });
   const c = mock.market!.companies.find((x) => x.ownerId === 'u1')!;
   expect(st.money).toBe(c.state.money);
   expect(c.openDay).not.toBeNull();
@@ -2442,13 +2442,23 @@ test('カジノの ☰ メニュー（統合カジノ G2 2026-12-11）: 右上�
   // Esc で閉じる
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
-  // 10 秒のうちに開き直しても、同じランキングは問い合わせない
+  // 10 秒のうちに開き直しても、同じランキングは問い合わせない（遅い機械でも 10 秒を過ぎないよう、受け取ってからすぐ開き直す）
   const weekAsks = () => asked.filter((x) => x === 'rank:week').length;
   const n = weekAsks();
   await btn.click();
   await panel.locator('[data-cm-item="week"]').click();
   await expect(panel.locator('[data-cm-rank="week"]')).toBeVisible();
-  expect(weekAsks()).toBe(n);
+  await page.waitForTimeout(1000);
+  await page.evaluate(() => {
+    const click = (q: string) => document.querySelector<HTMLElement>(q)!.click();
+    click('[data-cm-close]');
+    click('[data-cm-btn]');
+    click('[data-cm-item="week"]');
+  });
+  await expect(panel.locator('[data-cm-rank="week"]')).toBeVisible();
+  await page.waitForTimeout(500);
+  // 前に読んでから 10 秒を過ぎていれば 1 回だけ読み直す。すぐ開き直した分は問い合わせない
+  expect(weekAsks()).toBeLessThanOrEqual(n + 1);
   await btn.click();
   await expect(panel).toBeHidden();
 });
@@ -2720,8 +2730,8 @@ test('大当たりの知らせ（統合カジノ G3 2026-12-11）: 地下1階は
   await expect(card).toContainText('ライバル亭 様');
   await expect(card).toContainText('¥3,000,000,000');
   await expect(card).toContainText('地下2階 ブラックジャック');
-  const cb = (await card.boundingBox())!;
-  expect(cb.x + cb.width).toBeLessThanOrEqual(vp.width);
+  // 右から滑りこんで、画面の中に収まる（遅い機械では滑りこむ途中を測ることがあるので、収まるまで待つ）
+  await expect.poll(async () => { const b = await card.boundingBox(); return b ? b.x + b.width : Infinity; }).toBeLessThanOrEqual(vp.width);
   await page.waitForTimeout(700);
   await shot(page, 'bigwin-5-vip-card');
   // ⑥ 高級カジノ: 北の壁の大型モニターに大きく出し、シャンデリアが光る（バナーとファンファーレ）

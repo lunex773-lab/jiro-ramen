@@ -2,7 +2,7 @@
 // 玉は締め切りの後に回り、サーバーの出目のポケットに止まる。合図（落ちる・跳ねる・止まる）は 1 回ずつ。
 // 地下の 3D の台（画面を開いていない人にも見える方）は合図を受け取らないので、受け取る人がいなくても進むこと
 // （以前は `onEvent?.(x++)` の形で、受け取る人がいないと次へ進まず、画面が固まった）
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 type Wheel = typeof import('../src/underground/roulette-wheel');
 let W: Wheel;
@@ -66,6 +66,29 @@ describe('ルーレットのホイール', () => {
     expect(late.at(-1)).toBe('settle');
     expect(wheel.restingNumber()).toBe(5);
     wheel.dispose();
+  });
+
+  it('コマが飛ぶ重い端末でも、玉は実際の時間に追いつく（合図も 1 回ずつ）', () => {
+    let now = 1000;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      const wheel = new W.RouletteWheel({ seg: 24 });
+      const got: string[] = [];
+      wheel.onEvent = (e) => got.push(e.kind);
+      wheel.spin(17, W.rlSeed('grl1:slow'));
+      // 1 秒に 2 コマ
+      for (let i = 0; i < 17; i++) {
+        now += 500;
+        wheel.update(0.5);
+      }
+      expect(now - 1000).toBeGreaterThan(W.BALL_T.settle * 1000);
+      expect(wheel.restingNumber()).toBe(17);
+      expect(got.filter((k) => k === 'settle')).toHaveLength(1);
+      expect(near(ballPhi(wheel), W.pocketAngle(17))).toBeLessThan(W.POCKET * 0.5);
+      wheel.dispose();
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('止まった後に開いた人には、玉をそのポケットに置くだけ', () => {

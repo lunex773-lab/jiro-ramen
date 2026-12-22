@@ -143,3 +143,24 @@ export function opsSince(m: MarketState, c: MarketCompany, since: number): Serve
 export function dropJournal(m: MarketState, c: MarketCompany): void {
   if (m.journals?.[c.id]) delete m.journals[c.id];
 }
+
+/**
+ * お金の元手 = 所持金 − 台帳（取引の種類ごとの累計）の合計。
+ * お金は取引と一緒にしか動かない（sim/economy.ts の appendTxn）ので、会社ができてからずっと同じはず
+ */
+export function moneyBase(s: GameState): number {
+  let sum = 0;
+  for (const row of Object.values(s.ledger ?? {})) sum += row[0] + row[1];
+  return s.money - sum;
+}
+
+/**
+ * 残高と台帳の合計が合っているか（オーナーの判断 2026-12-17: 確かめて記録するだけ。お金も計算の結果も変えない）。
+ * 前に確かめたときからの食い違い（円。0 = 合っている）を返し、今の元手を覚える（同じ食い違いは 1 回だけ知らせる）
+ */
+export function checkMoney(c: MarketCompany): number {
+  const base = moneyBase(c.state);
+  const was = c.moneyBase;
+  c.moneyBase = base;
+  return was === undefined ? 0 : base - was;
+}

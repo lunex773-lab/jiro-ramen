@@ -304,6 +304,8 @@ export class RouletteWheel {
   private speed = 0.35;
   private plan: BallPlan | null = null;
   private t = 0;
+  /** 回し始めた時刻（performance.now の ms）。重い端末でコマが飛んでも実際の時間に追いつく（前は遅れて、精算のあとに数字が出た） */
+  private wallStart = 0;
   private nextEvent = 0;
   /** 止まっている数字（玉がポケットにある）。null は玉を出さない */
   private restN: number | null = null;
@@ -452,6 +454,7 @@ export class RouletteWheel {
     }
     this.plan = new BallPlan(result, seed);
     this.t = Math.max(0, elapsed);
+    this.wallStart = performance.now() - this.t * 1000;
     this.nextEvent = this.plan.events.findIndex((e) => e.t >= this.t);
     if (this.nextEvent < 0) this.nextEvent = this.plan.events.length;
     this.restN = null;
@@ -491,7 +494,7 @@ export class RouletteWheel {
     this.angle = (this.angle + this.speed * d) % (Math.PI * 2);
     this.rotor.rotation.y = this.angle;
     if (this.plan) {
-      this.t += d;
+      this.t = Math.max(this.t + d, (performance.now() - this.wallStart) / 1000);
       // 進める処理は呼び出しの外で（`onEvent?.(x++)` は onEvent が無いと引数ごと飛ばされ、終わらなくなる）
       while (this.nextEvent < this.plan.events.length && this.plan.events[this.nextEvent]!.t <= this.t) {
         const ev = this.plan.events[this.nextEvent]!;

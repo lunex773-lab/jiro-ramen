@@ -165,7 +165,18 @@ describe('無料枠の消費（本番に近い市場で操作ごとに測る）'
       const v = JSON.parse(text);
       const first = m.take();
       await (await req(room, '/internal/view', a.playerId)).text();
-      return { first, second: m.take(), KB: Math.round(text.length / 1024), mineStateKB: Math.round(JSON.stringify(v.mine.state).length / 1024) };
+      const second = m.take();
+      // 会社の状態が変わっていなければ省く（C1）
+      const same = await (await req(room, `/internal/view?have=${v.mine.stateTag}`, a.playerId)).text();
+      return {
+        first,
+        second,
+        same: m.take(),
+        KB: Math.round(text.length / 1024),
+        sameKB: Math.round(same.length / 1024),
+        sameHasState: 'state' in JSON.parse(same).mine,
+        mineStateKB: Math.round(JSON.stringify(v.mine.state).length / 1024),
+      };
     });
 
     // 7) 手で 1 日（日の始め・確定）。3 日分の平均
@@ -284,6 +295,9 @@ describe('無料枠の消費（本番に近い市場で操作ごとに測る）'
     max('カジノの賭け', o.underground.bet.written, 4);
     max('カジノの配当', o.underground.win.written, 4);
     max('市場の画面の様子', o.view.second.written, 0);
+    max('市場の画面の様子（会社の状態が同じ）', o.view.same.written, 0);
+    expect(o.view.sameHasState).toBe(false);
+    expect(o.view.sameKB, '会社の状態が同じときの市場の画面の様子（KB）').toBeLessThanOrEqual(120);
     max('届け物の見回り', o.inbox.written, 0);
     max('0時の計算（AI 5 社・43 日）', o.sync.written, 200);
     max('0時の計算（20 店の会社を含む）', o.sync2.written, 240);

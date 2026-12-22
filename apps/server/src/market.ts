@@ -13,6 +13,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
   checkpointProblem,
+  checkMoney,
   checksum,
   contestEnter,
   contestVote,
@@ -465,6 +466,11 @@ export class MarketRoom extends DurableObject<Env> {
     if (this.fromV1) this.markAll();
     for (const c of m.companies) if (this.savedVersions.get(c.id) !== c.progress.stateVersion) this.dirtyCompanies.add(c.id);
     const dirty = m.companies.filter((c) => this.dirtyCompanies.has(c.id));
+    // 残高と台帳の合計の確かめ（食い違いを記録するだけ。お金は変えない）
+    for (const c of dirty) {
+      const diff = checkMoney(c);
+      if (diff !== 0) log('warn', 'market_money_mismatch', { marketId: m.id, companyId: c.id, kind: c.kind, day: c.state.day, version: c.progress.stateVersion, money: c.state.money, diff });
+    }
     // 市場の項目（会社は id の並びだけ。株式・探偵・魔人は別の塊）
     const top = Object.entries(m).filter(([k]) => k !== 'stocks' && k !== 'intel' && k !== 'sabotage');
     const entries = top.map(([k, v]): [string, unknown] => [k, k === 'companies' ? m.companies.map((c) => c.id) : v]);

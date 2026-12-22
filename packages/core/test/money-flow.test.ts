@@ -9,13 +9,16 @@ import {
   blackMarketBuy,
   cash,
   casinoMoney,
+  checkMoney,
   commitDay,
   commitServerOp,
   createMarket,
   marketCatchUp,
   marketCreditInbox,
+  moneyBase,
   opsSince,
   playerCompany,
+  runSync,
   serverCash,
   startDay,
   tradeExecute,
@@ -248,5 +251,45 @@ describe('地下で稼いだお金はそのまま地上でも一致する（オ�
     const r = commitDay(m, 'u1', T0 + 1000, 'tok1', clone(dev));
     expect(r.ok, JSON.stringify(r)).toBe(true);
     expect(c.state.transactions.some((x) => x.key === 'ug:mj:9:settle')).toBe(true);
+  });
+});
+
+describe('残高と台帳の合計の確かめ（docs/CLOUDFLARE_OPTIMIZATION_PLAN.md 5.4）', () => {
+  it('営業・サーバーの入出金・0時の計算では、元手（所持金 − 台帳の合計）が変わらない', () => {
+    // AI の会社もいる市場
+    const m = createMarket({ id: 'm', name: 'お金の市場', seed: 11, now: T0, creator: { ownerId: 'u1', companyName: '一号店' } });
+    const c = playerCompany(m, 'u1')!;
+    const base = moneyBase(c.state);
+    for (const x of m.companies) expect(checkMoney(x)).toBe(0);
+    let now = T0;
+    for (let d = 0; d < 5; d++) {
+      now += 60_000;
+      const { r } = playAndCommit(m, 'u1', clone(c.state), `t${d}`, c.progress.stateVersion, now);
+      expect(r.ok, r.reason).toBe(true);
+      serverCash(m, c, 'casino', 12_345, '配当', `ug:w${d}`);
+      serverCash(m, c, 'casino', -2_000, '賭け', `ug:l${d}`);
+      expect(checkMoney(c)).toBe(0);
+    }
+    // 次の日の 0 時の計算（全社の日付をそろえる）
+    const ai = m.companies.filter((x) => x.kind === 'ai');
+    expect(ai.length).toBeGreaterThan(0);
+    const before = ai.map((x) => x.state.money);
+    let r = runSync(m, T0 + 26 * 3_600_000);
+    while (r.status === 'more') r = runSync(m, T0 + 26 * 3_600_000);
+    expect(r.status).toBe('ranking');
+    expect(ai.map((x) => x.state.money)).not.toEqual(before);
+    for (const x of m.companies) expect(checkMoney(x), x.name).toBe(0);
+    expect(moneyBase(c.state)).toBe(base);
+  });
+
+  it('取引のないお金の動きを見つける（1 回だけ知らせる。お金は変えない）', () => {
+    const m = mk();
+    const c = playerCompany(m, 'u1')!;
+    expect(checkMoney(c)).toBe(0);
+    c.state.money += 777;
+    const money = c.state.money;
+    expect(checkMoney(c)).toBe(777);
+    expect(checkMoney(c)).toBe(0);
+    expect(c.state.money).toBe(money);
   });
 });
