@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { heCardLabel, UG_MAP, ugLevelOf, type SpView, type UgTableDef } from '@jiro/core';
 import { cached, GeoBuilder, meshesFromMerged } from '../render/models/common';
 import { canvasTexture } from '../render/models/textures';
-import { G, grandChair, limitSign, std, tableLamp } from './grand-scene';
+import { G, grandChair, limitSign, rug, std, tableLamp } from './grand-scene';
 import { pfGlowTex } from './pitfall-art';
 
 /** 羅紗の高さ */
@@ -21,6 +21,8 @@ const CHIP_COL = ['#7d6a4c', '#1c3f6e', '#a5142a', '#17120f', '#d9ae4d'];
 const M = {
   leatherBlack: () => std('spLeather', { color: '#0e0a0b', roughness: 0.42 }),
   chair: () => std('spChair', { color: '#16090c', roughness: 0.46 }),
+  /** 台の下の敷物（黒に近い深紅） */
+  rug: () => std('spRug', { color: '#22070d', roughness: 0.98 }),
   felt: () =>
     cached('spfelt', () => {
       const tex = canvasTexture(1024, 512, (c, w, hgt) => {
@@ -138,6 +140,8 @@ export class SelectionCorner {
     const P = t.pos;
     const scale = (r: number) => new THREE.Matrix4().makeScale(t.w * r, 1, t.d * r);
     const put = { x: P.x, z: P.z, ry: t.yaw };
+    // ほかの台の敷物（緑）と同じ大きさ
+    rug(b, M.rug(), { x0: P.x - 2.45, z0: P.z - 2.4, x1: P.x + 2.45, z1: P.z + 2.4 }, 0.06);
     // ── 台（黒い漆の脚・金の帯・黒革の縁・金の線・深紅の羅紗） ──
     b.add(G.lacquer(), new THREE.CylinderGeometry(0.31, 0.39, 0.7, 40).applyMatrix4(scale(1)), { ...put, y: 0.37 });
     b.add(G.gold(), new THREE.CylinderGeometry(1, 1, 0.035, 40, 1, true).applyMatrix4(scale(0.375)), { ...put, y: 0.06 });

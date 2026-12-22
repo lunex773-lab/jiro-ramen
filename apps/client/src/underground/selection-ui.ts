@@ -738,14 +738,14 @@ export function selectionDialog(root: HTMLElement, name: string, v: SpView | und
     const full = seated.length >= SP.seats;
     const fixed = seated.length > 0 ? v?.mode ?? null : null;
     const one = (m: SpMode) => {
-      const off = (m === 'store' && !storeReady) || (fixed !== null && fixed !== m) || full;
+      const wait = m === 'store' && !storeReady;
       return h(
         'button',
-        { class: `sp-modecard ${m}`, type: 'button', 'data-sp-modepick': m, disabled: off, onclick: () => done(m) },
+        { class: `sp-modecard ${m}`, type: 'button', 'data-sp-modepick': m, disabled: wait || full, onclick: () => done(m) },
         h('i', null, m === 'money' ? '💴' : '🏬'),
-        h('b', null, m === 'money' ? 'お金を賭ける' : '店舗を賭ける'),
-        h('span', null, m === 'money' ? `参加費 ${yenShort(SP.ante)}・上乗せ 100 万円単位・上限なし（純資産まで）` : `参加費 ${yenShort(SP.ante)} と店舗。賭けた店の数でチョイス権を競う`),
-        m === 'store' && !storeReady ? h('small', null, '準備中（まもなく遊べます）') : fixed !== null && fixed !== m ? h('small', null, `今は「${SP_MODE_NAME[fixed]}」の卓です`) : null,
+        h('b', null, fixed !== null ? `${SP_MODE_NAME[m]}の卓に座る` : m === 'money' ? 'お金を賭ける' : '店舗を賭ける'),
+        h('span', null, m === 'money' ? `参加費 ${yenShort(SP.ante)}・上乗せ 100 万円単位・純資産まで` : `参加費 ${yenShort(SP.ante)} と店舗。賭けた店の数でチョイス権を競う`),
+        wait ? h('small', null, '準備中（まもなく遊べます）') : full ? h('small', null, '満席です') : null,
       );
     };
     const overlay = h(
@@ -753,15 +753,18 @@ export function selectionDialog(root: HTMLElement, name: string, v: SpView | und
       { class: 'modal-overlay' },
       h(
         'div',
-        { class: 'modal sp-modal', 'data-sp-dialog': '' },
+        { class: 'modal sp-modal', 'data-sp-dialog': '', 'aria-label': name },
         h('div', { class: 'sp-modal-t' }, spEmblem('strong'), h('h3', null, UG_GAME_NAME.selection), spEmblem('weak')),
-        h('p', { class: 'modal-body' }, `${name}。強い手が勝つか、弱い手が勝つか。いちばん多く賭けた人が決めます。勝った人が全員分を総取りします。`),
-        seated.length > 0
-          ? h('p', { class: 'modal-body' }, `いま ${seated.map((s) => s!.name).join('・')} が座っています（${seated.length} / ${SP.seats} 人）。`)
-          : h('p', { class: 'modal-body' }, 'だれもいません。最初に座る人が、賭けるものを選びます（全員が席を立つまで変わりません）。'),
-        h('div', { class: 'sp-modes' }, one('money'), one('store')),
-        h('details', { class: 'sp-details' }, h('summary', null, 'ルールとツケの説明'), spRules()),
-        h('div', { class: 'row end wrap' }, h('button', { class: 'btn ghost', type: 'button', 'data-sp-cancel': '', onclick: () => done(null) }, 'やめる'), h('button', { class: 'btn', type: 'button', 'data-sp-watch': '', disabled: seated.length === 0, onclick: () => done('watch') }, '👁 観戦する')),
+        h(
+          'div',
+          { class: 'sp-modal-b' },
+          h('p', { class: 'sp-lead' }, 'いちばん多く賭けた人が、強い手が勝つか弱い手が勝つかを決めます。勝った人が総取り。'),
+          h('p', null, seated.length > 0 ? `いま ${seated.map((s) => s!.name).join('・')} が座っています（${seated.length} / ${SP.seats} 人）。` : 'だれもいません。最初に座る人が、賭けるものを選びます（全員が席を立つまで変わりません）。'),
+          // 先に座った人がいれば、賭けるものは決まっている（選べない札は出さない）
+          h('div', { class: 'sp-modes' }, ...(fixed !== null ? [one(fixed)] : [one('money'), one('store')])),
+          h('details', { class: 'sp-details' }, h('summary', null, 'ルールとツケの説明'), spRules()),
+        ),
+        h('div', { class: 'sp-modal-f' }, h('button', { class: 'btn ghost', type: 'button', 'data-sp-cancel': '', onclick: () => done(null) }, 'やめる'), h('button', { class: 'btn', type: 'button', 'data-sp-watch': '', disabled: seated.length === 0, onclick: () => done('watch') }, '👁 観戦する')),
       ),
     );
     root.appendChild(overlay);

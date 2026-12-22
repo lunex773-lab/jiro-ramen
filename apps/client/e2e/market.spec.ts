@@ -4176,7 +4176,8 @@ test('クラップス（統合カジノ G8 2026-12-15）: 中央 2 段目の東�
 });
 
 test('SELECTION POKER（2026-12-22）: 高級カジノの深紅の 6 人卓。最初の人が賭けるものを選び、交換・BET・RAISE・チョイス・公開・総取り。所持金を超えた分は次の営業日のツケになる。座らずに観戦もできる', async ({ page }) => {
-  test.setTimeout(300_000);
+  test.setTimeout(240_000);
+  page.setDefaultTimeout(30_000);
   const mock = mockMarket(page);
   await mock.install();
   const t: SpTable = spNewTable('gsp1');
@@ -4283,6 +4284,9 @@ test('SELECTION POKER（2026-12-22）: 高級カジノの深紅の 6 人卓。�
   await expect(ug).toBeVisible();
   await expect(ug.locator('.ug-fade')).toBeHidden();
   c().state.money = 60 * M;
+  // 所持金のほかの資産（在庫 4,000 万円分）も作る。ツケの上限は純資産まで
+  const lot = c().state.inventory.find((l) => l.qty > 0)!;
+  c().state.inventory.push({ ...lot, id: 'e2e-lot', qty: 1000, unitCost: 40_000 });
   push!({ t: 'money', money: c().state.money });
   await expect(ug.locator('[data-ug-money]')).toHaveText('¥60,000,000');
   const goTo = async (x: number, z: number, yaw: number, pitch: number) => {
@@ -4300,7 +4304,7 @@ test('SELECTION POKER（2026-12-22）: 高級カジノの深紅の 6 人卓。�
   };
   const sp1 = UG_MAP.tables.find((x) => x.id === 'gsp1')!;
   expect(sp1.game).toBe('selection');
-  await goTo(sp1.pos.x + 2.6, sp1.pos.z - 4.2, Math.PI - 0.55, -0.2);
+  await goTo(sp1.pos.x + 2.6, sp1.pos.z - 4.2, -0.55, -0.12);
   await shot(page, 'sp-1-room');
 
   // 2 人が先に勝負をしている台に近づく: 3D の台に札とチップが出る（手札は公開まで裏）
@@ -4315,7 +4319,7 @@ test('SELECTION POKER（2026-12-22）: 高級カジノの深紅の 6 人卓。�
   spBid(t, 'u2', 'raise', 80 * M, now, rand);
   spBid(t, 'u3', 'bet', 40 * M, now, rand);
   view();
-  await goTo(sp1.pos.x + 0.4, sp1.pos.z - 2.6, Math.PI, -0.5);
+  await goTo(sp1.pos.x + 0.2, sp1.pos.z - 2.3, 0, -0.42);
   await page.waitForTimeout(900);
   await shot(page, 'sp-2-table-3d');
   await expect(ug.locator('.ug-card')).toContainText('SELECTION POKER');
@@ -4325,6 +4329,13 @@ test('SELECTION POKER（2026-12-22）: 高級カジノの深紅の 6 人卓。�
   await page.locator('.ug-act[aria-label="参加"]').click();
   const dlg = page.locator('[data-sp-dialog]');
   await expect(dlg).toBeVisible();
+  // 先に座った人がいれば、賭けるものは決まっている。下のボタンは画面の中に見えている
+  await expect(dlg.locator('[data-sp-modepick]')).toHaveCount(1);
+  await expect(dlg.locator('[data-sp-modepick="money"]')).toContainText('お金の卓に座る');
+  for (const k of ['cancel', 'watch']) {
+    const b = (await dlg.locator(`[data-sp-${k}]`).boundingBox())!;
+    expect(b.y + b.height, k).toBeLessThanOrEqual(page.viewportSize()!.height);
+  }
   await shot(page, 'sp-3-dialog-playing');
   await dlg.locator('[data-sp-watch]').click();
   const sp = page.locator('[data-sp-panel]');
@@ -4375,13 +4386,15 @@ test('SELECTION POKER（2026-12-22）: 高級カジノの深紅の 6 人卓。�
   await sp.locator('[data-sp-card="2"]').click();
   await page.waitForTimeout(500);
   await shot(page, 'sp-6-exchange');
-  const before = [...t.seats[me]!.cards];
+  const before = [...t.seats[me]!.hand];
   await sp.locator('[data-sp-swap]').click();
   await expect.poll(() => sent.at(-1)).toEqual({ k: 'swap', idx: [0, 2] });
-  expect([1, 3, 4].map((i) => t.seats[me]!.cards[i])).toEqual([1, 3, 4].map((i) => before[i]));
-  expect(t.seats[me]!.cards[0]).not.toBe(before[0]);
+  // 新しい札は、全員が決めてから配られる
+  expect(t.seats[me]!.hand).toEqual(before);
   spExchange(t, 'u2', [], now, rand);
   spExchange(t, 'u3', [0], now, rand);
+  expect([1, 3, 4].map((i) => t.seats[me]!.hand[i])).toEqual([1, 3, 4].map((i) => before[i]));
+  expect(t.seats[me]!.hand[0]).not.toBe(before[0]);
   view();
   await expect(sp).toHaveAttribute('data-sp-phase', 'bet');
   // ラーメン大王が 5,000 万まで上げる → 最高額を超える額（5,100 万）を RAISE
@@ -4395,21 +4408,24 @@ test('SELECTION POKER（2026-12-22）: 高級カジノの深紅の 6 人卓。�
   await page.waitForTimeout(700);
   await shot(page, 'sp-7-bet');
   // 所持金（6,000 万）を超える額まで積むと、超えた分はツケ（確かめてから）
-  const over = Math.min(limit, 62 * M);
-  const tsuke = Math.max(0, over - 60 * M);
+  const over = 62 * M;
+  const tsuke = 2 * M;
+  expect(limit).toBeGreaterThan(over);
   await sp.locator('[data-sp-amount]').fill(String(over / 10_000));
   await sp.locator('[data-sp-amount]').blur();
   await sp.locator('[data-sp-bidbtn]').click();
-  if (tsuke > 0) {
-    await expect(sp.locator('[data-sp-bidbtn]')).toContainText('で確定');
-    await expect(sp.locator('[data-sp-bidbtn]')).toBeEnabled();
-    await sp.locator('[data-sp-bidbtn]').click();
-  }
+  await expect(sp.locator('[data-sp-bidbtn]')).toContainText('ツケ ¥200万 で確定');
+  await expect(sp.locator('[data-sp-bidbtn]')).toBeEnabled();
+  await sp.locator('[data-sp-bidbtn]').click();
   await expect.poll(() => t.seats[me]!.bid).toBe(over);
   spEnd(t, 'u2', Date.now(), rand);
-  spEnd(t, 'u3', Date.now(), rand);
   view();
   await sp.locator('[data-sp-end]').click();
+  await expect.poll(() => t.seats[me]!.done).toBe(true);
+  await expect(sp.locator('[data-sp-bidbox]')).toHaveCount(0);
+  expect(c().state.money).toBe(60 * M);
+  spEnd(t, 'u3', Date.now(), rand);
+  after();
   // 締め: 全員の賭け金がまとめて引かれ、最高額の自分にチョイス権
   await expect(sp).toHaveAttribute('data-sp-phase', 'choice');
   expect(c().state.money).toBe(60 * M - (over - tsuke));
@@ -4421,7 +4437,8 @@ test('SELECTION POKER（2026-12-22）: 高級カジノの深紅の 6 人卓。�
   const wins = (k: 'strong' | 'weak') => {
     const q = structuredClone(t);
     spChoose(q, 'u1', k, Date.now());
-    return q.winners.includes(me);
+    spTick(q, q.deadline + 1, rand);
+    return q.result!.winners.includes(me);
   };
   const pick = wins('strong') ? 'strong' : wins('weak') ? 'weak' : 'strong';
   const won = wins(pick);
@@ -4437,9 +4454,11 @@ test('SELECTION POKER（2026-12-22）: 高級カジノの深紅の 6 人卓。�
   await expect(sp.locator('[data-sp-board]')).toBeVisible({ timeout: 10_000 });
   await expect(sp.locator('[data-sp-row]')).toHaveCount(3);
   const share = t.result!.shares[me] ?? 0;
-  expect(won ? share : 0).toBe(won ? Math.floor(pot / t.result!.winners.length) + (share % 1) : 0);
+  expect(t.result!.winners).toHaveLength(1);
+  expect(share).toBe(won ? pot : 0);
   // ツケは勝っても消えない（次の営業日に払う）
-  if (tsuke > 0) await expect(sp.locator('[data-sp-owed]')).toContainText('次の営業日に支払い');
+  await expect(sp.locator('[data-sp-owed]')).toContainText('あなたのツケ ¥2,000,000（次の営業日に支払い');
+  expect(c().state.arrears.map((a) => a.amount)).toEqual([tsuke]);
   expect(c().state.money).toBe(60 * M - (over - tsuke) + share);
   await shot(page, 'sp-11-result');
   // 席を立つ
