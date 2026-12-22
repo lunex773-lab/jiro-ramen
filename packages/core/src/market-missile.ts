@@ -12,7 +12,7 @@ import { PREFECTURES } from './data/municipalities';
 import { STRIKE_WEAPONS, strikeWeaponName, type StrikeWeaponId } from './data/weapons';
 import { REGION_PREFS } from './sim/location';
 import { log, playerCompany, storeLocationIn, syncPending, type MarketCompany, type MarketState } from './market';
-import { releaseUnstartedDay } from './underground/market-link';
+import { openDayStarted, releaseUnstartedDay } from './underground/market-link';
 import { commitServerOp } from './company-money';
 import { applyStrike, buyShelter, shelterState } from './sim/missile';
 import { storeDisplayName } from './sim/stores';
@@ -95,8 +95,7 @@ export function launchProblem(m: MarketState, ownerId: string, area: string, now
   const have = weapon === 'super' ? (me.state.armory?.superNukes ?? 0) : (me.state.armory?.missiles ?? 0);
   if (have < 1) return `保管庫に${strikeWeaponName(weapon)}がありません（地下の闇取引所で買えます）`;
   // 始めていない次の日の条件は取り消す。始めている日があるときは撃てない
-  const o = me.openDay;
-  if (o && (o.baseVersion !== me.progress.stateVersion || (!!me.checkpoint && me.checkpoint.token === o.token))) return '営業中は撃てません（その日の営業データを送ってから撃てます）';
+  if (openDayStarted(me)) return '営業中は撃てません（その日の営業データを送ってから撃てます）';
   return null;
 }
 

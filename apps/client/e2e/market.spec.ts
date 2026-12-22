@@ -162,6 +162,7 @@ import {
   ugGate,
   ugGateCheck,
   ugLoungeNear,
+  UG_RENEW_MS,
   ugRenew,
   type UgGateId,
   UG_MAP,
@@ -262,6 +263,11 @@ function mockMarket(page: Page) {
   const stockDrop = { next: false };
   let skew = 0;
   const now = () => Date.now() + skew;
+  // 本物の地下のサーバーと同じく、地下にいる会社の「地下にいる」札（90 秒）を 30 秒ごとに延ばす（遅い環境で試験が 90 秒を超えても賭けられるように）
+  const lease = setInterval(() => {
+    if (market) ugRenew(market, market.companies.filter((c) => c.underground).map((c) => c.id), now());
+  }, UG_RENEW_MS);
+  page.once('close', () => clearInterval(lease));
   return {
     get market() {
       return market;
@@ -1950,6 +1956,12 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
     const st = (window as unknown as { __jiro: App }).__jiro.host.state;
     st.armory = { ...st.armory!, superNukes: 1 };
   });
+  // 閉店後の途中のセーブ（2 分ごと）が入っていても撃てる（前は「営業中は撃てません」と断られた。2026-12-22）
+  const saves = mock.checkpoints.length;
+  await expect.poll(() => playerCompany(mock.market!, 'u1')!.openDay?.gameDate ?? null).toBe(2);
+  await page.evaluate(() => (window as unknown as { __jiro: { cloudSave(kind: 'manual'): Promise<boolean> } }).__jiro.cloudSave('manual'));
+  expect(mock.checkpoints.length).toBe(saves + 1);
+  expect(playerCompany(mock.market!, 'u1')!.checkpoint).toMatchObject({ phase: 'closed', day: 1, token: playerCompany(mock.market!, 'u1')!.openDay!.token });
   await panel.locator('[data-armory-close]').click();
   await page.locator('.act[aria-label^="武器の棚を見る"]').click();
   await expect(panel.locator('[data-strike-weapon="super"]')).toContainText('保管庫に 1発');

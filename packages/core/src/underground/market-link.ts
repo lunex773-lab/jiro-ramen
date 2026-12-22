@@ -70,18 +70,24 @@ export function ugInside(c: MarketCompany, now: number): boolean {
 }
 
 /**
- * 端末は日を送ったあと、すぐ次の日の条件をもらっておく。その日をまだ始めていない（状態の版も同じ）なら取り消す
- * （次の日を始めるとき、もう一度もらう）。営業中の日がない・取り消したなら true、始めている日があるなら false。
- * 途中のセーブがあっても、中身が「送った日の閉店後」（閉店後に歩き回る間の 2 分ごと・画面を閉じるときの保存）なら、まだ始めていない。
- * サーバーが会社の状態を動かす前（地下に入る・核ミサイルを撃つ）に呼ぶ
+ * もらってある次の日（openDay）を、端末がもう始めているか。端末は日を送ったあと、すぐ次の日の条件をもらっておくので、openDay があるだけでは「始めている」ではない。
+ * 途中のセーブがあっても、中身が「送った日の閉店後」（閉店後に歩き回る間の 2 分ごと・画面を閉じるときの保存）なら、まだ始めていない
  */
-export function releaseUnstartedDay(c: MarketCompany): boolean {
+export function openDayStarted(c: MarketCompany): boolean {
   const o = c.openDay;
-  if (!o) return true;
+  if (!o) return false;
   const cp = c.checkpoint;
   const cpStarted = !!cp && cp.token === o.token && !(cp.phase === 'closed' && cp.day === o.gameDate - 1);
-  const started = o.baseVersion !== c.progress.stateVersion || cpStarted;
-  if (started) return false;
+  return o.baseVersion !== c.progress.stateVersion || cpStarted;
+}
+
+/**
+ * その日をまだ始めていない（openDayStarted が false）なら、もらってある次の日の条件を取り消す（次の日を始めるとき、もう一度もらう）。
+ * 営業中の日がない・取り消したなら true、始めている日があるなら false。サーバーが会社の状態を動かす前（地下に入る・ミサイルを撃つ）に呼ぶ
+ */
+export function releaseUnstartedDay(c: MarketCompany): boolean {
+  if (!c.openDay) return true;
+  if (openDayStarted(c)) return false;
   c.openDay = null;
   c.progress.synchronizationStatus = 'idle';
   return true;
