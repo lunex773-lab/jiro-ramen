@@ -97,6 +97,32 @@ describe('核ミサイル', () => {
     expect(a.openDay).toBeNull();
   });
 
+  it('閉店後の途中のセーブ（2 分ごと・画面を閉じるとき）があっても撃てる。次の日の仕込みを始めたセーブがあれば撃てない', () => {
+    const { m, a } = setup();
+    a.state.armory!.missiles = 2;
+    // 日を送ったあと、端末はすぐ次の日の条件をもらい、閉店後の状態を途中のセーブとして保存する
+    const open = (token: string) => {
+      const t = startDay(m, 'u1', T0, token, a.progress.stateVersion);
+      expect(t.ok, JSON.stringify(t)).toBe(true);
+      return a.openDay!.gameDate;
+    };
+    const save = (token: string, day: number, phase: 'closed' | 'prep') => {
+      a.checkpoint = { rev: 1, baseVersion: a.progress.stateVersion, token, savedAt: T0, day, phase, sum: 'x', length: 1, slot: 0 };
+    };
+    const day = open('tok-a');
+    save('tok-a', day, 'prep');
+    expect(launchMissile(m, 'u1', '13', T0)).toMatchObject({ ok: false, reason: expect.stringContaining('営業中は撃てません') });
+    expect(a.openDay?.token).toBe('tok-a');
+    save('tok-a', day - 1, 'closed');
+    const r = launchMissile(m, 'u1', '13', T0);
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    expect(a.openDay).toBeNull();
+    expect(a.state.armory!.missiles).toBe(1);
+    // 続けて 2 発目も撃てる
+    save('tok-b', open('tok-b') - 1, 'closed');
+    expect(launchMissile(m, 'u1', '47', T0).ok).toBe(true);
+  });
+
   it('着弾の日: 営業中に当たり、店は吹き飛んで営業が終わり、設備は壊れ、次の日から7営業日休業。サーバーは受け取る（当てていない日は受け取らない）', { timeout: 180_000 }, () => {
     const { m, a, b } = setup();
     expect(launchMissile(m, 'u1', '13', T0).ok).toBe(true);
