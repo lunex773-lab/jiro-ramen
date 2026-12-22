@@ -4768,6 +4768,8 @@ test('SELECTION POKER の店舗の卓（2026-12-22）: 持っている店を選�
   await page.locator('.chip.menu').click();
   await page.getByRole('button', { name: '会社', exact: true }).click();
   await expect(page.locator('.manage-body [data-store-row]')).toHaveCount(5);
+  // 「企業間の貸し借り」をサーバーから読み終わると、会社のタブは 1 回描き直す（描き直しと重なると、送る相手の行が入れ替わる）
+  await expect(page.locator('.manage-body [data-market-credit]')).not.toHaveAttribute('data-market-credit', 'loading');
   await page.locator(`.manage-body [data-store-row="${got}"]`).scrollIntoViewIfNeeded();
   await shot(page, 'sps-7-company');
   await page.keyboard.press('Escape');
