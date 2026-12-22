@@ -1467,7 +1467,7 @@ export class UndergroundMode {
     this.scene.setCamera(this.pos.x, this.pos.z, c.yaw, c.pitch, moving, dt, this.seated ? EYE_SEAT : this.lounge !== null ? EYE_SOFA : undefined);
     this.gestBtn.hidden = this.lounge !== null;
     this.tableUi?.tick();
-    this.updateBgm(dt);
+    this.updateBgm(dt, t);
     if (this.welcomed && !this.leaving && !this.exited) {
       this.amb.update(dt, this.ear(), !!this.atTable());
       this.sfx.warm();
@@ -1897,11 +1897,11 @@ export class UndergroundMode {
   // ───────────── BGM（統合演出設計書 2・12） ─────────────
 
   /** いる部屋・座った台から曲を選ぶ。スロットのボーナス中は盛り上げた版（BIG はさらに）、ルーレットは玉が回っている間 */
-  private updateBgm(dt: number): void {
+  private updateBgm(dt: number, t: number): void {
     const at = this.atTable();
     const game = at ? (UG_MAP.tables.find((x) => x.id === at)?.game ?? null) : null;
     const space = this.welcomed && !this.leaving && !this.exited ? bgmSpaceFor(ugAreaAt(this.pos), game) : null;
-    this.bgm.update(space, dt);
+    this.bgm.update(space, dt, t);
     const v = this.seated ? this.tables.get(this.seated) : undefined;
     const slot = v?.game === 'slot' && v.bonus ? (v.bonus.kind === 'big' ? 2 : 1) : 0;
     const energy = this.tableUi?.bgmEnergy?.() ?? slot;

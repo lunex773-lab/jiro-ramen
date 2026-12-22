@@ -102,6 +102,29 @@ describe('部屋の境目でゆれない', () => {
     for (let i = 0; i < 40; i++) b.update(i % 20 < 10 ? 'selection' : 'lounge', 0.05);
     expect(b.space).toBe('lounge');
   });
+  it('重い端末（1 コマ 2.5 秒。dt は 0.1 秒まで）でも、次のコマで切り替わる', () => {
+    const b = bgm();
+    b.update('selection', 0.1, 10);
+    b.update('grand', 0.1, 12.5);
+    expect(b.space).toBe('selection');
+    b.update('grand', 0.1, 15);
+    expect(b.space).toBe('grand');
+  });
+  it('軽い端末では今までどおり 0.6 秒待つ（境目でゆれない）', () => {
+    const b = bgm();
+    let t = 0;
+    const step = (s: 'lounge' | 'selection', n: number) => {
+      for (let i = 0; i < n; i++) b.update(s, 1 / 60, (t += 1 / 60));
+    };
+    step('lounge', 60);
+    step('selection', 30);
+    expect(b.space).toBe('lounge');
+    step('lounge', 5);
+    step('selection', 34);
+    expect(b.space).toBe('lounge');
+    step('selection', 6);
+    expect(b.space).toBe('selection');
+  });
   it('止める（地下を出る）のはすぐ', () => {
     const b = bgm();
     b.update('slot', 0.016);

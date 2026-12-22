@@ -181,6 +181,8 @@ export class UgBgm {
   private want: BgmSpace | null = null;
   private cand: BgmSpace | null = null;
   private candFor = 0;
+  /** 前のコマの時刻（秒）。ゆれ防止の待ちを実際の時間で数えるため */
+  private lastT: number | null = null;
   private energy = 0;
   private timer: number | null = null;
   private hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
@@ -207,13 +209,18 @@ export class UgBgm {
     return this.cur?.space ?? null;
   }
 
-  /** 毎フレーム: いるべき空間を伝える（null = 何も流さない） */
-  update(space: BgmSpace | null, dt: number): void {
+  /**
+   * 毎フレーム: いるべき空間を伝える（null = 何も流さない）。
+   * dt は 1 コマ 0.1 秒までなので、重い端末（1 秒に 1 コマもない）では時刻 t（秒）の差で待ちを数え、曲の切り替えが遅れないようにする
+   */
+  update(space: BgmSpace | null, dt: number, t?: number): void {
     if (this.disposed) return;
+    const real = t === undefined || this.lastT === null ? dt : Math.max(dt, Math.min(2, t - this.lastT));
+    this.lastT = t ?? null;
     if (space !== this.cand) {
       this.cand = space;
       this.candFor = 0;
-    } else this.candFor += dt;
+    } else this.candFor += real;
     // 最初（入ったとき）と、止めるときはすぐ。部屋の行き来は少し待つ
     if (this.cand !== this.want && (this.want === null || this.cand === null || this.candFor >= SETTLE)) this.want = this.cand;
     this.sync();
