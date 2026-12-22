@@ -16,6 +16,7 @@ import type { BcBets, BcView } from './baccarat';
 import type { SbBets, SbView } from './sicbo';
 import type { CrBets, CrFx, CrView } from './craps';
 import type { PfDir, PfPlacement, PfView } from './pitfall';
+import type { SpChoice, SpGameRecord, SpMode, SpView } from './selection';
 import type { SlotView } from './slot';
 import type { TradeGive } from './trade';
 import type { IntelOp, IntelView } from '../intel';
@@ -40,7 +41,8 @@ import type { SabotageOp, SabotageView } from '../sabotage';
 // 16: ピットフォールの盤を横 8・縦 10 に（スタートの行・罠の 8×8・ゴールの行。マスの番号が変わる）・通常の穴を 5 に（2026-12-16）
 // 17: VIP の客（富豪・投資家・実業家・探偵・闇商人）と探偵への依頼 intel（調査・店の秘匿。統合修正 v2.0 VIP-001〜004。2026-12-16）
 // 18: VIP の緑色の魔人（ローブ姿の客）と工作の依頼 sabotage（営業妨害・強盗・店舗破壊。統合修正 v2.0 VIP-005・006。2026-12-16）
-export const UG_PROTOCOL = 18;
+// 19: 高級カジノの SELECTION POKER（台 gsp1・賭けるものを選んで座る mode・参加／交換／積む／終了／チョイスの操作 selection・台の画面・台の対戦履歴 sphist。2026-12-22）
+export const UG_PROTOCOL = 19;
 /** 地下に同時にいられる人数（オーナーの設計書 4-1） */
 export const UG_MAX_MEMBERS = 16;
 /** 位置を送る・配る間隔（秒） */
@@ -109,6 +111,8 @@ export type UgClientMsg =
   | { t: 'menu'; q: 'me' }
   /** ☰ メニュー（統合カジノ G3）: 最近の大当たり */
   | { t: 'menu'; q: 'wins' }
+  /** SELECTION POKER の対戦履歴（この市場の最近の勝負。D1 から読む） */
+  | { t: 'menu'; q: 'sphist' }
   /** VIP のラウンジの席（UG_MAP.vip.lounge の番号）に座る。-1 で立つ（統合カジノ G9）。座れたかは res で返す */
   | { t: 'lounge'; rid: string; seat: number }
   /** VIP の探偵への依頼（統合修正 v2.0 VIP-001〜003）: 様子を見る・調査を頼む・店を秘匿する。探偵のそばでだけ。お金と結果は市場が決める */
@@ -157,6 +161,7 @@ export type UgServerMsg =
   | { t: 'menu'; q: 'nrank'; rank: CsNatRanking }
   | { t: 'menu'; q: 'me'; me: CsMe }
   | { t: 'menu'; q: 'wins'; wins: BigWin[] }
+  | { t: 'menu'; q: 'sphist'; games: SpGameRecord[] }
   /** 大当たり（統合カジノ G3。地下にいる全員に一度だけ。スロットの JP は今までどおり jackpot で知らせる） */
   | { t: 'bigwin'; w: BigWin }
   /** VIP の台の 1 回の勝負の結果（統合カジノ G9。地下 2 階にいる人だけに。専属ディーラーが大きな勝ちに拍手する。net は戻った額 − 賭けた額） */
@@ -176,8 +181,8 @@ export const UG_CLOSE = { replaced: 4000, version: 4001, full: 4003, left: 1000,
 
 /** ゲーム台の操作 */
 export type UgTableOp =
-  /** 座る（ホールデムは持ち込みの額） */
-  | { k: 'sit'; amount?: number }
+  /** 座る（ホールデムは持ち込みの額。SELECTION POKER は賭けるもの mode: 最初の人が選び、2 人目からは台と同じもの） */
+  | { k: 'sit'; amount?: number; mode?: SpMode }
   | { k: 'leave' }
   /** ブラックジャック・チンチロの賭け（チンチロは賭け金の 5 倍を預かる） */
   | { k: 'bet'; amount: number }
@@ -199,13 +204,21 @@ export type UgTableOp =
   /** クラップスの操作（置いたチップをまとめて賭ける・投げる前に取り消す・下げる・シューターが投げる。統合カジノ G8） */
   | { k: 'craps'; action: CrAction }
   /** ピットフォールの操作（置いている途中の形・確定・1 マス動く・もう一度。2026-12-15） */
-  | { k: 'pitfall'; action: PfAction };
+  | { k: 'pitfall'; action: PfAction }
+  /** SELECTION POKER の操作（参加・取り消し・交換・積む・終了・チョイス。2026-12-22） */
+  | { k: 'selection'; action: SpAction };
 
 /**
  * ピットフォールの操作。draft は置いている途中の形（時間切れのときに残す分。端末は 1 秒に 1 回まで送る）、confirm は確定。
  * move は 1 マス動く（seq は攻略の通し番号。1 から 1 ずつ増やす。同じ番号の送り直しは 1 回だけ数える）。again は結果のあとの「もう一度」（同じ額を払う）
  */
 export type PfAction = { k: 'draft'; p: PfPlacement } | { k: 'confirm'; p: PfPlacement } | { k: 'move'; dir: PfDir; seq: number } | { k: 'again' };
+
+/**
+ * SELECTION POKER の操作。ready は次の勝負に参加（on: false は取り消し）、swap は取り替える札の位置（0〜4。空なら替えない）、
+ * bid は累計 to まで積む（raise は今の最高額を超える。to は累計なので、同じ操作が 2 度届いても二重に積まれない）、end はベットの終了、choose は勝ち方を選ぶ
+ */
+export type SpAction = { k: 'ready'; on: boolean } | { k: 'swap'; idx: number[] } | { k: 'bid'; kind: 'bet' | 'raise'; to: number } | { k: 'end' } | { k: 'choose'; choice: SpChoice };
 
 /** ルーレットの操作（bets は足す分。今の賭けと合わせた形で決まりを確かめる） */
 export type RlAction = { k: 'bet'; bets: RlBets } | { k: 'clear' };
@@ -226,7 +239,7 @@ export type CrAction = { k: 'bet'; bets: CrBets } | { k: 'clear' } | { k: 'down'
 export type SlotAction = { k: 'spin'; mult?: number } | { k: 'stop'; reel: number; press: number };
 
 /** ゲーム台の様子（ホールデム・麻雀は見る人ごと。手は本人だけ。スロットの台の中のコインは本人だけ） */
-export type UgTableView = BjView | HeView | MjView | SlotView | ChView | RlView | BcView | SbView | CrView | PfView;
+export type UgTableView = BjView | HeView | MjView | SlotView | ChView | RlView | BcView | SbView | CrView | PfView | SpView;
 
 /** プレイヤー間取引の操作 */
 export type UgTradeOp =

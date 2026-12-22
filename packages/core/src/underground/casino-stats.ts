@@ -41,6 +41,7 @@ export const UG_GAME_NAME: Record<UgGame, string> = {
   sicbo: 'シックボー',
   craps: 'クラップス',
   pitfall: 'ピットフォール',
+  selection: 'SELECTION POKER',
 };
 
 /** 履歴の 1 件（同じ台で続けて遊んだひとまとまり） */

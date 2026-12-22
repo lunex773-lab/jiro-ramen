@@ -135,9 +135,9 @@ describe('地下の地図', () => {
     const t = rl[0]!;
     expect(ugLevelOf(t.pos)).toBe(2);
     expect(ugAreaAt(t.pos)).toBe('grand');
-    // 置いた所は予約から外した（G6 のバカラ・G7 のシックボー・G8 のクラップス・ピットフォールも置いて、残り 2 か所）
+    // 置いた所は予約から外した（G6 のバカラ・G7 のシックボー・G8 のクラップス・ピットフォール・SELECTION POKER も置いて、残り 1 か所）
     expect(UG_MAP.grand.spots.some((p) => p.x === t.pos.x && p.z === t.pos.z)).toBe(false);
-    expect(UG_MAP.grand.spots).toHaveLength(2);
+    expect(UG_MAP.grand.spots).toHaveLength(1);
     // 台・席・ディーラーは赤い通路にかからない。台は敷物（±2.1 × ±2.4）の中
     const box = tableRect(t);
     expect(box.x1).toBeLessThan(-1.5 - R);
@@ -147,6 +147,20 @@ describe('地下の地図', () => {
     for (const p of t.seats) expect(p.x).toBeGreaterThan(t.pos.x);
     expect(t.dealer!.x).toBeLessThan(t.pos.x);
     // 地下 2 階に着いた所から、どの席にも歩いて行ける
+    const ok = reachable(ugGate('liftB1')!.to);
+    const G = 0.2;
+    for (const p of t.seats) expect(ok.has(`${Math.round(p.x / G)},${Math.round(p.z / G)}`), `${p.x},${p.z}`).toBe(true);
+  });
+
+  it('SELECTION POKER（2026-12-22）: 高級カジノの 3 段目の西に 1 台・6 席・参加費 ¥10,000,000。赤い通路をふさがず、どの席にも歩いて行ける', () => {
+    const sp = UG_MAP.tables.filter((t) => t.game === 'selection');
+    expect(sp.map((t) => [t.id, t.minBet, t.seats.length, t.pos])).toEqual([['gsp1', 10_000_000, 6, { x: -4.5, z: UG_B2_Z + 23 }]]);
+    const t = sp[0]!;
+    expect(ugAreaAt(t.pos)).toBe('grand');
+    expect(UG_MAP.grand.spots.some((p) => p.x === t.pos.x && p.z === t.pos.z)).toBe(false);
+    for (const p of [...t.seats, t.dealer!]) expect(p.x).toBeLessThan(-1.5 - R);
+    // 席どうしは近すぎない
+    for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) expect(Math.hypot(t.seats[i]!.x - t.seats[j]!.x, t.seats[i]!.z - t.seats[j]!.z)).toBeGreaterThan(0.9);
     const ok = reachable(ugGate('liftB1')!.to);
     const G = 0.2;
     for (const p of t.seats) expect(ok.has(`${Math.round(p.x / G)},${Math.round(p.z / G)}`), `${p.x},${p.z}`).toBe(true);

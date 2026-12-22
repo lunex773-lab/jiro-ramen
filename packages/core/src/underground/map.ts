@@ -68,7 +68,7 @@ export interface UgGateDef {
   level: UgLevel;
 }
 
-export type UgGame = 'blackjack' | 'holdem' | 'mahjong' | 'slot' | 'chinchiro' | 'roulette' | 'baccarat' | 'sicbo' | 'craps' | 'pitfall';
+export type UgGame = 'blackjack' | 'holdem' | 'mahjong' | 'slot' | 'chinchiro' | 'roulette' | 'baccarat' | 'sicbo' | 'craps' | 'pitfall' | 'selection';
 
 export interface UgTableDef {
   id: string;
@@ -228,6 +228,22 @@ export function pitfallTable(id: string, name: string, pos: Vec2, minBet: number
   return { id, game: 'pitfall', name, pos, yaw, w: UG_PF_TABLE.w, d: UG_PF_TABLE.d, seats, dealer: null, minBet };
 }
 
+/** SELECTION POKER の台（2026-12-22）: 大きな楕円の台。描画と同じ値 */
+export const UG_SP_TABLE = { w: 3.4, d: 1.7 } as const;
+
+function selectionTable(id: string, name: string, pos: Vec2, yaw: number, ante: number): UgTableDef {
+  // 楕円の台: 奥の長い辺の真ん中にディーラー、ほかの 3 辺に 6 席（左の端から反時計回り）。minBet は参加費
+  const seats = [
+    local(pos, yaw, -2.1, 0.25),
+    local(pos, yaw, -1.45, -1.2),
+    local(pos, yaw, -0.5, -1.35),
+    local(pos, yaw, 0.5, -1.35),
+    local(pos, yaw, 1.45, -1.2),
+    local(pos, yaw, 2.1, 0.25),
+  ];
+  return { id, game: 'selection', name, pos, yaw, w: UG_SP_TABLE.w, d: UG_SP_TABLE.d, seats, dealer: local(pos, yaw, 0, 1.25), minBet: ante };
+}
+
 /** バカラの罫線の電光掲示板の位置（統合カジノ G6。台の中心からの a・b。台の平らな側〔ディーラーの側〕の角に立てる。描画と同じ値） */
 export const UG_BC_BOARD = { a: 1.15, b: 0.48 } as const;
 
@@ -359,6 +375,8 @@ export const UG_MAP = (() => {
     crapsTable('gcr1', 'クラップス ¥1,000,000〜', { x: 4.5, z: B2 + 16.5 }, Math.PI / 2, 1_000_000),
     // 東の壁ぞいの中段（スロットの南）にピットフォール 1 台（2026-12-15。オーナーの決定: 2 人の勝負・同じ額を賭ける・最低 ¥100,000・洞窟風）
     pitfallTable('gpf1', 'ピットフォール ¥100,000〜', { x: 11.5, z: B2 + 16.5 }, 100_000),
+    // 中央の 3 段目の西（ポーカーの隣）に SELECTION POKER 1 台（2026-12-22。オーナーの指示書: 2〜6 人の対人戦・参加費 ¥10,000,000）
+    selectionTable('gsp1', 'SELECTION POKER 参加費 ¥10,000,000', { x: -4.5, z: B2 + 23 }, 0, 10_000_000),
     // 東の壁ぞいに高額スロット 3 機種 × 1 台（1 コイン ¥10,000。オーナーの決定 2026-12-11）。台の前は西（中央）を向く
     ...(['standard', 'premium', 'high_roller'] as const).map((model, i) =>
       slotTable(`gsl${i + 1}`, `GRAND ${model === 'standard' ? 'STANDARD' : model === 'premium' ? 'PREMIUM' : 'HIGH ROLLER'}`, { x: 14.45, z: B2 + 8.4 + i * 1.6 }, model, { yaw: Math.PI / 2, coinYen: UG_GRAND_SLOT_COIN }),
@@ -381,7 +399,6 @@ export const UG_MAP = (() => {
     slotBoard: { x: 14.95, z: B2 + 10, y: 3.05, w: 4.4, h: 0.82 },
     /** これから台を置く所（オーナーの決定 2026-12-11 の配置: 中央の 2 列 × 3 段と東の中段。手前の西は G5 のルーレット、手前の東は G6 のバカラ、2 段目の西は G7 のシックボー、2 段目の東は G8 のクラップス、東の中段はピットフォール〔2026-12-15〕） */
     spots: [
-      { x: -4.5, z: B2 + 23 },
       { x: 4.5, z: B2 + 23 },
     ] as Vec2[],
     /** 鉢植え（四隅の 2 つと VIP の扉の両わき。よけて歩く） */

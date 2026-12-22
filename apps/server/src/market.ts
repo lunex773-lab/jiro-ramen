@@ -42,6 +42,9 @@ import {
   retireCompany,
   runSync,
   startDay,
+  SP,
+  spMarketCharge,
+  spMarketLimit,
   syncPending,
   blackMarketBuy,
   intelOp,
@@ -996,6 +999,23 @@ export class MarketRoom extends DurableObject<Env> {
         this.save();
       }
       return json(r);
+    }
+    // SELECTION POKER（地下の DO から。2026-12-22）: 1 勝負に出せる上限を確かめる（読むだけ）・締めで全員の賭け金を一度に引く（key で二重にしない）
+    if (url.pathname === '/internal/underground/selection' && req.method === 'POST') {
+      const body = safeJsonParse(await req.text());
+      if (!isObj(body)) return json({ error: 'bad_request', message: '形式が不正です' }, 400);
+      if (body.op === 'limit' && typeof body.ownerId === 'string') return json(spMarketLimit(m, body.ownerId, now));
+      if (body.op === 'charge' && typeof body.key === 'string' && body.key.length <= 120 && Array.isArray(body.rows) && body.rows.length <= SP.seats) {
+        const rows: { ownerId: string; amount: number }[] = [];
+        for (const r of body.rows) if (isObj(r) && typeof r.ownerId === 'string' && typeof r.amount === 'number') rows.push({ ownerId: r.ownerId, amount: r.amount });
+        const r = spMarketCharge(m, body.key, rows, now);
+        if (r.changed.length > 0) {
+          for (const id of r.changed) this.dirtyCompanies.add(id);
+          this.save();
+        }
+        return json({ ok: true, rows: r.rows });
+      }
+      return json({ error: 'bad_request', message: '形式が不正です' }, 400);
     }
     // プレイヤー間取引（地下の DO から。両方の会社を一度に動かす。key で二重にしない）
     if (url.pathname === '/internal/underground/trade' && req.method === 'POST') {

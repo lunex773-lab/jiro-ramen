@@ -70,6 +70,11 @@ import {
   type TradeGive,
   type UgTableOp,
   type UgTradeOp,
+  SP,
+  type SpChargeRow,
+  type SpGameRecord,
+  type SpLimitResult,
+  type SpMode,
 } from '@jiro/core';
 import type { Env } from './env';
 import { marketBoard, readNatBoard, readNatMine, type NatBoard } from './casino-rank';
@@ -78,6 +83,7 @@ import { TokenBucket } from './ratelimit';
 import { UgCasino } from './ug-casino';
 import { UgTrades, type TradeExecResult } from './ug-trade';
 import { ensureSchema } from './schema';
+import { readSelectionGames, writeSelectionGame } from './selection-log';
 import { isObj, log, safeJsonParse } from './util';
 
 /** Worker が確かめた身元を渡すヘッダー（クライアントが付けたものは Worker で消す） */
@@ -166,6 +172,20 @@ export class UndergroundRoom extends DurableObject<Env> {
     }
     this.casino = new UgCasino(ctx.storage, {
       money: (pid, delta, key, memo, ifKey, partial, tsuke) => this.marketMoney(pid, delta, key, memo, ifKey, partial, tsuke),
+      // SELECTION POKER（2026-12-22）: 上限を確かめる・締めで全員分を引く・対戦履歴を D1 に残す
+      spLimit: (pid) => this.marketSelection<SpLimitResult>({ op: 'limit', ownerId: pid }),
+      spCharge: async (key, rows) => {
+        const r = await this.marketSelection<{ ok: boolean; reason?: string; rows?: SpChargeRow[] }>({ op: 'charge', key, rows });
+        if (!r.ok || !r.rows) throw new Error(r.reason ?? 'charge refused');
+        return r.rows;
+      },
+      spRecord: async (g) => {
+        if (!this.env.DB || !this.marketId) return false;
+        await ensureSchema(this.env.DB);
+        await writeSelectionGame(this.env.DB, this.marketId, g, Math.random() < 0.05);
+        this.spGames = null;
+        return true;
+      },
       // 台の様子は見る人ごと（ホールデムのホールカードは本人だけ）
       onTable: (id) => {
         for (const ws of this.ctx.getWebSockets()) {
@@ -228,7 +248,8 @@ export class UndergroundRoom extends DurableObject<Env> {
         const m = this.members.get(pid);
         return m ? { name: m.name, x: m.x, z: m.z } : null;
       },
-      execute: (a, aGive, b, bGive, key) => this.marketTrade(a, aGive, b, bGive, key),
+      // SELECTION POKER の勝負の途中の人は取引できない（締めの前に、賭けたお金を仲間へ逃がせないように）
+      execute: async (a, aGive, b, bGive, key) => (this.casino.selectionLocked(a) || this.casino.selectionLocked(b) ? { ok: false, reason: SP_LOCK_REASON } : this.marketTrade(a, aGive, b, bGive, key)),
     });
     // 保存したカジノの台を読む（途中で止まった勝負は中止して返金する）
     void ctx.blockConcurrencyWhile(async () => {
@@ -392,6 +413,7 @@ export class UndergroundRoom extends DurableObject<Env> {
       }
       case 'buy': {
         // 闇取引所（地下の計画 2026-12-01）: お金と保管庫は市場の DO が動かす（同じ rid は一度だけ）
+        if (this.casino.selectionLocked(a.pid)) return this.send(ws, { t: 'res', rid: msg.rid, ok: false, reason: SP_LOCK_REASON });
         const r = await this.marketBuy(a.pid, msg.item, msg.qty, `${a.pid}:${msg.rid}`);
         this.send(ws, { t: 'res', rid: msg.rid, ...r });
         return;
@@ -403,6 +425,7 @@ export class UndergroundRoom extends DurableObject<Env> {
           this.send(ws, { t: 'res', rid: msg.rid, ok: false, reason: '探偵のそばで話してください' });
           return;
         }
+        if (msg.op.k !== 'view' && this.casino.selectionLocked(a.pid)) return this.send(ws, { t: 'res', rid: msg.rid, ok: false, reason: SP_LOCK_REASON });
         const r = await this.marketIntel(a.pid, msg.op, `${a.pid}:${msg.rid}`);
         this.send(ws, { t: 'res', rid: msg.rid, ...r });
         return;
@@ -414,6 +437,7 @@ export class UndergroundRoom extends DurableObject<Env> {
           this.send(ws, { t: 'res', rid: msg.rid, ok: false, reason: '緑色の魔人のそばで話してください' });
           return;
         }
+        if (msg.op.k !== 'view' && this.casino.selectionLocked(a.pid)) return this.send(ws, { t: 'res', rid: msg.rid, ok: false, reason: SP_LOCK_REASON });
         const r = await this.marketSabotage(a.pid, msg.op, `${a.pid}:${msg.rid}`);
         this.send(ws, { t: 'res', rid: msg.rid, ...r });
         return;
@@ -494,6 +518,7 @@ export class UndergroundRoom extends DurableObject<Env> {
         const at = Date.now();
         if (msg.q === 'rank') this.send(ws, { t: 'menu', q: 'rank', rank: await this.casino.rank(msg.period, a.pid, at) });
         else if (msg.q === 'nrank') this.send(ws, { t: 'menu', q: 'nrank', rank: await this.national(msg.period, a.pid, at) });
+        else if (msg.q === 'sphist') this.send(ws, { t: 'menu', q: 'sphist', games: await this.selectionGames() });
         else if (msg.q === 'wins') this.send(ws, { t: 'menu', q: 'wins', wins: await this.casino.recentWins() });
         else this.send(ws, { t: 'menu', q: 'me', me: await this.casino.me(a.pid, a.name, at) });
         return;
@@ -996,6 +1021,35 @@ export class UndergroundRoom extends DurableObject<Env> {
     return b.ok === true ? { ok: true, money: b.money, paid: b.paid, owed: b.owed, duplicate: b.duplicate === true } : { ok: false, reason: b.reason ?? b.message ?? 'お金を動かせませんでした' };
   }
 
+  /** SELECTION POKER: 市場の会社の上限を確かめる・締めで全員分を引く（つながらなければ例外。引くほうは同じ鍵でやり直す） */
+  private async marketSelection<T>(body: Record<string, unknown>): Promise<T> {
+    const st = this.market();
+    if (!st) throw new Error('市場につながりません');
+    const res = await st.fetch('https://market/internal/underground/selection', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', [MARKET_IDENTITY.playerId]: 'underground' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`market ${res.status}`);
+    return (await res.json()) as T;
+  }
+
+  /** SELECTION POKER の対戦履歴（この市場の最近の勝負。次の勝負が書かれるまで置いておく） */
+  private spGames: SpGameRecord[] | null = null;
+
+  private async selectionGames(): Promise<SpGameRecord[]> {
+    if (this.spGames) return this.spGames;
+    if (!this.env.DB || !this.marketId) return [];
+    try {
+      await ensureSchema(this.env.DB);
+      this.spGames = await readSelectionGames(this.env.DB, this.marketId);
+      return this.spGames;
+    } catch (e) {
+      log('warn', 'ug_selection_history_failed', { error: String(e) });
+      return [];
+    }
+  }
+
   private async marketTrade(a: string, aGive: TradeGive, b: string, bGive: TradeGive, key: string): Promise<TradeExecResult> {
     const st = this.market();
     if (!st) return { ok: false, reason: '市場につながりません' };
@@ -1129,6 +1183,7 @@ export function parseUgMsg(v: unknown): UgClientMsg | null {
     case 'menu':
       if (v.q === 'me') return { t: 'menu', q: 'me' };
       if (v.q === 'wins') return { t: 'menu', q: 'wins' };
+      if (v.q === 'sphist') return { t: 'menu', q: 'sphist' };
       if (v.period !== 'week' && v.period !== 'last' && v.period !== 'life') return null;
       if (v.q === 'rank') return { t: 'menu', q: 'rank', period: v.period };
       // 全国のランキング（統合カジノ G10）
@@ -1158,6 +1213,9 @@ export function parseUgMsg(v: unknown): UgClientMsg | null {
 
 const GATE_IDS = new Set<string>(UG_MAP.gates.map((g) => g.id));
 
+/** SELECTION POKER の勝負中に、ほかでお金を使う・渡すのを断る理由 */
+const SP_LOCK_REASON = 'SELECTION POKER の勝負中です。決着のあとにお使いください';
+
 // BJ のサレンダーはない（2026-12-15 からネットの一般的な決まり）
 const TABLE_ACTIONS = new Set(['hit', 'stand', 'double', 'split', 'insurance', 'noInsurance', 'fold', 'check', 'call', 'raise', 'allin']);
 const isAmount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= 1e13;
@@ -1166,7 +1224,8 @@ export function parseTableOp(o: Record<string, unknown>): UgTableOp | null {
   switch (o.k) {
     case 'sit':
       if (o.amount !== undefined && !isAmount(o.amount)) return null;
-      return { k: 'sit', amount: o.amount as number | undefined };
+      if (o.mode !== undefined && o.mode !== 'money' && o.mode !== 'store') return null;
+      return { k: 'sit', amount: o.amount as number | undefined, ...(o.mode ? { mode: o.mode as SpMode } : {}) };
     case 'leave':
       return { k: 'leave' };
     case 'bet':
@@ -1285,6 +1344,20 @@ export function parseTableOp(o: Record<string, unknown>): UgTableOp | null {
         const p = parsePfPlacement(a.p);
         return p ? { k: 'pitfall', action: { k: a.k, p } } : null;
       }
+      return null;
+    }
+    case 'selection': {
+      // SELECTION POKER（2026-12-22）: 参加・取り消し・交換（札の位置）・積む（累計）・終了・チョイス。形はここで、決まりは core で確かめる
+      if (!isObj(o.action)) return null;
+      const a = o.action;
+      if (a.k === 'ready') return typeof a.on === 'boolean' ? { k: 'selection', action: { k: 'ready', on: a.on } } : null;
+      if (a.k === 'swap') {
+        if (!Array.isArray(a.idx) || a.idx.length > SP.hand || !a.idx.every((x) => typeof x === 'number' && Number.isInteger(x) && x >= 0 && x < SP.hand) || new Set(a.idx).size !== a.idx.length) return null;
+        return { k: 'selection', action: { k: 'swap', idx: [...(a.idx as number[])] } };
+      }
+      if (a.k === 'bid') return (a.kind === 'bet' || a.kind === 'raise') && isAmount(a.to) ? { k: 'selection', action: { k: 'bid', kind: a.kind, to: a.to } } : null;
+      if (a.k === 'end') return { k: 'selection', action: { k: 'end' } };
+      if (a.k === 'choose') return a.choice === 'strong' || a.choice === 'weak' ? { k: 'selection', action: { k: 'choose', choice: a.choice } } : null;
       return null;
     }
     case 'slot': {
