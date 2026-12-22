@@ -4634,7 +4634,7 @@ test('VIP HIGH ROLLER（統合カジノ G9 2026-12-15）: 24m×14m の部屋に�
   await page.waitForTimeout(5200);
   await shot(page, 'g9-6-waiter-coming');
   await look(Math.PI / 2 + 0.35, -0.2);
-  // ウェイターの歩みは 1 枚 0.1 秒までで進む（遅いソフトウェアの描画では 5 枚/秒ほどで、半分の速さになる。統合カジノ G10 の回帰で余裕を広げた）
+  // ウェイターは実際の時間で歩く（遅いソフトウェアの描画〔1 秒に 2〜5 枚〕でも遅れない。2026-12-22）
   await expect(page.locator('.toast').filter({ hasText: 'シャンパンをどうぞ' })).toBeVisible({ timeout: 45_000 });
   await page.waitForTimeout(300);
   await shot(page, 'g9-7-served');

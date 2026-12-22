@@ -134,6 +134,8 @@ export class VipLife {
   private wYaw: number = UG_MAP.vip.waiter.yaw;
   private wMoving = false;
   private ws: WaiterState = { k: 'home' };
+  /** 前のコマの時刻（秒）。ウェイターを実際の時間で進めるため */
+  private lastT: number | null = null;
   /** 運ぶのを待っている席（座った順） */
   private queue: { seat: number; pid: string }[] = [];
   /** グラスを受け取った人（席 → その人） */
@@ -305,23 +307,25 @@ export class VipLife {
         } else g.bubble.material.opacity = Math.min(1, g.say / 0.6, (VIP_HOST.lineSec - g.say) / 0.25 + 0.2);
       }
     }
-    // ウェイター
+    // ウェイター: dt は 1 コマ 0.1 秒までなので、重い端末（1 秒に数コマ）では実際の時刻の差で進めて遅れないようにする（画面を離れていたときは 2 秒まで）
+    const wdt = this.lastT === null ? dt : Math.max(dt, Math.min(2, t - this.lastT));
+    this.lastT = t;
     const w = this.ws;
     this.wMoving = false;
     if (w.k === 'home') {
-      this.turnTo(UG_MAP.vip.waiter.yaw, dt);
+      this.turnTo(UG_MAP.vip.waiter.yaw, wdt);
       const next = this.queue.shift();
       if (next) this.ws = { k: 'go', seat: next.seat, pid: next.pid, path: this.servePath(next.seat), i: 0 };
     } else if (w.k === 'go') {
       this.wMoving = true;
-      if (this.walk(w.path, w, dt)) {
+      if (this.walk(w.path, w, wdt)) {
         this.ws = { k: 'serve', seat: w.seat, pid: w.pid, path: w.path, t: 0, handed: false };
         this.waiter?.setAct('bow');
       }
     } else if (w.k === 'serve') {
       const seat = UG_MAP.vip.lounge[w.seat]!;
-      this.turnTo(Math.atan2(seat.x - this.wPos.x, seat.z - this.wPos.z), dt);
-      w.t += dt;
+      this.turnTo(Math.atan2(seat.x - this.wPos.x, seat.z - this.wPos.z), wdt);
+      w.t += wdt;
       if (!w.handed && w.t >= WAITER.handAt) {
         w.handed = true;
         this.served.set(w.seat, w.pid);
@@ -333,7 +337,7 @@ export class VipLife {
       }
     } else {
       this.wMoving = true;
-      if (this.walk(w.path, w, dt)) this.ws = { k: 'home' };
+      if (this.walk(w.path, w, wdt)) this.ws = { k: 'home' };
     }
     const m = this.waiter;
     if (!m) return;

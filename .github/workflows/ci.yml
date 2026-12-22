@@ -25,7 +25,11 @@ jobs:
 
   e2e:
     runs-on: ubuntu-latest
-    # E2E は CI で 60 分近くかかる（2026-12-22 に 59 分半。前の上限 60 分では時間切れになる）。公開リポジトリなので Actions の時間は無料
+    # 1 つの機械で全部流すと 60〜71 分かかる（2026-12-22）ので、iPhone 相当と PC を別の機械で同時に流す。公開リポジトリなので Actions の時間は無料
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [iphone, desktop]
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -38,11 +42,11 @@ jobs:
         run: npx playwright install --with-deps chromium
         working-directory: apps/client
       - name: E2E（iPhone 相当の画面＋タッチ / PC）
-        run: npx playwright test
+        run: npx playwright test --project ${{ matrix.project }}
         working-directory: apps/client
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-results
+          name: playwright-results-${{ matrix.project }}
           path: apps/client/test-results
           retention-days: 7
