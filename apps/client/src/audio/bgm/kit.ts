@@ -856,6 +856,8 @@ export interface TrackEnv {
   out: AudioNode;
   /** 残響へ送る出口（曲ごと） */
   verb: AudioNode;
+  /** 仕上がった曲（音声ファイル）の出口（曲ごと。コンプレッサーを通さず、もとの音のまま出す） */
+  raw: AudioNode;
   bank: SampleBank;
   rand: Rand;
   /** 2 秒の白色雑音（息・風の音） */

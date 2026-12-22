@@ -4357,7 +4357,9 @@ test('SELECTION POKER（2026-12-22）: 高級カジノの深紅の 6 人卓。�
   await expect(sp.locator('[data-sp-watching]')).toBeVisible();
   await expect(sp.locator('.pc[data-card]')).toHaveCount(0);
   await expect(sp.locator('[data-sp-bidbox]')).toHaveCount(0);
-  await expect(ug).toHaveAttribute('data-bgm', 'selection');
+  // 観戦の間も、オーナーが作った専用の曲
+  await expect(ug).toHaveAttribute('data-bgm', 'gambit');
+  await expect(ug).toHaveAttribute('data-bgm-playing', 'gambit');
   expect(modes).toEqual([]);
   await shot(page, 'sp-4-watch');
   await sp.locator('[data-sp-close]').click();
@@ -4379,6 +4381,7 @@ test('SELECTION POKER（2026-12-22）: 高級カジノの深紅の 6 人卓。�
   await dlg.locator('[data-sp-modepick="money"]').click();
   await expect(sp).toBeVisible();
   expect(modes).toEqual(['money']);
+  await expect(ug).toHaveAttribute('data-bgm-playing', 'gambit');
   // ほかの 2 人が来て、3 人とも参加 → 配られる。参加費はまだ引かれない（締めでまとめて引く）
   now = Date.now();
   spSit(t, 'u2', 'ラーメン大王', 'money', now);

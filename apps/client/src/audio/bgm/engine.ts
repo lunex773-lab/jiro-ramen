@@ -10,6 +10,7 @@
 
 import type { UgArea, UgGame } from '@jiro/core';
 import { sharedAudio } from '../context';
+import { FilePlayer, prefetchFileTrack } from './file-track';
 import { SampleBank, noiseBuffer, reverbIR, seeded, type Rand, type TrackEnv } from './kit';
 import { TRACKS, type BgmSpace, type Composer } from './tracks';
 
@@ -17,6 +18,8 @@ export type { BgmSpace } from './tracks';
 
 const FADE_OUT = 0.7;
 const FADE_IN = 1.0;
+/** 音声ファイルの曲を始めるまで（秒。前の曲が下がってから、出だしの音を鳴らす） */
+const FILE_START = 0.45;
 /** 部屋の境目でゆれないための待ち（秒） */
 const SETTLE = 0.6;
 /** 何秒先まで予約するか */
@@ -55,8 +58,8 @@ export function bgmSpaceFor(area: UgArea | null, seated: UgGame | null): BgmSpac
       // クラップス専用のラスベガスのファンク（オーナーの判断 2026-12-15）
       return 'craps';
     case 'selection':
-      // SELECTION POKER は専用の曲をオーナーがあとで送る（2026-12-22）。届くまでは THE SELECTION
-      return 'selection';
+      // SELECTION POKER はオーナーが作った専用の曲（2026-12-22）
+      return 'gambit';
     case 'pitfall':
       // ピットフォールは曲を流さない。洞窟の環境音（しずく・風・残り時間が少ないときの心臓の音）だけ（オーナーの判断 2026-12-15）
       return null;
@@ -85,7 +88,10 @@ export function bgmSpaceFor(area: UgArea | null, seated: UgGame | null): BgmSpac
 class Master {
   readonly mix: GainNode;
   readonly verbIn: GainNode;
+  /** 仕上がった曲（音声ファイル）の入り口。コンプレッサーを通さない */
+  readonly raw: GainNode;
   readonly duck: GainNode;
+  readonly duckRaw: GainNode;
   readonly vol: GainNode;
   private readonly tail: AudioNode[];
 
@@ -97,7 +103,9 @@ class Master {
     const wet = ctx.createGain();
     wet.gain.value = 0.75;
     this.verbIn.connect(conv).connect(wet).connect(this.mix);
+    this.raw = ctx.createGain();
     this.duck = ctx.createGain();
+    this.duckRaw = ctx.createGain();
     this.vol = ctx.createGain();
     this.vol.gain.value = 0;
     const comp = ctx.createDynamicsCompressor();
@@ -113,7 +121,8 @@ class Master {
     lim.attack.value = 0.002;
     lim.release.value = 0.1;
     this.mix.connect(this.duck).connect(comp).connect(lim).connect(this.vol);
-    this.tail = [this.mix, this.verbIn, conv, wet, this.duck, comp, lim, this.vol];
+    this.raw.connect(this.duckRaw).connect(this.vol);
+    this.tail = [this.mix, this.verbIn, conv, wet, this.raw, this.duck, this.duckRaw, comp, lim, this.vol];
     this.attach(dest);
   }
 
@@ -141,8 +150,8 @@ class Master {
 
 interface Playing {
   space: BgmSpace;
-  dry: GainNode;
-  wet: GainNode;
+  /** 曲ごとの出口（乾いた音・残響・音声ファイルの曲）。切り替えのフェードはここで掛ける */
+  outs: GainNode[];
   composer: Composer;
 }
 
@@ -150,6 +159,9 @@ function startTrack(ctx: BaseAudioContext, m: Master, bank: SampleBank, noise: A
   const def = TRACKS[space];
   const dry = ctx.createGain();
   const wet = ctx.createGain();
+  const raw = ctx.createGain();
+  // 音声ファイルの曲は、出だしの音を弱めないよう、頭から曲の音量で流す（前の曲が下がってきてから始める）
+  raw.gain.value = def.file?.level ?? 0;
   for (const g of [dry, wet]) {
     if (fadeIn > 0) {
       g.gain.setValueAtTime(0, t0);
@@ -158,8 +170,9 @@ function startTrack(ctx: BaseAudioContext, m: Master, bank: SampleBank, noise: A
   }
   dry.connect(m.mix);
   wet.connect(m.verbIn);
-  const env: TrackEnv = { ctx, out: dry, verb: wet, bank, rand, noise, lowLoad, solo };
-  return { space, dry, wet, composer: def.make(env, t0 + 0.05) };
+  if (def.file) raw.connect(m.raw);
+  const env: TrackEnv = { ctx, out: dry, verb: wet, raw, bank, rand, noise, lowLoad, solo };
+  return { space, outs: [dry, wet, raw], composer: def.make(env, t0 + (def.file && fadeIn > 0 ? FILE_START : 0.05)) };
 }
 
 export interface BgmOptions {
@@ -237,11 +250,18 @@ export class UgBgm {
   duck(level: number, sec: number): void {
     if (!this.ctx || !this.m) return;
     const t = this.ctx.currentTime;
-    const g = this.m.duck.gain;
-    g.cancelScheduledValues(t);
-    g.setValueAtTime(g.value, t);
-    g.setTargetAtTime(level, t, 0.12);
-    g.setTargetAtTime(1, t + sec, 0.6);
+    for (const g of [this.m.duck.gain, this.m.duckRaw.gain]) {
+      g.cancelScheduledValues(t);
+      g.setValueAtTime(g.value, t);
+      g.setTargetAtTime(level, t, 0.12);
+      g.setTargetAtTime(1, t + sec, 0.6);
+    }
+  }
+
+  /** 音声ファイルの曲を、もうすぐ流しそうなとき（台に近づいた）に頭だけ読んでおく。BGM を切っていれば読まない */
+  prepare(space: BgmSpace): void {
+    const f = TRACKS[space].file;
+    if (f && this.o.enabled() && this.o.volume() > 0.001) prefetchFileTrack(f.track);
   }
 
   /** 鳴らせる状態なら、流すべき曲に合わせる（音量もここで合わせる） */
@@ -273,15 +293,14 @@ export class UgBgm {
     const t = ctx.currentTime;
     const old = this.cur;
     if (old) {
-      for (const g of [old.dry, old.wet]) {
+      for (const g of old.outs) {
         g.gain.cancelScheduledValues(t);
         g.gain.setValueAtTime(g.gain.value, t);
         g.gain.linearRampToValueAtTime(0, t + FADE_OUT);
       }
       window.setTimeout(() => {
         old.composer.dispose();
-        old.dry.disconnect();
-        old.wet.disconnect();
+        for (const g of old.outs) g.disconnect();
       }, (FADE_OUT + LOOKAHEAD + 0.3) * 1000);
     }
     this.cur = null;
@@ -336,6 +355,10 @@ export async function renderBgm(space: BgmSpace, seconds: number, seed = 1, ener
   const m = new Master(ctx, ctx.destination, lowLoad);
   m.vol.gain.value = BUS_LEVEL;
   const p = startTrack(ctx, m, new SampleBank(ctx), noiseBuffer(ctx), space, 0, seeded(seed), lowLoad, 0, solo);
+  if (p.composer instanceof FilePlayer) {
+    await p.composer.scheduleAll(seconds);
+    return ctx.startRendering();
+  }
   // energy は決まった値か、[秒, 値] の並び（試聴: ルーレットの玉が回る間だけ盛り上げる、など。本番と同じく次の小節から変わる）
   const events = typeof energy === 'number' ? [[0, energy] as [number, number]] : energy;
   if (live) {

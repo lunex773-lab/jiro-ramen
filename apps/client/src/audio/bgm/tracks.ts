@@ -17,7 +17,9 @@
 //   CRAPS VEGAS FUNK 金管のセクション・ワウのカッティング・クラビネット・エレキベース（指弾きとスラップ）・ドラム（地下2階のクラップス。統合カジノ G8）104 BPM・E。
 //                  サイコロを投げてから止まるまでは盛り上げた版（setEnergy 1）。止まったら「ジャン！」と決めて、ふだんに戻る
 //   VIP MIDNIGHT TRIO 深夜のジャズ・ピアノトリオ（ピアノ・ウッドベース・ブラシのドラム）とミュートのトランペット（VIP の部屋。統合カジノ G9）76 BPM・D♭
+//   MILLIONTH SECOND GAMBIT オーナーが作った曲（音声ファイル。SELECTION POKER の台。2026-12-22）150 BPM。合成ではなく file-track.ts が流す
 
+import { FilePlayer, type FileTrack } from './file-track';
 import {
   Ch,
   bandoneon,
@@ -2242,7 +2244,18 @@ class Midnight extends Bars {
   }
 }
 
-export type BgmSpace = 'lounge' | 'selection' | 'blackjack' | 'poker' | 'mahjong' | 'slot' | 'grand' | 'roulette' | 'baccarat' | 'sicbo' | 'craps' | 'vip';
+export type BgmSpace = 'lounge' | 'selection' | 'blackjack' | 'poker' | 'mahjong' | 'slot' | 'grand' | 'roulette' | 'baccarat' | 'sicbo' | 'craps' | 'vip' | 'gambit';
+
+/** SELECTION POKER の曲（オーナーが作った曲。2026-12-22）: 150 BPM・2 分 55 秒。160 秒で弾き終わるので、余韻に重ねて 168 秒（420 拍）で頭に戻る */
+export const GAMBIT: FileTrack = {
+  urls: Object.entries(import.meta.glob<string>('../../assets/bgm/gambit/*.mp3', { eager: true, query: '?url', import: 'default' }))
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([, url]) => url),
+  chunk: 16,
+  pad: 0.1,
+  loopAt: 168,
+  seconds: 175.25,
+};
 
 export interface TrackDef {
   /** 設計書の曲名 */
@@ -2250,6 +2263,8 @@ export interface TrackDef {
   make: (env: TrackEnv, t0: number) => Composer;
   /** 曲ごとの音量の釣り合い（オフラインで描いて測り、どの曲も約 -17 LUFS にそろえた。ボーナス版は約 1.5 dB 大きい） */
   level: number;
+  /** 音声ファイルの曲: ファイルと、流す音量（もとの音のまま出す出口の）。make の level は、読めずに合成の曲に替わったときの音量 */
+  file?: { track: FileTrack; level: number };
 }
 
 export const TRACKS: Record<BgmSpace, TrackDef> = {
@@ -2265,4 +2280,5 @@ export const TRACKS: Record<BgmSpace, TrackDef> = {
   sicbo: { title: 'SIC BO SHANGHAI', make: (e, t) => new Sicbo(e, t), level: 0.76 },
   craps: { title: 'CRAPS VEGAS FUNK', make: (e, t) => new Funk(e, t), level: 0.51 },
   vip: { title: 'VIP MIDNIGHT TRIO', make: (e, t) => new Midnight(e, t), level: 0.85 },
+  gambit: { title: 'MILLIONTH SECOND GAMBIT', make: (e, t) => new FilePlayer(e.ctx, e.raw, GAMBIT, t, (at) => new Selection(e, at)), level: 0.98, file: { track: GAMBIT, level: 1 } },
 };

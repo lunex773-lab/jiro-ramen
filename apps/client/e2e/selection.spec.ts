@@ -606,3 +606,49 @@ test('SELECTION POKER の店舗の卓: 調べられなかったらやり直せ�
     await shot(page, `sp-store-fx-${win ? 'win' : 'lose'}`);
   }
 });
+
+test('SELECTION POKER の曲（オーナーが作った曲。2026-12-22）: 本物のファイルが読め、つなぎ目で同じ音が重なり、途切れず、音割れしない', async ({ page }) => {
+  await page.goto('/');
+  const r = await page.evaluate(async () => {
+    const load = (p: string) => import(/* @vite-ignore */ p);
+    const { GAMBIT } = (await load('/src/audio/bgm/tracks.ts')) as any;
+    const { renderBgm } = (await load('/src/audio/bgm/engine.ts')) as any;
+    const sr = 44100;
+    const ctx = new OfflineAudioContext(2, sr, sr);
+    const bufs: AudioBuffer[] = await Promise.all(GAMBIT.urls.map(async (u: string) => ctx.decodeAudioData(await (await fetch(u)).arrayBuffer())));
+    // となりのファイルの余分（前後 0.1 秒ずつ）に、同じ音が同じ時刻で入っている（相関 1 に近い）
+    const same = bufs.slice(1).map((b, i) => {
+      const x = bufs[i]!.getChannelData(0).subarray(sr * 16, sr * 16.19);
+      const y = b.getChannelData(0).subarray(0, sr * 0.19);
+      let xy = 0;
+      let xx = 0;
+      let yy = 0;
+      for (let k = 0; k < y.length; k++) {
+        xy += x[k]! * y[k]!;
+        xx += x[k]! * x[k]!;
+        yy += y[k]! * y[k]!;
+      }
+      return xy / Math.sqrt(xx * yy);
+    });
+    // 本番と同じ道（音量・出口）で描く: 0.1 秒ごとの大きさと、いちばん大きな値
+    const out: AudioBuffer = await renderBgm('gambit', 36);
+    const d = out.getChannelData(0);
+    let peak = 0;
+    for (const v of d) peak = Math.max(peak, Math.abs(v));
+    const rms: number[] = [];
+    for (let i = Math.floor(sr * 0.3); i + 4410 <= d.length; i += 4410) {
+      let s = 0;
+      for (let k = i; k < i + 4410; k++) s += d[k]! * d[k]!;
+      rms.push(Math.sqrt(s / 4410));
+    }
+    return { n: bufs.length, secs: bufs.map((b) => b.duration), same, peak, min: Math.min(...rms), avg: rms.reduce((a, b) => a + b, 0) / rms.length };
+  });
+  expect(r.n).toBe(11);
+  for (const s of r.secs.slice(0, -1)) expect(s).toBeGreaterThan(16.12);
+  for (const c of r.same) expect(c).toBeGreaterThan(0.98);
+  expect(r.peak).toBeGreaterThan(0.2);
+  expect(r.peak).toBeLessThan(0.98);
+  // いちばん静かな所は 25.5 秒の、曲にもとからある間（0.0085。もとの曲を同じ音量にした値と同じ）。途切れると 0 になる
+  expect(r.min).toBeGreaterThan(0.006);
+  expect(r.avg).toBeGreaterThan(0.05);
+});

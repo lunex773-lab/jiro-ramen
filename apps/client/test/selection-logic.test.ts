@@ -175,8 +175,8 @@ describe('SELECTION POKER の画面の計算', () => {
     expect(spCues(w0, w1).some((c) => c.id === 'knock')).toBe(false);
   });
 
-  it('曲: 座っている間は THE SELECTION（専用の曲が届くまで）', () => {
-    expect(bgmSpaceFor('grand', 'selection')).toBe('selection');
+  it('曲: 座っている間・観戦している間は、オーナーが作った専用の曲', () => {
+    expect(bgmSpaceFor('grand', 'selection')).toBe('gambit');
   });
 });
 
