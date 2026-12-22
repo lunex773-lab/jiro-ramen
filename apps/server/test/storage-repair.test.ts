@@ -9,9 +9,12 @@ import { describe, expect, it } from 'vitest';
 import { decodeCheckpoint, encodeCheckpoint, repairSplit, splitText } from '../src/checkpoint';
 import type { MarketRoom } from '../src/market';
 import { callJson, newPlayer } from './helpers';
+import { toV1, v1Blob, V1_CHUNK } from './v1-format';
 
 type Room = {
   market: MarketState | null;
+  meta: unknown;
+  cids: Map<string, { entries(): unknown }>;
   corrupt: boolean;
   dirtyCompanies: Set<string>;
   ctx: DurableObjectState;
@@ -19,7 +22,8 @@ type Room = {
   load(): void;
 };
 
-const CHUNK = 64 * 1024;
+/** 今の形（v2）の断片の大きさ */
+const CHUNK = 512 * 1024;
 /** 化けた文字（U+FFFD） */
 const BAD = String.fromCharCode(0xfffd);
 
@@ -30,8 +34,8 @@ async function newMarket(name: string) {
   return { a, marketId: r.body.marketId, stub: env.MARKETS.get(env.MARKETS.idFromName(r.body.marketId)) };
 }
 
-/** JSON にしたとき、64K の区切りがちょうど 🔥 の真ん中に来る文字列（先頭の " を 1 文字と数える） */
-const straddling = () => `${'a'.repeat(CHUNK - 2)}🔥${'b'.repeat(200)}`;
+/** JSON にしたとき、断片の区切りがちょうど 🔥 の真ん中に来る文字列（先頭の " を 1 文字と数える） */
+const straddling = (chunk = CHUNK) => `${'a'.repeat(chunk - 2)}🔥${'b'.repeat(200)}`;
 
 describe('保存の断片の区切り', () => {
   it('splitText は絵文字の途中で切らず、つなげると元に戻る', () => {
@@ -62,46 +66,37 @@ describe('保存の断片の区切り', () => {
     });
   });
 
-  it('前の版で区切りの絵文字が化けた市場も開ける（その 1 文字だけ「〓」になる）。読んだあとは正しく保存し直す', async () => {
+  it('前の版（保存の形 v1）で区切りの絵文字が化けた市場も開ける（その 1 文字だけ「〓」になる）。読んだあとは新しい形に正しく保存し直す', async () => {
     const { a, marketId, stub } = await newMarket('化けた');
     await runInDurableObject(stub, async (x: MarketRoom) => {
       const room = x as unknown as Room;
       const c = playerCompany(room.market!, a.playerId)!;
-      (c.state as unknown as Record<string, unknown>).zzNote = straddling();
-      room.dirtyCompanies.add(c.id);
-      room.save();
+      (c.state as unknown as Record<string, unknown>).zzNote = straddling(V1_CHUNK);
+      toV1(room);
       // 前の版の保存を再現する: 同じ中身を、ペアの途中で切った断片で書き直す（SQLite が片割れを化けさせる）
       const sql = room.ctx.storage.sql;
       const key = `cs:${c.id}:zzNote`;
-      const text = JSON.stringify(straddling());
+      const text = JSON.stringify(straddling(V1_CHUNK));
       const old: string[] = [];
-      for (let i = 0; i < text.length; i += CHUNK) old.push(text.slice(i, i + CHUNK));
-      room.ctx.storage.transactionSync(() => {
-        sql.exec('DELETE FROM chunks WHERE key = ?', key);
-        old.forEach((d, i) => sql.exec('INSERT INTO chunks (key, idx, data) VALUES (?, ?, ?)', key, i, d));
-        sql.exec('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', `blob:${key}`, JSON.stringify({ n: old.length, sum: checksum(text), length: text.length }));
-      });
+      for (let i = 0; i < text.length; i += V1_CHUNK) old.push(text.slice(i, i + V1_CHUNK));
+      v1Blob(sql, key, text, old);
       const rows = sql.exec<{ data: string }>('SELECT data FROM chunks WHERE key = ? ORDER BY idx', key).toArray();
       // 化けている（前の版で開けなくなっていた形）
       expect(rows[0]!.data.endsWith(BAD)).toBe(true);
       expect(rows[1]!.data.startsWith(BAD)).toBe(true);
       expect(checksum(rows.map((r) => r.data).join(''))).not.toBe(checksum(text));
+      const note = () => (playerCompany(room.market!, a.playerId)!.state as unknown as Record<string, unknown>).zzNote as string;
+      const want = `${'a'.repeat(V1_CHUNK - 2)}〓${'b'.repeat(200)}`;
       room.load();
       expect(room.corrupt).toBe(false);
       // 化けた絵文字 1 文字だけが「〓」になり、ほかはそのまま
-      const note = (playerCompany(room.market!, a.playerId)!.state as unknown as Record<string, unknown>).zzNote as string;
-      expect(note).toBe(`${'a'.repeat(CHUNK - 2)}〓${'b'.repeat(200)}`);
-      // 保存し直してある: 断片のチェックサムが合う
-      const hdr = JSON.parse(sql.exec<{ v: string }>('SELECT v FROM kv WHERE k = ?', `blob:${key}`).toArray()[0]!.v) as { sum: string };
-      const now = sql
-        .exec<{ data: string }>('SELECT data FROM chunks WHERE key = ? ORDER BY idx', key)
-        .toArray()
-        .map((r) => r.data)
-        .join('');
-      expect(checksum(now)).toBe(hdr.sum);
-      // もう一度読んでも同じ
+      expect(note()).toBe(want);
+      // 新しい形に保存し直してある: 古い表がなくても、もう一度読んで同じ
+      sql.exec('DROP TABLE kv');
+      sql.exec('DROP TABLE chunks');
       room.load();
       expect(room.corrupt).toBe(false);
+      expect(note()).toBe(want);
     });
     // 市場の画面を開ける
     const v = await callJson<{ mine: { state: { money: number } } | null }>(`/api/v1/market/${marketId}`, { token: a.token });
@@ -117,7 +112,7 @@ describe('保存の断片の区切り', () => {
       (c.state as unknown as Record<string, unknown>).zzNote = 'z'.repeat(5000);
       room.dirtyCompanies.add(c.id);
       room.save();
-      room.ctx.storage.sql.exec("UPDATE chunks SET data = replace(data, 'zzz', 'zzy') WHERE key = ?", `cs:${c.id}:zzNote`);
+      room.ctx.storage.sql.exec("UPDATE store2 SET d = replace(d, 'zzz', 'zzy') WHERE k = ?", `s:${c.id}:`);
       room.load();
       expect(room.corrupt).toBe(true);
     });

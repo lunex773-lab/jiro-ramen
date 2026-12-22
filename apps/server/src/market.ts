@@ -7,8 +7,8 @@
 // 要求が来たときにも同期が残っていれば先に進める（アラームが遅れても、時計はサーバーの時刻だけで決まる）。
 // Durable Object は要求を1つずつ処理するので、同じ日を二度計算しない（D1 への書き込みを待つ間も、同期の状態で操作を断る）。
 //
-// 保存: 市場の共通部分（企業の状態を除く）と、企業ごとの状態を、それぞれ固定長の断片に分けて SQLite に保存する。
-// 変わった部分だけを書く（日の確定では、その企業と共通部分だけ）。読み込むときはチェックサムで確かめる。
+// 保存: 市場の項目・企業ごとの記録・企業ごとの状態を、それぞれ別の行にして SQLite に保存する（形 v2。CHUNK_CHARS の説明）。
+// 変わった行だけを書く。読み込むときはチェックサムで確かめる。
 
 import { DurableObject } from 'cloudflare:workers';
 import {
@@ -94,15 +94,23 @@ import { ensureSchema } from './schema';
 import { isObj, log, safeJsonParse } from './util';
 import { audit } from './audit';
 
-const CHUNK_CHARS = 64 * 1024;
 /**
- * 会社の状態のうち、これより大きい項目は別に保存する（2026-12-02: 無料枠の書き込み行数を抑える）。
- * 前は会社の状態をまるごと 1 つの断片の列にして、保存のたびに全部消して書き直していた（地下の札の延長・カジノの 1 回の賭けでも）。
- * 今は項目ごとに分け、小さい項目はまとめて 1 つにし、変わった断片だけを書き直す
+ * 保存の形 v2（2026-12-22: 無料枠の書き込み行数。docs/CLOUDFLARE_OPTIMIZATION_PLAN.md）。
+ * 無料枠は大きさに関係なく 1 行を 1 と数える（アカウント全体で 1 日 10 万行）。前の形（v1）は 64K 文字の断片と塊ごとの見出しの行で、
+ * 市場の共通部分（全社の記録。約 1.5MB）を保存のたびにほぼ全部書き直していた（日の始めだけで 25 行）。
+ * v2 は 1 行に見出しと最初の断片を入れ、断片は最大 512K 文字（UTF-8 で最大 1.5MB。1 行の上限 2MB の中）。
+ * 共通部分は市場の項目と会社ごとの記録（1 社 1 行）に分け、変わった行だけを書く
  */
-const BIG_FIELD_CHARS = 4096;
+const CHUNK_CHARS = 512 * 1024;
+/** この長さ以上の項目は別の行にする（短い項目はまとめて 1 行） */
+const BIG_FIELD_CHARS = 64 * 1024;
+/** 2 つ目からの断片の行のキー: 塊のキー＋CONT＋番号（範囲で読む・消すときの上限は CONT_END） */
+const CONT = '\u0001';
+const CONT_END = '\u0002';
 /** 断片の目印（同じ中身かどうかを見る） */
 const chunkSig = (c: string) => `${checksum(c)}:${c.length}`;
+type Row2 = { k: string; h: string; d: string };
+type Rows = Map<string, Row2>;
 /** 同期の集計を D1 に書けなかったときに、やり直すまでの時間 */
 const RETRY_MS = 60_000;
 /**
@@ -151,12 +159,6 @@ async function bodyText(req: Request): Promise<string | Response> {
   }
 }
 
-/**
- * 企業の状態と株式・探偵の記録を除いた市場（共通部分として保存する形）。株式は別の塊（'stocks'）、探偵の報告と店の秘匿は 'intel'、
- * 緑色の魔人の工作の依頼は 'sabotage' に保存する
- */
-type MarketShell = Omit<MarketState, 'companies' | 'stocks' | 'intel' | 'sabotage'> & { companies: Omit<MarketCompany, 'state'>[] };
-
 export class MarketRoom extends DurableObject<Env> {
   private sql: SqlStorage;
   meta: MarketMeta | null = null;
@@ -174,14 +176,16 @@ export class MarketRoom extends DurableObject<Env> {
   skewMs = 0;
   /** テスト用: この DO が書いた行の数（無料枠の書き込み行数の確かめ） */
   rowsWritten = 0;
-  /** 保存してある断片の目印（キーごと）。同じ断片は書き直さない。トランザクションが失敗したら捨てる */
+  /** 保存してある塊の目印（見出しと、2 つ目からの断片）。同じものは書き直さない。トランザクションが失敗したら捨てる */
   private stored = new Map<string, { hdr: string; sums: string[] }>();
-  /** kv に書いてある値（同じ値は書き直さない） */
-  private kvCache = new Map<string, string>();
-  /** 古い形（状態をまるごと 1 つ）で保存してある会社。次に保存するとき項目ごとの形にして、古い方を消す */
-  private legacyCompanies = new Set<string>();
-  /** 前の版の区切りで絵文字が化けていた断片（読んだあと、正しく保存し直す） */
-  private repaired = new Set<string>();
+  /** 項目ごとに分けた塊の、別の行にしてある長い項目 */
+  private bigKeys = new Map<string, string[]>();
+  /** 最後に保存した会社の状態の版 */
+  private savedVersions = new Map<string, number>();
+  /** store2 の表がある */
+  private hasTable = false;
+  /** 古い形（v1）から読んだ市場で、まだ新しい形に書き写していない */
+  private fromV1 = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -195,126 +199,127 @@ export class MarketRoom extends DurableObject<Env> {
     return Date.now() + this.skewMs;
   }
 
-  // ───────────────────────── 保存 ─────────────────────────
+  // ───────────────────────── 保存（v2: store2 の表。1 行 = キー・見出し・断片） ─────────────────────────
+  //
+  // キー: meta / m:（市場の短い項目）・m:<項目>（長い項目）/ c:<会社>（会社の記録。状態を除く）/
+  //       s:<会社>:（会社の状態の短い項目）・s:<会社>:<項目>（長い項目）/ cp:<会社>（途中のセーブ）/ x:<人>（操作の重複を防ぐ記録）/
+  //       stocks・stockLog・stockCandles / intel / sabotage
 
   private load(): void {
-    this.sql.exec('CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)');
-    this.sql.exec('CREATE TABLE IF NOT EXISTS chunks (key TEXT NOT NULL, idx INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (key, idx))');
     this.corrupt = false;
     this.market = null;
+    this.meta = null;
+    this.fromV1 = false;
+    this.cids = new Map();
+    this.dirtyCompanies.clear();
+    this.forget();
+    this.hasTable = this.tableExists('store2');
+    if (this.hasTable && this.sql.exec('SELECT 1 FROM store2 WHERE k = ?', 'meta').toArray().length > 0) this.loadV2();
+    // 古い形（v1）。読めたら新しい形に書き写す（古い表は消さない）
+    else if (this.tableExists('kv')) this.loadV1();
+  }
+
+  private tableExists(name: string): boolean {
+    return this.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", name).toArray().length > 0;
+  }
+
+  /** 覚えている「保存してある中身の目印」を捨てる（次は全部書き直す） */
+  private forget(): void {
     this.stored.clear();
-    this.kvCache.clear();
-    this.legacyCompanies.clear();
-    this.repaired.clear();
-    const m = this.kvGet('meta');
-    this.meta = m ? (JSON.parse(m) as MarketMeta) : null;
-    if (!this.meta) return;
-    // 古い形（市場をまるごと1つの断片の列に保存していた）
-    if (this.kvGet('market') !== null) {
-      this.loadLegacy();
-      return;
-    }
-    const shellText = this.readBlob('shell');
-    if (shellText === null) return;
-    const shell = safeJsonParse(shellText);
-    if (!isObj(shell) || shell.schema !== MARKET_SCHEMA || !Array.isArray(shell.companies)) {
+    this.bigKeys.clear();
+    this.savedVersions.clear();
+  }
+
+  private loadV2(): void {
+    const meta = this.parse(this.readBlob('meta'));
+    if (!isObj(meta)) {
       this.fail('market_bad_format');
       return;
     }
+    this.meta = meta as unknown as MarketMeta;
+    const top = this.readObj('m:', this.range('m:', 'm;'));
+    if (!top || top.schema !== MARKET_SCHEMA || !Array.isArray(top.companies)) {
+      this.fail('market_bad_format');
+      return;
+    }
+    const metas = this.range('c:', 'c;');
     const companies: MarketCompany[] = [];
-    for (const c of shell.companies as Omit<MarketCompany, 'state'>[]) {
-      const state = this.readCompany(c.id);
-      if (!isObj(state)) {
+    for (const id of top.companies as string[]) {
+      const c = this.parse(this.assemble(`c:${id}`, metas));
+      // 会社ごとに読む（全社の文字列を一度に持たない: メモリ）
+      const state = this.readObj(`s:${id}:`, this.range(`s:${id}:`, `s:${id};`));
+      if (!isObj(c) || !state) {
         this.fail('market_company_corrupt');
         return;
       }
-      companies.push({ ...c, state: state as unknown as GameState });
+      companies.push({ ...c, state } as unknown as MarketCompany);
     }
-    this.market = { ...(shell as unknown as MarketShell), companies } as MarketState;
-    // 株式（docs/STOCK_PLAN.md）。古い市場にはない（要求のときに ensureStocks で作る）
-    // 株式は 3 つの塊: 'stocks'（銘柄・注文・投資家。注文のたびに変わる）・'stockLog'（約定・出来事）・'stockCandles'（日足。成立のときだけ変わる）
-    const stocksText = this.readBlob('stocks');
-    if (stocksText !== null) {
-      const sm = safeJsonParse(stocksText);
-      const logText = this.readBlob('stockLog');
-      const lg = logText === null ? {} : safeJsonParse(logText);
-      const cdText = this.readBlob('stockCandles');
-      const cd = cdText === null ? null : safeJsonParse(cdText);
-      if (!isObj(sm) || !isObj(lg) || (cd !== null && !isObj(cd))) {
-        this.fail('market_stocks_corrupt');
-        return;
-      }
-      // 前の版（1 つの塊）なら、そのまま
-      if (isObj(lg) && Array.isArray(lg.trades)) sm.trades = lg.trades;
-      if (isObj(lg) && Array.isArray(lg.events)) sm.events = lg.events;
-      if (cd) sm.candles = cd;
-      this.market.stocks = orderStockKeys(sm as unknown as StockMarket);
-    }
-    // 探偵の報告と店の秘匿の契約（統合修正 v2.0 VIP-001〜003）。古い市場にはない（初めて頼んだときに作る）
-    const intelText = this.readBlob('intel');
-    if (intelText !== null) {
-      const ib = safeJsonParse(intelText);
-      if (!isObj(ib) || !Array.isArray(ib.reports) || !Array.isArray(ib.hides)) {
-        this.fail('market_intel_corrupt');
-        return;
-      }
-      this.market.intel = ib as unknown as IntelBook;
-    }
-    // 緑色の魔人の工作の依頼（統合修正 v2.0 VIP-005・006）。古い市場にはない（初めて頼んだときに作る）
-    const sabText = this.readBlob('sabotage');
-    if (sabText !== null) {
-      const sb = safeJsonParse(sabText);
-      if (!isObj(sb) || !Array.isArray(sb.jobs) || !isObj(sb.robbed)) {
-        this.fail('market_sabotage_corrupt');
-        return;
-      }
-      this.market.sabotage = sb as unknown as SabotageBook;
-    }
-    const cids = this.readBlob('cids');
-    const raw = cids === null ? {} : safeJsonParse(cids);
-    this.cids = new Map(Object.entries(isObj(raw) ? raw : {}).map(([k, v]) => [k, RidCache.from(v, 100)]));
-    // 化けていた断片があった: 読めたので、正しく保存し直す（会社の断片なら、その会社を書き直す）
-    if (this.repaired.size > 0) {
-      for (const c of this.market.companies) {
-        if ([...this.repaired].some((k) => k === `company:${c.id}` || k.startsWith(`cs:${c.id}:`))) this.dirtyCompanies.add(c.id);
-      }
-      log('warn', 'market_repaired', { marketId: this.meta?.marketId, keys: [...this.repaired] });
-      this.save();
-      this.repaired.clear();
-    }
+    const market = { ...top, companies } as unknown as MarketState;
+    if (!this.loadBooks(market, (k) => this.readBlob(k))) return;
+    const x = this.range('x:', 'x;');
+    for (const k of x.keys()) if (!k.includes(CONT)) this.cids.set(k.slice(2), RidCache.from(this.parse(this.assemble(k, x)), 100));
+    this.market = market;
+    for (const c of companies) this.savedVersions.set(c.id, c.progress.stateVersion);
   }
 
-  /** 古い形の市場（schema 1）を読み、新しい形にして保存し直す（データは消さない） */
-  private loadLegacy(): void {
-    const h = JSON.parse(this.kvGet('market')!) as { n: number; sum: string; length: number };
-    const rows = this.sql.exec<{ idx: number; data: string }>("SELECT idx, data FROM market_chunks ORDER BY idx").toArray();
-    const text = rows.map((r) => r.data).join('');
-    if (rows.length !== h.n || text.length !== h.length || checksum(text) !== h.sum) {
-      this.fail('market_corrupt');
-      return;
+  /** 株式・探偵・魔人の記録を読んで市場に付ける（ない市場はそのまま。壊れていれば false） */
+  private loadBooks(market: MarketState, read: (key: string) => string | null | undefined): boolean {
+    // 株式（docs/STOCK_PLAN.md）は 3 つの塊: 'stocks'（銘柄・注文・投資家。注文のたびに変わる）・'stockLog'（約定・出来事）・
+    // 'stockCandles'（日足。成立のときだけ変わる）。古い市場にはない（要求のときに ensureStocks で作る）
+    const stocksText = read('stocks');
+    if (stocksText !== undefined) {
+      const sm = this.parse(stocksText);
+      const logText = read('stockLog');
+      const lg = logText === undefined ? {} : this.parse(logText);
+      const cdText = read('stockCandles');
+      const cd = cdText === undefined ? null : this.parse(cdText);
+      if (!isObj(sm) || !isObj(lg) || (cdText !== undefined && !isObj(cd))) {
+        this.fail('market_stocks_corrupt');
+        return false;
+      }
+      // 前の版（1 つの塊）なら、そのまま
+      if (Array.isArray(lg.trades)) sm.trades = lg.trades;
+      if (Array.isArray(lg.events)) sm.events = lg.events;
+      if (cd) sm.candles = cd;
+      market.stocks = orderStockKeys(sm as unknown as StockMarket);
     }
-    const raw = safeJsonParse(text);
-    const m = isObj(raw) && isObj(raw.market) ? migrateMarket(raw.market as Record<string, unknown>, this.now()) : null;
-    if (!m) {
-      this.fail('market_bad_format');
-      return;
+    // 探偵の報告と店の秘匿の契約（統合修正 v2.0 VIP-001〜003）。初めて頼んだときに作る
+    const intelText = read('intel');
+    if (intelText !== undefined) {
+      const ib = this.parse(intelText);
+      if (!isObj(ib) || !Array.isArray(ib.reports) || !Array.isArray(ib.hides)) {
+        this.fail('market_intel_corrupt');
+        return false;
+      }
+      market.intel = ib as unknown as IntelBook;
     }
-    this.market = m;
-    this.cids = new Map(Object.entries(isObj(raw) && isObj(raw.cids) ? raw.cids : {}).map(([k, v]) => [k, RidCache.from(v, 100)]));
-    this.markAll();
-    this.save();
-    this.tx(() => {
-      this.exec("DELETE FROM kv WHERE k = 'market'");
-      this.exec('DROP TABLE IF EXISTS market_chunks');
-    });
-    this.kvCache.delete('market');
-    log('info', 'market_migrated', { marketId: this.meta?.marketId });
+    // 緑色の魔人の工作の依頼（統合修正 v2.0 VIP-005・006）。初めて頼んだときに作る
+    const sabText = read('sabotage');
+    if (sabText !== undefined) {
+      const sb = this.parse(sabText);
+      if (!isObj(sb) || !Array.isArray(sb.jobs) || !isObj(sb.robbed)) {
+        this.fail('market_sabotage_corrupt');
+        return false;
+      }
+      market.sabotage = sb as unknown as SabotageBook;
+    }
+    return true;
   }
 
   private fail(kind: string): void {
     this.corrupt = true;
     this.market = null;
     log('error', kind, { marketId: this.meta?.marketId });
+  }
+
+  /** JSON を読む（読めなければ null） */
+  private parse(text: string | null | undefined): unknown {
+    if (text === null || text === undefined) return null;
+    try {
+      return safeJsonParse(text);
+    } catch {
+      return null;
+    }
   }
 
   /** 書き込みの SQL（書いた行の数を数える） */
@@ -329,123 +334,107 @@ export class MarketRoom extends DurableObject<Env> {
     try {
       this.ctx.storage.transactionSync(fn);
     } catch (e) {
-      this.stored.clear();
-      this.kvCache.clear();
+      this.forget();
       throw e;
     }
   }
 
-  private kvGet(k: string): string | null {
-    const row = this.sql.exec<{ v: string }>('SELECT v FROM kv WHERE k = ?', k).toArray()[0];
-    if (row) this.kvCache.set(k, row.v);
-    return row ? row.v : null;
+  /** キーが lo 以上 hi 未満の行 */
+  private range(lo: string, hi: string): Rows {
+    const out: Rows = new Map();
+    for (const r of this.sql.exec<Row2>('SELECT k, h, d FROM store2 WHERE k >= ? AND k < ?', lo, hi)) out.set(r.k, r);
+    return out;
   }
 
-  private kvPut(k: string, v: string): void {
-    if (this.kvCache.get(k) === v) return;
-    this.exec('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', k, v);
-    this.kvCache.set(k, v);
+  /** 1 つの塊を読む（なければ undefined、壊れていれば null） */
+  private readBlob(key: string): string | null | undefined {
+    const head = this.sql.exec<Row2>('SELECT k, h, d FROM store2 WHERE k = ?', key).toArray()[0];
+    if (!head) return undefined;
+    const rows = (this.parse(head.h) as { n?: number } | null)?.n === 1 ? (new Map() as Rows) : this.range(key + CONT, key + CONT_END);
+    rows.set(key, head);
+    return this.assemble(key, rows);
   }
 
-  /** 断片に分けた値を読む（チェックサムが合わなければ null） */
-  private readBlob(key: string): string | null {
-    const h = this.kvGet(`blob:${key}`);
-    if (!h) return null;
-    const hdr = JSON.parse(h) as { n: number; sum: string; length: number };
-    const rows = this.sql.exec<{ data: string }>('SELECT data FROM chunks WHERE key = ? ORDER BY idx', key).toArray();
-    const text = rows.map((r) => r.data).join('');
-    if (rows.length !== hdr.n) return null;
-    if (text.length !== hdr.length || checksum(text) !== hdr.sum) {
-      // 前の版の区切りで絵文字が化けただけなら直して読む（化けたのはその 1 文字だけ）。目印は覚えず、次の保存で全部書き直す
-      const fixed = repairSplit(rows.map((r) => r.data), hdr.length);
-      if (fixed === null) return null;
-      this.repaired.add(key);
-      log('warn', 'blob_repaired', { marketId: this.meta?.marketId, key });
-      return fixed;
+  /** 読んだ行から塊を組み立て、長さとチェックサムを確かめる（ない・合わないなら null） */
+  private assemble(key: string, rows: Rows): string | null {
+    const head = rows.get(key);
+    const hdr = head ? this.parse(head.h) : null;
+    if (!head || !isObj(hdr) || typeof hdr.n !== 'number') return null;
+    const parts = [head.d];
+    for (let i = 1; i < hdr.n; i++) {
+      const r = rows.get(`${key}${CONT}${i}`);
+      if (!r) return null;
+      parts.push(r.d);
     }
-    this.stored.set(key, { hdr: h, sums: rows.map((r) => chunkSig(r.data)) });
+    const text = parts.length === 1 ? head.d : parts.join('');
+    if (text.length !== hdr.len || checksum(text) !== hdr.sum) return null;
+    this.stored.set(key, { hdr: head.h, sums: parts.map((p, i) => (i === 0 ? '' : chunkSig(p))) });
     return text;
   }
 
-  /** 断片に分けて書く。前と同じ中身なら書かない。前に書いた断片のうち、変わったものだけを書き直す */
+  private put(k: string, h: string, d: string): void {
+    this.exec('INSERT INTO store2 (k, h, d) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET h = excluded.h, d = excluded.d', k, h, d);
+  }
+
+  /** 塊を書く。前と同じ中身なら書かない。長い塊は、変わった断片だけ（最初の断片は見出しと同じ行なので、変われば必ず書く） */
   private writeBlob(key: string, text: string): void {
     // 絵文字（サロゲートペア）の途中では切らない（切ると保存で化け、読み直せなくなる）
-    const chunks = splitText(text, CHUNK_CHARS);
-    const hdr = JSON.stringify({ n: chunks.length, sum: checksum(text), length: text.length });
+    const chunks = text === '' ? [''] : splitText(text, CHUNK_CHARS);
+    const hdr = JSON.stringify({ n: chunks.length, len: text.length, sum: checksum(text) });
     const prev = this.stored.get(key);
     if (prev && prev.hdr === hdr) return;
-    const sums = chunks.map(chunkSig);
-    if (!prev) {
-      // 何が書いてあるかわからない: 全部書き直す
-      this.exec('DELETE FROM chunks WHERE key = ?', key);
-      chunks.forEach((c, i) => this.exec('INSERT INTO chunks (key, idx, data) VALUES (?, ?, ?)', key, i, c));
-    } else {
-      chunks.forEach((c, i) => {
-        if (i >= prev.sums.length) this.exec('INSERT INTO chunks (key, idx, data) VALUES (?, ?, ?)', key, i, c);
-        else if (prev.sums[i] !== sums[i]) this.exec('UPDATE chunks SET data = ? WHERE key = ? AND idx = ?', c, key, i);
-      });
-      if (prev.sums.length > chunks.length) this.exec('DELETE FROM chunks WHERE key = ? AND idx >= ?', key, chunks.length);
-    }
-    this.kvPut(`blob:${key}`, hdr);
+    const sums = chunks.map((c, i) => (i === 0 ? '' : chunkSig(c)));
+    // 何が書いてあるかわからない: 続きの断片が残っていれば消してから書く
+    if (!prev) this.exec('DELETE FROM store2 WHERE k > ? AND k < ?', key + CONT, key + CONT_END);
+    this.put(key, hdr, chunks[0]!);
+    for (let i = 1; i < chunks.length; i++) if (prev?.sums[i] !== sums[i]) this.put(`${key}${CONT}${i}`, '', chunks[i]!);
+    for (let i = chunks.length; i < (prev?.sums.length ?? 0); i++) this.exec('DELETE FROM store2 WHERE k = ?', `${key}${CONT}${i}`);
     this.stored.set(key, { hdr, sums });
   }
 
   private deleteBlob(key: string): void {
-    this.exec('DELETE FROM chunks WHERE key = ?', key);
-    this.exec('DELETE FROM kv WHERE k = ?', `blob:${key}`);
+    this.exec('DELETE FROM store2 WHERE k = ?', key);
+    this.exec('DELETE FROM store2 WHERE k > ? AND k < ?', key + CONT, key + CONT_END);
     this.stored.delete(key);
-    this.kvCache.delete(`blob:${key}`);
   }
 
-  /** 会社の状態を読む（項目ごとの形。なければ古い形）。壊れていれば null */
-  private readCompany(id: string): Record<string, unknown> | null {
-    const man = this.kvGet(`cs:${id}`);
-    if (man === null) {
-      const st = this.readBlob(`company:${id}`);
-      const state = st === null ? null : safeJsonParse(st);
-      if (isObj(state)) this.legacyCompanies.add(id);
-      return isObj(state) ? state : null;
-    }
-    const m = safeJsonParse(man);
-    if (!isObj(m) || !Array.isArray(m.order) || !Array.isArray(m.big)) return null;
-    const smallText = this.readBlob(`cs:${id}:`);
-    const small = smallText === null ? null : safeJsonParse(smallText);
-    if (!isObj(small)) return null;
-    const big = new Set(m.big as string[]);
+  /** 項目ごとに分けた塊を読む（壊れていれば null）。項目は保存したときと同じ順に並べる（JSON にしたときに同じ文字列になるように） */
+  private readObj(prefix: string, rows: Rows): Record<string, unknown> | null {
+    const o = this.parse(this.assemble(prefix, rows));
+    if (!isObj(o) || !Array.isArray(o.o) || !Array.isArray(o.b) || !isObj(o.v)) return null;
+    const big = new Set(o.b as string[]);
     const out: Record<string, unknown> = {};
-    // 保存したときと同じ順に並べる（まるごと JSON にしたときに同じ文字列になるように）
-    for (const k of m.order as string[]) {
-      if (big.has(k)) {
-        const t = this.readBlob(`cs:${id}:${k}`);
-        if (t === null) return null;
-        out[k] = safeJsonParse(t);
-      } else out[k] = small[k];
+    for (const k of o.o as string[]) {
+      if (!big.has(k)) {
+        out[k] = o.v[k];
+        continue;
+      }
+      const t = this.assemble(prefix + k, rows);
+      if (t === null) return null;
+      out[k] = this.parse(t);
     }
+    this.bigKeys.set(prefix, [...big]);
     return out;
   }
 
-  /** 会社の状態を項目ごとに書く（大きい項目は 1 つずつ、小さい項目はまとめて 1 つ。変わった断片だけ書き直す） */
-  private writeCompany(c: MarketCompany): void {
-    const st = c.state as unknown as Record<string, unknown>;
+  /** 項目ごとに分けて書く（長い項目は 1 つずつ、短い項目はまとめて 1 つ。変わった行だけ） */
+  private writeObj(prefix: string, entries: [string, unknown][]): void {
     const order: string[] = [];
     const big: string[] = [];
     const small: string[] = [];
-    for (const k of Object.keys(st)) {
-      const t = JSON.stringify(st[k]);
+    for (const [k, v] of entries) {
+      const t = JSON.stringify(v) as string | undefined;
       if (t === undefined) continue;
       order.push(k);
       if (t.length >= BIG_FIELD_CHARS) {
         big.push(k);
-        this.writeBlob(`cs:${c.id}:${k}`, t);
+        this.writeBlob(prefix + k, t);
       } else small.push(`${JSON.stringify(k)}:${t}`);
     }
-    this.writeBlob(`cs:${c.id}:`, `{${small.join(',')}}`);
-    // 前は大きかったが小さくなった（またはなくなった）項目の断片は消す
-    const prevText = this.kvCache.get(`cs:${c.id}`);
-    const prev = prevText === undefined ? null : safeJsonParse(prevText);
-    if (isObj(prev) && Array.isArray(prev.big)) for (const k of prev.big as string[]) if (!big.includes(k)) this.deleteBlob(`cs:${c.id}:${k}`);
-    this.kvPut(`cs:${c.id}`, JSON.stringify({ order, big }));
-    if (this.legacyCompanies.delete(c.id)) this.deleteBlob(`company:${c.id}`);
+    this.writeBlob(prefix, `{"o":${JSON.stringify(order)},"b":${JSON.stringify(big)},"v":{${small.join(',')}}}`);
+    // 前は長かったが短くなった（またはなくなった）項目の行は消す
+    for (const k of this.bigKeys.get(prefix) ?? []) if (!big.includes(k)) this.deleteBlob(prefix + k);
+    this.bigKeys.set(prefix, big);
   }
 
   private markAll(): void {
@@ -466,42 +455,165 @@ export class MarketRoom extends DurableObject<Env> {
     for (const c of this.market?.companies ?? []) if (before.get(c.id) !== c.progress.stateVersion) this.dirtyCompanies.add(c.id);
   }
 
-  /** 変わった部分を1つのトランザクションで保存する */
-  private save(): void {
+  /**
+   * 変わった部分を 1 つのトランザクションで保存する。会社の状態は、印を付けた会社と、最後に保存したときから版が変わった会社だけ
+   * （0 時の計算で全社を文字列にしない）。extra は同じトランザクションで書くもの（途中のセーブの中身）
+   */
+  private save(extra?: () => void): void {
     if (!this.market || !this.meta || this.destroyed) return;
     const m = this.market;
-    // サーバーが会社の状態を動かした差分の記録（m.journals。company-money.ts）は共通部分の最後に入る。差分を足すと会社の版も変わるので
-    // 共通部分はどのみち書き直す。最後に足すので、書き直す断片は増えない（別の塊にすると、お金を動かすたびに 2〜3 行増えた）
-    // 探偵の報告・店の秘匿（統合修正 v2.0 VIP-001〜003）も別の塊（頼んだときだけ変わる。共通部分に入れると 0 時のたびに書き直す断片が増える）
-    // 緑色の魔人の工作の依頼（統合修正 v2.0 VIP-005・006）も別の塊（頼んだとき・実行したときだけ変わる）
-    const { stocks, intel, sabotage, ...rest } = m;
-    const shell: MarketShell = { ...rest, companies: m.companies.map(({ state: _s, ...r }) => r) };
-    const shellText = JSON.stringify(shell);
-    // 株式は別の塊（変わっていなければ書かない。売買のたびに共通部分を書き直さない）。注文のたびに変わる所と、
-    // 成立のときだけ変わる所（約定・出来事・日足）を分け、注文で書き直す行を少なくする
-    let stocksText: string | null = null;
-    let stockLogText: string | null = null;
-    let candlesText: string | null = null;
-    if (stocks) {
-      const { trades, events, candles, ...core } = stocks;
-      stocksText = JSON.stringify(core);
-      stockLogText = JSON.stringify({ trades, events });
-      candlesText = JSON.stringify(candles);
-    }
-    const companies = [...this.dirtyCompanies].map((id) => m.companies.find((c) => c.id === id)).filter((c): c is MarketCompany => !!c);
+    if (this.fromV1) this.markAll();
+    for (const c of m.companies) if (this.savedVersions.get(c.id) !== c.progress.stateVersion) this.dirtyCompanies.add(c.id);
+    const dirty = m.companies.filter((c) => this.dirtyCompanies.has(c.id));
+    // 市場の項目（会社は id の並びだけ。株式・探偵・魔人は別の塊）
+    const top = Object.entries(m).filter(([k]) => k !== 'stocks' && k !== 'intel' && k !== 'sabotage');
+    const entries = top.map(([k, v]): [string, unknown] => [k, k === 'companies' ? m.companies.map((c) => c.id) : v]);
     this.tx(() => {
-      for (const c of companies) this.writeCompany(c);
-      // 共通部分（企業の進行・同期の状態・地下の札）。変わった断片だけ書き直す
-      this.writeBlob('shell', shellText);
-      if (stocksText !== null) this.writeBlob('stocks', stocksText);
-      if (stockLogText !== null) this.writeBlob('stockLog', stockLogText);
-      if (candlesText !== null) this.writeBlob('stockCandles', candlesText);
-      if (intel) this.writeBlob('intel', JSON.stringify(intel));
-      if (sabotage) this.writeBlob('sabotage', JSON.stringify(sabotage));
-      this.writeBlob('cids', JSON.stringify(Object.fromEntries([...this.cids.entries()].map(([k, c]) => [k, c.entries()]))));
-      this.kvPut('meta', JSON.stringify(this.meta));
+      if (!this.hasTable) this.exec('CREATE TABLE IF NOT EXISTS store2 (k TEXT NOT NULL PRIMARY KEY, h TEXT NOT NULL, d TEXT NOT NULL) WITHOUT ROWID');
+      if (this.fromV1) this.copyV1Checkpoints();
+      this.writeBlob('meta', JSON.stringify(this.meta));
+      this.writeObj('m:', entries);
+      for (const { state: _s, ...c } of m.companies) this.writeBlob(`c:${c.id}`, JSON.stringify(c));
+      for (const c of dirty) this.writeObj(`s:${c.id}:`, Object.entries(c.state));
+      if (m.stocks) {
+        // 注文のたびに変わる所と、成立のときだけ変わる所（約定・出来事・日足）を分ける
+        const { trades, events, candles, ...core } = m.stocks;
+        this.writeBlob('stocks', JSON.stringify(core));
+        this.writeBlob('stockLog', JSON.stringify({ trades, events }));
+        this.writeBlob('stockCandles', JSON.stringify(candles));
+      }
+      if (m.intel) this.writeBlob('intel', JSON.stringify(m.intel));
+      if (m.sabotage) this.writeBlob('sabotage', JSON.stringify(m.sabotage));
+      for (const [id, c] of this.cids) this.writeBlob(`x:${id}`, JSON.stringify(c.entries()));
+      extra?.();
     });
+    this.hasTable = true;
+    this.fromV1 = false;
+    for (const c of dirty) this.savedVersions.set(c.id, c.progress.stateVersion);
     this.dirtyCompanies.clear();
+  }
+
+  // ───────────────────────── 古い形（v1: kv と chunks の表）から読む ─────────────────────────
+  //
+  // 前の版は、市場の共通部分（'shell'）と会社の状態を 64K 文字の断片に分けて chunks に、見出しを kv に保存していた。
+  // 読んだあと新しい形に書き写す（save）。古い表は消さない（オーナーの判断 2026-12-17）。
+  // 書き写しに失敗しても（無料枠の上限など）読んだまま動かし、次の保存でもう一度書き写す
+
+  private loadV1(): void {
+    const m = this.v1Get('meta');
+    this.meta = m ? (JSON.parse(m) as MarketMeta) : null;
+    if (!this.meta) return;
+    const market = this.v1Get('market') !== null ? this.readV1Whole() : this.readV1();
+    if (!market) return;
+    this.market = market;
+    this.fromV1 = true;
+    try {
+      const w = this.rowsWritten;
+      this.save();
+      log('info', 'market_storage_v2', { marketId: this.meta.marketId, rows: this.rowsWritten - w });
+    } catch (e) {
+      log('warn', 'market_storage_v2_failed', { marketId: this.meta.marketId, error: String(e) });
+    }
+  }
+
+  private readV1(): MarketState | null {
+    const shellText = this.v1Blob('shell');
+    if (shellText === undefined) return null;
+    const shell = this.parse(shellText);
+    if (!isObj(shell) || shell.schema !== MARKET_SCHEMA || !Array.isArray(shell.companies)) {
+      this.fail('market_bad_format');
+      return null;
+    }
+    const companies: MarketCompany[] = [];
+    for (const c of shell.companies as Omit<MarketCompany, 'state'>[]) {
+      const state = this.v1Company(c.id);
+      if (!isObj(state)) {
+        this.fail('market_company_corrupt');
+        return null;
+      }
+      companies.push({ ...c, state: state as unknown as GameState });
+    }
+    const market = { ...shell, companies } as unknown as MarketState;
+    if (!this.loadBooks(market, (k) => this.v1Blob(k))) return null;
+    const cids = this.parse(this.v1Blob('cids'));
+    if (isObj(cids)) for (const [k, v] of Object.entries(cids)) this.cids.set(k, RidCache.from(v, 100));
+    return market;
+  }
+
+  /** いちばん古い形（schema 1。市場をまるごと 1 つの断片の列に保存していた） */
+  private readV1Whole(): MarketState | null {
+    const h = JSON.parse(this.v1Get('market')!) as { n: number; sum: string; length: number };
+    const rows = this.sql.exec<{ data: string }>('SELECT data FROM market_chunks ORDER BY idx').toArray();
+    const text = rows.map((r) => r.data).join('');
+    if (rows.length !== h.n || text.length !== h.length || checksum(text) !== h.sum) {
+      this.fail('market_corrupt');
+      return null;
+    }
+    const raw = this.parse(text);
+    const m = isObj(raw) && isObj(raw.market) ? migrateMarket(raw.market as Record<string, unknown>, this.now()) : null;
+    if (!m) {
+      this.fail('market_bad_format');
+      return null;
+    }
+    if (isObj(raw) && isObj(raw.cids)) for (const [k, v] of Object.entries(raw.cids)) this.cids.set(k, RidCache.from(v, 100));
+    log('info', 'market_migrated', { marketId: this.meta?.marketId });
+    return m;
+  }
+
+  private v1Get(k: string): string | null {
+    return this.sql.exec<{ v: string }>('SELECT v FROM kv WHERE k = ?', k).toArray()[0]?.v ?? null;
+  }
+
+  /** 古い形の塊（なければ undefined、壊れていれば null） */
+  private v1Blob(key: string): string | null | undefined {
+    const h = this.v1Get(`blob:${key}`);
+    if (!h) return undefined;
+    const hdr = JSON.parse(h) as { n: number; sum: string; length: number };
+    const parts = this.sql
+      .exec<{ data: string }>('SELECT data FROM chunks WHERE key = ? ORDER BY idx', key)
+      .toArray()
+      .map((r) => r.data);
+    const text = parts.join('');
+    if (parts.length !== hdr.n) return null;
+    if (text.length === hdr.length && checksum(text) === hdr.sum) return text;
+    // 前の版の区切りで絵文字が化けただけなら直して読む（化けたのはその 1 文字だけ）
+    const fixed = repairSplit(parts, hdr.length);
+    if (fixed !== null) log('warn', 'blob_repaired', { marketId: this.meta?.marketId, key });
+    return fixed;
+  }
+
+  /** 古い形の会社の状態（項目ごとの形。なければ、もっと古いまるごと 1 つの形）。壊れていれば null */
+  private v1Company(id: string): Record<string, unknown> | null {
+    const man = this.v1Get(`cs:${id}`);
+    if (man === null) {
+      const state = this.parse(this.v1Blob(`company:${id}`));
+      return isObj(state) ? state : null;
+    }
+    const m = this.parse(man);
+    const small = this.parse(this.v1Blob(`cs:${id}:`));
+    if (!isObj(m) || !Array.isArray(m.order) || !Array.isArray(m.big) || !isObj(small)) return null;
+    const big = new Set(m.big as string[]);
+    const out: Record<string, unknown> = {};
+    for (const k of m.order as string[]) {
+      if (!big.has(k)) {
+        out[k] = small[k];
+        continue;
+      }
+      const t = this.v1Blob(`cs:${id}:${k}`);
+      if (typeof t !== 'string') return null;
+      out[k] = this.parse(t);
+    }
+    return out;
+  }
+
+  /** 途中のセーブを新しい場所に写す（古い形は 2 つの場所に交互に書いていた。使えるものだけ） */
+  private copyV1Checkpoints(): void {
+    for (const c of this.market!.companies) {
+      const cp = validCheckpoint(c);
+      if (!cp) continue;
+      const text = this.v1Blob(`cp:${c.id}:${cp.slot ?? 0}`);
+      if (typeof text === 'string' && text.length === cp.length && checksum(text) === cp.sum) this.writeBlob(`cp:${c.id}`, text);
+    }
   }
 
   // ───────────────────────── 同期（0時） ─────────────────────────
@@ -537,15 +649,16 @@ export class MarketRoom extends DurableObject<Env> {
         await this.ctx.storage.setAlarm(step.until);
         return;
       }
-      // 自動営業した企業の状態は変わっている
-      this.markAll();
       if (step.status === 'more') {
+        // 自動営業した会社は版が進んでいるので、保存のときに見つかる（全社を文字列にしない: CPU）
         this.syncSteps++;
         if (this.syncSteps % SYNC_SAVE_EVERY === 0) this.save();
         await this.ctx.storage.setAlarm(Date.now());
         return;
       }
-      // ranking: 期間ごとの集計を D1 へ（同じ行を同じ値で書き直すので、二重に書いても同じ）
+      // ranking: 全社がそろった（貸し借りの精算などで、ほかの会社も変わる）。
+      // 期間ごとの集計を D1 へ（同じ行を同じ値で書き直すので、二重に書いても同じ）
+      this.markAll();
       this.save();
       try {
         await this.writePeriod(step.periodId, now);
@@ -658,9 +771,8 @@ export class MarketRoom extends DurableObject<Env> {
     this.destroyed = true;
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
-    this.stored.clear();
-    this.kvCache.clear();
-    this.legacyCompanies.clear();
+    this.forget();
+    this.hasTable = false;
     this.market = null;
     this.meta = null;
     this.cids.clear();
@@ -1051,16 +1163,18 @@ export class MarketRoom extends DurableObject<Env> {
   }
 
   /**
-   * 営業の途中のセーブ（じろ7 4）。中身は会社ごとに2つの場所へ交互に書き、書き終えてから目印（版・チェックサム）を変える。
-   * 書いている途中で止まっても、前の正しいセーブは残る（目印が指すのは前の場所のまま）。読むときはチェックサムで確かめる
+   * 営業の途中のセーブ（じろ7 4）。中身と目印（版・チェックサム）を同じトランザクションで書く。
+   * 書いている途中で止まっても、前の正しいセーブが中身も目印も残る。読むときはチェックサムで確かめる
+   * （前は 2 つの場所へ交互に書いていた。中身がほぼ全部変わるので、書く行が多かった）
    */
   private async checkpoint(req: Request, m: MarketState, playerId: string, now: number): Promise<Response> {
     const c = playerCompany(m, playerId);
     if (req.method === 'GET') {
       const cp = c ? validCheckpoint(c) : null;
       if (!c || !cp) return json({ ok: false, code: 'none', message: '続きのセーブはありません' });
-      const text = this.readBlob(`cp:${c.id}:${cp.slot ?? 0}`);
-      if (text === null || text.length !== cp.length || checksum(text) !== cp.sum) return json({ ok: false, code: 'corrupt', message: '途中のセーブが読めませんでした' });
+      // 古い形（v1）から読んで、まだ書き写せていないときは古い場所から
+      const text = this.fromV1 ? this.v1Blob(`cp:${c.id}:${cp.slot ?? 0}`) : this.readBlob(`cp:${c.id}`);
+      if (typeof text !== 'string' || text.length !== cp.length || checksum(text) !== cp.sum) return json({ ok: false, code: 'corrupt', message: '途中のセーブが読めませんでした' });
       return json({ ok: true, meta: cp, stateText: text });
     }
     if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
@@ -1082,15 +1196,15 @@ export class MarketRoom extends DurableObject<Env> {
     const bad = checkpointProblem(c, req2, state as unknown as GameState);
     if (bad || !c) return json({ error: bad?.code ?? 'not_member', message: bad?.reason ?? '参加していません' }, 409);
     const gs = state as unknown as GameState;
-    // 今の目印が指していない方の場所に書く
-    const cur = c.checkpoint;
-    const slot = cur && (cur.slot === 0 || cur.slot === 1) ? 1 - cur.slot : 0;
-    const meta: CheckpointMeta = { ...req2, savedAt: now, day: gs.day, phase: gs.phase, sum: body.sum, length: stateText.length, slot };
-    // 中身を（今の目印が指していない方の場所に）書き終えてから、目印を変える。
-    // 間で止まっても、目印は前の場所の正しいセーブを指したまま
-    this.tx(() => this.writeBlob(`cp:${c.id}:${slot}`, stateText));
+    const meta: CheckpointMeta = { ...req2, savedAt: now, day: gs.day, phase: gs.phase, sum: body.sum, length: stateText.length };
+    const prev = c.checkpoint;
     c.checkpoint = meta;
-    this.save();
+    try {
+      this.save(() => this.writeBlob(`cp:${c.id}`, stateText));
+    } catch (e) {
+      c.checkpoint = prev;
+      throw e;
+    }
     return json({ ok: true, rev: meta.rev, savedAt: now });
   }
 

@@ -145,8 +145,8 @@ describe('無料枠の消費（本番に近い市場で操作ごとに測る）'
         myStateKB: Math.round(JSON.stringify(me.state).length / 1024),
         shellKB: Math.round(shell.length / 1024),
         allStatesKB: Math.round(states.reduce((x, y) => x + y, 0) / 1024),
-        chunkRows: cnt('SELECT COUNT(*) AS n FROM chunks'),
-        kvRows: cnt('SELECT COUNT(*) AS n FROM kv'),
+        rows: cnt('SELECT COUNT(*) AS n FROM store2'),
+        maxRowKB: Math.round(cnt('SELECT MAX(LENGTH(CAST(d AS BLOB))) AS n FROM store2') / 1024),
       };
     });
 
@@ -200,6 +200,9 @@ describe('無料枠の消費（本番に近い市場で操作ごとに測る）'
       return res;
     });
 
+    // 開いたままの日（途中のセーブで始めた日）を閉じる（営業中は賭けられない）
+    await playDay();
+
     // 9) 地下の札の延長・カジノのお金（賭け・配当）
     out.underground = await inRoom(async (room) => {
       const c = playerCompany(room.market, a.playerId)!;
@@ -212,6 +215,7 @@ describe('無料枠の消費（本番に近い市場で操作ごとに測る）'
       const renew = m.take();
       const bet = await (await req(room, '/internal/underground/money', 'underground', { ownerId: a.playerId, delta: -1000, key: 'cf:1', memo: '賭け' })).json();
       const betRows = m.take();
+      expect((bet as any).ok, JSON.stringify(bet)).toBe(true);
       await req(room, '/internal/underground/money', 'underground', { ownerId: a.playerId, delta: 2000, key: 'cf:2', memo: '配当' });
       const winRows = m.take();
       c.underground = null;
@@ -232,8 +236,6 @@ describe('無料枠の消費（本番に近い市場で操作ごとに測る）'
     const b = await newPlayer('先へ進む人');
     const j = await callJson('/api/v1/market/join', { token: b.token, body: { code: cr.body.code, companyName: '先の店' } });
     expect(j.status, JSON.stringify(j.body)).toBe(200);
-    // a の開いたままの日（途中のセーブで始めた日）を閉じる
-    await playDay();
     const lead = await inRoom((room) => playerCompany(room.market, a.playerId)!.progress.lastProcessedGameDate);
     const playB = () =>
       inRoom(async (room) => {
@@ -260,6 +262,32 @@ describe('無料枠の消費（本番に近い市場で操作ごとに測る）'
       await runDurableObjectAlarm(stub);
     }
     out.sync2 = await inRoom((room) => ({ alarms: alarms2, autoDays: room.market.syncLog.at(-1)?.autoDays, aDay: playerCompany(room.market, a.playerId)!.progress.lastProcessedGameDate, bDay, ...mt2.take() }));
+    // 0 時の計算の途中は版が変わった会社だけを保存する: 読み直しても全社の状態が同じ（書き漏れがない）
+    const [mem, disk] = await inRoom((room) => {
+      const states = () => room.market.companies.map((c) => JSON.stringify(c.state));
+      const before = states();
+      room.load();
+      return [before, states()];
+    });
+    expect(disk.findIndex((x, i) => x !== mem[i])).toBe(-1);
     console.log('CF_USAGE ' + JSON.stringify(out));
+
+    // 上限（2026-12-22 の実測に少し余裕を足した。増えたら、書かなくてよい行を書いている）
+    const o = out as any;
+    const max = (what: string, n: number, lim: number) => expect(n, `${what} の書き込み行数`).toBeLessThanOrEqual(lim);
+    for (const d of o.manualDay) {
+      max('日の始め', d.startRows.written, 2);
+      max('日の確定', d.commitRows.written, 6);
+    }
+    for (const c of o.checkpoint) max('途中のセーブ', c.written, 4);
+    max('地下の札の延長', o.underground.renew.written, 1);
+    max('カジノの賭け', o.underground.bet.written, 4);
+    max('カジノの配当', o.underground.win.written, 4);
+    max('市場の画面の様子', o.view.second.written, 0);
+    max('届け物の見回り', o.inbox.written, 0);
+    max('0時の計算（AI 5 社・43 日）', o.sync.written, 200);
+    max('0時の計算（20 店の会社を含む）', o.sync2.written, 240);
+    expect(o.coldLoad.read, '起き直しの読み込み行数').toBeLessThanOrEqual(500);
+    expect(o.size.maxRowKB, '1 行の大きさ（上限 2MB）').toBeLessThan(1900);
   });
 });

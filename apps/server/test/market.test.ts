@@ -369,9 +369,10 @@ describe('共通市場のサーバー: 操作・保存・移行', () => {
       const storage = (x as unknown as { ctx: DurableObjectState }).ctx.storage;
       const sql = storage.sql;
       storage.transactionSync(() => {
-        sql.exec('DELETE FROM chunks');
-        sql.exec("DELETE FROM kv WHERE k LIKE 'blob:%'");
-        sql.exec('CREATE TABLE IF NOT EXISTS market_chunks (idx INTEGER PRIMARY KEY, data TEXT NOT NULL)');
+        sql.exec('CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)');
+        sql.exec("INSERT INTO kv (k, v) VALUES ('meta', ?)", JSON.stringify(x.meta));
+        sql.exec('DROP TABLE store2');
+        sql.exec('CREATE TABLE market_chunks (idx INTEGER PRIMARY KEY, data TEXT NOT NULL)');
         sql.exec('INSERT INTO market_chunks (idx, data) VALUES (0, ?)', text);
         sql.exec("INSERT OR REPLACE INTO kv (k, v) VALUES ('market', ?)", JSON.stringify({ n: 1, sum: checksum(text), length: text.length }));
       });
@@ -382,7 +383,7 @@ describe('共通市場のサーバー: 操作・保存・移行', () => {
     const v = await view(a, m.marketId);
     expect(v.status).toBe(200);
     expect(v.body.mine!.state.money).toBe(300_000);
-    // 古い保存は消え、新しい形で読み直せる
+    // 新しい形に書き写してあり、読み直せる（古い表は残す）
     const again = await inMarket(m.marketId, (x) => {
       (x as unknown as { load(): void }).load();
       return x.market!.schema;
