@@ -797,7 +797,7 @@ function sicboTableGeo(b: GeoBuilder, t: UgTableDef, ceil: number): void {
 }
 
 /** 革張りの椅子（金の脚・ボルドーの座面と背もたれ・金の縁）。卓に向く */
-function grandChair(b: GeoBuilder, p: Vec2, faceTo: Vec2, leather: THREE.Material = G.leatherRed()): void {
+export function grandChair(b: GeoBuilder, p: Vec2, faceTo: Vec2, leather: THREE.Material = G.leatherRed()): void {
   const yaw = Math.atan2(faceTo.x - p.x, faceTo.z - p.z);
   const bx = -Math.sin(yaw);
   const bz = -Math.cos(yaw);
@@ -810,9 +810,9 @@ function grandChair(b: GeoBuilder, p: Vec2, faceTo: Vec2, leather: THREE.Materia
 }
 
 /** 台の上の吊り灯（真ちゅうの竿・黒い漆の傘・光る下面）と、傘の両側の看板 */
-function tableLamp(b: GeoBuilder, t: UgTableDef, ceil: number, title: string, sub: string): void {
+export function tableLamp(b: GeoBuilder, t: UgTableDef, ceil: number, title: string, sub: string): void {
   const side = Math.abs(Math.sin(t.yaw)) > 0.5;
-  const len = t.game === 'holdem' ? 2.3 : t.game === 'roulette' ? 3.0 : t.game === 'baccarat' ? 2.3 : t.game === 'sicbo' ? 2.6 : t.game === 'craps' ? 3.2 : 1.9;
+  const len = t.game === 'holdem' ? 2.3 : t.game === 'roulette' ? 3.0 : t.game === 'baccarat' ? 2.3 : t.game === 'sicbo' ? 2.6 : t.game === 'craps' ? 3.2 : t.game === 'selection' ? 2.7 : 1.9;
   const y = 3.05;
   const w = side ? 0.56 : len;
   const d = side ? len : 0.56;
@@ -835,7 +835,7 @@ function tableLamp(b: GeoBuilder, t: UgTableDef, ceil: number, title: string, su
 }
 
 /** 卓上の札（ディーラーの右に立てる。最低額） */
-function limitSign(b: GeoBuilder, t: UgTableDef, lines: { text: string; size: number; color?: string }[], a: number, back: number, topY: number): void {
+export function limitSign(b: GeoBuilder, t: UgTableDef, lines: { text: string; size: number; color?: string }[], a: number, back: number, topY: number): void {
   const fx = Math.sin(t.yaw);
   const fz = Math.cos(t.yaw);
   // 台の向きでの位置（a: 左右、back: ディーラーの方へ）

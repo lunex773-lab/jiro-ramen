@@ -54,6 +54,9 @@ export function bgmSpaceFor(area: UgArea | null, seated: UgGame | null): BgmSpac
     case 'craps':
       // クラップス専用のラスベガスのファンク（オーナーの判断 2026-12-15）
       return 'craps';
+    case 'selection':
+      // SELECTION POKER は専用の曲をオーナーがあとで送る（2026-12-22）。届くまでは THE SELECTION
+      return 'selection';
     case 'pitfall':
       // ピットフォールは曲を流さない。洞窟の環境音（しずく・風・残り時間が少ないときの心臓の音）だけ（オーナーの判断 2026-12-15）
       return null;

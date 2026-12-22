@@ -39,6 +39,7 @@ import { BaccaratCorner } from './baccarat-corner';
 import { SicboCorner } from './sicbo-corner';
 import { CrapsCorner } from './craps-corner';
 import { PitfallCorner } from './pitfall-corner';
+import { SelectionCorner } from './selection-corner';
 import { VipLife } from './vip-life';
 import { buildVipRoom } from './vip-room';
 
@@ -877,6 +878,8 @@ export class UgScene {
   /** クラップスの台（統合カジノ G8。サイコロ・パック） */
   readonly craps = new CrapsCorner();
   readonly pitfall = new PitfallCorner();
+  /** SELECTION POKER の台（2026-12-22。台・札・チップ・勝ち方の印） */
+  readonly selection = new SelectionCorner();
   private hemi: THREE.HemisphereLight;
   /** 階ごとの物（今いる階だけ描く。iPhone の重さ） */
   private levels: Record<UgLevel, THREE.Group> = { 1: new THREE.Group(), 2: new THREE.Group() };
@@ -942,6 +945,7 @@ export class UgScene {
     L2.add(this.sicbo.group);
     L2.add(this.craps.group);
     L2.add(this.pitfall.group);
+    L2.add(this.selection.group);
     // 大当たりの大型モニター（統合カジノ G3）
     const mon = UG_MAP.grand.monitor;
     this.boards = {
@@ -1159,6 +1163,7 @@ export class UgScene {
     this.sicbo.update(dt);
     this.craps.update(dt);
     this.pitfall.update(dt);
+    this.selection.update(dt);
     const glow = this.slots.jpGlow;
     // 地下 2 階は少し明るい金色の環境光（大理石と金が映えるように）
     const base = this.level === 2 ? '#fff0d6' : '#ffd6a8';
@@ -1213,6 +1218,7 @@ export class UgScene {
     this.sicbo.dispose();
     this.craps.dispose();
     this.pitfall.dispose();
+    this.selection.dispose();
     this.boards[1].dispose();
     this.boards[2].dispose();
     for (const c of this.members.values()) c.model.dispose();
@@ -1295,6 +1301,17 @@ export function tableInfo(t: UgTableDef): { title: string; lines: string[] } {
         '2 人対戦・横 8・縦 10 の洞窟の盤。相手が進む盤に罠（通常 5・ステルス 1・フェイク 1）を 60 秒で置く',
         '自分は相手が置いた盤を 1 マスずつ進み、先にゴールした方の勝ち（120 秒）。光ったマスの上下左右に穴がある',
         `賭け金は 2 人同じ（最初に座った人が決める・¥${mb.toLocaleString('ja-JP')}〜・上限なし）・勝てば 2 人分・手数料なし`,
+      ],
+    };
+  }
+  if (t.game === 'selection') {
+    const mb = t.minBet ?? 10_000_000;
+    return {
+      title: t.name,
+      lines: [
+        '2〜6 人対戦・5 枚・交換 1 回。いちばん多く賭けた人が、強い手が勝つ STRONGER か弱い手が勝つ WEAKER を決める',
+        `参加費 ¥${mb.toLocaleString('ja-JP')}・全員同時のベット・フォールドなし・勝った人が総取り（同じ強さは等分）`,
+        '最初に座った人が、賭けるもの（お金・店舗）を選ぶ。所持金で足りない分はツケ（次の営業日の支払い）',
       ],
     };
   }

@@ -1243,7 +1243,7 @@ export class App {
     }
     const diff = host.state.money - before;
     if (diff !== 0) toast(this.uiLayer, `地下の収支 ${diff > 0 ? '+' : '−'}¥${Math.abs(diff).toLocaleString('ja-JP')} を所持金に入れました`, diff > 0 ? 'good' : 'info', 3500);
-    // チンチロのツケ（会社の未払金。オーナーの指示 2026-12-09）: 知らせて、資金の警告（未払金）を出し直す
+    // チンチロ・SELECTION POKER のツケ（会社の未払金。オーナーの指示 2026-12-09・2026-12-22）: 知らせて、資金の警告（未払金）を出し直す
     const owed = arrearsOf(host.state) - owedBefore;
     if (owed > 0) {
       toast(this.uiLayer, `地下のツケ ¥${owed.toLocaleString('ja-JP')} が未払金になりました。次の日の支払いで払い、払えなければ破産します`, 'warn', 6000);

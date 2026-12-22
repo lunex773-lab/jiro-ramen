@@ -1,0 +1,128 @@
+// SELECTION POKER の画面の計算（DOM を使わない部分。2026-12-22。docs/SELECTION_POKER_PLAN.md）。
+// 決まり・勝ち負けはサーバー（core の selection.ts）が決める。ここは、サーバーの様子から「今どこまで見せるか」「いくら積めるか」「何の音を鳴らすか」を出すだけ
+import { SP, spWinnersOf, type SpView } from '@jiro/core';
+import type { SfxId } from '../audio/casino-synth';
+
+/** 公開の段階で、もう開いた席の数（サーバーの時刻 now。結果の段階なら全員） */
+export function spOpened(v: SpView, now: number): number {
+  if (v.phase === 'result') return v.order.length;
+  if (v.phase !== 'reveal') return 0;
+  const t = now - v.startAt - SP.revealBaseMs;
+  if (t < 0) return 0;
+  return Math.min(v.order.length, Math.floor(t / SP.revealEachMs) + 1);
+}
+
+/** 開いた手札の中で今いちばんの席（同じ強さなら全員）。失格の人は入れない */
+export function spLeaders(v: SpView, opened: number): number[] {
+  if (!v.choice) return [];
+  const live = v.order.slice(0, opened).filter((i) => !v.seats[i]?.out && v.seats[i]?.hand);
+  if (live.length === 0) return [];
+  return spWinnersOf(live.map((i) => v.seats[i]!.hand!), v.choice).map((k) => live[k]!);
+}
+
+/** 今、自分が積めるか（ベット・自分の追加入札） */
+export function spCanBid(v: SpView): boolean {
+  const s = v.seats[v.me];
+  if (!s?.inRound || s.done) return false;
+  return v.phase === 'bet' || (v.phase === 'tie' && !!v.tie?.seats.includes(v.me));
+}
+
+/** 積める額の範囲（累計）。min: いちばん少ない積み増し、max: 1 勝負に出せる上限 */
+export function spBidRange(v: SpView): { min: number; max: number } {
+  const s = v.seats[v.me]!;
+  const up = Math.floor(s.bid / v.unit) * v.unit + v.unit;
+  return { min: Math.min(v.limit, up), max: v.limit };
+}
+
+/** 累計を単位に丸めて範囲に収める（上限ちょうどは端数のままでよい） */
+export function spFitBid(v: SpView, to: number): number {
+  const { min, max } = spBidRange(v);
+  const n = Math.floor((Number.isFinite(to) ? to : min) / v.unit) * v.unit;
+  return n > max || to >= max ? max : Math.max(min, n);
+}
+
+/** はじめに出す額: 最高額より低ければ 1 単位上（チョイス権を取る額）。上限が足りなければ上限 */
+export function spDefaultBid(v: SpView): number {
+  return spFitBid(v, Math.max(v.top, v.seats[v.me]!.bid) + v.unit);
+}
+
+/** この累計まで積んだときに、所持金で払う額とツケになる額（今の所持金は締めのときに確かめ直す） */
+export function spSplit(v: SpView, to: number): { cash: number; tsuke: number } {
+  const cash = Math.min(to, v.cash);
+  return { cash, tsuke: to - cash };
+}
+
+/** 抽選の演出で光らせる席（t: 始まってからのミリ秒）。だんだん遅くなり、最後はチョイス権の席で止まる */
+export function spLotteryAt(cands: readonly number[], chooser: number, t: number): number {
+  const spin = SP.lotteryMs - 900;
+  const end = Math.max(0, cands.indexOf(chooser));
+  if (t >= spin) return cands[end]!;
+  // 残りの歩数を、残り時間の 2 乗で減らす（止まる直前ほど遅い）
+  const steps = Math.floor(22 * (1 - Math.max(0, t) / spin) ** 2) + 1;
+  const n = cands.length;
+  return cands[(((end - steps) % n) + n) % n]!;
+}
+
+export interface SpCue {
+  id: SfxId;
+  delay?: number;
+  gain?: number;
+  say?: string;
+}
+
+/** 前の様子から新しい様子へ変わったときの音。座って（見て）いる台の画面が鳴らす。遠くの台は casino-cues と同じように小さく鳴らす */
+export function spCues(p: SpView | null, v: SpView): SpCue[] {
+  if (!p || p.id !== v.id) return [];
+  const out: SpCue[] = [];
+  const g = (i: number) => (i === v.me ? 1 : 0.7);
+  if (v.phase !== p.phase) {
+    if (v.phase === 'exchange') {
+      const n = v.seats.filter((s) => s?.inRound).length;
+      out.push({ id: 'chips', gain: 0.9 }, { id: 'shuffle', delay: 0.15, gain: 0.7 });
+      for (let k = 0; k < Math.min(18, n * SP.hand); k++) out.push({ id: 'card', delay: 0.6 + k * 0.08, gain: 0.75 });
+    }
+    if (p.phase === 'exchange' && v.phase !== 'lobby' && v.phase !== 'idle') {
+      const n = v.seats.reduce((a, s) => a + (s?.drew ?? 0), 0);
+      if (n > 0) out.push({ id: 'fold', gain: 0.7 });
+      for (let k = 0; k < Math.min(14, n); k++) out.push({ id: 'card', delay: 0.35 + k * 0.08, gain: 0.75 });
+      out.push({ id: 'spOpen', delay: 0.5, gain: 0.7, say: 'ベットをどうぞ' });
+    }
+    if (v.phase === 'tie') out.push({ id: 'spTie', gain: 0.9, say: '追加入札です' });
+    if (v.phase === 'closing') out.push({ id: 'collect', gain: 0.8, say: 'ベット終了' });
+    if (v.phase === 'choice') {
+      out.push({ id: 'spGong', delay: v.lottery ? (SP.lotteryMs - 900) / 1000 : 0, gain: 1 });
+      if (p.phase !== 'closing') out.push({ id: 'collect', gain: 0.8 });
+    }
+    if (v.phase === 'reveal' && v.choice) out.push({ id: v.choice === 'strong' ? 'spStrong' : 'spWeak', delay: 0.15, say: v.choice === 'strong' ? 'ストロンガー' : 'ウィーカー' });
+    if (v.phase === 'result' && v.result) {
+      const mine = v.result.winners.includes(v.me);
+      const played = v.me >= 0 && v.result.rows.some((r) => r.seat === v.me);
+      out.push({ id: 'pot', delay: 0.35, gain: 0.9 });
+      if (mine) out.push({ id: 'spWin', delay: 0.5 });
+      else if (played) out.push({ id: 'bust', delay: 0.5, gain: 0.8 });
+      else out.push({ id: 'win', delay: 0.5, gain: 0.5 });
+    }
+  } else if (v.phase === 'tie' && p.tie && v.tie && v.tie.n !== p.tie.n) out.push({ id: 'spTie', gain: 0.9, say: '追加入札です' });
+  if ((v.phase === 'bet' || v.phase === 'tie' || v.phase === 'closing') && (p.phase === 'bet' || p.phase === 'tie')) {
+    v.seats.forEach((s, i) => {
+      const q = p.seats[i];
+      if (!s || !q || s.pid !== q.pid) return;
+      if (s.bid > q.bid) {
+        out.push({ id: 'chips', gain: g(i) });
+        if (s.bid > p.top) out.push({ id: 'spRaise', delay: 0.06, gain: g(i) });
+      } else if (s.done && !q.done) out.push({ id: 'knock', gain: g(i) });
+    });
+  }
+  if (v.phase === 'lobby' || v.phase === 'result') {
+    v.seats.forEach((s, i) => {
+      const q = p.seats[i];
+      if (s?.ready && q && !q.ready && q.pid === s.pid) out.push({ id: 'chip', gain: g(i) });
+    });
+  }
+  if (v.phase === 'exchange' && p.phase === 'exchange') {
+    v.seats.forEach((s, i) => {
+      if (s?.decided && p.seats[i] && !p.seats[i]!.decided) out.push({ id: 'knock', gain: g(i) * 0.7 });
+    });
+  }
+  return out;
+}

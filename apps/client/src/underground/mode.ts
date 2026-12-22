@@ -23,6 +23,8 @@ import {
   vipGuestLine,
   type BigWin,
   type IntelOp,
+  type SpGameRecord,
+  type SpView,
   type SabotageOp,
   type VipGuestKind,
   type UgArea,
@@ -54,6 +56,8 @@ import { RouletteUi } from './roulette-ui';
 import { SicboUi } from './sicbo-ui';
 import { CrapsUi } from './craps-ui';
 import { PitfallUi } from './pitfall-ui';
+import { selectionDialog, SelectionUi } from './selection-ui';
+import { spCues } from './selection-logic';
 import { yenShort } from './casino-ui';
 import { BaccaratUi } from './baccarat-ui';
 import { TradeUi } from './trade-ui';
@@ -69,6 +73,17 @@ import { CasinoAmbience } from './casino-ambience';
 import { bjCues, DISTANT_OK, heCues, mjCues, type Cue } from './casino-cues';
 import type { FxLevel } from './casino-anim';
 import { TRACKS } from '../audio/bgm/tracks';
+
+/** 台の画面（座っている間・観戦している間） */
+interface TableScreen {
+  el: HTMLElement;
+  update(v: UgTableView): void;
+  tick(): void;
+  dispose?(): void;
+  jackpot?(coins: number): void;
+  draw?(dt: number): void;
+  bgmEnergy?(): number;
+}
 
 type TargetKind = 'elevator' | 'table' | 'merchant' | 'bartender' | 'player' | 'gate' | 'npc' | 'lounge' | 'detective' | 'demon';
 
@@ -243,7 +258,11 @@ export class UndergroundMode {
   private loungeBusy = false;
   private gestBtn: HTMLElement;
   /** 座った台の画面（draw があれば、地下の部屋の代わりにその 3D を描く。チンチロの丼） */
-  private tableUi: { el: HTMLElement; update(v: UgTableView): void; tick(): void; dispose?(): void; jackpot?(coins: number): void; draw?(dt: number): void; bgmEnergy?(): number } | null = null;
+  private tableUi: TableScreen | null = null;
+  /** 観戦している台（座らずに台の画面だけを見る。SELECTION POKER。2026-12-22） */
+  private watching: string | null = null;
+  /** 対戦履歴の答えを待っている（SELECTION POKER） */
+  private spHist: ((games: SpGameRecord[]) => void) | null = null;
   /** スロットの効果音（地下にいる間ずっと。ジャックポットの知らせにも使う）。大きさは地下カジノの効果音の大きさに従う */
   private slotSound = new SlotSound(
     () => this.o.sound?.enabled() ?? true,
@@ -439,6 +458,7 @@ export class UndergroundMode {
         if (m.view.game === 'sicbo') this.scene.sicbo.setView(m.view);
         if (m.view.game === 'craps') this.scene.craps.setView(m.view);
         if (m.view.game === 'pitfall') this.scene.pitfall.setView(m.view);
+        if (m.view.game === 'selection') this.scene.selection.setView(m.view);
         this.onTable(m.view);
         break;
       case 'jackpot':
@@ -451,7 +471,9 @@ export class UndergroundMode {
         this.onVipResult(m.tb, m.r);
         break;
       case 'menu':
-        this.menu.onAnswer(m);
+        // SELECTION POKER の対戦履歴は、台の画面が開く
+        if (m.q === 'sphist') this.spHist?.(m.games);
+        else this.menu.onAnswer(m);
         break;
       case 'money':
         this.setMoney(m.money);
@@ -472,6 +494,11 @@ export class UndergroundMode {
 
   // ───────────── ゲーム台（地下の計画 2026-12-01） ─────────────
 
+  /** 画面を開いている台（座っている・観戦している） */
+  private atTable(): string | null {
+    return this.seated ?? this.watching;
+  }
+
   private onTable(v: UgTableView): void {
     // 麻雀: 対局の途中で席を立った人（最後まで自動で打つ）は、座っていない扱い（歩ける）
     const mine = stillSeated(v, this.myId);
@@ -479,7 +506,7 @@ export class UndergroundMode {
     const keep = v.game === 'mahjong' && this.seated === v.id && v.phase === 'waiting' && !!v.final?.some((f) => f.pid === this.myId);
     if (mine && this.seated !== v.id) this.sitDown(v.id);
     if (!mine && !keep && this.seated === v.id) this.standUp();
-    if (this.seated === v.id) this.tableUi?.update(v);
+    if (this.atTable() === v.id) this.tableUi?.update(v);
     if (this.cardFor === v.id) this.cardFor = null;
   }
 
@@ -534,7 +561,7 @@ export class UndergroundMode {
 
   /** ラウンジの席に座る（サーバーが席の所へ動かす。向きは席の向き） */
   private async sitLounge(seat: number): Promise<void> {
-    if (this.loungeBusy || this.lounge !== null || this.seated) return;
+    if (this.loungeBusy || this.lounge !== null || this.atTable()) return;
     this.loungeBusy = true;
     const r = await this.requestLounge(seat);
     this.loungeBusy = false;
@@ -630,6 +657,22 @@ export class UndergroundMode {
       if (pick === null) return;
       const r = await this.requestTable(t.id, { k: 'sit', amount: pick });
       if (r.ok && typeof r.money === 'number') this.setMoney(r.money);
+      if (!r.ok) {
+        toast(this.o.root, r.reason ?? '座れませんでした', 'warn', 3000);
+        return;
+      }
+      this.sitDown(t.id);
+      return;
+    }
+    if (t.game === 'selection') {
+      const v = this.tables.get(t.id);
+      const pick = await selectionDialog(this.o.root, t.name, v?.game === 'selection' ? v : undefined, false);
+      if (pick === null || this.atTable() || this.leaving) return;
+      if (pick === 'watch') {
+        this.watch(t.id);
+        return;
+      }
+      const r = await this.requestTable(t.id, { k: 'sit', mode: pick });
       if (!r.ok) {
         toast(this.o.root, r.reason ?? '座れませんでした', 'warn', 3000);
         return;
@@ -747,6 +790,7 @@ export class UndergroundMode {
   private sitDown(id: string): void {
     if (this.seated === id) return;
     this.seated = id;
+    this.watching = null;
     this.sfx.play('uiConfirm', { gain: 0.8 });
     const def = UG_MAP.tables.find((x) => x.id === id);
     if (def) {
@@ -901,6 +945,8 @@ export class UndergroundMode {
         () => this.fxLevel(),
       );
       this.tableUi = { el: ui.el, update: (v) => v.game === 'pitfall' && ui.update(v), tick: () => ui.tick(), dispose: () => ui.dispose(), draw: (dt) => ui.draw(dt), bgmEnergy: () => ui.bgmEnergy() };
+    } else if (def?.game === 'selection') {
+      this.tableUi = this.selectionUi(id);
     } else if (def?.game === 'baccarat') {
       const ui = new BaccaratUi(
         this.myId,
@@ -930,6 +976,13 @@ export class UndergroundMode {
       }, () => this.fxLevel());
       this.tableUi = { el: ui.el, update: (v) => v.game === 'blackjack' && ui.update(v), tick: () => ui.tick() };
     }
+    this.mountTableUi(id);
+  }
+
+  /** 台の画面を出す（座ったとき・観戦するとき） */
+  private mountTableUi(id: string): void {
+    if (!this.tableUi) return;
+    const def = UG_MAP.tables.find((x) => x.id === id);
     this.el.append(this.tableUi.el);
     this.el.classList.add('ug-seated');
     // 3D の台（チンチロ・ルーレット）は画面の後ろが透けるので、歩く間の上の帯を隠す（ほかの台は不透明な画面が覆う）
@@ -950,6 +1003,77 @@ export class UndergroundMode {
     }
     const v = this.tables.get(id);
     if (v) this.tableUi.update(v);
+  }
+
+  /** SELECTION POKER の台の画面（座っていても観戦でも同じ画面。様子の me が −1 なら観戦） */
+  private selectionUi(id: string): TableScreen {
+    const ui = new SelectionUi(
+      {
+        act: async (a) => {
+          const r = await this.requestTable(id, { k: 'selection', action: a });
+          if (typeof r.money === 'number') this.setMoney(r.money);
+          if (!r.ok) toast(this.o.root, r.reason ?? 'できませんでした', 'warn', 3000);
+          return r.ok;
+        },
+        leave: () => void this.spLeave(id),
+        close: () => this.standUp(),
+        sit: () => {
+          const t = UG_MAP.tables.find((x) => x.id === id);
+          this.standUp();
+          if (t) void this.joinTable(t);
+        },
+        money: () => this.money,
+        history: () => this.spHistory(),
+        play: (sid, o) => this.sfx.play(sid, o),
+        say: (text) => this.sfx.say(text, 0.95),
+      },
+      () => this.fxLevel(),
+    );
+    return { el: ui.el, update: (v) => v.game === 'selection' && ui.update(v), tick: () => ui.tick(), dispose: () => ui.dispose(), bgmEnergy: () => ui.bgmEnergy() };
+  }
+
+  /** 観戦する: 座らずに台の画面だけを出す。手札は公開まで届かない（サーバーが送らない） */
+  private watch(id: string): void {
+    if (this.atTable()) return;
+    const def = UG_MAP.tables.find((x) => x.id === id);
+    if (def?.game !== 'selection') return;
+    this.watching = id;
+    this.sfx.play('uiConfirm', { gain: 0.8 });
+    this.o.controls.releaseAll();
+    this.tableUi?.el.remove();
+    this.tableUi?.dispose?.();
+    this.tableUi = this.selectionUi(id);
+    this.mountTableUi(id);
+  }
+
+  /** SELECTION POKER の席を立つ（勝負の途中は確かめてから。手札と賭け金は最後まで残る） */
+  private async spLeave(id: string): Promise<void> {
+    const playing = (v: UgTableView | undefined): v is SpView => v?.game === 'selection' && v.phase !== 'idle' && v.phase !== 'lobby' && v.phase !== 'result' && !!v.seats[v.me]?.inRound;
+    const mid = playing(this.tables.get(id));
+    if (mid && !(await confirmDialog(this.o.root, '席を立ちますか？', '勝負の途中です。賭け金は戻りません。ベット終了の扱いで最後まで勝敗に残り、勝てば会社のお金に入ります。', '席を立つ', true))) return;
+    const r = await this.requestTable(id, { k: 'leave' });
+    if (!r.ok) {
+      toast(this.o.root, r.reason ?? 'できませんでした', 'warn', 3000);
+      return;
+    }
+    if (typeof r.money === 'number') this.setMoney(r.money);
+    if (mid) toast(this.o.root, '席を立ちました。この勝負の結果は、会社のお金に反映されます', 'info', 3500);
+    if (this.seated === id) this.standUp();
+  }
+
+  /** この地下の SELECTION POKER の対戦履歴（答えがなければ null） */
+  private spHistory(): Promise<SpGameRecord[] | null> {
+    return new Promise((resolve) => {
+      const done = (g: SpGameRecord[] | null) => {
+        window.clearTimeout(timer);
+        if (this.spHist === got) this.spHist = null;
+        resolve(g);
+      };
+      const got = (g: SpGameRecord[]) => done(g);
+      const timer = window.setTimeout(() => done(null), 8000);
+      this.spHist = got;
+      this.conn.menu('sphist');
+    });
   }
 
   /** 麻雀の席を立つ（対局中は確かめてから。最後まで自動で打つ） */
@@ -989,6 +1113,7 @@ export class UndergroundMode {
 
   private standUp(): void {
     this.seated = null;
+    this.watching = null;
     this.tableUi?.el.remove();
     this.tableUi?.dispose?.();
     this.tableUi = null;
@@ -1311,14 +1436,14 @@ export class UndergroundMode {
     c.update();
     let moving = false;
     // 席を立った・台にめり込んだ: いちばん近い歩ける所へ出す（椅子にめり込んで動けなくなっていた。オーナーの指摘 2026-12-02）
-    if (!this.seated && this.lounge === null && this.welcomed) {
+    if (!this.atTable() && this.lounge === null && this.welcomed) {
       const out = ugEscape(this.pos, BALANCE.player.radius);
       if (out !== this.pos) this.pos = out;
     }
     // ラウンジのソファに座っている間: 歩こうとしたら立つ（統合カジノ G9）
     if (this.lounge !== null && c.enabled && (Math.abs(c.forward) > 0.2 || Math.abs(c.strafe) > 0.2)) void this.standLounge();
     // 席に座っている間は歩かない（見回すのはできる）
-    if (c.enabled && !this.seated && this.lounge === null) {
+    if (c.enabled && !this.atTable() && this.lounge === null) {
       const speed = BALANCE.player.walkSpeed;
       const fx = Math.sin(c.yaw);
       const fz = Math.cos(c.yaw);
@@ -1342,7 +1467,7 @@ export class UndergroundMode {
     this.tableUi?.tick();
     this.updateBgm(dt);
     if (this.welcomed && !this.leaving && !this.exited) {
-      this.amb.update(dt, this.ear(), !!this.seated);
+      this.amb.update(dt, this.ear(), !!this.atTable());
       this.sfx.warm();
     }
     this.scene.update(t, dt);
@@ -1410,7 +1535,7 @@ export class UndergroundMode {
         if (distToBox(this.pos, tg.box) < 0.7) best = tg;
       }
     }
-    const inReach = !!best && distToBox(this.pos, best.box) <= best.reach && !this.seated && this.lounge === null && !this.traveling;
+    const inReach = !!best && distToBox(this.pos, best.box) <= best.reach && !this.atTable() && this.lounge === null && !this.traveling;
     this.focus = inReach ? best : null;
     const shown = best && !best.secret ? best : null;
     this.crosshair.className = `crosshair${shown ? (inReach ? ' active' : ' far') : ''}`;
@@ -1476,7 +1601,7 @@ export class UndergroundMode {
         h('div', { class: 'ug-card-title' }, info.title),
         h('div', { class: 'ug-card-seats' }, `参加 ${seatsOf(this.tables.get(tbl.id)).filter((x) => x).length} / ${tbl.seats.length} 人`),
         ...info.lines.map((l) => h('div', { class: 'ug-card-line' }, l)),
-        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : tbl.game === 'chinchiro' ? '「参加」で座り、勝負ごとに賭けます（負けの残りが払えなければツケ）' : tbl.game === 'roulette' ? '「参加」で座り、盤にチップを置いて賭けます（賭けたときに払う）' : tbl.game === 'baccarat' ? '「参加」で座り、プレイヤー・バンカー・タイに賭けます（賭けた側のカードは自分で絞る）' : tbl.game === 'sicbo' ? '「参加」で座り、盤にチップを置いて 3 つのサイコロの出目に賭けます（賭けたときに払う）' : tbl.game === 'craps' ? '「参加」で座り、盤にチップを置いて賭けます。シューターの番は画面をはじいて投げます' : tbl.game === 'pitfall' ? '「参加」で賭け金を払って座ります（相手が待っていればその額。勝てば 2 人分）' : '「参加」で席に座ります'),
+        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : tbl.game === 'chinchiro' ? '「参加」で座り、勝負ごとに賭けます（負けの残りが払えなければツケ）' : tbl.game === 'roulette' ? '「参加」で座り、盤にチップを置いて賭けます（賭けたときに払う）' : tbl.game === 'baccarat' ? '「参加」で座り、プレイヤー・バンカー・タイに賭けます（賭けた側のカードは自分で絞る）' : tbl.game === 'sicbo' ? '「参加」で座り、盤にチップを置いて 3 つのサイコロの出目に賭けます（賭けたときに払う）' : tbl.game === 'craps' ? '「参加」で座り、盤にチップを置いて賭けます。シューターの番は画面をはじいて投げます' : tbl.game === 'pitfall' ? '「参加」で賭け金を払って座ります（相手が待っていればその額。勝てば 2 人分）' : tbl.game === 'selection' ? '「参加」で、座る・観戦するを選びます（最初の人が賭けるものを決める）' : '「参加」で席に座ります'),
       );
       this.card.hidden = false;
     }
@@ -1739,6 +1864,13 @@ export class UndergroundMode {
     if (v.game === 'craps') return;
     // ピットフォール: 音は座っている 2 人の画面だけが鳴らす（洞窟の環境音と 1 歩ごとの音）
     if (v.game === 'pitfall') return;
+    // SELECTION POKER: 座っている・観戦している台の音は台の画面が鳴らす。ほかの人には、カードとチップの音を台の所から小さく
+    if (v.game === 'selection' && prev.game === 'selection') {
+      const def = UG_MAP.tables.find((x) => x.id === v.id);
+      if (!def || this.atTable() === v.id) return;
+      for (const c of spCues(prev, v)) if (DISTANT_OK.has(c.id)) this.sfx.playAt(c.id, def.pos, this.ear(), { delay: c.delay, gain: (c.gain ?? 1) * 0.7, ambient: true, maxDist: 14 });
+      return;
+    }
     let cues: Cue[] = [];
     if (v.game === 'blackjack' && prev.game === 'blackjack') cues = bjCues(prev, v, this.myId);
     else if (v.game === 'holdem' && prev.game === 'holdem') cues = heCues(prev, v, this.myId);
@@ -1764,7 +1896,8 @@ export class UndergroundMode {
 
   /** いる部屋・座った台から曲を選ぶ。スロットのボーナス中は盛り上げた版（BIG はさらに）、ルーレットは玉が回っている間 */
   private updateBgm(dt: number): void {
-    const game = this.seated ? (UG_MAP.tables.find((x) => x.id === this.seated)?.game ?? null) : null;
+    const at = this.atTable();
+    const game = at ? (UG_MAP.tables.find((x) => x.id === at)?.game ?? null) : null;
     const space = this.welcomed && !this.leaving && !this.exited ? bgmSpaceFor(ugAreaAt(this.pos), game) : null;
     this.bgm.update(space, dt);
     const v = this.seated ? this.tables.get(this.seated) : undefined;
@@ -1980,9 +2113,9 @@ function hashSeed(id: string): number {
   return Math.abs(h);
 }
 
-/** まだ座っているか（麻雀の対局中・ピットフォールの攻略中に席を立った人は、決まるまで席が残るが座っていない扱い） */
+/** まだ座っているか（麻雀の対局中・ピットフォールの攻略中・SELECTION POKER の勝負中に席を立った人は、決まるまで席が残るが座っていない扱い） */
 function stillSeated(v: UgTableView, myId: string): boolean {
-  if (v.game === 'mahjong' || v.game === 'pitfall') return v.seats.some((x) => x?.pid === myId && !x.leaving);
+  if (v.game === 'mahjong' || v.game === 'pitfall' || v.game === 'selection') return v.seats.some((x) => x?.pid === myId && !x.leaving);
   return seatsOf(v).some((x) => x?.pid === myId);
 }
 

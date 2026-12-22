@@ -90,7 +90,16 @@ export type SfxId =
   | 'ice'
   | 'pour'
   | 'cup'
-  | 'page';
+  | 'page'
+  // SELECTION POKER（2026-12-22）: ベット開始・追加入札・最高額が変わる・チョイス権の銅鑼・STRONGER・WEAKER・勝ち・残り 5 秒の時計
+  | 'spOpen'
+  | 'spTie'
+  | 'spRaise'
+  | 'spGong'
+  | 'spStrong'
+  | 'spWeak'
+  | 'spWin'
+  | 'spTick';
 
 export const SFX_IDS: readonly SfxId[] = [
   'card', 'flip', 'chip', 'chips', 'collect', 'knock', 'stand', 'fold', 'allin', 'pot', 'shuffle',
@@ -106,6 +115,8 @@ export const SFX_IDS: readonly SfxId[] = [
   'dmChuckle', 'dmLaugh',
   'bigWin', 'megaWin', 'chime',
   'glass', 'ice', 'pour', 'cup', 'page',
+  // 番号が音の種になるので、新しい音は必ず最後に足す（前の音を変えない）
+  'spOpen', 'spTie', 'spRaise', 'spGong', 'spStrong', 'spWeak', 'spWin', 'spTick',
 ];
 
 /** よく続けて鳴る音は 3 通り作る */
@@ -879,6 +890,65 @@ export function renderSfx(id: SfxId, variant = 0, sr = SFX_SR): Float32Array {
       b = new Buf(sr, 0.5);
       b.noise(0, 0.45, 2200, 3000, 0.9, 1, (x) => swell(x) * (0.6 + 0.4 * Math.sin(x * 40)), r);
       return b.done(0.16);
+    case 'spOpen':
+      // ベット開始: 短い低い一打と、上がる 2 つの鐘（完全 5 度。緊張を残す）
+      b = new Buf(sr, 1.3);
+      b.modes(0, [[92, 0.16, 1], [184, 0.07, 0.4]], 0.6, 0.003);
+      b.bell(0.05, 440, 0.4, 0.8, 0.5);
+      b.bell(0.19, 659.3, 0.4, 0.9, 0.5);
+      return b.done(0.42);
+    case 'spTie':
+      // 追加入札: 刻む低い 3 連打と、半音でぶつかる鐘（まだ決まらない不安）
+      b = new Buf(sr, 1.5);
+      for (const [t, k] of [[0, 0.7], [0.13, 0.8], [0.26, 1]] as const) b.modes(t, [[84, 0.11, 1], [168, 0.05, 0.4], [252, 0.03, 0.15]], 0.7 * k, 0.003);
+      b.bell(0.3, 466.2, 0.36, 1.0, 0.5);
+      b.bell(0.3, 493.9, 0.26, 1.0, 0.4);
+      return b.done(0.46);
+    case 'spRaise':
+      // 最高額が変わった: 鋭く上がる 2 つの金属の音
+      b = new Buf(sr, 0.7);
+      b.bell(0, 988, 0.5, 0.4, 0.8);
+      b.bell(0.075, 1480, 0.55, 0.5, 0.8);
+      return b.done(0.34);
+    case 'spGong': {
+      // チョイス権が決まる銅鑼: 低い部分音がうなり、少し遅れて高い部分音がふくらむ
+      b = new Buf(sr, 2.5);
+      b.modes(0, [[73, 0.55, 1], [74.6, 0.5, 0.6], [111, 0.45, 0.5], [147.5, 0.4, 0.45], [196, 0.32, 0.3], [262, 0.26, 0.2]], 0.7, 0.006);
+      b.modes(0.03, [[331, 0.34, 0.22], [417, 0.3, 0.18], [523, 0.26, 0.15], [702, 0.2, 0.1], [911, 0.16, 0.07]], 0.7, 0.09);
+      b.noise(0, 0.9, 1400, 500, 0.7, 0.1, (x) => Math.exp(-x * 4) * Math.min(1, x * 14), r);
+      return b.done(0.56);
+    }
+    case 'spStrong': {
+      // STRONGER: 太鼓の一打から、金管のような和音（ニ長調）が立ち上がって輝く
+      b = new Buf(sr, 2.3);
+      b.modes(0, [[58, 0.4, 1], [116, 0.2, 0.5], [174, 0.1, 0.2]], 0.8, 0.003);
+      b.noise(0, 0.07, 900, 300, 0.8, 0.35, decay(4), r, 'low');
+      [293.7, 440, 587.3, 740].forEach((f, i) => b.modes(0.06 + i * 0.05, [[f, 0.42, 1], [f * 2, 0.34, 0.6], [f * 3, 0.26, 0.42], [f * 4, 0.18, 0.24]], 0.3, 0.05));
+      [1174.7, 1480, 1760].forEach((f, i) => b.bell(0.34 + i * 0.07, f, 0.26, 0.9, 0.6));
+      return b.done(0.58);
+    }
+    case 'spWeak': {
+      // WEAKER: 同じ太鼓から、半音ずつ沈む和音（世界がひっくり返る）。最後に逆さの小さな鐘
+      b = new Buf(sr, 2.4);
+      b.modes(0, [[52, 0.45, 1], [104, 0.2, 0.4], [155, 0.1, 0.18]], 0.85, 0.003);
+      b.noise(0, 0.8, 1600, 220, 0.9, 0.22, (x) => (1 - x) ** 1.6, r);
+      [622.3, 587.3, 554.4, 466.2, 311.1].forEach((f, i) => b.modes(0.08 + i * 0.13, [[f, 0.3 + i * 0.05, 1], [f * 2.02, 0.2, 0.35], [f * 0.5, 0.36, 0.4]], 0.4, 0.012));
+      b.bell(0.95, 233.1, 0.3, 1.0, 0.3);
+      b.bell(0.95, 277.2, 0.22, 1.0, 0.3);
+      return b.done(0.56);
+    }
+    case 'spWin':
+      // 総取り: 低い鐘と、分散和音（ニ長調の 6 の和音）が駆け上がって金の粒が降る
+      b = new Buf(sr, 2.5);
+      b.modes(0, [[73.4, 0.4, 1], [146.8, 0.2, 0.4]], 0.6, 0.003);
+      [293.7, 370, 440, 587.3, 740, 880, 1174.7].forEach((f, i) => b.bell(0.03 + i * 0.075, f, 0.44, 1.2, 0.8));
+      for (let i = 0; i < 14; i++) b.bell(0.62 + i * 0.075 + r() * 0.03, 2349 + r() * 1500, 0.09, 0.45, 0.5);
+      return b.done(0.6);
+    case 'spTick':
+      // 残り 5 秒の時計: 乾いた木の「コッ」
+      b = new Buf(sr, 0.12);
+      b.modes(0, [[1180, 0.016, 1], [2350, 0.009, 0.45], [420, 0.02, 0.4]]);
+      return b.done(0.3);
   }
 }
 
@@ -897,4 +967,5 @@ export const SFX_PRIORITY: Record<SfxId, 0 | 1 | 2 | 3 | 4> = {
   dmChuckle: 1, dmLaugh: 1,
   bigWin: 0, megaWin: 0, chime: 1,
   glass: 4, ice: 4, pour: 4, cup: 4, page: 4,
+  spOpen: 1, spTie: 1, spRaise: 1, spGong: 0, spStrong: 0, spWeak: 0, spWin: 0, spTick: 2,
 };
