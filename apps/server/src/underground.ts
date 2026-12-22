@@ -96,7 +96,8 @@ export const UG_IDENTITY = {
   companyId: 'X-Jiro-Company-Id',
 } as const;
 
-const MAX_MSG = 4096;
+/** 1 通の上限（字）。SELECTION POKER の店舗の卓で、店の id を 500 件まで 1 通で送れる大きさ */
+const MAX_MSG = 8192;
 /** 接続ごとのメッセージの上限（位置 4Hz とジェスチャー・操作に十分） */
 const MSG_RATE = 12;
 const MSG_BURST = 30;

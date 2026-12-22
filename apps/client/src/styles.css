@@ -3920,7 +3920,8 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .sp-pot small.val { letter-spacing: 0; font-family: inherit; }
 .sp-stchip { font-weight: 900; font-size: 12px; color: #ffe39a; font-variant-numeric: tabular-nums; }
 .sp-stchip.zero { color: #a99b84; }
-.sp-lots { position: absolute; left: 50%; top: 40px; bottom: 2px; transform: translateX(-50%); width: min(760px, 96%); z-index: 6; display: flex; flex-direction: column; background: linear-gradient(rgba(28, 8, 12, 0.97), rgba(8, 3, 4, 0.98)); border: 1px solid var(--gold); border-radius: 14px; padding: 8px 12px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.85); }
+/* 下は操作の帯を空ける */
+.sp-lots { position: absolute; left: 50%; top: 42px; bottom: 74px; transform: translateX(-50%); width: min(940px, 96%); z-index: 6; display: flex; flex-direction: column; background: linear-gradient(rgba(28, 8, 12, 0.97), rgba(8, 3, 4, 0.98)); border: 1px solid var(--gold); border-radius: 14px; padding: 8px 12px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.85); }
 .sp-lots-t { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; border-bottom: 1px solid rgba(226, 189, 107, 0.35); padding-bottom: 5px; margin-bottom: 6px; }
 .sp-lots-t b { font-size: clamp(14px, 4cqh, 19px); color: #ffe39a; }
 .sp-lots-t span { flex: 1; min-width: 200px; font-size: 12px; line-height: 1.4; color: #dccdb2; }
@@ -3937,7 +3938,13 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .sp-lot.see { cursor: default; padding: 4px 8px 4px 5px; }
 .sp-lot .nm { font-size: 13.5px; color: #fff3da; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sp-lot .v { font-weight: 900; font-size: 14px; color: #ffd98a; font-variant-numeric: tabular-nums; }
-.sp-lot .pl, .sp-lot .in, .sp-lot .bd { grid-column: 2 / 4; font-size: 11px; line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-lot .pf { font-size: 11px; font-weight: 800; color: #a9e8b0; white-space: nowrap; }
+.sp-lot .pf.neg { color: #ff9a8a; }
+.sp-lot .v, .sp-lot .pf, .sp-lot .rp { grid-column: 3; justify-self: end; }
+.sp-lot .rp { font-size: 11px; font-weight: 800; color: #ffd98a; }
+.sp-lot .pl, .sp-lot .in { grid-column: 2; }
+.sp-lot .bd { grid-column: 2 / 4; }
+.sp-lot .pl, .sp-lot .in, .sp-lot .bd { font-size: 11px; line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sp-lot .bd { color: #b9a98c; }
 .sp-blocked { grid-column: 1 / -1; font-size: 12px; color: #cdbb98; }
 .sp-blocked summary { cursor: pointer; font-weight: 800; padding: 3px 0; }
@@ -3947,14 +3954,15 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .sp-consent section.me { border-color: rgba(226, 189, 107, 0.75); }
 .sp-consent section.ok { box-shadow: inset 0 0 0 1px rgba(141, 240, 154, 0.55); }
 .sp-consent header { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; color: #ffe39a; }
+.sp-consent header .you { flex: none; margin-right: auto; font: 900 10.5px/1.5 sans-serif; color: #241500; background: #e2bd6b; border-radius: 999px; padding: 0 7px; }
 .sp-consent header b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sp-consent footer { font-size: 12px; font-weight: 800; color: #dccdb2; text-align: right; }
 .sp-consent footer b { color: #ffd98a; }
 .sp-short { color: #ff8f7a; font-weight: 900; }
-.sp-bidbox.store { width: min(620px, 100%); }
-.sp-stakes { display: flex; gap: 5px; width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; touch-action: pan-x; padding: 1px; }
-.sp-stake { appearance: none; flex: 0 0 auto; max-width: 150px; display: flex; flex-direction: column; align-items: flex-start; font: inherit; line-height: 1.25; padding: 4px 9px; border-radius: 8px; border: 1px solid rgba(226, 189, 107, 0.35); background: rgba(255, 255, 255, 0.05); color: #cdbb98; cursor: pointer; touch-action: pan-x; }
-.sp-stake b { font-size: 12px; max-width: 132px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-bidbox.store { width: min(700px, 100%); }
+.sp-stakes { position: relative; display: flex; gap: 5px; width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; touch-action: pan-x; padding: 1px; }
+.sp-stake { appearance: none; flex: 1 0 98px; min-width: 0; max-width: 160px; display: flex; flex-direction: column; align-items: flex-start; font: inherit; line-height: 1.25; padding: 4px 9px; border-radius: 8px; border: 1px solid rgba(226, 189, 107, 0.35); background: rgba(255, 255, 255, 0.05); color: #cdbb98; cursor: pointer; touch-action: pan-x; }
+.sp-stake b { font-size: 12px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sp-stake span { font-size: 11px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .sp-stake.on { border-color: #ffd24a; background: linear-gradient(#6d1423, #350b13); color: #ffe7ad; }
 .sp-stake.in { border-color: #8df09a; background: linear-gradient(#1f3b23, #0e1c11); color: #d5f7d8; cursor: default; }
@@ -3992,11 +4000,20 @@ details.amenities:not([open]) > :not(summary) { display: none; }
   .sp-board { top: 34px; padding: 5px 10px; }
   .sp-modal { padding: 10px 14px; width: min(660px, 100%); }
   .sp-modecard { padding: 6px 8px; }
-  .sp-lots { top: 32px; padding: 5px 9px; width: min(820px, 98%); }
+  .sp-lots { top: 38px; bottom: 56px; padding: 5px 9px; width: min(820px, 98%); }
   .sp-lots-t { margin-bottom: 4px; padding-bottom: 3px; gap: 0 10px; }
   .sp-lots-t b { white-space: nowrap; }
   .sp-lots-t span { font-size: 11px; line-height: 1.3; }
   .sp-lot { padding: 3px 8px 3px 6px; }
-  .sp-taken-l { max-height: 40px; }
-  .sp-bidbox.store { width: auto; max-width: 100%; }
+  /* 手に入れた店は 1 段にして横へ送る。賭ける数は店の札を押して決めるので、− と ＋ は出さない */
+  .sp-taken { display: flex; align-items: center; gap: 8px; margin-top: 3px; font-size: 11px; }
+  .sp-taken b { flex: none; }
+  .sp-taken-l { min-width: 0; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; touch-action: pan-x; padding-top: 2px; }
+  .sp-bidbox.store { width: 418px; max-width: 100%; }
+  .sp-bidbox.store .sp-quick { gap: 3px; }
+  .sp-bidbox.store .cas-btn.fold { padding-left: 5px; padding-right: 5px; }
+  .sp-bidbox.store [data-sp-minus], .sp-bidbox.store [data-sp-plus] { display: none; }
+  .sp-bidbox.store .sp-total { min-width: 84px; font-size: 11px; }
+  .sp-bidbox.store .cas-btn.big { min-width: 96px; padding-left: 5px; padding-right: 5px; }
+  .sp-stake { flex-basis: 92px; padding: 3px 7px; }
 }

@@ -124,8 +124,8 @@ function makeStore(to: string, o: { n?: number; per?: number; tie?: boolean; win
   spCharged(t, spCharges(t).map((c) => ({ pid: c.pid, paid: c.amount, owed: c.pid === 'u1' ? c.amount - 4 * M : 0, stores: c.stores ?? [] })), now, rand);
   if (to === 'choice') return { t, now };
   // u1 が勝つ（または負ける）ほうを選ぶ
-  const hands = t.seats.map((s) => s!.hand);
-  const best = (c: SpChoice) => spWinnersOf(hands.slice(0, n), c).includes(0);
+  const hands = t.seats.slice(0, n).map((s) => s!.hand);
+  const best = (c: SpChoice) => spWinnersOf(hands, c).includes(0);
   const pick: SpChoice = (o.win ?? true) === best('strong') ? 'strong' : 'weak';
   spChoose(t, 'u1', pick, now);
   now = t.deadline + 1;
@@ -194,6 +194,9 @@ function overlaps(page: Page): Promise<string[]> {
     const els = [...root.querySelectorAll<HTMLElement>(sel)].filter((e) => {
       const r = e.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) return false;
+      // 送って見る一覧の中で、今は見えていない所にある部品は数えない
+      const box = e.closest('[data-scroll]')?.getBoundingClientRect();
+      if (box && (r.top < box.top - 1 || r.bottom > box.bottom + 1 || r.left < box.left - 1 || r.right > box.right + 1)) return false;
       // 上に重ねて出す札（チョイス・結果の表）の下に隠れている部品は数えない
       const top = document.elementFromPoint(Math.min(innerWidth - 1, Math.max(0, r.left + r.width / 2)), Math.min(innerHeight - 1, Math.max(0, r.top + r.height / 2)));
       const over = top?.closest('.sp-board, .sp-choice, .sp-lots');
@@ -444,7 +447,7 @@ test('SELECTION POKER の店舗の卓の操作: 店を選ぶ・承諾・店の�
   const c = makeStore('consent');
   await send(page, spView(c.t, 'u1', c.now));
   await expect(el.locator('[data-sp-stake]')).toHaveCount(6);
-  await expect(el.locator('[data-sp-stake="0"]')).toContainText('（あなた）');
+  await expect(el.locator('[data-sp-stake="0"] .you')).toHaveText('あなた');
   await expect(el.locator('[data-sp-consent]')).toContainText('従業員・設備・在庫ごと勝った人のものになります');
   await expect(el.locator('[data-sp-accept]')).toContainText('最大 5店を失う可能性があります');
   // 下のボタンは画面の中
@@ -474,9 +477,22 @@ test('SELECTION POKER の店舗の卓の操作: 店を選ぶ・承諾・店の�
   await bid.click();
   expect((await ops(page)).at(-1)).toEqual({ k: 'bid', kind: 'bet', to: 3 });
   await el.locator('[data-sp-max]').click();
-  await expect(el.locator('[data-sp-plus]')).toBeDisabled();
   await expect(el.locator('.sp-stake.on')).toHaveCount(5);
-  await el.locator('[data-sp-minus]').click();
+  // 最後に選ばれた店の札が見えている
+  const five = (await el.locator('[data-sp-stakebtn="5"]').boundingBox())!;
+  const strip = (await el.locator('.sp-stakes').boundingBox())!;
+  expect(five.x + five.width).toBeLessThanOrEqual(strip.x + strip.width + 1);
+  // 操作のボタンが、枠からはみ出さない
+  const inner = await el.locator('[data-sp-bidbox]').evaluate((e) => {
+    const b = e.getBoundingClientRect();
+    return [...e.querySelectorAll('.sp-bidrow > *')].filter((x) => x.getBoundingClientRect().left < b.left || x.getBoundingClientRect().right > b.right).map((x) => x.className);
+  });
+  expect(inner).toEqual([]);
+  // − と ＋ は広い画面だけ（スマホは店の札を押す）
+  if (test.info().project.name === 'desktop') {
+    await expect(el.locator('[data-sp-plus]')).toBeDisabled();
+    await el.locator('[data-sp-minus]').click();
+  } else await el.locator('[data-sp-stakebtn="4"]').click();
   await expect(bid).toContainText('4店');
   await el.locator('[data-sp-stakebtn="5"]').click();
   await bid.click();
@@ -487,12 +503,12 @@ test('SELECTION POKER の店舗の卓の操作: 店を選ぶ・承諾・店の�
   await expect(el.locator('[data-sp-potstores]')).toHaveAttribute('data-sp-potstores', '9');
 
   // 結果: 手に入れた店・店の増減・ツケ。「次の店を選ぶ」で、もう一度調べてから選ぶ
-  const r = makeStore('result');
+  const r = makeStore('result', { n: 2 });
   await send(page, spView(r.t, 'u1', r.now));
-  await expect(el.locator('[data-sp-gotstores]')).toHaveAttribute('data-sp-gotstores', '5');
-  await expect(el.locator('[data-sp-taken]')).toHaveAttribute('data-sp-taken', '5');
-  await expect(el.locator('[data-sp-row="0"] [data-sp-storedelta]')).toHaveText('+5店');
-  await expect(el.locator('[data-sp-row="2"] [data-sp-storedelta]')).toHaveText('−3店');
+  await expect(el.locator('[data-sp-gotstores]')).toHaveAttribute('data-sp-gotstores', '2');
+  await expect(el.locator('[data-sp-taken]')).toHaveAttribute('data-sp-taken', '2');
+  await expect(el.locator('[data-sp-row="u1"] [data-sp-storedelta]')).toHaveText('+2店');
+  await expect(el.locator('[data-sp-row="u2"] [data-sp-storedelta]')).toHaveText('−2店');
   await expect(el.locator('[data-sp-owed]')).toContainText('あなたのツケ ¥6,000,000');
   const n = (await ops(page)).length;
   await el.locator('[data-sp-nextstores]').click();
@@ -524,7 +540,7 @@ test('SELECTION POKER の店舗の卓: 調べられなかったらやり直せ�
   await shot(page, 'sp-store-help');
   await el.locator('[data-sp-sheet-close]').click();
   await page.evaluate(() => {
-    (window as any).__spHist = [{ id: 'g1', at: Date.now() - 3_600_000, mode: 'store', pot: 20_000_000, choice: 'weak', chooser: '深夜営業まんぷく亭', lottery: false, moved: 2, movedValue: 84_000_000, rows: [{ name: '深夜営業まんぷく亭', bid: 3, hand: 'ワンペア', won: 20_000_000, net: 10_000_000 }, { name: '食欲マシマシ亭', bid: 2, hand: 'フラッシュ', won: 0, net: -10_000_000 }] }];
+    (window as any).__spHist = [{ id: 'g1', at: Date.now() - 3_600_000, mode: 'store', pot: 20_000_000, choice: 'weak', chooser: '深夜営業まんぷく亭', lottery: false, moved: 2, movedValue: 84_000_000, rows: [{ name: '深夜営業まんぷく亭', bid: 3, hand: [0, 13, 5, 7, 22], handName: 'ワンペア', win: true, net: 10_000_000 }, { name: '食欲マシマシ亭', bid: 2, hand: [1, 3, 5, 7, 9], handName: 'フラッシュ', win: false, net: -10_000_000 }] }];
   });
   await el.locator('[data-sp-hist]').click();
   await expect(el.locator('[data-sp-game="g1"]')).toContainText('2店（¥8,400万）が移動');
@@ -535,15 +551,15 @@ test('SELECTION POKER の店舗の卓: 調べられなかったらやり直せ�
   // 負け: 失った店の数を大きく出す。勝ち: 手に入れた店の数
   await page.evaluate(() => ((window as any).__spFx = 'normal'));
   for (const win of [false, true]) {
-    const c = makeStore('choice');
+    const c = makeStore('choice', { n: 2 });
     await send(page, spView(c.t, 'u1', c.now));
-    const r = makeStore('result', { win });
+    const r = makeStore('result', { n: 2, win });
     expect(r.t.result!.winners.includes(0)).toBe(win);
     // 公開の途中 → 結果
     const v = spView(r.t, 'u1', r.now);
     await send(page, { ...v, phase: 'reveal' });
     await send(page, v);
-    await expect(page.locator(win ? '.sp-big-st' : '.sp-lose').first()).toContainText(win ? '5店を獲得' : '−4店');
+    await expect(page.locator(win ? '.sp-big-st' : '.sp-lose').first()).toContainText(win ? '2店を獲得' : '−4店');
     await page.waitForTimeout(500);
     await shot(page, `sp-store-fx-${win ? 'win' : 'lose'}`);
   }

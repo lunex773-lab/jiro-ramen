@@ -126,6 +126,7 @@ export class SelectionUi {
   private lotsFail = false;
   private pickOpen = false;
   private blockedOpen = false;
+  private shownTo = -1;
 
   constructor(
     private ops: SelectionUiOps,
@@ -303,6 +304,13 @@ export class SelectionUi {
       h('div', { class: 'cas-controls', 'data-sp-controls': '' }, this.controls(v)),
     );
     for (const [k, left, top] of scrolls) if (left > 0 || top > 0) this.el.querySelector(`[data-scroll="${k}"]`)?.scrollTo(left, top);
+    // 店舗の卓: 賭ける数を変えたら、最後に選ばれた店の札まで送る
+    if (this.shownTo !== this.to) {
+      this.shownTo = this.to;
+      const last = [...this.el.querySelectorAll<HTMLElement>('.sp-stake.on')].at(-1);
+      const strip = last?.parentElement;
+      if (last && strip) strip.scrollLeft = Math.max(Math.min(strip.scrollLeft, last.offsetLeft), last.offsetLeft + last.offsetWidth - strip.clientWidth);
+    }
     this.anim.end(this.el);
     this.tick();
   }
@@ -565,8 +573,10 @@ export class SelectionUi {
       h('b', { class: 'nm' }, x.name),
       h('span', { class: 'v' }, yenShort(x.value)),
       h('span', { class: 'pl' }, `📍${x.place || '地域なし'}`),
-      h('span', { class: 'in' }, `${x.seats}席・従業員 ${x.staff}人・${stars(x.rep)}`),
-      h('span', { class: 'bd' }, `設備 ${yenShort(x.equipment)}・在庫 ${yenShort(x.stock)}・利益 ${x.profit < 0 ? '−' : ''}${yenShort(Math.abs(x.profit))}/日`),
+      h('span', { class: 'rp' }, stars(x.rep)),
+      h('span', { class: 'in' }, `${x.seats}席・👥${x.staff}人`),
+      h('span', { class: `pf${x.profit < 0 ? ' neg' : ''}` }, `利益 ${x.profit < 0 ? '−' : ''}${yenShort(Math.abs(x.profit))}/日`),
+      h('span', { class: 'bd' }, `設備 ${yenShort(x.equipment)}・在庫 ${yenShort(x.stock)}`),
     ];
   }
 
@@ -683,7 +693,7 @@ export class SelectionUi {
           h(
             'section',
             { class: `${i === v.me ? 'me' : ''}${s.consent ? ' ok' : ''}`, 'data-sp-stake': String(i) },
-            h('header', null, h('b', null, i === v.me ? `${s.name}（あなた）` : s.name), h('span', { class: `sp-act ${s.consent ? 'ready' : ''}` }, s.consent ? '承諾' : '確認中')),
+            h('header', null, h('b', null, s.name), i === v.me ? h('i', { class: 'you' }, 'あなた') : null, h('span', { class: `sp-act ${s.consent ? 'ready' : ''}` }, s.consent ? '承諾' : '確認中')),
             s.stake.map((x, k) => h('div', { class: 'sp-lot see' }, h('i', { class: 'no' }, String(k + 1)), ...this.lotBody(x))),
             h('footer', null, `${s.stake.length}店・評価額の合計 `, h('b', null, yenShort(spLotsValue(s.stake)))),
           ),
@@ -753,11 +763,10 @@ export class SelectionUi {
     const list = r.stores ?? [];
     if (r.winners.length > 1) return h('div', { class: 'sp-taken' }, '共同勝利のため、賭けた店は元の持ち主に戻りました');
     if (list.length === 0) return h('div', { class: 'sp-taken' }, '負けた人が賭けた店はありません');
-    const who = r.rows.find((x) => x.seat === r.winners[0])?.name ?? '';
     return h(
       'div',
       { class: 'sp-taken', 'data-sp-taken': String(list.length) },
-      h('b', null, `${who} が手に入れた店（評価額 ${yenShort(r.storesValue ?? 0)}）`),
+      h('b', null, `手に入れた店（評価額 ${yenShort(r.storesValue ?? 0)}）`),
       h('div', { class: 'sp-taken-l', 'data-scroll': 'taken' }, list.map((x) => h('span', null, `🏬 ${x.name} `, h('small', null, yenShort(x.value))))),
     );
   }
@@ -839,7 +848,7 @@ export class SelectionUi {
               h('td', { class: 'n' }, x.name, x.seat === r.chooser ? h('i', { title: 'チョイス権' }, '◆') : null),
               h('td', { class: 'h' }, x.out ? '失格' : x.handName),
               h('td', { class: 'b' }, amount(v.mode, x.bid)),
-              store ? h('td', { class: spStoreDelta(r, x.seat) < 0 ? 'minus' : 'plus', 'data-sp-storedelta': '' }, delta(x.seat)) : null,
+              store ? h('td', { class: spStoreDelta(r, x.seat) < 0 ? 'minus' : spStoreDelta(r, x.seat) > 0 ? 'plus' : 'b', 'data-sp-storedelta': '' }, delta(x.seat)) : null,
               h('td', { class: x.net >= 0 ? 'plus' : 'minus' }, `${x.net >= 0 ? '+' : ''}${yenShort(x.net)}`),
             ),
           ),

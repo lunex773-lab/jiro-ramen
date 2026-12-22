@@ -1292,7 +1292,7 @@ test('共通市場: ミサイルの知らせ（地下の計画 2026-12-01・統�
 });
 
 test('地下（地下の計画 2026-12-01）: その日を送ったあとエレベーターで地下へ降り、ほかの会社が見え、歩いて位置を送り、ジェスチャーをし、台の案内が出て、エレベーターで地上へ戻る', async ({ page }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(300_000); // ソフトウェア描画の遅い環境では 2〜3.5 分かかる
   const mock = mockMarket(page);
   await mock.install();
   const sent: { t: string; [k: string]: unknown }[] = [];
@@ -2221,7 +2221,7 @@ test('地下2階（統合カジノ 2026-12-11）: 闇取引所の棚の隠しエ
 });
 
 test('カジノの ☰ メニュー（統合カジノ G2 2026-12-11）: 右上の金色のボタンで、週間・先週・生涯の収支ランキング（プラスもマイナスも）・自分の収支・履歴・施設案内を出す。ゲーム中も開け、板の外の操作はそのまま。地下2階に行ったことがなければ VIP と地下2階の案内は出さない', async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(240_000); // ソフトウェア描画の遅い環境では 2〜3.5 分かかる
   const mock = mockMarket(page);
   await mock.install();
   // サーバーの記録（core の決まりで作る）。今週と先週・生涯
@@ -4507,6 +4507,8 @@ function giveBranches(c: MarketCompany, props: string[]): string[] {
     s.employees = s.employees.filter((x) => x.id !== part.id);
     e.snapshot!.employees.push(part);
     e.snapshot!.closedForConstruction = 0;
+    // 最後に終えた日に開いた店にする（本当の出店は閉店のあとだけなので、開いた日が最後に終えた日より先になることはない）
+    e.openedDay = c.progress.lastProcessedGameDate;
     e.snapshot!.inventory.push({ id: `lot${s.nextId++}`, itemId: 'bones', qty: 120_000 * (k + 1), unitCost: 100, quality: 1, createdDay: s.day, expiresDay: s.day + 90 });
     return e.id;
   });
@@ -4613,7 +4615,7 @@ test('SELECTION POKER の店舗の卓（2026-12-22）: 持っている店を選�
   await lobby.locator('[data-create-market]').click();
   await expect(page.locator('.screen.market [data-market-play]')).toBeEnabled();
   // 自分は支店 3 店、相手の会社は支店 2 店を持っている（画面を開き直して読む）
-  const mine = giveBranches(c(), ['residential', 'station', 'office']);
+  const mine = giveBranches(c(), ['residential', 'station', 'roadside']);
   joinMarket(mock.market!, 'u2', '二号屋', mock.now());
   const theirs = giveBranches(c('u2'), ['residential', 'station']);
   await page.reload();
@@ -4770,7 +4772,7 @@ test('SELECTION POKER の店舗の卓（2026-12-22）: 持っている店を選�
   expect(await playDay()).toMatchObject({ ok: true });
   await expect.poll(() => mock.commits.length).toBe(2);
   expect(mock.commits[1]).toMatchObject({ ok: true });
-  expect(c().state.company.stores.find((e) => e.id === got)!.snapshot!.history.length).toBeGreaterThan(0);
+  expect(c().state.company.stores.find((e) => e.id === got)!.snapshot!.history.at(-1)).toMatchObject({ day: 2, managed: 'manager' });
 });
 
 test('ピットフォール（2026-12-15・盤は横 8・縦 10 に 2026-12-16）: 高級カジノの東の壁の洞窟の台。待っている人の賭け金で受けて座り、相手の盤に罠を置き（盤を押す・おまかせ・確定。通常の穴は 5）、3・2・1 で攻略（歩数などは出さない）。スタートの行を歩き、光る・沈む・ゴールの行に入り、2 人分の賭け金が入る。結果は両方の盤を見られ、もう一度で次の勝負、落ちて 2 人とも失敗なら引き分けで返り、席を立つ', async ({ page }) => {

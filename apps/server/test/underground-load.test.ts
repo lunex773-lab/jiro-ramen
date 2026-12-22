@@ -248,7 +248,7 @@ describe('地下の 16 人と不正（統合カジノ G10）', () => {
     await C.w.next('bye', (m) => m.code === 'closed');
     expect(await C.w.closedWith()).toBe(UG_CLOSE.rateLimited);
     // 大きすぎる送信は切る
-    B.w.send(JSON.stringify({ t: 'menu', q: 'me', pad: 'x'.repeat(2000) }));
+    B.w.send(JSON.stringify({ t: 'menu', q: 'me', pad: 'x'.repeat(9000) }));
     expect(await B.w.closedWith()).toBe(1009);
     expect(A.w.closed).toBeNull();
     A.w.send({ t: 'menu', q: 'me' });

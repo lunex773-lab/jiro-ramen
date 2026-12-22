@@ -236,20 +236,22 @@ describe('配る・交換', () => {
     for (let n = 2; n <= 6; n++) {
       for (let k = 0; k < 1000; k++) {
         const { t, rand, now } = table(n, { seed: n * 10_000 + k });
-        expect(new Set(cardsOf(t)).size).toBe(52);
+        // 5,000 回 × 札ごとに expect を呼ぶと遅い機械で 5 秒を超えるので、違いを集めて最後に 1 度だけ比べる（確かめる中身は同じ）
+        const bad: string[] = [];
+        if (new Set(cardsOf(t)).size !== 52) bad.push('52 枚でない');
         const before = t.seats.map((s) => (s ? [...s.hand] : []));
         for (let i = 0; i < n; i++) spExchange(t, `p${i}`, k % 2 ? [0, 1, 2, 3, 4] : [0, 1, 2, 3, 4].slice(0, rand(6)), now, rand);
-        expect(t.phase).toBe('bet');
+        if (t.phase !== 'bet') bad.push(`段階 ${t.phase}`);
         const hands = t.seats.flatMap((s) => (s ? s.hand : []));
-        expect(hands.length).toBe(n * 5);
-        expect(new Set(hands).size).toBe(n * 5);
+        if (hands.length !== n * 5 || new Set(hands).size !== n * 5) bad.push('手札が重なる・足りない');
         for (let i = 0; i < n; i++) {
           const s = t.seats[i]!;
-          for (const c of s.discards) expect(s.hand).not.toContain(c);
-          expect(s.discards.length).toBe(s.drew);
+          if (s.discards.some((c) => s.hand.includes(c))) bad.push(`席 ${i}: 捨てた札が戻った`);
+          if (s.discards.length !== s.drew) bad.push(`席 ${i}: 捨てた枚数`);
           // 替えていない札は同じ位置に残る
-          before[i]!.forEach((c, j) => !s.fresh.includes(j) && expect(s.hand[j]).toBe(c));
+          if (before[i]!.some((c, j) => !s.fresh.includes(j) && s.hand[j] !== c)) bad.push(`席 ${i}: 替えていない札が動いた`);
         }
+        if (bad.length > 0) expect.fail(`${n} 人・${k} 回目: ${bad.join('、')}`);
       }
     }
   });
