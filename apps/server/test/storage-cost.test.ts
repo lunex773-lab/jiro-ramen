@@ -204,6 +204,48 @@ describe('市場の保存の書き込み行数', () => {
   });
 });
 
+describe('市場の画面の様子: 会社の状態は変わったときだけ送る（C1）', () => {
+  it('同じ目印を送ると状態を省き、ほかの項目は同じ。操作・お金の動き・日の確定で変われば、まるごと送る。読み直しても目印は同じ', async () => {
+    const a = await newPlayer('省く');
+    const cr = await callJson<{ marketId: string }>('/api/v1/market/create', { token: a.token, body: { name: '省く市場', companyName: '省く亭' } });
+    const path = `/api/v1/market/${cr.body.marketId}`;
+    const view = async (have?: string) => (await callJson<any>(`${path}${have ? `?have=${have}` : ''}`, { token: a.token })).body;
+    const inRoom = <R>(fn: (r: Room) => R | Promise<R>) => runInDurableObject(env.MARKETS.get(env.MARKETS.idFromName(cr.body.marketId)), (x: MarketRoom) => fn(x as unknown as Room));
+    const v1 = await view();
+    expect(v1.mine.stateTag).toMatch(/^[0-9a-f]{16}$/);
+    expect(v1.mine.state.money).toBe(300_000);
+    const v2 = await view(v1.mine.stateTag);
+    expect('state' in v2.mine).toBe(false);
+    const { state: _s, ...rest } = v1.mine;
+    expect(v2.mine).toEqual(rest);
+    expect(Object.keys(v2)).toEqual(Object.keys(v1));
+    // 違う目印・形のおかしい目印なら、まるごと
+    expect((await view('0123456789abcdef')).mine.state).toBeTruthy();
+    expect((await view('x')).mine.state).toBeTruthy();
+    // 起き直しても同じ目印
+    await inRoom((r) => r.load());
+    expect('state' in (await view(v1.mine.stateTag)).mine).toBe(false);
+    // 操作で変わる
+    const act = await callJson<any>(`${path}/act`, { token: a.token, body: { cid: 'c-1', action: { type: 'rename', name: '省く亭 本舗' } } });
+    expect(act.body.ok, JSON.stringify(act.body)).toBe(true);
+    const v3 = await view(v1.mine.stateTag);
+    expect(v3.mine.state).toBeTruthy();
+    expect(v3.mine.stateTag).not.toBe(v1.mine.stateTag);
+    // サーバーがお金を動かしても変わる
+    await inRoom(async (r) => {
+      const c = playerCompany(r.market, a.playerId)!;
+      c.underground = { until: Date.now() + 60_000 };
+      expect(((await (await internal(r, '/internal/underground/money', { ownerId: a.playerId, delta: 500, key: 'k:1', memo: '配当' })).json()) as any).ok).toBe(true);
+    });
+    const v4 = await view(v3.mine.stateTag);
+    expect(v4.mine.state.money).toBe(v3.mine.state.money + 500);
+    // まだ保存していない変更があるときは、目印を付けずまるごと
+    await inRoom((r) => void r.dirtyCompanies.add(playerCompany(r.market, a.playerId)!.id));
+    const v5 = await view(v4.mine.stateTag);
+    expect([v5.mine.stateTag, v5.mine.state.money]).toEqual([undefined, v4.mine.state.money]);
+  });
+});
+
 describe('古い保存の形（v1）からの移行', () => {
   it('読むと新しい形に書き写し、市場・会社の状態・株式・操作の記録・途中のセーブがそのまま。古い表は残る。次からは新しい形を読む', async () => {
     await inNewMarket('移行', async (room, playerId) => {

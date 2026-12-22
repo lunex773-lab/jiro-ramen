@@ -1962,6 +1962,11 @@ export interface MarketView {
   mine: {
     companyId: Id;
     state: GameState;
+    /**
+     * state の中身の目印（サーバーが付ける）。端末が持っている目印と同じなら、サーバーは state を省く（店の多い会社では数 MB になるため）。
+     * 端末は前に受け取った state を使う（net/api.ts の viewMarket）
+     */
+    stateTag?: string;
     progress: CompanyProgress;
     openDay: OpenDay | null;
     lastCommit: CommitResult | null;

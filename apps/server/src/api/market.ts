@@ -445,11 +445,13 @@ export async function listMarketsApi(env: Env, player: AuthedPlayer): Promise<Re
   });
 }
 
-/** GET /api/v1/market/:id → その市場の今（自分の企業は中身ごと） */
-export async function viewMarketApi(env: Env, player: AuthedPlayer, marketId: string): Promise<Response> {
+/** GET /api/v1/market/:id?have=目印 → その市場の今（自分の企業は中身ごと。端末が同じ中身を持っていれば〔have〕状態を省く） */
+export async function viewMarketApi(req: Request, env: Env, player: AuthedPlayer, marketId: string): Promise<Response> {
   if (!isUuid(marketId)) throw new HttpError(404, 'market_not_found', '市場が見つかりません');
   await requireMember(env, marketId, player.id);
-  return passThrough(await stub(env, marketId).fetch('https://market/internal/view', { headers: identity(player) }));
+  const have = new URL(req.url).searchParams.get('have');
+  const q = have !== null && /^[0-9a-f]{16}$/.test(have) ? `?have=${have}` : '';
+  return passThrough(await stub(env, marketId).fetch(`https://market/internal/view${q}`, { headers: identity(player) }));
 }
 
 /** POST /api/v1/market/:id/act {cid, action} → 操作の結果（cid が同じなら二度適用しない） */

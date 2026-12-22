@@ -168,7 +168,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     limit(HTTP_LIMITS.session, player.id);
     return joinMarketApi(req, env, ctx, player);
   }
-  if (marketView && m === 'GET') return viewMarketApi(env, player, decodeURIComponent(marketView[1]!));
+  if (marketView && m === 'GET') return viewMarketApi(req, env, player, decodeURIComponent(marketView[1]!));
   if (marketView && m === 'DELETE') {
     limit(HTTP_LIMITS.session, player.id);
     return deleteMarketApi(env, ctx, player, decodeURIComponent(marketView[1]!));

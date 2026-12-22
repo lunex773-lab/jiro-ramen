@@ -73,6 +73,22 @@ export class ApiError extends Error {
   }
 }
 
+/** 市場の様子のうち、自分の会社の状態と、その中身の目印 */
+interface MarketMine {
+  state?: GameState;
+  stateTag?: string;
+}
+
+/** 開発中と E2E だけ: 使い回す会社の状態が、受け取ったときのままか（初めて見る状態は覚える） */
+const receivedStates = new WeakMap<object, string>();
+function checkUntouched(state: GameState | undefined): void {
+  if (!state) return;
+  const text = JSON.stringify(state);
+  const was = receivedStates.get(state);
+  if (was === undefined) receivedStates.set(state, text);
+  else if (was !== text) throw new Error('市場の様子の会社の状態が、受け取ったあとに書き換えられています');
+}
+
 export class Api {
   constructor(public readonly base: string) {}
 
@@ -240,8 +256,18 @@ export class Api {
     return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/credit/ack`, { method: 'POST', token, body: JSON.stringify({ acks }) });
   }
 
-  viewMarket<T>(token: string, marketId: string): Promise<T> {
-    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}`, { token });
+  /**
+   * 市場の今。prev: 前に受け取ったもの（見るだけの画面用）。自分の会社の状態が変わっていなければ、サーバーは状態を省くので前のものを使う
+   * （店の多い会社の状態は数 MB。docs/CLOUDFLARE_OPTIMIZATION_PLAN.md の C1）。使い回すので、受け取った状態は書き換えない
+   * （書き換えるときは写してから。開発中と E2E では、書き換えていたら止める）
+   */
+  async viewMarket<T extends { mine: MarketMine | null }>(token: string, marketId: string, prev?: T | null): Promise<T> {
+    const old = prev?.mine;
+    const have = old?.state && old.stateTag ? old.stateTag : null;
+    const v = await this.req<T>(`/api/v1/market/${encodeURIComponent(marketId)}${have ? `?have=${have}` : ''}`, { token });
+    if (v.mine && !v.mine.state && have && v.mine.stateTag === have) v.mine.state = old!.state;
+    if (import.meta.env.DEV) checkUntouched(v.mine?.state);
+    return v;
   }
 
   actMarket(token: string, marketId: string, cid: string, action: Action): Promise<ActionResult & { duplicate?: boolean }> {

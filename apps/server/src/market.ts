@@ -1074,7 +1074,13 @@ export class MarketRoom extends DurableObject<Env> {
       return json({ ok: true });
     }
     if (url.pathname === '/internal/view' && req.method === 'GET') {
-      return json(this.viewFor(playerId, now));
+      const v = this.viewFor(playerId, now);
+      const c = playerCompany(m, playerId);
+      const tag = c && v.mine ? this.stateTag(c) : null;
+      if (!v.mine || !tag) return json(v);
+      // 端末が同じ中身を持っていれば、会社の状態は送らない（20 秒ごとの読み直しで、店の多い会社は毎回 数 MB だった）
+      const { state, ...mine } = v.mine;
+      return json({ ...v, mine: { ...mine, stateTag: tag, ...(url.searchParams.get('have') === tag ? {} : { state }) } });
     }
     if (url.pathname === '/internal/act' && req.method === 'POST') {
       const body = (await req.json()) as { cid?: unknown; action?: unknown };
@@ -1237,6 +1243,18 @@ export class MarketRoom extends DurableObject<Env> {
   clock(now: number): MarketClock {
     const m = this.market!;
     return { serverNow: now, nextMidnight: nextJstMidnight(now), nextSyncAt: nextSyncAt(m, now), syncPending: syncPending(m, now) };
+  }
+
+  /**
+   * 会社の状態の中身の目印: 保存してある行の見出し（長さとチェックサム）から作る（中身が同じなら同じ。DO が起き直しても変わらない）。
+   * まだ保存していない・変わったかもしれないときは null（状態をまるごと送る）
+   */
+  private stateTag(c: MarketCompany): string | null {
+    const prefix = `s:${c.id}:`;
+    const big = this.bigKeys.get(prefix);
+    if (!big || this.fromV1 || this.dirtyCompanies.has(c.id) || this.savedVersions.get(c.id) !== c.progress.stateVersion) return null;
+    const hdrs = ['', ...big].map((k) => this.stored.get(prefix + k)?.hdr);
+    return hdrs.includes(undefined) ? null : checksum(`${this.meta?.marketId}|${prefix}|${hdrs.join('|')}`);
   }
 
   viewFor(playerId: string, now: number): MarketView & { clock: MarketClock; code: string; isOwner: boolean; joined: boolean; today: string } {

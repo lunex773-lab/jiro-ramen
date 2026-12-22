@@ -569,7 +569,7 @@ export class ManageMenu {
       if (this.creditLoading) return;
       this.creditLoading = true;
       try {
-        this.creditView = await session.api.viewMarket<MarketView>(session.auth.token, session.marketId);
+        this.creditView = await session.api.viewMarket<MarketView>(session.auth.token, session.marketId, this.creditView);
         this.creditLoadedAt = Date.now();
       } catch (e) {
         toast(this.root, `市場を読み込めませんでした（${(e as Error)?.message ?? e}）`, 'warn');

@@ -254,6 +254,10 @@ function mockMarket(page: Page) {
   const stockGets: string[] = [];
   /** 差分の受け取り（credit/inbox?since=版）の since（since なしは -1） */
   const catchUps: number[] = [];
+  /** 市場の様子の受け取り: 会社の状態を省けたら true（C1） */
+  const views: boolean[] = [];
+  /** 市場の様子の返事を遅らせる（ミリ秒。遅い回線の代わり） */
+  const lag = { view: 0 };
   /** true の間、株式の操作を受け付けたあと返事を届けない（通信が切れた代わり。1 回で戻る） */
   const stockDrop = { next: false };
   let skew = 0;
@@ -271,6 +275,8 @@ function mockMarket(page: Page) {
     stockOps,
     stockGets,
     catchUps,
+    views,
+    lag,
     stockDrop,
     /** サーバーの時計を次の株の成立の時刻（9・12・15・18・21 時）の少しあとに進めて、売買を成立させる（アラームの代わり。AI の投資家は動かさない） */
     auction() {
@@ -440,6 +446,15 @@ function mockMarket(page: Page) {
           const t = now();
           ensureContests(market!, t);
           const v = marketView(market!, 'u1', t);
+          // 会社の状態は、端末が同じ中身を持っていれば送らない（サーバーと同じ。C1）
+          if (v.mine) {
+            const { state, ...mine } = v.mine;
+            const stateTag = checksum(JSON.stringify(state));
+            const same = new URL(req.url()).searchParams.get('have') === stateTag;
+            if (req.method() === 'GET') views.push(same);
+            if (lag.view > 0) await new Promise((r) => setTimeout(r, lag.view));
+            v.mine = { ...mine, stateTag, ...(same ? {} : { state }) } as typeof v.mine;
+          }
           return send({
             ...v,
             clock: { serverNow: t, nextMidnight: nextJstMidnight(t), nextSyncAt: nextSyncAt(market!, t), syncPending: syncPending(market!, t) },
@@ -544,6 +559,12 @@ test('共通市場: 市場を作り、端末で1日を営業して送ると受�
   await screen.locator('[data-rename-shop]').fill('テスト亭 本舗');
   await screen.locator('[data-rename-shop-ok]').click();
   await expect.poll(() => mock.market!.companies[0]!.name).toBe('テスト亭 本舗');
+  // 20 秒ごとの読み直し: 会社の状態が変わっていなければ、状態は受け取らず、前のもので描く（C1）
+  await page.waitForTimeout(1000);
+  const seen = mock.views.length;
+  await expect.poll(() => mock.views.length, { timeout: 30_000 }).toBeGreaterThan(seen);
+  expect(mock.views.slice(seen)).toEqual([true]);
+  await expect(screen.locator('.market-head .market-my-kpis')).toContainText('企業価値');
   await screen.locator('[data-market-tab="rank"]').click();
   await expect(screen.locator('.market-standings .trow.mine')).toContainText('テスト亭 本舗（あなた）');
   expect(mock.acts.map((a) => a.type)).toContain('rename');
@@ -783,6 +804,47 @@ test('共通市場: 0時を過ぎて計算が済んでいない間は、新し�
   await page.locator('.market-lobby [data-open-market="mk1"]').click();
   await expect(screen.locator('[data-sync]')).toHaveAttribute('data-sync', 'pending');
   await expect(screen.locator('[data-market-play]')).toBeDisabled();
+});
+
+test('共通市場: 遅い回線で「営業する」を続けて押しても、会社のデータは 1 回だけ読む。待っている間は知らせを出し、やめられる', async ({ page }) => {
+  const mock = mockMarket(page);
+  await mock.install();
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('連打亭');
+  await lobby.locator('[data-create-market]').click();
+  const screen = page.locator('.screen.market');
+  await expect(screen.locator('[data-market-play]')).toBeEnabled();
+  mock.lag.view = 1500;
+  const before = mock.views.length;
+  const tap = (n: number) => page.evaluate((k) => { for (let i = 0; i < k; i++) document.querySelector<HTMLButtonElement>('[data-market-play]')!.click(); }, n);
+  await tap(8);
+  const busy = page.locator('[data-market-busy]');
+  await expect(busy).toContainText('会社のデータを読み込んでいます');
+  await shot(page, '61-market-loading');
+  // やめると市場の画面に戻り、読み直しも続く
+  await busy.locator('[data-market-busy-cancel]').click();
+  await expect(busy).toHaveCount(0);
+  await expect(screen).toBeVisible();
+  await page.waitForTimeout(1800);
+  expect(mock.views.length - before).toBeLessThanOrEqual(2);
+  // 会社の状態は画面が持っているものと同じなので、送ってもらわずに始める
+  const again = mock.views.length;
+  await tap(8);
+  await page.waitForFunction(() => !!(window as unknown as { jiro?: Jiro }).jiro?.host, null, { timeout: 15_000 });
+  await expect(busy).toHaveCount(0);
+  expect(mock.views.slice(again)).toEqual([true]);
+  // 画面が持っていた状態は写して使う: 営業で変えても、サーバーの会社の状態と同じ所から始まる
+  const st = await page.evaluate(() => { const s = (window as unknown as { jiro: Jiro }).jiro.host.state; return { money: s.money, day: s.day, phase: s.phase }; });
+  const c = mock.market!.companies.find((x) => x.ownerId === 'u1')!;
+  expect(st.money).toBe(c.state.money);
+  expect(c.openDay).not.toBeNull();
 });
 
 test('共通市場: 作った人は、あとから市場の名前・公開・会社の数の上限を変えられる', async ({ page }) => {

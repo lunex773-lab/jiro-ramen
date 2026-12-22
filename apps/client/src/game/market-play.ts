@@ -46,7 +46,7 @@ export class MarketHost extends LocalHost {
 }
 
 export interface MarketViewLite {
-  mine: { state: GameState; progress: { stateVersion: number; lastProcessedGameDate: number }; checkpoint?: CheckpointMeta | null } | null;
+  mine: { state: GameState; stateTag?: string; progress: { stateVersion: number; lastProcessedGameDate: number }; checkpoint?: CheckpointMeta | null } | null;
   clock: { syncPending: boolean };
 }
 
@@ -144,9 +144,10 @@ export class MarketSession {
 
   /**
    * サーバーの会社の状態を読み、その日を始める（すでに始めた日があればその続き）。
-   * 送信待ちの日があれば、先に送る（送れなければ始めない）。途中のセーブがあれば、そこから続ける。状態が古ければ読み直してもう一度
+   * 送信待ちの日があれば、先に送る（送れなければ始めない）。途中のセーブがあれば、そこから続ける。状態が古ければ読み直してもう一度。
+   * seen: 市場の画面がもう受け取っている様子（会社の状態が同じなら、サーバーは送らずに済む。店の多い会社では数 MB）
    */
-  async begin(): Promise<BeginResult> {
+  async begin(seen: MarketViewLite | null = null): Promise<BeginResult> {
     let sentPending: CommitResult | null = null;
     if (this.hasPending()) {
       const r = await this.flushPending();
@@ -156,13 +157,14 @@ export class MarketSession {
     for (let attempt = 0; attempt < 3; attempt++) {
       let v: MarketViewLite;
       try {
-        v = await this.api.viewMarket<MarketViewLite>(this.auth.token, this.marketId);
+        v = await this.api.viewMarket<MarketViewLite>(this.auth.token, this.marketId, seen);
       } catch (e) {
         const c = errorCode(e);
         return { ok: false, code: c.code === 'network' ? 'network' : c.code, message: `市場を読み込めませんでした（${c.message}）。通信を確かめて、もう一度始めてください` };
       }
       if (!v.mine) return { ok: false, code: 'not_member', message: 'この市場に企業がありません' };
-      let state = v.mine.state;
+      // 市場の画面と同じ物を受け取ったときは写す（営業で書き換えるため）
+      let state = v.mine.state === seen?.mine?.state ? structuredClone(v.mine.state) : v.mine.state;
       this.version = v.mine.progress.stateVersion;
       this.committedDay = state.phase === 'closed' && state.finalizedDay === state.day ? state.day : null;
       const r = await this.startTicket();

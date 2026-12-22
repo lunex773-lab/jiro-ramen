@@ -63,7 +63,7 @@ import { findFocus, interactableBoxes } from './targeting';
 import { openLobby } from '../ui/lobby';
 import { MarketScreen, openMarketLobby } from '../ui/market';
 import { openStockScreen } from '../ui/stocks';
-import { applyCommitRange, MarketHost, MarketSession, prepareState } from './market-play';
+import { applyCommitRange, MarketHost, MarketSession, prepareState, type MarketViewLite } from './market-play';
 import { RankingScreen } from '../ui/ranking';
 import type { Api, Auth } from '../net/api';
 import { installRotatedScroll } from '../ui/rotated-scroll';
@@ -137,6 +137,8 @@ export class App {
   private marketPlay: { session: MarketSession; api: Api; auth: Auth; marketId: string } | null = null;
   /** サーバーへ1日を送っている間（時間を止め、操作できないようにする） */
   private marketBusy: HTMLElement | null = null;
+  /** 会社のデータを読み込んで営業を始める途中（二度始めない） */
+  private beginning = false;
   /** 共通市場: 営業の結果を送っている最中・送信の状態の表示（結果の画面の中）・途中のセーブ（じろ7 4・5） */
   private sending = false;
   private sendStatusEl: HTMLElement | null = null;
@@ -380,7 +382,7 @@ export class App {
       auth,
       marketId,
       () => this.showMarketLobby(),
-      () => void this.startMarketPlay(api, auth, marketId),
+      (v) => this.startMarketPlay(api, auth, marketId, v),
       () => this.showRanking(api, auth, marketId),
     );
     this.show(screen.el);
@@ -388,34 +390,42 @@ export class App {
 
   /**
    * 共通市場の企業を端末で営業する（サーバーの会社の状態を読み、その日の条件をもらって始める）。
-   * 日の終わり（次の日へ）にその日を送る（commitMarketDay）
+   * 日の終わり（次の日へ）にその日を送る（commitMarketDay）。seen = 市場の画面に出ている様子（同じ会社の状態を受け取り直さない）。
+   * 始められなければ false。読み込んでいる間は知らせを出し、二度始めない（前は何も出ず、続けて押した回数だけ会社の状態
+   * 〔店が多いと数 MB〕を同時に読み込み、通信が詰まっていた。2026-12-22）
    */
-  async startMarketPlay(api: Api, auth: Auth, marketId: string): Promise<void> {
+  async startMarketPlay(api: Api, auth: Auth, marketId: string, seen: MarketViewLite | null = null): Promise<boolean> {
+    if (this.beginning) return false;
     const session = new MarketSession(api, auth, marketId);
-    let r: Awaited<ReturnType<MarketSession['begin']>>;
+    let r: Awaited<ReturnType<MarketSession['begin']>> | null;
+    this.beginning = true;
     try {
-      r = await session.begin();
+      const cancel = new Promise<null>((done) => this.setMarketBusy('会社のデータを読み込んでいます…', () => done(null)));
+      r = await Promise.race([session.begin(seen), cancel]);
     } catch (e) {
       toast(this.uiLayer, (e as Error)?.message ?? '始められませんでした', 'danger', 5000);
-      return;
+      return false;
+    } finally {
+      this.beginning = false;
+      this.setMarketBusy(null);
     }
+    if (!r) return false;
     if (!r.ok && r.code === 'underground') {
       // 地上に戻ったのに地下にいる扱いのまま（オーナーの報告 2026-12-02）: 「地下から出る」で地下の接続を閉じ、席を立たせて札を外す
       const go = await confirmDialog(this.uiLayer, '地下にいる扱いになっています', `${r.message}　地上に戻ったのにこの知らせが出るときは、「地下から出る」を押してください（地下の台の席も立ちます。麻雀の対局中は終局まで自動で打ちます）。`, '地下から出る');
-      if (!go) return;
+      if (!go) return false;
       try {
         const out = await api.undergroundLeave(auth.token, marketId);
         if (out.seated) {
           await alertDialog(this.uiLayer, '地下から出ました', `${out.seated}の勝負の途中です。終わると次の日を始められます（ブラックジャック・ポーカーは数十秒、麻雀は終局まで）。少し待ってから、もう一度始めてください。`, 'わかった');
-          return;
+          return false;
         }
         toast(this.uiLayer, '地下から出ました', 'good', 2500);
       } catch (e) {
         toast(this.uiLayer, (e as Error)?.message ?? '地下から出られませんでした', 'danger', 5000);
-        return;
+        return false;
       }
-      await this.startMarketPlay(api, auth, marketId);
-      return;
+      return this.startMarketPlay(api, auth, marketId);
     }
     if (!r.ok) {
       const waiting = r.code === 'sync_pending' || r.code === 'syncing';
@@ -425,7 +435,7 @@ export class App {
         waiting ? '日付が変わったので、全社の日付をそろえる計算をしています。終わるまで新しい日は始められません。' : r.message,
         'わかった',
       );
-      return;
+      return false;
     }
     this.slot = 0;
     const me = r.state.players[0];
@@ -469,6 +479,7 @@ export class App {
     this.lastCloudVersion = r.resumed ? r.state.version : -1;
     if (this.cloudTimer !== null) clearInterval(this.cloudTimer);
     this.cloudTimer = window.setInterval(() => void this.cloudSave('auto'), 120_000);
+    return true;
   }
 
   /** 途中のセーブ（共通市場。じろ7 4）。保存がサーバーで確かめられるまで「保存しました」と出さない */
@@ -711,11 +722,16 @@ export class App {
     this.showMarket(mp.api, mp.auth, mp.marketId);
   }
 
-  private setMarketBusy(text: string | null): void {
+  /** 待っている間の知らせ（下の画面は押せない）。onCancel があれば「やめる」を出す */
+  private setMarketBusy(text: string | null, onCancel?: () => void): void {
     this.marketBusy?.remove();
     this.marketBusy = null;
     if (text === null) return;
-    this.marketBusy = h('div', { class: 'market-busy', 'data-market-busy': '' }, h('div', { class: 'card' }, h('p', null, text)));
+    this.marketBusy = h(
+      'div',
+      { class: 'market-busy', 'data-market-busy': '' },
+      h('div', { class: 'card' }, h('p', null, text), onCancel ? h('button', { class: 'btn ghost', 'data-market-busy-cancel': '', onclick: onCancel }, 'やめる') : null),
+    );
     this.marketBusy.addEventListener('pointerdown', (e) => e.stopPropagation());
     this.uiLayer.appendChild(this.marketBusy);
   }

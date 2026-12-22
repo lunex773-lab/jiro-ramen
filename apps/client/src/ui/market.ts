@@ -423,6 +423,8 @@ export class MarketScreen {
   private clockTimer: number | null = null;
   private pressing = false;
   private loading = false;
+  /** 営業を始める読み込みの途中 */
+  private starting = false;
   /** 上の切り替えで選んでいるもの */
   private sub: MarketSub = 'rank';
   /** 証券の画面（初めて開いたときに作り、市場の読み直しでは作り直さない。自分の読み直しは開いたとき・操作のあと・成立の時刻だけ） */
@@ -434,7 +436,8 @@ export class MarketScreen {
     private auth: Auth,
     private marketId: string,
     private onBack: () => void,
-    private onPlay: () => void,
+    /** 端末で営業を始める。v = 今見えている市場の様子。始められなければ false */
+    private onPlay: (v: MarketScreenView) => Promise<boolean>,
     private onRanking: () => void = () => undefined,
   ) {
     this.head = h('div', { class: 'market-head' });
@@ -444,12 +447,30 @@ export class MarketScreen {
       e.stopPropagation();
       this.pressing = true;
     });
-    window.addEventListener('pointerup', this.release);
     replace(this.body, h('p', { class: 'note' }, '市場を読み込んでいます…'));
+    this.start();
+  }
+
+  /** 読み込み、時間をおいて読み直す（stop まで） */
+  private start(): void {
+    window.addEventListener('pointerup', this.release);
     void this.refresh();
     this.timer = window.setInterval(() => this.poll(), POLL_TICK_MS);
     document.addEventListener('visibilitychange', this.onVisible);
     this.clockTimer = window.setInterval(() => this.tickClock(), 1000);
+  }
+
+  /** 端末で営業を始める。始められなかったら、この画面の読み直しを続ける */
+  private async play(v: MarketScreenView): Promise<void> {
+    if (this.starting) return;
+    this.starting = true;
+    this.stop();
+    try {
+      const ok = await this.onPlay(v);
+      if (!ok && this.el.isConnected) this.start();
+    } finally {
+      this.starting = false;
+    }
   }
 
   private release = (): void => {
@@ -498,7 +519,7 @@ export class MarketScreen {
     this.loading = true;
     this.lastFetch = Date.now();
     try {
-      const v = await this.api.viewMarket<MarketScreenView>(this.auth.token, this.marketId);
+      const v = await this.api.viewMarket<MarketScreenView>(this.auth.token, this.marketId, this.view);
       this.offset = v.clock.serverNow - Date.now();
       this.view = v;
       this.render();
@@ -608,10 +629,7 @@ export class MarketScreen {
                 class: 'btn primary big',
                 'data-market-play': '',
                 disabled: bankrupt || v.clock.syncPending,
-                onclick: () => {
-                  this.stop();
-                  this.onPlay();
-                },
+                onclick: () => void this.play(v),
               },
               bankrupt ? '破産しています' : playing ? `${myDay}日目の営業を続ける（初めから）` : `${myDay}日目を営業する`,
             )
