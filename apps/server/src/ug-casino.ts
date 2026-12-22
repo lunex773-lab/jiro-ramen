@@ -162,6 +162,7 @@ import {
   spStand,
   spTick,
   spUnready,
+  spUpgrade,
   spView,
   SP,
   type SpChargeRow,
@@ -522,6 +523,8 @@ export class UgCasino {
       else if (def.game === 'pitfall') this.recs.set(def.id, old?.kind === 'pf' ? old : { kind: 'pf', t: pfNewTable(def.id, def.minBet ?? PF.minBetDefault), pending: [] });
       else if (def.game === 'selection') this.recs.set(def.id, old?.kind === 'sp' ? old : { kind: 'sp', t: spNewTable(def.id, def.minBet ?? SP.ante), pending: [], hist: [] });
     }
+    // 前の版で保存した台に、あとから増えた項目を足す（下の sig が読むので、その前に。2026-12-22 の不具合: 足りずに止まり、地下に入れなかった）
+    for (const r of this.recs.values()) if (r.kind === 'sp') spUpgrade(r.t);
     if (saved?.jp) this.jp = saved.jp;
     if (saved?.jp2) this.jp2 = saved.jp2;
     // ブラックジャックの掛け金の下限は地図に合わせる（台ごとに 1 桁ずつ上げた。オーナーの指示 2026-12-02）

@@ -939,16 +939,12 @@ export function spMoveDone(t: SpTable, key: string): void {
   t.moves = t.moves.filter((x) => x.key !== key);
 }
 
-/**
- * 地下のサーバーが止まって戻った: 締めの前なら何も引いていないので中止して待つ段階に戻す。締めのあと（保存してある）は、時計を今に合わせて続ける。
- * 座っていた人は、戻るまで切れている扱い
- */
-export function spRestore(t: SpTable, now: number): void {
-  // 店舗の卓の前の版で保存した台
+/** 前の版で保存した台に、あとから増えた項目を足す（読んだらすぐ、ほかの何よりも先に呼ぶ） */
+export function spUpgrade(t: SpTable): void {
+  // 店舗の卓（2026-12-22）
   t.moves ??= [];
   for (const s of t.seats) {
     if (!s) continue;
-    s.awaySince ??= now;
     s.paid ??= t.charged ? s.bid : 0;
     s.stake ??= [];
     s.brought ??= broughtOf(s.stake);
@@ -956,6 +952,15 @@ export function spRestore(t: SpTable, now: number): void {
     s.lots ??= null;
     s.blocked ??= [];
   }
+}
+
+/**
+ * 地下のサーバーが止まって戻った: 締めの前なら何も引いていないので中止して待つ段階に戻す。締めのあと（保存してある）は、時計を今に合わせて続ける。
+ * 座っていた人は、戻るまで切れている扱い
+ */
+export function spRestore(t: SpTable, now: number): void {
+  spUpgrade(t);
+  for (const s of t.seats) if (s) s.awaySince ??= now;
   if (t.phase === 'consent') backToLobby(t, now, '通信の都合で、参加を待つ段階に戻りました');
   if (t.phase === 'exchange' || t.phase === 'bet' || t.phase === 'tie') {
     toLobby(t, now);

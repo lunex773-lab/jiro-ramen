@@ -298,6 +298,50 @@ describe('SELECTION POKER のサーバー', () => {
     expect(new Set(b.recorded.map((g) => `${g.at}:${g.id}`)).size).toBe(1);
   });
 
+  it('店舗の卓より前の版で保存した台も読める（2026-12-22 の不具合: 読み込みで止まり、地下に入れなかった）。待っている間・締め・チョイスのどこで保存していても続けられる', async () => {
+    // 前の版（店舗の卓の前）になかった項目を、保存した中身から消す
+    const toOld = (st: ReturnType<typeof fakeStorage>) => {
+      const saved = st.data.get('casino') as any;
+      for (const r of Object.values<any>(saved.tables)) {
+        if (r.kind !== 'sp') continue;
+        delete r.t.moves;
+        for (const s of r.t.seats) if (s) for (const k of ['paid', 'stake', 'brought', 'consent', 'lots', 'blocked']) delete s[k];
+      }
+    };
+    for (const at of ['empty', 'lobby', 'closing', 'choice'] as const) {
+      const st = fakeStorage();
+      const b = bank({ a: 100 * M, b: 100 * M });
+      let c = new UgCasino(st as any, b.hooks);
+      await c.load(Date.now());
+      const clock = clockAt();
+      if (at !== 'empty') await toBet(c, clock, ['a', 'b']);
+      if (at === 'closing' || at === 'choice') {
+        await act(c, 'a', { k: 'bid', kind: 'raise', to: 50 * M }, clock.f);
+        if (at === 'closing') b.ctl.dropReply = 1;
+        await act(c, 'b', { k: 'end' }, clock.f);
+        expect(recOf(c).t.phase).toBe(at);
+      } else if (at === 'empty') {
+        (c as any).dirty = true;
+        await c.save();
+      }
+      toOld(st);
+      c = new UgCasino(st as any, b.hooks);
+      await c.load(clock.now);
+      expect(recOf(c).t.moves).toEqual([]);
+      for (const s of recOf(c).t.seats) if (s) expect(s).toMatchObject({ stake: [], brought: { n: 0, value: 0 }, consent: false, lots: null, blocked: [] });
+      for (const p of ['a', 'b', 'z']) expect(c.viewFor(ID, p)).toBeTruthy();
+      if (at === 'closing' || at === 'choice') {
+        await c.tick(clock.now + 2000);
+        expect(recOf(c).t.phase).toBe('choice');
+        expect(b.money).toEqual({ a: 50 * M, b: 90 * M });
+        expect(await act(c, 'a', { k: 'choose', choice: 'strong' }, clock.f)).toEqual({ ok: true });
+        await due(c, clock);
+        expect(recOf(c).t.phase).toBe('result');
+        expect(b.money.a! + b.money.b!).toBe(200 * M);
+      } else expect(b.money).toEqual({ a: 100 * M, b: 100 * M });
+    }
+  });
+
   it('途中で地下から出ても勝敗に残り、勝てば会社に入る。記録に書けなければ、あとで書く', async () => {
     const b = bank({ a: 100 * M, b: 100 * M });
     const c = new UgCasino(fakeStorage() as any, b.hooks);
