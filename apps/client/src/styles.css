@@ -3793,6 +3793,8 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .sp-won { color: #8df09a; font-weight: 900; font-size: 13px; text-shadow: 0 1px 2px #000; white-space: nowrap; }
 .sp-empty { font-size: 11px; color: rgba(226, 189, 107, 0.5); border: 1px dashed rgba(226, 189, 107, 0.35); border-radius: 8px; padding: 6px 12px; }
 /* 操作 */
+/* 店の一覧や結果の影が操作のボタンにかかって、押せないように見えないようにする */
+.cas-sp .cas-controls { z-index: 7; }
 .cas-sp .cas-bar { background: rgba(10, 4, 6, 0.84); border: 1px solid rgba(226, 189, 107, 0.35); }
 .cas-btn.gold { background: linear-gradient(#ffe39a, #c89030); color: #2a1a00; }
 .cas-btn.crimson { background: linear-gradient(#e0324c, #8d0f22); color: #fff; }
@@ -3832,7 +3834,7 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .sp-pick small { font-size: clamp(10px, 2.6cqh, 13px); opacity: 0.85; }
 .sp-pick .sp-emblem { width: clamp(34px, 13cqh, 84px); height: auto; }
 /* 結果の表 */
-.sp-board { position: absolute; left: 50%; top: 40px; transform: translateX(-50%); width: min(620px, 78%); z-index: 6; background: linear-gradient(rgba(28, 8, 12, 0.96), rgba(8, 3, 4, 0.97)); border: 1px solid var(--gold); border-radius: 14px; padding: 8px 12px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.85); }
+.sp-board { position: absolute; left: 50%; top: 40px; transform: translateX(-50%); width: min(620px, 78%); z-index: 6; background: linear-gradient(rgba(28, 8, 12, 0.96), rgba(8, 3, 4, 0.97)); border: 1px solid var(--gold); border-radius: 14px; padding: 8px 12px; box-shadow: 0 4px 22px rgba(0, 0, 0, 0.7); }
 .sp-board-t { display: flex; align-items: center; gap: 10px; border-bottom: 1px solid rgba(226, 189, 107, 0.35); padding-bottom: 5px; margin-bottom: 3px; }
 .sp-board-t b { flex: 1; min-width: 0; font-size: clamp(14px, 4cqh, 20px); color: #ffe39a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sp-board-t .sp-emblem { width: 30px; height: 24px; flex: none; }
@@ -3921,7 +3923,7 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .sp-stchip { font-weight: 900; font-size: 12px; color: #ffe39a; font-variant-numeric: tabular-nums; }
 .sp-stchip.zero { color: #a99b84; }
 /* 下は操作の帯を空ける */
-.sp-lots { position: absolute; left: 50%; top: 42px; bottom: 74px; transform: translateX(-50%); width: min(940px, 96%); z-index: 6; display: flex; flex-direction: column; background: linear-gradient(rgba(28, 8, 12, 0.97), rgba(8, 3, 4, 0.98)); border: 1px solid var(--gold); border-radius: 14px; padding: 8px 12px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.85); }
+.sp-lots { position: absolute; left: 50%; top: 42px; bottom: 74px; transform: translateX(-50%); width: min(940px, 96%); z-index: 6; display: flex; flex-direction: column; background: linear-gradient(rgba(28, 8, 12, 0.97), rgba(8, 3, 4, 0.98)); border: 1px solid var(--gold); border-radius: 14px; padding: 8px 12px; box-shadow: 0 0 18px rgba(0, 0, 0, 0.55); }
 .sp-lots-t { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; border-bottom: 1px solid rgba(226, 189, 107, 0.35); padding-bottom: 5px; margin-bottom: 6px; }
 .sp-lots-t b { font-size: clamp(14px, 4cqh, 19px); color: #ffe39a; }
 .sp-lots-t span { flex: 1; min-width: 200px; font-size: 12px; line-height: 1.4; color: #dccdb2; }
