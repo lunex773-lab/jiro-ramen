@@ -1,6 +1,6 @@
 // 地下 2 階の部屋の SELECTION POKER の台（2026-12-22。docs/SELECTION_POKER_PLAN.md。オーナーの指示書: 黒・深紅・金の 6 人卓）。
 //   ・楕円の台（黒い漆の脚・黒革の縁・金の線・深紅の羅紗に印刷）、黒革の椅子 6 つ、吊り灯と看板、最低額の札
-//   ・動く物: 席の前の 5 枚の札（公開で表になる）・賭け額に合わせて積むチップ（店舗の卓は、賭けた店の数だけ小さな店の模型）・まん中の王冠の印（STRONGER は金、WEAKER は逆さの銀）と光
+//   ・動く物: 席の前の 5 枚の札（公開で表になる）・参加費の分のチップ（店舗の卓は、持ち込んだ店の数だけ小さな店の模型。賭けた額は結果まで伏せる）・まん中の王冠の印（STRONGER は金、WEAKER は逆さの銀）と光
 // 点光源は増やさない（iPhone の重さ）。札は席ごとに 1 枚の板（絵が変わったときだけ描き直す）、チップは 1 つのインスタンス。
 // 手札は公開の段階までサーバーから届かないので、ここにも出ない
 
@@ -10,7 +10,7 @@ import { cached, GeoBuilder, meshesFromMerged } from '../render/models/common';
 import { canvasTexture } from '../render/models/textures';
 import { G, grandChair, limitSign, rug, std, tableLamp } from './grand-scene';
 import { pfGlowTex } from './pitfall-art';
-import { spStarted } from './selection-logic';
+import { spMoved, spStarted } from './selection-logic';
 
 /** 羅紗の高さ */
 const TOP = 0.846;
@@ -266,12 +266,12 @@ export class SelectionCorner {
       if (!f) return;
       f.want = play && !!s?.inRound;
       if (f.want) this.paint(f, s!.hand);
-      // 賭け額 → 枚数（100 万円で 1 枚から、桁が上がるほどゆっくり増える）
-      // 店舗の卓: 参加費の分のチップ（2 枚）と、賭けた店の数の模型。結果では勝った人の前に集まる（共同勝利は自分の分）
+      // 勝負の間のチップは、だれの前にも参加費の分だけ（賭けた額は結果まで伏せる。自分の額だけ積むと、横で見ている人の画面と食い違う）
+      // 店舗の卓: 持ち込んだ店の数の模型。結果では賭けた店が勝った人の前に集まる（共同勝利は自分の分）
       const won = v.phase === 'result' && !!v.result?.winners.includes(i);
       const joint = (v.result?.winners.length ?? 0) > 1;
-      e.shopGoal[i] = !store || !play || !s?.inRound ? 0 : v.phase !== 'result' ? Math.min(SHOPS, s.bid) : joint ? Math.min(SHOPS, s.bid) : won ? Math.min(SHOPS, s.bid + (v.result?.stores?.length ?? 0)) : 0;
-      const m = play && s?.inRound ? (store ? 1 : s.bid / v.unit) : 0;
+      e.shopGoal[i] = !store || !play || !s?.inRound ? 0 : v.phase !== 'result' ? Math.min(SHOPS, s.brought?.n ?? 0) : joint ? Math.min(SHOPS, s.bid ?? 0) : won ? Math.min(SHOPS, (s.bid ?? 0) + spMoved(v.result!)) : 0;
+      const m = play && s?.inRound ? (store ? 1 : v.ante / v.unit) : 0;
       e.goal[i] = v.phase === 'result' ? (v.result?.winners.includes(i) ? CHIPS : 0) : m <= 0 ? 0 : Math.min(CHIPS, 2 + Math.round(Math.log2(m + 1) * 1.7));
     });
   }

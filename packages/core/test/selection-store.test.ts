@@ -1,4 +1,4 @@
-// SELECTION POKER の店舗の卓（計画 docs/SELECTION_POKER_PLAN.md 5）: 持ち込む店を選んで参加 → おたがいの店を見て全員が承諾 →
+// SELECTION POKER の店舗の卓（計画 docs/SELECTION_POKER_PLAN.md 5）: 持ち込む店を選んで参加 → おたがいの店の数と評価額の合計を見て全員が承諾 →
 // 店の数で競う → 負けた人の賭けた店は勝った人へ。共同勝利なら店は動かず、参加費だけ山分け
 import { describe, expect, it } from 'vitest';
 import {
@@ -12,6 +12,7 @@ import {
   spEnd,
   spExchange,
   spGameRecord,
+  spGameView,
   spLocked,
   spMoveDone,
   spNewTable,
@@ -233,7 +234,7 @@ describe('店舗の卓: 店の数で競う', () => {
     charge(t, now, rand);
     expect(t.phase).toBe('choice');
     expect(t.chooser).toBe(2);
-    expect(t.log.at(-1)).toContain('（3店）');
+    expect(t.log.at(-1)).toBe('会社2 がチョイス権を獲得');
     expect(spChoose(t, 'p2', 'weak', now)).toBeNull();
     finish(t, now, rand);
     expect(t.phase).toBe('result');
@@ -350,7 +351,7 @@ describe('店舗の卓: 店の数で競う', () => {
 });
 
 describe('店舗の卓: 見せるもの・止まって戻ったとき', () => {
-  it('賭けられる店の一覧は本人だけ。持ち込んだ店は座っている人に見せ、見ている人には賭けた店だけ見せる', () => {
+  it('賭けられる店の一覧と持ち込んだ店の中身は本人だけ。ほかの人には、持ち込んだ数と評価額の合計だけ見せる', () => {
     const { t, rand, now } = lobby(3);
     spReady(t, 'p0', 50 * M, 7 * M, now, rand, ['a1', 'a2']);
     const own = spView(t, 'p0', now);
@@ -358,15 +359,73 @@ describe('店舗の卓: 見せるもの・止まって戻ったとき', () => {
     expect([own.lots!.length, own.blocked.length, own.cash, own.limit]).toEqual([3, 1, 7 * M, 2]);
     const other = spView(t, 'p1', now);
     expect([other.lots!.map((x) => x.id[0]), other.cash]).toEqual([['b', 'b', 'b'], 0]);
-    expect(other.seats[0]!.stake.map((x) => x.id).sort()).toEqual(['a1', 'a2']);
     const watch = spView(t, null, now);
-    expect([watch.lots, watch.blocked, watch.seats[0]!.stake]).toEqual([null, [], []]);
-    expect(JSON.stringify(watch)).not.toContain('店a');
-    const x = table(2, 3, 12);
+    expect([watch.lots, watch.blocked]).toEqual([null, []]);
+    const sum = own.lots!.filter((x) => x.id !== 'a3').reduce((a, x) => a + x.value, 0);
+    for (const v of [other, watch]) {
+      expect([v.seats[0]!.stake, v.seats[0]!.brought]).toEqual([[], { n: 2, value: sum }]);
+      expect(JSON.stringify(v)).not.toContain('店a');
+    }
+    expect(own.seats[0]!.stake.map((x) => x.id).sort()).toEqual(['a1', 'a2']);
+  });
+
+  it('ほかの人の店の中身は、承諾から次の待ちまで一度も届かない。結果で、勝った本人にだけ手に入れた店、負けた本人にだけ失った店が届く', () => {
+    const x = lobby(3, 12);
+    const { t, rand, now } = x;
+    for (let i = 0; i < 3; i++) expect(spReady(t, `p${i}`, 50 * M, 50 * M, now, rand, lots(i).map((l) => l.id))).toBeNull();
+    const phases: string[] = [];
+    /** 見る人ごとに、自分のもの以外の店の名前・id・場所が様子のどこにもないこと */
+    const check = (extra: Record<string, string> = {}) => {
+      phases.push(t.phase);
+      for (const pid of ['p0', 'p1', 'p2', null]) {
+        const v = spView(t, pid, now);
+        const txt = JSON.stringify(v);
+        const own = pid ? 'abc'[Number(pid[1])]! : '';
+        for (const k of ['a', 'b', 'c']) if (k !== own && !(extra[pid ?? ''] ?? '').includes(k)) expect(txt, `${t.phase} ${pid} ${k}`).not.toMatch(new RegExp(`店${k}|"${k}[1-9]"`));
+        if (t.phase === 'bet' || t.phase === 'choice') for (let i = 0; i < 3; i++) if (`p${i}` !== pid) expect(v.seats[i]!.bid).toBeNull();
+      }
+    };
+    expect(t.phase).toBe('consent');
+    check();
+    expect(spView(t, 'p1', now).seats[0]!.brought).toEqual({ n: 3, value: t.seats[0]!.stake.reduce((a, s) => a + s.value, 0) });
+    for (let i = 0; i < 3; i++) expect(spConsent(t, `p${i}`, true, now, rand)).toBeNull();
     toBet(x);
-    spBid(x.t, 'p0', 'raise', 1, 1000, x.rand);
-    expect(spView(x.t, null, 1000).seats[0]!.stake.length).toBe(1);
-    expect(spView(x.t, 'p1', 1000).seats[0]!.stake.length).toBe(3);
+    check();
+    spBid(t, 'p0', 'raise', 2, now, rand);
+    check();
+    spBid(t, 'p1', 'bet', 1, now, rand);
+    spBid(t, 'p2', 'raise', 3, now, rand);
+    check();
+    for (const p of ['p0', 'p1']) spEnd(t, p, now, rand);
+    check();
+    t.seats[0]!.hand = hand('As Ks Qs Js Ts');
+    t.seats[1]!.hand = hand('2s 3h 4d 5c 7s');
+    t.seats[2]!.hand = hand('9s 9h 8d 5h 7h');
+    // 締めで賭けられなくなった店があっても、持ち込んだ数はそのまま見せる（いくつ賭けていたかが分からないように）
+    const brought = { ...t.seats[2]!.brought };
+    charge(t, now, rand, { p2: { stores: t.seats[2]!.stake.slice(0, 2).map((s) => s.id) } });
+    expect(spView(t, 'p0', now).seats[2]!.brought).toEqual(brought);
+    check();
+    spChoose(t, `p${t.chooser}`, 'strong', now);
+    check();
+    finish(t, now, rand);
+    expect(t.result!.winners).toEqual([0]);
+    check({ p0: 'bc' });
+    expect(phases).toEqual(['consent', 'bet', 'bet', 'bet', 'closing', 'choice', 'reveal', 'result']);
+    const win = spView(t, 'p0', now).result!;
+    expect(win.stores!.map((s) => [s.from, s.id[0], s.place])).toEqual([[1, 'b', expect.any(String)], [2, 'c', expect.any(String)], [2, 'c', expect.any(String)]]);
+    const lose = spView(t, 'p2', now).result!;
+    expect([lose.stores, lose.storesValue, lose.rows.map((r) => r.stores?.length)]).toEqual([undefined, win.storesValue, [undefined, undefined, 2]]);
+    const watch = spView(t, null, now).result!;
+    expect([watch.stores, watch.rows.map((r) => [r.bid, r.stores])]).toEqual([undefined, [[2, undefined], [1, undefined], [2, undefined]]]);
+    // 席を立って別の人が座っても、店の中身は元の本人にだけ
+    expect(spView(t, 'zz', now).result!.stores).toBeUndefined();
+    // 対戦履歴: 記録には残すが、画面へ送る形には店の名前を入れない
+    const rec = spGameRecord(t, 5)!;
+    expect(JSON.stringify(rec)).toContain('店b');
+    const game = spGameView(rec);
+    expect(JSON.stringify(game)).not.toMatch(/店[abc]/);
+    expect([game.moved, game.movedValue, game.rows.map((r) => r.bid)]).toEqual([3, win.storesValue, [2, 1, 2]]);
   });
 
   it('承諾の間に止まったら待つ段階に戻る。締めのあとに止まっても、店の移動の頼みは残る。前の版で保存した台も読める', () => {

@@ -72,6 +72,7 @@ import {
   type UgTradeOp,
   SP,
   type SpChargeRow,
+  spGameView,
   type SpGameRecord,
   type SpLimitResult,
   type SpMoveResult,
@@ -1048,7 +1049,7 @@ export class UndergroundRoom extends DurableObject<Env> {
     if (!this.env.DB || !this.marketId) return [];
     try {
       await ensureSchema(this.env.DB);
-      this.spGames = await readSelectionGames(this.env.DB, this.marketId);
+      this.spGames = (await readSelectionGames(this.env.DB, this.marketId)).map(spGameView);
       return this.spGames;
     } catch (e) {
       log('warn', 'ug_selection_history_failed', { error: String(e) });

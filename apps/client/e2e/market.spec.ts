@@ -4658,7 +4658,7 @@ test('SELECTION POKER の店舗の卓（2026-12-22）: 持っている店を選�
     await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.area)).toBe('grand');
     await page.waitForTimeout(900);
   };
-  // 3D の台: 賭けた店の数だけ、小さな店の模型が席の前に並ぶ（ほかの 2 人の勝負を見る）
+  // 3D の台: 持ち込んだ店の数だけ、小さな店の模型が席の前に並ぶ（ほかの 2 人の勝負を見る）
   const fake = (i: number, n: number): SpStoreLot[] => Array.from({ length: n }, (_, k) => ({ id: `x${i}-${k}`, name: `支店${k + 1}`, place: '港区', seats: 12, staff: 3, rep: 4, value: (12 + k) * M, equipment: (12 + k) * M, stock: 0, profit: 0 }));
   let now = Date.now();
   spSit(t, 'x1', 'ラーメン大王', 'store', now);
@@ -4698,7 +4698,7 @@ test('SELECTION POKER の店舗の卓（2026-12-22）: 持っている店を選�
   await shot(page, 'sps-2-pick');
   await sp.locator('[data-sp-ready]').click();
   await expect.poll(() => t.seats.find((s) => s?.pid === 'u1')?.ready).toBe(true);
-  // 相手も 2 店を持ち込む → おたがいの店を見て承諾
+  // 相手も 2 店を持ち込む → おたがいの店の数と評価額の合計を見て承諾
   now = Date.now();
   spSit(t, 'u2', '二号屋', 'store', now);
   const l2 = spMarketStores(mock.market!, 'u2', mock.now());
@@ -4708,6 +4708,8 @@ test('SELECTION POKER の店舗の卓（2026-12-22）: 持っている店を選�
   expect(t.phase).toBe('consent');
   view();
   await expect(sp.locator('[data-sp-stake]')).toHaveCount(2);
+  // 相手の店は、数と評価額の合計だけ（中身は自分の 2 店だけ）
+  await expect(sp.locator('[data-sp-consent] .sp-lot')).toHaveCount(2);
   await shot(page, 'sps-3-consent');
   spConsent(t, 'u2', true, now, rand);
   view();
@@ -4741,7 +4743,9 @@ test('SELECTION POKER の店舗の卓（2026-12-22）: 持っている店を選�
   expect(wins(pick)).toBe(true);
   await sp.locator(`[data-sp-pick="${pick}"]`).click();
   await expect(sp).toHaveAttribute('data-sp-phase', 'reveal');
-  const lostName = storeDisplayName(c('u2').state, c('u2').state.company.stores.find((e) => e.id === spView(t, 'u1', Date.now()).seats.find((s) => s?.pid === 'u2')!.stake[0]!.id)!);
+  const lostName = storeDisplayName(c('u2').state, c('u2').state.company.stores.find((e) => e.id === t.seats.find((s) => s?.pid === 'u2')!.stake[0]!.id)!);
+  // 相手の店の名前は、決着まで自分に届かない
+  expect(JSON.stringify(spView(t, 'u1', Date.now()))).not.toContain(lostName);
   next();
   await expect(sp).toHaveAttribute('data-sp-phase', 'result');
   await expect(sp.locator('[data-sp-taken]')).toHaveAttribute('data-sp-taken', '1', { timeout: 10_000 });

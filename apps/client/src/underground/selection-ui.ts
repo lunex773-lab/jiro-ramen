@@ -2,14 +2,15 @@
 // 交換・BET・RAISE・チョイス・公開・精算の演出、観戦、所持金・賭け額・行動の表示。ほかの人の所持金と債務は出さない）。
 // 決まりと勝ち負けはサーバーが決める。手札は公開まで本人にしか届かない。
 //   ・自分は手前のまん中、ほかの 5 席は台の周り。まん中に場の合計・最高額・残り時間
-//   ・店舗の卓は、参加する前に賭けてもよい店を選び（持ち込み）、おたがいの店と評価額を見て承諾してから配る。積むのは店の数
+//   ・店舗の卓は、参加する前に賭けてもよい店を選び（持ち込み）、おたがいの店の数と評価額の合計を見て承諾してから配る。積むのは店の数
+//   ・ほかの人の賭けた額は結果まで、ほかの人の店の中身はずっと届かない（2026-12-22 オーナーの指示）。ベットの間に見えるのは最高額だけ
 //   ・下の操作: 参加 → 交換（札を押して選ぶ）→ BET / RAISE・終了 → チョイス（大きな 2 枚の札）→ 公開（席の順に 1 人ずつ）→ 結果の表
 import { heCardLabel, SP, SP_HAND_NAMES, spScore, STAKE_BLOCK_TEXT, STAKE_MIN_VALUE, UG_GAME_NAME, type SpAction, type SpChoice, type SpGameRecord, type SpMode, type SpSeatView, type SpStoreLot, type SpView } from '@jiro/core';
 import type { SfxId } from '../audio/casino-synth';
 import { h, replace, yenStr } from '../ui/dom';
 import { avatar, chipTag, playingCard, yenShort } from './casino-ui';
 import { countUp, FxLayer, TableAnim, type FxLevel } from './casino-anim';
-import { spBidRange, spCanBid, spCues, spDefaultBid, spFitBid, spLeaders, spLotsValue, spLotteryAt, spOpened, spPickedLots, spSplit, spStakedAll, spStarted, spStoreDelta } from './selection-logic';
+import { spBidRange, spCanBid, spCues, spDefaultBid, spFitBid, spLeaders, spLotsValue, spLotteryAt, spLotterySeats, spMoved, spMyBid, spOpened, spPickedLots, spSplit, spStarted, spStoreDelta } from './selection-logic';
 
 export interface SelectionUiOps {
   act(a: SpAction): Promise<boolean>;
@@ -178,7 +179,7 @@ export class SelectionUi {
     }
     // 積む額: 積める段階に入ったとき・自分が積んだときに決め直す。ほかの人が最高額を上げても、選んだ額は変えない
     if (spCanBid(v)) {
-      const k = `${v.round}:${v.phase}:${v.tie?.n ?? 0}:${v.seats[v.me]!.bid}`;
+      const k = `${v.round}:${v.phase}:${v.tie?.n ?? 0}:${spMyBid(v)}`;
       if (this.toFor !== k) {
         this.toFor = k;
         this.to = spDefaultBid(v);
@@ -235,7 +236,7 @@ export class SelectionUi {
     }
     // 抽選: 光る席が回る
     if (v.phase === 'choice' && v.lottery) {
-      const at = spLotteryAt(v.lottery, v.chooser, now - v.startAt);
+      const at = spLotteryAt(spLotterySeats(v), v.chooser, now - v.startAt);
       const done = now - v.startAt >= SP.lotteryMs - 900;
       const s = done ? 100 + at : at;
       if (s !== this.lotSeat) {
@@ -350,27 +351,29 @@ export class SelectionUi {
     const ready = v.seats.filter((s) => s?.ready).length;
     let line = '';
     if (v.phase === 'lobby') line = v.deadline > 0 ? `参加 ${ready} 人・まもなく始まります` : `参加 ${ready} 人（2 人から始まります）`;
-    else if (v.phase === 'consent') line = `おたがいの店を確認しています（承諾 ${v.seats.filter((s) => s?.ready && s.consent).length} / ${ready} 人）`;
+    else if (v.phase === 'consent') line = `店の数と評価額を確認しています（承諾 ${v.seats.filter((s) => s?.ready && s.consent).length} / ${ready} 人）`;
     else if (v.phase === 'exchange') line = v.seats[v.me]?.inRound && !v.seats[v.me]!.decided ? '取り替える札を選んでください' : 'ほかの人の交換を待っています';
     else if (v.phase === 'bet') line = store ? '賭けた店がいちばん多い人が、勝ち方を選びます' : '最高額の人が、勝ち方を選びます';
-    else if (v.phase === 'tie') line = `${store ? '同じ数' : '同額'} ${v.tie?.seats.length ?? 0} 人・追加入札 ${v.tie?.n ?? 1} / ${SP.tieRounds} 回目`;
+    else if (v.phase === 'tie') line = `${store ? '同じ数' : '同額'} ${v.tie?.count ?? 0} 人・追加入札 ${v.tie?.n ?? 1} / ${SP.tieRounds} 回目`;
     else if (v.phase === 'closing') line = store ? '参加費を集め、賭けた店を確かめています…' : '賭け金を集めています…';
-    else if (v.phase === 'choice') line = lot ? `${store ? '同じ数' : '同額'}のため、抽選でチョイス権を決めます` : `${v.seats[v.chooser]?.name ?? ''} が勝ち方を選んでいます`;
+    else if (v.phase === 'choice') line = lot ? `${store ? '同じ数' : '同額'}の ${v.lottery} 人から、抽選でチョイス権を決めます` : `${v.seats[v.chooser]?.name ?? ''} が勝ち方を選んでいます`;
     else if (v.phase === 'reveal' && v.choice) line = CHOICE_SUB[v.choice];
     else if (v.phase === 'result' && v.result) line = v.result.winners.length > 1 ? `共同勝利（${v.result.winners.length} 人で等分${store ? '・店は元の持ち主へ' : ''}）` : '総取り';
-    const tops = inRound && (v.phase === 'bet' || v.phase === 'tie') ? v.seats.flatMap((s, i) => (s?.inRound && s.bid > 0 && s.bid === v.top ? [i] : [])) : [];
-    const staked = spStakedAll(v);
+    // だれの額かは出さない（自分が最高額にいるかどうかだけ、自分に出す）
+    const top = inRound && v.top > 0 && (v.phase === 'bet' || v.phase === 'tie' || v.phase === 'closing');
+    const sealed = inRound && v.phase !== 'exchange' && v.phase !== 'result';
+    const total = v.phase === 'result' && store && v.result ? v.result.rows.reduce((a, x) => a + x.bid, 0) : null;
     const potEl = inRound
       ? h(
           'div',
-          { class: 'sp-pot', 'data-sp-pot': String(v.pot) },
+          { class: 'sp-pot', 'data-sp-pot': String(v.pot ?? '') },
           h('small', null, 'POT'),
-          h('b', null, yenStr(v.pot)),
-          store ? h('b', { class: 'st', 'data-sp-potstores': String(staked.n) }, `🏬 ${staked.n}店`) : null,
-          store && staked.value > 0 ? h('small', { class: 'val' }, `評価額 ${yenShort(staked.value)}`) : null,
+          h('b', null, yenStr(v.pot ?? v.antes)),
+          total !== null ? h('b', { class: 'st', 'data-sp-potstores': String(total) }, `🏬 ${total}店`) : null,
+          sealed ? h('b', { class: 'st', 'data-sp-sealed': '', title: 'だれがいくら賭けたかは、結果で明かします' }, store ? '＋ 🏬 ？店' : '＋ 賭け金 ？') : null,
         )
       : null;
-    if (potEl) this.anim.enter(potEl, `pot:${v.round}:${v.pot}:${store ? staked.n : ''}`, 'bump', { dur: 0.3 });
+    if (potEl) this.anim.enter(potEl, `pot:${v.round}:${v.pot}:${total}`, 'bump', { dur: 0.3 });
     const verdict = (v.phase === 'reveal' || v.phase === 'result') && v.choice ? h('div', { class: `sp-verdict ${v.choice}`, 'data-sp-choice': v.choice }, spEmblem(v.choice), h('b', null, SP_CHOICE_NAME[v.choice])) : null;
     if (verdict) this.anim.enter(verdict, `verdict:${v.round}`, 'stampbig', { delay: 2.0, dur: 0.5 });
     return h(
@@ -380,7 +383,7 @@ export class SelectionUi {
       // 残り時間は、チョイスの札の間・下の帯（結果・店を選ぶ・承諾）に出すこともある
       verdict ?? (this.picking(v, lot) || (v.phase === 'consent' && v.seats[v.me]?.ready) || this.choosingStores(v) ? null : this.ring),
       h('div', { class: 'sp-line', 'data-sp-line': '' }, line),
-      tops.length > 0 ? h('div', { class: 'sp-top' }, store ? '最高 ' : '最高額 ', h('b', null, store ? `${v.top}店` : yenStr(v.top)), tops.length === 1 ? `（${tops[0] === v.me ? 'あなた' : v.seats[tops[0]!]!.name}）` : `（${tops.length} 人が${store ? '同じ数' : '同額'}）`) : null,
+      top ? h('div', { class: 'sp-top', 'data-sp-top': String(v.top) }, store ? '最高 ' : '最高額 ', h('b', null, store ? `${v.top}店` : yenStr(v.top)), v.me >= 0 && spMyBid(v) === v.top ? h('i', { class: 'me', 'data-sp-topme': '' }, v.phase === 'tie' ? 'あなたも並んでいます' : 'あなたも最高額') : null) : null,
     );
   }
 
@@ -397,7 +400,8 @@ export class SelectionUi {
     const lead = leaders.includes(i);
     const chooser = v.chooser === i && !lot;
     const lotOn = lot && this.lotSeat === i;
-    const top = (v.phase === 'bet' || v.phase === 'tie') && playing && s.bid > 0 && s.bid === v.top;
+    // 最高額の印は自分にだけ付く（ほかの人の額は届かない）
+    const top = mine && (v.phase === 'bet' || v.phase === 'tie') && playing && v.top > 0 && s.bid === v.top;
 
     // 札（自分は大きく、ほかの人は裏。公開で表になる）
     let cards: HTMLElement | null = null;
@@ -435,16 +439,24 @@ export class SelectionUi {
     else if (s.out) (state = '失格'), (cls = 'out');
     else if (v.phase === 'exchange') (state = s.decided ? '交換を決定' : '交換中'), (cls = s.decided ? 'end' : '');
     else if (v.phase === 'bet' || v.phase === 'tie') {
-      if (v.phase === 'tie' && !v.tie?.seats.includes(i)) (state = '終了'), (cls = 'end');
+      // ほかの人は、積んだかどうか・（追加入札では）並んでいるかどうかを出さない
+      if (v.phase === 'tie' && !mine) state = '';
+      else if (v.phase === 'tie' && !v.tie?.mine) (state = '終了'), (cls = 'end');
       else if (s.done) (state = '終了'), (cls = 'end');
       else if (s.act) (state = ACT[s.act]!), (cls = s.act);
-      else state = '考え中';
+      else state = mine ? '考え中' : 'ベット中';
     } else if (v.phase === 'closing') (state = '終了'), (cls = 'end');
     else if (chooser) (state = 'チョイス権'), (cls = 'choice');
     if (s.leaving) state = state ? `${state}・退席` : '退席';
     const badge = state ? h('div', { class: `sp-act ${cls}`, 'data-sp-act': state }, state) : null;
     if (badge && (cls === 'bet' || cls === 'raise' || cls === 'end' || cls === 'choice')) this.anim.enter(badge, `act:${v.round}:${v.phase}:${i}:${state}:${s.bid}`, 'pop', { dur: 0.28 });
-    const bidEl = playing ? h('div', { class: 'sp-bid', 'data-sp-bid': String(s.bid) }, store ? h('span', { class: `sp-stchip${s.bid > 0 ? '' : ' zero'}` }, `🏬 ${s.bid}店`) : chipTag(s.bid)) : null;
+    // 額が届いていない（結果まで伏せられている）人は「？」。店舗の卓は、持ち込んだ数だけ分かる
+    const own = s.brought?.n ?? 0;
+    const bidEl = !playing
+      ? null
+      : s.bid === null
+        ? h('div', { class: 'sp-bid', 'data-sp-bid': '', title: '賭けた量は、結果で明かします' }, store ? h('span', { class: 'sp-stchip hid' }, `🏬 ？/${own}店`) : h('div', { class: 'cas-chip hid' }, h('span', { class: 'cas-chip-dot' }), '？'))
+        : h('div', { class: 'sp-bid', 'data-sp-bid': String(s.bid) }, store ? h('span', { class: `sp-stchip${s.bid > 0 ? '' : ' zero'}` }, v.phase === 'result' ? `🏬 ${s.bid}店` : `🏬 ${s.bid}/${own}店`) : chipTag(s.bid));
     if (bidEl) this.anim.enter(bidEl, `bid:${v.round}:${i}:${s.bid}`, 'chipin', { dur: 0.32 });
     const drew = playing && s.drew !== null && v.phase !== 'exchange' && !open ? h('span', { class: 'sp-drew' }, s.drew === 0 ? '交換なし' : `${s.drew}枚交換`) : null;
     const hn = mine && v.hole ? spScore(v.hole).name : open ? s.handName : null;
@@ -514,14 +526,14 @@ export class SelectionUi {
       ];
     }
     if (spCanBid(v)) return [v.mode === 'store' ? this.storeBid(v) : this.bidPanel(v)];
-    if (v.phase === 'bet') return [h('div', { class: 'cas-bar sp-bar' }, h('span', { class: 'cas-bar-label' }, s.bid >= v.limit ? (v.mode === 'store' ? '持ち込んだ店を全部賭けました。勝敗には最後まで残ります' : '出せる上限まで賭けました。勝敗には最後まで残ります') : 'ベットを終了しました。勝敗には最後まで残ります'))];
-    if (v.phase === 'tie') return [h('div', { class: 'cas-bar sp-bar' }, h('span', { class: 'cas-bar-label' }, v.tie?.seats.includes(v.me) ? '追加入札を終えました' : `${v.mode === 'store' ? '同じ数' : '同額'}の人が追加入札をしています`))];
+    if (v.phase === 'bet') return [h('div', { class: 'cas-bar sp-bar' }, h('span', { class: 'cas-bar-label' }, spMyBid(v) >= v.limit ? (v.mode === 'store' ? '持ち込んだ店を全部賭けました。勝敗には最後まで残ります' : '出せる上限まで賭けました。勝敗には最後まで残ります') : 'ベットを終了しました。勝敗には最後まで残ります'))];
+    if (v.phase === 'tie') return [h('div', { class: 'cas-bar sp-bar' }, h('span', { class: 'cas-bar-label' }, v.tie?.mine ? '追加入札を終えました' : `${v.mode === 'store' ? '同じ数' : '同額'}の人が追加入札をしています`))];
     return [];
   }
 
   /** ベット: チップで足す・そろえる・上限・終了。押すボタンは、最高額を超えるなら RAISE、超えないなら BET */
   private bidPanel(v: SpView): HTMLElement {
-    const s = v.seats[v.me]!;
+    const my = spMyBid(v);
     const { min, max } = spBidRange(v);
     const kind = this.to > v.top ? 'raise' : 'bet';
     const { tsuke } = spSplit(v, this.to);
@@ -548,12 +560,12 @@ export class SelectionUi {
         'div',
         { class: 'sp-bidrow' },
         COINS.map(([n, c, label]) => h('button', { class: `cas-coin ${c}`, type: 'button', 'data-sp-coin': String(n), 'aria-label': `${label}円を足す`, disabled: this.to >= max, onclick: () => set(this.to + n) }, label)),
-        h('div', { class: 'sp-quick' }, h('button', { class: 'cas-btn ghost sq', type: 'button', 'data-sp-min': '', onclick: () => set(min) }, '最小'), v.top > s.bid ? h('button', { class: 'cas-btn ghost sq', type: 'button', 'data-sp-even': '', onclick: () => set(v.top) }, '並ぶ') : null, h('button', { class: 'cas-btn ghost sq', type: 'button', 'data-sp-over': '', onclick: () => set(v.top + v.unit) }, '超える'), h('button', { class: 'cas-btn ghost sq', type: 'button', 'data-sp-max': '', onclick: () => set(max) }, '上限')),
+        h('div', { class: 'sp-quick' }, h('button', { class: 'cas-btn ghost sq', type: 'button', 'data-sp-min': '', onclick: () => set(min) }, '最小'), v.top > my ? h('button', { class: 'cas-btn ghost sq', type: 'button', 'data-sp-even': '', onclick: () => set(v.top) }, '並ぶ') : null, h('button', { class: 'cas-btn ghost sq', type: 'button', 'data-sp-over': '', onclick: () => set(v.top + v.unit) }, '超える'), h('button', { class: 'cas-btn ghost sq', type: 'button', 'data-sp-max': '', onclick: () => set(max) }, '上限')),
       ),
       h(
         'div',
         { class: 'sp-bidrow' },
-        h('div', { class: 'sp-total' }, h('span', { class: 'sp-in' }, '合計 ', input, ' 万円'), h('small', { class: tsuke > 0 ? 'warn' : '' }, tsuke > 0 ? `うちツケ ${yenShort(tsuke)}` : `今 ${yenShort(s.bid)} → +${yenShort(this.to - s.bid).slice(1)}`)),
+        h('div', { class: 'sp-total' }, h('span', { class: 'sp-in' }, '合計 ', input, ' 万円'), h('small', { class: tsuke > 0 ? 'warn' : '' }, tsuke > 0 ? `うちツケ ${yenShort(tsuke)}` : `今 ${yenShort(my)} → +${yenShort(this.to - my).slice(1)}`)),
         h(
           'button',
           { class: `cas-btn big ${tsuke > 0 && this.tsukeAsk ? 'danger' : kind === 'raise' ? 'crimson' : 'gold'}`, type: 'button', 'data-sp-bidbtn': kind, disabled: locked, onclick: () => void this.bid(v, kind) },
@@ -677,25 +689,26 @@ export class SelectionUi {
     ];
   }
 
-  /** おたがいの店を見て承諾する画面（座っている人だけ。見ている人には、賭けた店だけが勝負の間に届く） */
+  /** 承諾する画面（座っている人だけ）。自分の店は中身まで、ほかの人の店は数と評価額の合計だけ（中身はサーバーから届かない） */
   private consentPanel(v: SpView): HTMLElement | null {
     if (v.phase !== 'consent' || v.me < 0) return null;
     const list = v.seats.flatMap((s, i) => (s?.ready ? [{ s, i }] : []));
-    list.sort((a, b) => Number(b.i === v.me) - Number(a.i === v.me) || a.i - b.i);
+    // 相手を先に（自分の店が多いと、スマホでは送らないと見えなくなるため）
+    list.sort((a, b) => Number(a.i === v.me) - Number(b.i === v.me) || a.i - b.i);
+    const sum = (s: SpSeatView) => [h('span', { class: 'n' }, `🏬 ${s.brought?.n ?? 0}店`), h('span', { class: 'sum' }, '評価額の合計 ', h('b', null, yenShort(s.brought?.value ?? 0)))];
     const el = h(
       'div',
       { class: 'sp-lots sp-consent', 'data-sp-consent': '' },
-      h('div', { class: 'sp-lots-t' }, h('b', null, 'おたがいの店を確認してください'), h('span', null, '全員が承諾すると配ります。負けた人が賭けた店は、従業員・設備・在庫ごと勝った人のものになります')),
+      h('div', { class: 'sp-lots-t' }, h('b', null, '賭ける店の確認'), h('span', null, '全員が承諾すると配ります。負けた人が賭けた店は、従業員・設備・在庫ごと勝った人のものになります。相手の店の中身は、手に入れるまで分かりません')),
       h(
         'div',
         { class: 'sp-consent-g', 'data-scroll': 'consent' },
         list.map(({ s, i }) =>
           h(
             'section',
-            { class: `${i === v.me ? 'me' : ''}${s.consent ? ' ok' : ''}`, 'data-sp-stake': String(i) },
-            h('header', null, h('b', null, s.name), i === v.me ? h('i', { class: 'you' }, 'あなた') : null, h('span', { class: `sp-act ${s.consent ? 'ready' : ''}` }, s.consent ? '承諾' : '確認中')),
-            s.stake.map((x, k) => h('div', { class: 'sp-lot see' }, h('i', { class: 'no' }, String(k + 1)), ...this.lotBody(x))),
-            h('footer', null, `${s.stake.length}店・評価額の合計 `, h('b', null, yenShort(spLotsValue(s.stake)))),
+            { class: `${i === v.me ? 'me' : 'they'}${s.consent ? ' ok' : ''}`, 'data-sp-stake': String(i) },
+            h('header', null, h('b', null, s.name), i === v.me ? h('i', { class: 'you' }, 'あなた') : null, ...(i === v.me ? sum(s) : []), h('span', { class: `sp-act ${s.consent ? 'ready' : ''}` }, s.consent ? '承諾' : '確認中')),
+            i === v.me ? h('div', { class: 'sp-mylots' }, s.stake.map((x, k) => h('div', { class: 'sp-lot see' }, h('i', { class: 'no' }, String(k + 1)), ...this.lotBody(x)))) : h('footer', null, sum(s)),
           ),
         ),
       ),
@@ -722,6 +735,7 @@ export class SelectionUi {
   /** 店舗の卓のベット: 持ち込んだ店を評価額の低い順に並べ、何店まで賭けるかを選ぶ */
   private storeBid(v: SpView): HTMLElement {
     const s = v.seats[v.me]!;
+    const my = spMyBid(v);
     const { min, max } = spBidRange(v);
     const kind = this.to > v.top ? 'raise' : 'bet';
     const set = (n: number) => {
@@ -740,7 +754,7 @@ export class SelectionUi {
         s.stake.map((x, k) =>
           h(
             'button',
-            { class: `sp-stake${k < s.bid ? ' in' : k < this.to ? ' on' : ''}`, type: 'button', 'data-sp-stakebtn': String(k + 1), disabled: k < s.bid, 'aria-label': `${k + 1}店まで賭ける（${x.name}）`, onclick: () => set(k + 1) },
+            { class: `sp-stake${k < my ? ' in' : k < this.to ? ' on' : ''}`, type: 'button', 'data-sp-stakebtn': String(k + 1), disabled: k < my, 'aria-label': `${k + 1}店まで賭ける（${x.name}）`, onclick: () => set(k + 1) },
             h('b', null, x.name),
             h('span', null, yenShort(x.value)),
           ),
@@ -749,7 +763,7 @@ export class SelectionUi {
       h(
         'div',
         { class: 'sp-bidrow' },
-        h('div', { class: 'sp-quick' }, sq('minus', '−', this.to - 1, this.to <= min), sq('plus', '＋', this.to + 1, this.to >= max), v.top > s.bid ? sq('even', '並ぶ', v.top) : null, sq('over', '超える', v.top + 1, v.top >= max), sq('max', '全部', max)),
+        h('div', { class: 'sp-quick' }, sq('minus', '−', this.to - 1, this.to <= min), sq('plus', '＋', this.to + 1, this.to >= max), v.top > my ? sq('even', '並ぶ', v.top) : null, sq('over', '超える', v.top + 1, v.top >= max), sq('max', '全部', max)),
         h('div', { class: 'sp-total' }, h('span', { class: 'sp-in' }, `賭ける店 ${this.to} / ${max}店`), h('small', null, `評価額 ${yenShort(spLotsValue(s.stake.slice(0, this.to)))}`)),
         h('button', { class: `cas-btn big ${kind === 'raise' ? 'crimson' : 'gold'}`, type: 'button', 'data-sp-bidbtn': kind, disabled: locked, onclick: () => void this.bid(v, kind) }, kind === 'raise' ? 'RAISE' : 'BET', h('small', null, `${this.to}店${kind === 'raise' ? '・チョイス権へ' : ''}`)),
         h('button', { class: 'cas-btn fold', type: 'button', 'data-sp-end': '', disabled: this.busy, onclick: () => void this.act({ k: 'end' }) }, '終了', h('small', null, 'もう賭けない')),
@@ -757,17 +771,28 @@ export class SelectionUi {
     );
   }
 
-  /** 結果: 持ち主が変わった店 */
+  /** 結果: 持ち主が変わった店。中身が届くのは、手に入れた本人（全部）と、失った本人（自分の店だけ） */
   private takenStores(v: SpView): HTMLElement | null {
     const r = v.result!;
-    const list = r.stores ?? [];
+    const n = spMoved(r);
     if (r.winners.length > 1) return h('div', { class: 'sp-taken' }, '共同勝利のため、賭けた店は元の持ち主に戻りました');
-    if (list.length === 0) return h('div', { class: 'sp-taken' }, '負けた人が賭けた店はありません');
+    if (n === 0) return h('div', { class: 'sp-taken' }, '負けた人が賭けた店はありません');
+    const worth = yenShort(r.storesValue ?? 0);
+    if (r.stores) {
+      return h(
+        'div',
+        { class: 'sp-taken', 'data-sp-taken': String(n) },
+        h('b', null, `手に入れた店（評価額 ${worth}）`),
+        h('div', { class: 'sp-taken-l', 'data-scroll': 'taken' }, r.stores.map((x) => h('span', null, `🏬 ${x.name} `, h('small', null, `${yenShort(x.value)}・📍${x.place || '地域なし'}・${stars(x.rep)}`)))),
+      );
+    }
+    const lost = r.rows.find((x) => x.stores && x.stores.length > 0)?.stores ?? [];
+    if (lost.length === 0) return h('div', { class: 'sp-taken' }, `${n}店（評価額 ${worth}）が ${r.rows.find((x) => x.seat === r.winners[0])?.name ?? ''} に移りました`);
     return h(
       'div',
-      { class: 'sp-taken', 'data-sp-taken': String(list.length) },
-      h('b', null, `手に入れた店（評価額 ${yenShort(r.storesValue ?? 0)}）`),
-      h('div', { class: 'sp-taken-l', 'data-scroll': 'taken' }, list.map((x) => h('span', null, `🏬 ${x.name} `, h('small', null, yenShort(x.value))))),
+      { class: 'sp-taken lost', 'data-sp-lost': String(lost.length) },
+      h('b', null, `失った店（評価額 ${yenShort(spLotsValue(lost))}）`),
+      h('div', { class: 'sp-taken-l', 'data-scroll': 'taken' }, lost.map((x) => h('span', null, `🏬 ${x.name} `, h('small', null, yenShort(x.value))))),
     );
   }
 
@@ -834,7 +859,7 @@ export class SelectionUi {
     const el = h(
       'div',
       { class: 'sp-board', 'data-sp-board': '' },
-      h('div', { class: `sp-board-t ${r.choice}` }, spEmblem(r.choice), h('b', null, r.winners.map((i) => r.rows.find((x) => x.seat === i)?.name ?? '').join('・')), h('span', { class: 'sp-board-sum', 'data-sp-sum': '' }, h('small', null, r.winners.length > 1 ? '1 人の受け取り' : '総取り'), yenStr(r.shares[r.winners[0]!] ?? 0), store && r.stores && r.stores.length > 0 ? h('b', { class: 'st', 'data-sp-gotstores': String(r.stores.length) }, ` ＋ 🏬${r.stores.length}店`) : null), h('button', { class: 'cas-btn ghost sq', type: 'button', 'data-sp-board-close': '', 'aria-label': '表を閉じる', onclick: () => this.toggleBoard(true) }, '✕')),
+      h('div', { class: `sp-board-t ${r.choice}` }, spEmblem(r.choice), h('b', null, r.winners.map((i) => r.rows.find((x) => x.seat === i)?.name ?? '').join('・')), h('span', { class: 'sp-board-sum', 'data-sp-sum': '' }, h('small', null, r.winners.length > 1 ? '1 人の受け取り' : '総取り'), yenStr(r.shares[r.winners[0]!] ?? 0), store && spMoved(r) > 0 ? h('b', { class: 'st', 'data-sp-gotstores': String(spMoved(r)) }, ` ＋ 🏬${spMoved(r)}店`) : null), h('button', { class: 'cas-btn ghost sq', type: 'button', 'data-sp-board-close': '', 'aria-label': '表を閉じる', onclick: () => this.toggleBoard(true) }, '✕')),
       h(
         'table',
         null,
@@ -874,12 +899,12 @@ export class SelectionUi {
     const pot = this.el.querySelector('.sp-pot') ?? center;
     if (v.phase === 'exchange' && p.phase !== 'exchange') v.seats.forEach((s, i) => s?.inRound && this.fx.chips(this.seatEl(i), pot, 3, 0.05));
     if (p.phase === 'exchange' && spStarted(v) && v.phase !== 'exchange') v.seats.forEach((s, i) => s?.drew && this.fx.cards(this.seatEl(i, '.sp-cards'), center, s.drew));
-    v.seats.forEach((s, i) => {
-      const q = p.seats[i];
-      if (!s || !q || s.pid !== q.pid || s.bid <= q.bid || (p.phase !== 'bet' && p.phase !== 'tie')) return;
-      this.fx.chips(this.seatEl(i), pot, v.mode === 'store' ? 2 + (s.bid - q.bid) * 2 : s.bid - q.bid >= 50_000_000 ? 7 : 4);
-      if (s.bid > p.top) this.fx.burst(this.seatEl(i), 'RAISE', 'sp-raise', 850);
-    });
+    if (p.phase === 'bet' || p.phase === 'tie') {
+      const up = spMyBid(v) - spMyBid(p);
+      if (up > 0) this.fx.chips(this.seatEl(v.me), pot, v.mode === 'store' ? 2 + up * 2 : up >= 50_000_000 ? 7 : 4);
+      // 最高額が上がった: 自分なら自分の席に、ほかの人なら（だれかは分からないので）台のまん中に出す
+      if (v.top > p.top) this.fx.burst(up > 0 && spMyBid(v) === v.top ? this.seatEl(v.me) : center, 'RAISE', 'sp-raise', 850);
+    }
     if ((v.phase === 'bet' || v.phase === 'tie') && v.phase === p.phase && v.deadline > p.deadline + 500 && v.startAt === p.startAt) {
       const e = h('div', { class: 'sp-ext' }, '残り時間を延長');
       this.fx.show(e, 1100);
@@ -959,8 +984,8 @@ export function spRules(): HTMLElement {
       null,
       li(`参加: 参加費 ${yenStr(SP.ante)} を賭けます。2 人から始まります`),
       li('交換: 0〜5 枚を 1 回だけ取り替えます'),
-      li('ベット: 全員が同時に積みます（100 万円単位）。最高額までは BET、最高額を超えるのは RAISE。最高額が変わると残り時間が延びます。「終了」を押すと、もう積めません'),
-      li('最高額が同じ人がいたら、その人たちだけで追加入札（3 回まで）。決まらなければ抽選です'),
+      li('ベット: 全員が同時に積みます（100 万円単位）。最高額までは BET、最高額を超えるのは RAISE。最高額が変わると残り時間が延びます。「終了」を押すと、もう積めません。見えるのは最高額だけで、だれがいくら賭けたかは結果の表で明かします'),
+      li('最高額が同じ人がいたら、その人たちだけで追加入札（3 回まで）。決まらなければ抽選です。だれが並んだかは伏せたまま進みます'),
       li('チョイス: 最高額の人が STRONGER か WEAKER を選びます（15 秒。選ばなければ STRONGER）'),
       li('公開: 1 人ずつ手札を開き、勝った人が総取り。同じ強さなら等分します'),
     ),
@@ -974,7 +999,7 @@ export function spRules(): HTMLElement {
         'ul',
         null,
         li(`参加費 ${yenStr(SP.ante)} のほかに、店を賭けます。参加するときに、賭けてもよい店を選びます（評価額 ${yenStr(STAKE_MIN_VALUE)} 以上。本店・最後の 1 店・今入っている店・壊れた店・工事中の店・今日の閉店後に手を加えた店は賭けられません）`),
-        li('おたがいの店と評価額を見て、全員が承諾したら配ります。評価額は、設備を売った額＋在庫＋最近 7 日の 1 日あたりの利益の 30 日分です'),
+        li('おたがいの店の数と評価額の合計を見て、全員が承諾したら配ります。相手の店の名前や中身は見えず、手に入れた人だけに明かされます。評価額は、設備を売った額＋在庫＋最近 7 日の 1 日あたりの利益の 30 日分です'),
         li('賭けた店の数がいちばん多い人が、勝ち方を選びます（評価額の低い店から順に賭けます）'),
         li('勝った人は、負けた人が賭けた店を従業員・設備・在庫ごと全部もらい、参加費も総取りします。賭けなかった店は動きません。共同勝利なら店は元の持ち主に戻り、お金だけ等分します'),
       ),

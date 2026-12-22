@@ -231,9 +231,15 @@ describe('SELECTION POKER のサーバー', () => {
     };
     check(false);
     await act(c, 'b', { k: 'bid', kind: 'raise', to: 45 * M }, clock.f);
+    // 賭けた額は本人だけ。ほかの人には最高額だけ（だれの額かは分からない）
+    const bids = (who: string) => (c.viewFor(ID, who) as SpView).seats.slice(0, 2).map((s) => s!.bid);
+    expect([bids('a'), bids('b'), bids('zz')]).toEqual([[10 * M, null], [null, 45 * M], [null, null]]);
+    expect(['a', 'b', 'zz'].map((w) => (c.viewFor(ID, w) as SpView).top)).toEqual([45 * M, 45 * M, 45 * M]);
+    expect((c.viewFor(ID, 'a') as SpView).log.join()).not.toMatch(/会社.*45,000,000/);
     await act(c, 'a', { k: 'end' }, clock.f);
     expect(t.phase).toBe('choice');
     check(false);
+    expect([bids('a'), bids('b'), bids('zz')]).toEqual([[10 * M, null], [null, 45 * M], [null, null]]);
     expect((c.viewFor(ID, 'b') as SpView).owed).toBe(30 * M);
     expect((c.viewFor(ID, 'a') as SpView).owed).toBe(0);
     await act(c, 'b', { k: 'choose', choice: 'strong' }, clock.f);
@@ -421,6 +427,7 @@ describe('SELECTION POKER（本物の地下と市場の Durable Object）', () =
     for (const c of cs) expect((await c.op({ k: 'selection', action: { k: 'ready', on: true } })).ok).toBe(true);
     for (const c of cs) expect((await c.op({ k: 'selection', action: { k: 'swap', idx: [0, 1, 2, 3, 4] } })).ok).toBe(true);
     const vb = await b.until((v) => v.phase === 'bet');
+    const from = a.queue.length;
     expect(vb.hole).toHaveLength(5);
     expect(vb.seats[0]!.hand).toBeNull();
     // 会社の純資産（設備・在庫など）まで、所持金を超えて賭けられる
@@ -432,6 +439,10 @@ describe('SELECTION POKER（本物の地下と市場の Durable Object）', () =
     expect((await a.op({ k: 'selection', action: { k: 'bid', kind: 'raise', to: 60 * M } })).ok).toBe(true);
     expect((await b.op({ k: 'selection', action: { k: 'end' } })).ok).toBe(true);
     await a.until((v) => v.phase === 'choice');
+    // 通信（届いた全部の知らせ）にも、相手の賭けた額が入っていない
+    const got = a.queue.slice(from).flatMap((m) => (m.t === 'table' && m.view.id === ID ? [m.view as SpView] : []));
+    expect(got.length).toBeGreaterThan(2);
+    for (const v of got) if (v.phase !== 'exchange') expect([v.phase, v.seats[1]!.bid, v.seats[1]!.act, v.pot]).toEqual([v.phase, null, null, null]);
     const mon = () => runInDurableObject(mstub, (x: MarketRoom) => ps.map((p) => playerCompany((x as any).market, p.playerId)!.state.money));
     expect(await mon()).toEqual([240 * M, 5 * M]);
     expect((await b.op({ k: 'selection', action: { k: 'choose', choice: 'weak' } })).ok).toBe(false);

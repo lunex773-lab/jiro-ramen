@@ -233,9 +233,13 @@ describe('店舗の卓のサーバー', () => {
       await op(c, p, { k: 'sit', mode: 'store' });
       await act(c, p, { k: 'ready', on: true, stores: x.ids[p] });
     }
-    // おたがいの店と評価額が見える
-    expect(view(c, 'b').seats[0]!.stake.map((s) => s.value > 0)).toEqual([true, true]);
-    expect(view(c, 'zz').seats[0]!.stake).toEqual([]);
+    // 店の中身が見えるのは自分の分だけ。ほかの人の店は、数と評価額の合計だけ
+    const own = view(c, 'a').seats[0]!.stake;
+    expect(own.map((s) => s.value > 0)).toEqual([true, true]);
+    for (const who of ['b', 'zz']) {
+      const s = view(c, who).seats[0]!;
+      expect([s.stake, s.brought]).toEqual([[], { n: 2, value: own.reduce((q, y) => q + y.value, 0) }]);
+    }
     expect(await act(c, 'b', { k: 'consent', yes: false })).toEqual({ ok: true });
     expect(recOf(c).t.phase).toBe('lobby');
     expect(c.busy()).toBe(false);
@@ -334,7 +338,22 @@ describe('店舗の卓（本物の地下と市場の Durable Object）', () => {
     await cs[0]!.until((v) => v.phase === 'choice');
     expect((await cs[0]!.op({ k: 'selection', action: { k: 'choose', choice: 'strong' } })).ok).toBe(true);
     const v = await cs[1]!.until((x) => x.phase === 'result');
-    expect(v.result).toMatchObject({ winners: [1], stores: [{ from: 0 }] });
+    expect(v.result).toMatchObject({ winners: [1], stores: [{ from: 0, id: pre[0]!.store }] });
+    // 相手の店の中身は、勝負の間の通信に一度も入っていない（数と評価額の合計だけ）。負けた人には、勝った人の店が最後まで分からない
+    await cs[0]!.until((x) => x.phase === 'result');
+    const names = await runInDurableObject(ug, (o: unknown) => ((o as any).casino.recs.get(ID).t as SpTable).result!.rows.map((r) => r.stores?.[0]?.name));
+    expect(names[0]).toBeTruthy();
+    for (const [i, c] of cs.entries()) {
+      const views = c.queue.flatMap((m) => (m.t === 'table' && m.view.id === ID ? [m.view as SpView] : []));
+      expect(views.length).toBeGreaterThan(5);
+      for (const x of views) {
+        const o = x.seats[1 - i];
+        if (o) expect([x.phase, o.stake]).toEqual([x.phase, []]);
+        if (o && x.phase === 'consent') expect(o.brought).toMatchObject({ n: 1, value: expect.any(Number) });
+        if (x.phase === 'bet' || x.phase === 'choice' || x.phase === 'reveal') expect(o!.bid).toBeNull();
+        if (x.phase === 'result') expect([x.result!.stores?.length, x.result!.rows[1 - i]!.stores]).toEqual([i === 1 ? 1 : undefined, undefined]);
+      }
+    }
     let n: number[] = [];
     for (let i = 0; i < 100 && n[1] !== 3; i++) {
       await sleep(50);

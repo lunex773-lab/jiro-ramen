@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { SP, spBid, spCharged, spCharges, spChoose, spConsent, spEnd, spExchange, spNewTable, spReady, spSetLots, spSit, spTick, spView, type SpStoreLot, type SpTable, type SpView } from '@jiro/core';
 import { SFX_IDS } from '../src/audio/casino-synth';
 import { bgmSpaceFor } from '../src/audio/bgm/engine';
-import { spBidRange, spCanBid, spCues, spDefaultBid, spFitBid, spLeaders, spLotsValue, spLotteryAt, spOpened, spPickedLots, spSplit, spStakedAll, spStarted, spStoreDelta } from '../src/underground/selection-logic';
+import { spBidRange, spCanBid, spCues, spDefaultBid, spFitBid, spLeaders, spLotsValue, spLotteryAt, spLotterySeats, spMoved, spMyBid, spOpened, spPickedLots, spSplit, spStarted, spStoreDelta } from '../src/underground/selection-logic';
 
 const M = 1_000_000;
 const NOW = 1_800_000_000_000;
@@ -111,6 +111,19 @@ describe('SELECTION POKER の画面の計算', () => {
     }
   });
 
+  it('抽選の光が回る席: 勝負している全員（だれが並んでいたかは分からない）', () => {
+    const { t, r } = betting();
+    spBid(t, 'u2', 'raise', 60 * M, NOW, r);
+    spBid(t, 'u3', 'bet', 60 * M, NOW, r);
+    for (const p of ['u1', 'u2', 'u3']) spEnd(t, p, NOW, r);
+    expect(t.tie!.seats).toEqual([1, 2]);
+    for (const p of ['u2', 'u3']) spEnd(t, p, NOW, r);
+    spCharged(t, spCharges(t).map((c) => ({ pid: c.pid, paid: c.amount, owed: 0 })), NOW, r);
+    const v = me(t);
+    expect([v.phase, v.lottery, spLotterySeats(v)]).toEqual(['choice', 2, [0, 1, 2]]);
+    expect(spLotterySeats(v)).toContain(v.chooser);
+  });
+
   it('音: ベットの開始・RAISE・終了・締め・チョイス・宣言・勝ち負け。同じ様子では鳴らない。すべて実在する音', () => {
     const { t, r } = betting();
     const seen: string[] = [];
@@ -126,8 +139,17 @@ describe('SELECTION POKER の画面の計算', () => {
     };
     expect(spCues(null, p)).toEqual([]);
     expect(step(() => spBid(t, 'u2', 'raise', 60 * M, NOW, r))).toEqual(['chips', 'spRaise']);
-    // 最高額まで届かない BET は、チップの音だけ
-    expect(step(() => spBid(t, 'u3', 'bet', 20 * M, NOW, r))).toEqual(['chips']);
+    // ほかの人の、最高額まで届かない BET は届かない（だれかが積んだことも分からない）
+    expect(step(() => spBid(t, 'u3', 'bet', 20 * M, NOW, r))).toEqual([]);
+    // 自分の BET はチップの音、自分の RAISE は大きな音
+    expect(step(() => spBid(t, 'u1', 'bet', 20 * M, NOW, r))).toEqual(['chips']);
+    const q = me(t);
+    const c = betting();
+    spBid(c.t, 'u2', 'raise', 60 * M, NOW, c.r);
+    const c0 = me(c.t);
+    spBid(c.t, 'u1', 'raise', 70 * M, NOW, c.r);
+    expect(spCues(c0, me(c.t))).toEqual([{ id: 'chips', gain: 1 }, { id: 'spRaise', delay: 0.06, gain: 1 }]);
+    expect(spCues(q, me(t))).toEqual([]);
     expect(step(() => spEnd(t, 'u3', NOW, r))).toEqual(['knock']);
     step(() => (spEnd(t, 'u1', NOW, r), spEnd(t, 'u2', NOW, r)));
     expect(t.phase).toBe('closing');
@@ -149,6 +171,8 @@ describe('SELECTION POKER の画面の計算', () => {
     for (const p of ['u1', 'u2', 'u3']) spEnd(t, p, NOW, r);
     const w1 = spView(t, null, NOW);
     expect(spCues(w0, w1).length).toBeGreaterThan(0);
+    // 締めでまとめて終了になっても、終了の音は鳴らさない（だれが並んでいたかの手がかりになる）
+    expect(spCues(w0, w1).some((c) => c.id === 'knock')).toBe(false);
   });
 
   it('曲: 座っている間は THE SELECTION（専用の曲が届くまで）', () => {
@@ -224,10 +248,9 @@ describe('SELECTION POKER の店舗の卓の画面の計算（2026-12-22）', ()
     expect(spDefaultBid(me(t))).toBe(3);
     expect(spDefaultBid(spView(t, 'u3', NOW))).toBe(1);
     expect(spBid(t, 'u1', 'raise', 3, NOW, r)).toBeNull();
-    // 場の店の数と評価額: 見ている人にも、賭けた店は見える（持ち込んだだけの店は見えない）
-    expect(spStakedAll(me(t))).toEqual({ n: 5, value: 200 * M });
-    expect(spStakedAll(spView(t, null, NOW))).toEqual({ n: 5, value: 200 * M });
-    expect(spView(t, null, NOW).seats[2]!.stake).toEqual([]);
+    // 自分の数だけが分かる。ほかの人は、持ち込んだ数だけ
+    expect([spMyBid(me(t)), spMyBid(spView(t, 'u2', NOW)), spMyBid(spView(t, null, NOW))]).toEqual([3, 2, 0]);
+    expect(spView(t, null, NOW).seats.slice(0, 3).map((s) => [s!.bid, s!.brought!.n])).toEqual([[null, 3], [null, 2], [null, 1]]);
   });
 
   it('結果の店の増減: 勝った人は負けた人の店の数だけ増え、負けた人は賭けた数だけ減る。共同勝利は 0', () => {
@@ -244,6 +267,12 @@ describe('SELECTION POKER の店舗の卓の画面の計算（2026-12-22）', ()
     const v = me(t);
     expect(v.phase).toBe('result');
     const res = v.result!;
+    // 店の中身は勝った本人にしか届かないが、増減は、だれが見ても同じ数になる
+    for (const pid of ['u2', 'u3', null]) {
+      const o = spView(t, pid, NOW).result!;
+      expect([0, 1, 2].map((i) => spStoreDelta(o, i))).toEqual([0, 1, 2].map((i) => spStoreDelta(res, i)));
+      expect(spMoved(o)).toBe(spMoved(res));
+    }
     expect(res.winners).toHaveLength(1);
     const bids = v.seats.map((s) => s?.bid ?? 0);
     const w = res.winners[0]!;

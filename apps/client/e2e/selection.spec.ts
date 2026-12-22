@@ -255,7 +255,19 @@ const SCENES: [string, string, () => { t: SpTable; now: number }, string | null]
   ['店舗の卓: チョイス', 'store-choice', () => makeStore('choice'), 'u1'],
   ['店舗の卓: 結果', 'store-result', () => makeStore('result'), 'u1'],
   ['店舗の卓: 観戦（ベット）', 'store-watch-bet', () => makeStore('bet'), null],
+  ['店舗の卓: 結果（負け）', 'store-result-lose', () => makeStore('result', { win: false }), 'u1'],
+  ['店舗の卓: 結果（観戦）', 'store-result-watch', () => makeStore('result'), null],
+  ['抽選', 'lottery', lottery, 'u1'],
 ];
+
+/** 追加入札でもだれも上げず、抽選で決まった直後 */
+function lottery(): { t: SpTable; now: number } {
+  const { t, now } = make('tie', { tie: true });
+  for (let k = 0; k < 9 && t.phase === 'tie'; k++) spTick(t, t.deadline + 1, seeded(5));
+  spCharged(t, spCharges(t).map((c) => ({ pid: c.pid, paid: c.amount, owed: 0 })), now, seeded(5));
+  expect([t.phase, !!t.lottery]).toEqual(['choice', true]);
+  return { t, now };
+}
 
 for (const [label, key, build, pid] of SCENES) {
   test(`SELECTION POKER の画面が重ならない: ${label}`, async ({ page }) => {
@@ -320,7 +332,12 @@ test('SELECTION POKER の操作: 交換の位置・BET と RAISE の切り替え
   await expect(go).toHaveAttribute('data-sp-bidbtn', 'bet');
   await expect(go).toBeDisabled();
   await expect(go).toBeEnabled({ timeout: 3000 });
-  await expect(el.locator('.sp-top')).toContainText('¥200,000,000（とても長い名前の会社株式会社）');
+  // 見えるのは最高額だけ。だれの額かは出ない（席にも名前にも）
+  await expect(el.locator('[data-sp-top]')).toHaveText('最高額 ¥200,000,000');
+  await expect(el.locator('[data-sp-topme]')).toHaveCount(0);
+  await expect(el.locator('[data-sp-sealed]')).toBeVisible();
+  for (let i = 1; i < 6; i++) await expect(el.locator(`[data-sp-seat="${i}"] [data-sp-bid]`)).toHaveText('？');
+  await expect(el.locator('.sp-seat.top, .sp-seat:not(.mine) .sp-act.bet, .sp-seat:not(.mine) .sp-act.raise')).toHaveCount(0);
   await el.locator('[data-sp-end]').click();
   expect((await ops(page)).at(-1)).toEqual({ k: 'end' });
   // 終わったら、もう積む操作は出ない
@@ -342,6 +359,9 @@ test('SELECTION POKER の操作: 交換の位置・BET と RAISE の切り替え
   const r = make('result', { chooser: 0 });
   await send(page, spView(r.t, 'u1', r.now));
   await expect(el.locator('[data-sp-row]')).toHaveCount(6);
+  // 全員の賭けた額は、ここで明かされる
+  for (const x of r.t.result!.rows) await expect(el.locator(`[data-sp-row="${x.pid}"] .b`)).toHaveText(/^¥[\d.,]+(万|億)$/);
+  await expect(el.locator('[data-sp-pot]')).toHaveAttribute('data-sp-pot', String(r.t.result!.pot));
   await expect(el.locator('[data-sp-owed]')).toContainText('あなたのツケ ¥30,000,000（次の営業日に支払い');
   await el.locator('[data-sp-ready]').click();
   expect((await ops(page)).at(-1)).toEqual({ k: 'ready', on: true });
@@ -443,11 +463,14 @@ test('SELECTION POKER の店舗の卓の操作: 店を選ぶ・承諾・店の�
   await go.click();
   expect((await ops(page)).at(-1)).toEqual({ k: 'ready', on: true, stores: ['s0-0', 's0-2'] });
 
-  // 承諾: 全員の店と評価額が見える。断る・承諾
+  // 承諾: 自分の店は中身まで、ほかの人の店は数と評価額の合計だけ。断る・承諾
   const c = makeStore('consent');
   await send(page, spView(c.t, 'u1', c.now));
   await expect(el.locator('[data-sp-stake]')).toHaveCount(6);
   await expect(el.locator('[data-sp-stake="0"] .you')).toHaveText('あなた');
+  await expect(el.locator('[data-sp-stake="0"] .sp-lot')).toHaveCount(5);
+  await expect(el.locator('[data-sp-consent] .sp-lot')).toHaveCount(5);
+  await expect(el.locator('[data-sp-stake="1"] footer')).toHaveText(/^🏬 4店評価額の合計 ¥[\d.,]+(万|億)$/);
   await expect(el.locator('[data-sp-consent]')).toContainText('従業員・設備・在庫ごと勝った人のものになります');
   await expect(el.locator('[data-sp-accept]')).toContainText('最大 5店を失う可能性があります');
   // 下のボタンは画面の中
@@ -459,12 +482,13 @@ test('SELECTION POKER の店舗の卓の操作: 店を選ぶ・承諾・店の�
   expect((await ops(page)).at(-1)).toEqual({ k: 'consent', yes: false });
   await el.locator('[data-sp-accept]').click();
   expect((await ops(page)).at(-1)).toEqual({ k: 'consent', yes: true });
-  // 見ている人には、店の中身は様子に入らない
+  // 本人のほかには、店の中身は様子に入らない（座っている人にも、見ている人にも）
   const w = spView(c.t, null, c.now);
   expect(w.seats.every((s) => !s || s.stake.length === 0)).toBe(true);
   expect([w.lots, w.blocked]).toEqual([null, []]);
   // ほかの人の様子に、自分の賭けられない店・賭けなかった店は入らない
   expect(JSON.stringify(spView(c.t, 'u2', c.now))).not.toContain('池袋東口店');
+  expect(JSON.stringify(spView(c.t, 'u2', c.now))).not.toContain('"s0-');
 
   // ベット: はじめは最高（3 店）より 1 店多い RAISE。並ぶと BET。店の札を押すとその店まで
   const b = makeStore('bet');
@@ -500,7 +524,12 @@ test('SELECTION POKER の店舗の卓の操作: 店を選ぶ・承諾・店の�
   expect(spBid(b.t, 'u1', 'raise', 4, b.now, seeded(1))).toBeNull();
   await send(page, spView(b.t, 'u1', b.now));
   await expect(el.locator('.sp-stake.in')).toHaveCount(4);
-  await expect(el.locator('[data-sp-potstores]')).toHaveAttribute('data-sp-potstores', '9');
+  // 自分の数と最高の数だけが出る。ほかの人は持ち込んだ数だけ
+  await expect(el.locator('[data-sp-seat="0"] [data-sp-bid]')).toHaveAttribute('data-sp-bid', '4');
+  await expect(el.locator('[data-sp-seat="1"] [data-sp-bid]')).toHaveText('🏬 ？/4店');
+  await expect(el.locator('[data-sp-top]')).toHaveText('最高 4店あなたも最高額');
+  await expect(el.locator('[data-sp-sealed]')).toBeVisible();
+  await expect(el.locator('[data-sp-potstores]')).toHaveCount(0);
 
   // 結果: 手に入れた店・店の増減・ツケ。「次の店を選ぶ」で、もう一度調べてから選ぶ
   const r = makeStore('result', { n: 2 });
@@ -509,6 +538,19 @@ test('SELECTION POKER の店舗の卓の操作: 店を選ぶ・承諾・店の�
   await expect(el.locator('[data-sp-taken]')).toHaveAttribute('data-sp-taken', '2');
   await expect(el.locator('[data-sp-row="u1"] [data-sp-storedelta]')).toHaveText('+2店');
   await expect(el.locator('[data-sp-row="u2"] [data-sp-storedelta]')).toHaveText('−2店');
+  await expect(el.locator('[data-sp-potstores]')).toHaveAttribute('data-sp-potstores', '6');
+  // 手に入れた店の中身は勝った人だけ。負けた人には自分の失った店、見ている人には数と評価額の合計だけ
+  const lostName = r.t.seats[1]!.stake[0]!.name;
+  await expect(el.locator('[data-sp-taken]')).toContainText(lostName);
+  await send(page, spView(r.t, 'u2', r.now));
+  await expect(el.locator('[data-sp-lost]')).toHaveAttribute('data-sp-lost', '2');
+  await expect(el.locator('[data-sp-lost]')).toContainText(lostName);
+  await shot(page, 'sp-store-lost');
+  const seen = spView(r.t, null, r.now);
+  expect(JSON.stringify(seen)).not.toMatch(/"s\d-/);
+  await send(page, seen);
+  await expect(el.locator('.sp-taken')).toHaveText(/^2店（評価額 ¥[\d.,]+(万|億)）が .+ に移りました$/);
+  await send(page, spView(r.t, 'u1', r.now));
   await expect(el.locator('[data-sp-owed]')).toContainText('あなたのツケ ¥6,000,000');
   const n = (await ops(page)).length;
   await el.locator('[data-sp-nextstores]').click();

@@ -13,16 +13,15 @@ export function spLotsValue(list: readonly { value: number }[]): number {
   return list.reduce((a, x) => a + x.value, 0);
 }
 
-/** 店舗の卓: 場に賭けられている店の数と評価額（評価額の低い店から順に、積んだ数だけ） */
-export function spStakedAll(v: SpView): { n: number; value: number } {
-  let n = 0;
-  let value = 0;
-  for (const s of v.seats) {
-    if (!s?.inRound) continue;
-    n += s.bid;
-    value += spLotsValue(s.stake.slice(0, s.bid));
-  }
-  return { n, value };
+/** 自分が賭けた累計（ほかの人の額は、結果まで届かない） */
+export function spMyBid(v: SpView): number {
+  return v.seats[v.me]?.bid ?? 0;
+}
+
+/** 店舗の卓の結果: 勝った人に移った店の数（共同勝利は 0。お金の卓も 0）。店の中身は勝った本人にしか届かないので、結果の表の数から出す */
+export function spMoved(r: NonNullable<SpView['result']>): number {
+  if (r.storesValue === undefined || r.winners.length !== 1) return 0;
+  return r.rows.reduce((a, x) => a + (r.winners.includes(x.seat) ? 0 : x.bid), 0);
 }
 
 /** 店舗の卓: 選んだ店のうち、今も賭けられるもの（一覧の順 = 評価額の低い順） */
@@ -32,9 +31,9 @@ export function spPickedLots(v: SpView, picks: ReadonlySet<string>): SpStoreLot[
 
 /** 店舗の卓の結果: その席の店の増減（勝った人は負けた人の店の数、負けた人は賭けた店の数だけ減る。共同勝利は 0） */
 export function spStoreDelta(r: NonNullable<SpView['result']>, seat: number): number {
-  if (r.winners.length !== 1) return 0;
-  if (r.winners[0] === seat) return r.stores?.length ?? 0;
-  return -(r.stores ?? []).filter((x) => x.from === seat).length;
+  const moved = spMoved(r);
+  if (moved === 0 || r.winners.includes(seat)) return moved;
+  return -(r.rows.find((x) => x.seat === seat)?.bid ?? 0);
 }
 
 /** 公開の段階で、もう開いた席の数（サーバーの時刻 now。結果の段階なら全員） */
@@ -58,13 +57,12 @@ export function spLeaders(v: SpView, opened: number): number[] {
 export function spCanBid(v: SpView): boolean {
   const s = v.seats[v.me];
   if (!s?.inRound || s.done) return false;
-  return v.phase === 'bet' || (v.phase === 'tie' && !!v.tie?.seats.includes(v.me));
+  return v.phase === 'bet' || (v.phase === 'tie' && !!v.tie?.mine);
 }
 
 /** 積める額の範囲（累計）。min: いちばん少ない積み増し、max: 1 勝負に出せる上限 */
 export function spBidRange(v: SpView): { min: number; max: number } {
-  const s = v.seats[v.me]!;
-  const up = Math.floor(s.bid / v.unit) * v.unit + v.unit;
+  const up = Math.floor(spMyBid(v) / v.unit) * v.unit + v.unit;
   return { min: Math.min(v.limit, up), max: v.limit };
 }
 
@@ -77,13 +75,18 @@ export function spFitBid(v: SpView, to: number): number {
 
 /** はじめに出す額: 最高額より低ければ 1 単位上（チョイス権を取る額）。上限が足りなければ上限 */
 export function spDefaultBid(v: SpView): number {
-  return spFitBid(v, Math.max(v.top, v.seats[v.me]!.bid) + v.unit);
+  return spFitBid(v, Math.max(v.top, spMyBid(v)) + v.unit);
 }
 
 /** この累計まで積んだときに、所持金で払う額とツケになる額（今の所持金は締めのときに確かめ直す） */
 export function spSplit(v: SpView, to: number): { cash: number; tsuke: number } {
   const cash = Math.min(to, v.cash);
   return { cash, tsuke: to - cash };
+}
+
+/** 抽選の光が回る席: 勝負している全員（だれが並んでいたかは結果まで伏せるので、並んだ人だけを回さない） */
+export function spLotterySeats(v: SpView): number[] {
+  return v.seats.flatMap((s, i) => (s?.inRound && !s.out ? [i] : []));
 }
 
 /** 抽選の演出で光らせる席（t: 始まってからのミリ秒）。だんだん遅くなり、最後はチョイス権の席で止まる */
@@ -140,13 +143,19 @@ export function spCues(p: SpView | null, v: SpView): SpCue[] {
     }
   } else if (v.phase === 'tie' && p.tie && v.tie && v.tie.n !== p.tie.n) out.push({ id: 'spTie', gain: 0.9, say: '追加入札です' });
   if ((v.phase === 'bet' || v.phase === 'tie' || v.phase === 'closing') && (p.phase === 'bet' || p.phase === 'tie')) {
+    const up = spMyBid(v) - spMyBid(p);
+    if (up > 0) out.push({ id: 'chips', gain: 1 });
+    // 最高額が上がった。ほかの人のときは、だれが上げたかを出さない（最高額を超えない BET は、届くのも本人だけ）
+    if (v.top > p.top) {
+      const mine = up > 0 && spMyBid(v) === v.top;
+      if (!mine) out.push({ id: 'chips', gain: 0.7 });
+      out.push({ id: 'spRaise', delay: 0.06, gain: mine ? 1 : 0.7 });
+    }
     v.seats.forEach((s, i) => {
       const q = p.seats[i];
-      if (!s || !q || s.pid !== q.pid) return;
-      if (s.bid > q.bid) {
-        out.push({ id: 'chips', gain: g(i) });
-        if (s.bid > p.top) out.push({ id: 'spRaise', delay: 0.06, gain: g(i) });
-      } else if (s.done && !q.done) out.push({ id: 'knock', gain: g(i) });
+      // ほかの人は、ベットの間に自分で「終了」にしたときだけ（締めでまとめて終了になったのは鳴らさない）
+      if (!s?.done || !q || q.done || s.pid !== q.pid) return;
+      if (i === v.me ? up === 0 : v.phase === 'bet') out.push({ id: 'knock', gain: g(i) });
     });
   }
   if (v.phase === 'lobby' || v.phase === 'result') {

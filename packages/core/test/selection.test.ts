@@ -551,7 +551,7 @@ describe('秘密と復帰', () => {
     expect(t.phase).toBe('closing');
     expect(secret('p1').chooser).toBe(-1);
     charge(t, now, rand, (_, a) => ({ paid: a, owed: 3 * M }));
-    expect(secret('p1')).toMatchObject({ chooser: t.chooser, owed: 3 * M, lottery: [0, 1, 2] });
+    expect(secret('p1')).toMatchObject({ chooser: t.chooser, owed: 3 * M, lottery: 3 });
     expect(secret(null).owed).toBe(0);
     spChoose(t, `p${t.chooser}`, 'weak', now);
     expect(spView(t, null, now).seats.slice(0, 3).map((s) => s!.hand)).toEqual(t.seats.slice(0, 3).map((s) => s!.hand));
@@ -559,6 +559,78 @@ describe('秘密と復帰', () => {
     expect(spView(t, null, now).result).toBeNull();
     spTick(t, t.deadline, rand);
     expect(spView(t, null, now).result!.winners.length).toBeGreaterThan(0);
+  });
+
+  /** 見る人（p0 と観戦）に届く様子を、勝負の始めから順に集める */
+  function watchBoth(n: number, seed: number, steps: ((t: SpTable, now: number, rand: (n: number) => number) => void)[]) {
+    const { t, rand, now } = toBet(n, { limit: [500 * M, 500 * M, 500 * M, 500 * M], seed });
+    const seen: string[] = [];
+    for (const f of steps) {
+      f(t, now, rand);
+      seen.push(JSON.stringify([spView(t, 'p0', now), spView(t, null, now)]));
+    }
+    return { t, seen, rand, now };
+  }
+
+  it('ベットの間は、だれがいくら賭けたかを区別できない（p1 と p2 の額を入れ替えても、ほかの人に届く様子は 1 文字も変わらない）', () => {
+    const run = (hi: string, lo: string) =>
+      watchBoth(3, 77, [
+        (t, now, r) => spBid(t, lo, 'raise', 20 * M, now, r),
+        (t, now, r) => spBid(t, hi, 'raise', 60 * M, now, r),
+        (t, now, r) => spBid(t, lo, 'bet', 45 * M, now, r),
+        // 上限まで積んで自動で終わったのも、だれか分からない
+        (t, now, r) => spBid(t, hi, 'raise', 500 * M, now, r),
+        (t, now, r) => (spEnd(t, 'p0', now, r), spEnd(t, lo, now, r)),
+      ]);
+    const a = run('p1', 'p2');
+    const b = run('p2', 'p1');
+    expect(a.t.phase).toBe('closing');
+    expect(a.seen.slice(0, 4)).toEqual(b.seen.slice(0, 4));
+    // 締めたあとも、額はどこにも入っていない（終了を押した人の名前だけが違う）
+    expect(a.seen[4]).not.toContain('45000000');
+    expect(JSON.parse(a.seen[4]!)[0].seats.slice(0, 3).map((s: { bid: number | null }) => s.bid)).toEqual([10 * M, null, null]);
+    // 本人には自分の額が届く
+    const own = spView(a.t, 'p1', a.now);
+    expect([own.seats[1]!.bid, own.seats[1]!.act, own.seats[2]!.bid, own.seats[2]!.act]).toEqual([500 * M, 'raise', null, null]);
+    // チョイスと公開の間も伏せる。最高額も場の合計も出さない（チョイス権の人の額が分かってしまう）
+    charge(a.t, a.now, a.rand);
+    expect(a.t.phase).toBe('choice');
+    for (const step of ['choice', 'reveal']) {
+      for (const pid of ['p0', 'p2', null]) {
+        const v = spView(a.t, pid, a.now);
+        expect([v.phase, v.top, v.pot, v.antes, v.chooser]).toEqual([step, 0, null, 30 * M, 1]);
+        const txt = JSON.stringify({ ...v, limit: 0, cash: 0, log: v.log.filter((l) => !l.startsWith('最高額が')) });
+        expect(txt).not.toMatch(/500,?000,?000/);
+        if (pid !== 'p2') expect(txt).not.toMatch(/45,?000,?000/);
+      }
+      if (step === 'choice') spChoose(a.t, 'p1', 'weak', a.now);
+    }
+    // 結果で全員の額を明かす
+    spTick(a.t, a.t.deadline, a.rand);
+    const end = spView(a.t, null, a.t.startAt);
+    expect(end.result!.rows.map((r) => r.bid)).toEqual([10 * M, 500 * M, 45 * M]);
+    expect(end.pot).toBe(555 * M);
+  });
+
+  it('追加入札の間は、だれが並んでいるかを区別できない（人数だけ）。並んだ本人には分かる', () => {
+    const run = (x: string, y: string, z: string) =>
+      watchBoth(4, 78, [
+        (t, now, r) => (spBid(t, x, 'raise', 30 * M, now, r), spBid(t, y, 'bet', 30 * M, now, r)),
+        // z はベットの間に終える。ほかは時間切れで追加入札へ
+        (t, _, r) => void spTick(t, t.deadline, r),
+        (t, now, r) => spBid(t, y, 'raise', 40 * M, now, r),
+        (t, now, r) => spBid(t, x, 'bet', 40 * M, now, r),
+        (t, now, r) => spEnd(t, y, now, r),
+        (t, now, r) => (spEnd(t, x, now, r), void z),
+      ]);
+    const a = run('p1', 'p2', 'p3');
+    const b = run('p3', 'p1', 'p2');
+    expect(a.t.phase).toBe('tie');
+    expect(a.t.tie).toMatchObject({ n: 2, seats: [1, 2] });
+    expect(b.t.tie).toMatchObject({ n: 2, seats: [1, 3] });
+    expect(a.seen).toEqual(b.seen);
+    expect(spView(a.t, 'p0', a.now).tie).toEqual({ n: 2, count: 2, mine: false });
+    expect(spView(a.t, 'p1', a.now).tie).toEqual({ n: 2, count: 2, mine: true });
   });
 
   it('サーバーが止まって戻った: 締めの前は中止（お金は動いていない）。締めのあとは同じ手札と額で続く', () => {

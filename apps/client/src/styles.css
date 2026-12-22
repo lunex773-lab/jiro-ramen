@@ -3722,6 +3722,8 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .sp-line { font-weight: 800; font-size: clamp(11px, 3cqh, 16px); color: #fbe9d0; text-shadow: 0 1px 3px #000; white-space: nowrap; }
 .sp-top { font-weight: 800; font-size: clamp(11px, 2.9cqh, 15px); color: #f1d7a4; text-shadow: 0 1px 3px #000; white-space: nowrap; }
 .sp-top b { color: #ffd24a; }
+.sp-top .me { font: 900 0.86em/1.5 sans-serif; color: #241500; background: #e2bd6b; border-radius: 999px; padding: 0 8px; margin-left: 6px; text-shadow: none; }
+.cas-sp .cas-chip.hid, .sp-stchip.hid { color: #cdbb98; }
 /* 王冠の印 */
 .sp-emblem { width: 40px; height: 33px; overflow: visible; }
 .sp-emblem .sp-em-body { fill: #f0c866; stroke: #6b4a12; stroke-width: 1.5; }
@@ -3953,13 +3955,16 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .sp-blocked div { display: flex; flex-wrap: wrap; gap: 0 12px; padding: 2px 0; border-top: 1px solid rgba(255, 255, 255, 0.07); }
 .sp-blocked b { color: #ecdcc0; }
 .sp-consent section { display: flex; flex-direction: column; gap: 4px; border: 1px solid rgba(226, 189, 107, 0.3); border-radius: 12px; padding: 6px; background: rgba(0, 0, 0, 0.3); }
-.sp-consent section.me { border-color: rgba(226, 189, 107, 0.75); }
+.sp-consent section.me { grid-column: 1 / -1; border-color: rgba(226, 189, 107, 0.75); }
+.sp-mylots { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 5px; }
 .sp-consent section.ok { box-shadow: inset 0 0 0 1px rgba(141, 240, 154, 0.55); }
 .sp-consent header { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; color: #ffe39a; }
 .sp-consent header .you { flex: none; margin-right: auto; font: 900 10.5px/1.5 sans-serif; color: #241500; background: #e2bd6b; border-radius: 999px; padding: 0 7px; }
 .sp-consent header b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sp-consent footer { font-size: 12px; font-weight: 800; color: #dccdb2; text-align: right; }
-.sp-consent footer b { color: #ffd98a; }
+.sp-consent footer { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.sp-consent .n { font-size: 15px; font-weight: 900; color: #ffe39a; white-space: nowrap; }
+.sp-consent .sum { font-size: 13px; font-weight: 800; color: #dccdb2; white-space: nowrap; }
+.sp-consent .sum b { color: #ffd98a; }
 .sp-short { color: #ff8f7a; font-weight: 900; }
 .sp-bidbox.store { width: min(700px, 100%); }
 .sp-stakes { position: relative; display: flex; gap: 5px; width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; touch-action: pan-x; padding: 1px; }
