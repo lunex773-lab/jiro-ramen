@@ -40,6 +40,7 @@ import { SicboCorner } from './sicbo-corner';
 import { CrapsCorner } from './craps-corner';
 import { PitfallCorner } from './pitfall-corner';
 import { SelectionCorner } from './selection-corner';
+import { NimCorner } from './nim-corner';
 import { VipLife } from './vip-life';
 import { buildVipRoom } from './vip-room';
 
@@ -880,6 +881,8 @@ export class UgScene {
   readonly pitfall = new PitfallCorner();
   /** SELECTION POKER の台（2026-12-22。台・札・チップ・勝ち方の印） */
   readonly selection = new SelectionCorner();
+  /** ニム零式の台（2026-12-23。八角の台・合計の表示・札・チップ） */
+  readonly nim = new NimCorner();
   private hemi: THREE.HemisphereLight;
   /** 階ごとの物（今いる階だけ描く。iPhone の重さ） */
   private levels: Record<UgLevel, THREE.Group> = { 1: new THREE.Group(), 2: new THREE.Group() };
@@ -946,6 +949,7 @@ export class UgScene {
     L2.add(this.craps.group);
     L2.add(this.pitfall.group);
     L2.add(this.selection.group);
+    L2.add(this.nim.group);
     // 大当たりの大型モニター（統合カジノ G3）
     const mon = UG_MAP.grand.monitor;
     this.boards = {
@@ -1164,6 +1168,7 @@ export class UgScene {
     this.craps.update(dt);
     this.pitfall.update(dt);
     this.selection.update(dt);
+    this.nim.update(dt);
     const glow = this.slots.jpGlow;
     // 地下 2 階は少し明るい金色の環境光（大理石と金が映えるように）
     const base = this.level === 2 ? '#fff0d6' : '#ffd6a8';
@@ -1219,6 +1224,7 @@ export class UgScene {
     this.craps.dispose();
     this.pitfall.dispose();
     this.selection.dispose();
+    this.nim.dispose();
     this.boards[1].dispose();
     this.boards[2].dispose();
     for (const c of this.members.values()) c.model.dispose();
@@ -1312,6 +1318,17 @@ export function tableInfo(t: UgTableDef): { title: string; lines: string[] } {
         '2〜6 人対戦・5 枚・交換 1 回。いちばん多く賭けた人が、強い手が勝つ STRONGER か弱い手が勝つ WEAKER を決める',
         `参加費 ¥${mb.toLocaleString('ja-JP')}・全員同時のベット・フォールドなし・勝った人が総取り（同じ強さは等分）`,
         '最初に座った人が、賭けるもの（お金・店舗）を選ぶ。所持金で足りない分はツケ（次の営業日の支払い）',
+      ],
+    };
+  }
+  if (t.game === 'nimzero') {
+    const mb = t.minBet ?? 10_000_000;
+    return {
+      title: t.name,
+      lines: [
+        '4 人対戦・3 ラウンド。0〜3 の札を 1 枚ずつ出し、合計を 10 以上にした人が負け。残った人で賞金を分ける',
+        `参加費 ¥${mb.toLocaleString('ja-JP')} × 3 ラウンド・上乗せ（RAISE）と降りる（FOLD）あり・4 人そろうと始まる`,
+        '所持金で足りない分はツケ（次の営業日の支払い）。途中で席を立つと、残りも参加費を払って自動で FOLD',
       ],
     };
   }

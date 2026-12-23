@@ -103,8 +103,13 @@ export class UgConnection {
   }
 
   /** ☰ メニュー: 収支のランキング（今週・先週・生涯。この地下・全国 G10）・自分の収支と履歴（統合カジノ G2） */
-  menu(q: 'rank' | 'nrank' | 'me' | 'wins' | 'sphist', period: CsPeriod = 'week'): void {
+  menu(q: 'rank' | 'nrank' | 'me' | 'wins' | 'sphist' | 'nzhist', period: CsPeriod = 'week'): void {
     this.send(q === 'rank' || q === 'nrank' ? { t: 'menu', q, period } : { t: 'menu', q });
+  }
+
+  /** ニム零式: 終わったラウンドのシャッフルの検証のデータ */
+  nimProof(table: string, round: number): void {
+    this.send({ t: 'menu', q: 'nzproof', table, round });
   }
 
   gesture(g: UgGesture): void {

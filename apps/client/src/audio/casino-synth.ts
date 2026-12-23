@@ -99,7 +99,15 @@ export type SfxId =
   | 'spStrong'
   | 'spWeak'
   | 'spWin'
-  | 'spTick';
+  | 'spTick'
+  // ニム零式（2026-12-23）: 札を漆の台に置く・合計が 1 つ増える・0 が出た・8 か 9 になった・10 に届いて崩れる・賭け金の確定（金庫の錠）・自分の番
+  | 'nzPlace'
+  | 'nzCount'
+  | 'nzZero'
+  | 'nzTense'
+  | 'nzFall'
+  | 'nzLock'
+  | 'nzTurn';
 
 export const SFX_IDS: readonly SfxId[] = [
   'card', 'flip', 'chip', 'chips', 'collect', 'knock', 'stand', 'fold', 'allin', 'pot', 'shuffle',
@@ -117,10 +125,11 @@ export const SFX_IDS: readonly SfxId[] = [
   'glass', 'ice', 'pour', 'cup', 'page',
   // 番号が音の種になるので、新しい音は必ず最後に足す（前の音を変えない）
   'spOpen', 'spTie', 'spRaise', 'spGong', 'spStrong', 'spWeak', 'spWin', 'spTick',
+  'nzPlace', 'nzCount', 'nzZero', 'nzTense', 'nzFall', 'nzLock', 'nzTurn',
 ];
 
 /** よく続けて鳴る音は 3 通り作る */
-export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2, diceBowl: 3, diceTable: 2, rlClack: 3, bcPeel: 3, bcSlap: 2, sbGlass: 3, sbFloor: 2, crFelt: 3, crWall: 3, pfStep: 3, pfDrip: 3, pfPlace: 2 };
+export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2, diceBowl: 3, diceTable: 2, rlClack: 3, bcPeel: 3, bcSlap: 2, sbGlass: 3, sbFloor: 2, crFelt: 3, crWall: 3, pfStep: 3, pfDrip: 3, pfPlace: 2, nzPlace: 3 };
 
 /** 作るときの標本化の周波数（鐘の倍音もこの半分より下に収まる） */
 export const SFX_SR = 24000;
@@ -949,6 +958,59 @@ export function renderSfx(id: SfxId, variant = 0, sr = SFX_SR): Float32Array {
       b = new Buf(sr, 0.12);
       b.modes(0, [[1180, 0.016, 1], [2350, 0.009, 0.45], [420, 0.02, 0.4]]);
       return b.done(0.3);
+    case 'nzPlace': {
+      // 札を黒い漆の台に置く: 紙の当たりと、厚い板の低い鳴り
+      b = new Buf(sr, 0.42);
+      const k = 0.96 + r() * 0.08;
+      b.noise(0, 0.035, 4200, 2200, 0.8, 0.8, decay(5), r);
+      b.modes(0.002, [[148 * k, 0.07, 1], [297 * k, 0.035, 0.5], [611 * k, 0.018, 0.28], [1240 * k, 0.01, 0.14]], 0.9, 0.0012);
+      return b.done(0.5);
+    }
+    case 'nzCount':
+      // 合計が 1 つ増える: 短い金の針の音（鳴らす側が、合計に合わせて半音ずつ上げる）
+      b = new Buf(sr, 0.5);
+      b.bell(0, 523.3, 0.6, 0.3, 0.7);
+      b.modes(0, [[1046.5, 0.05, 0.4], [2637, 0.015, 0.25]], 0.5);
+      return b.done(0.34);
+    case 'nzZero':
+      // 0 が出た: 何も増えない。冷たく澄んだ 2 つの音（完全 5 度）が長く残る
+      b = new Buf(sr, 1.7);
+      b.bell(0, 1318.5, 0.42, 1.3, 0.25);
+      b.bell(0.05, 1975.5, 0.26, 1.1, 0.2);
+      b.modes(0, [[329.6, 0.5, 0.35]], 0.5, 0.02);
+      return b.done(0.3);
+    case 'nzTense':
+      // 8・9: 心臓のような低い 2 打と、半音でぶつかる弦のうなり（次の 1 枚で崩れる）
+      b = new Buf(sr, 2.1);
+      for (const [t, k] of [[0, 1], [0.24, 0.65]] as const) b.modes(t, [[49, 0.13, 1], [73, 0.09, 0.7], [98, 0.05, 0.3]], 0.95 * k, 0.004);
+      b.modes(0.1, [[466.2, 0.7, 0.5], [493.9, 0.7, 0.5], [932.3, 0.45, 0.16], [987.8, 0.45, 0.16]], 0.2, 0.35);
+      return b.done(0.5);
+    case 'nzFall': {
+      // 10 に届いた: 深い一撃、ガラスの塔が崩れる粒、半音ずつ落ちていく低い和音
+      b = new Buf(sr, 3.0);
+      b.modes(0, [[41, 0.7, 1], [61.5, 0.45, 0.7], [87, 0.25, 0.4], [174, 0.1, 0.25]], 1, 0.003);
+      b.noise(0, 0.5, 2600, 240, 0.7, 0.5, decay(6), r, 'low');
+      for (let i = 0; i < 26; i++) {
+        const t = 0.04 + (i / 26) ** 1.4 * 1.1 + r() * 0.03;
+        b.modes(t, [[2100 + r() * 5200, 0.04 + r() * 0.09, 1], [1300 + r() * 2600, 0.03, 0.5]], 0.17 * (1 - i / 34));
+      }
+      [311.1, 293.7, 277.2, 207.7].forEach((f, i) => b.modes(0.14 + i * 0.2, [[f, 0.42 + i * 0.12, 1], [f * 0.5, 0.5, 0.55], [f * 1.5, 0.2, 0.2]], 0.32, 0.012));
+      return b.done(0.62);
+    }
+    case 'nzLock':
+      // 賭け金の確定: 重い金庫の錠が 2 段で落ちて、鋼が低く鳴る
+      b = new Buf(sr, 1.6);
+      b.noise(0, 0.05, 1900, 900, 1.2, 0.7, decay(6), r);
+      b.modes(0, [[620, 0.03, 0.6], [1350, 0.02, 0.4], [180, 0.05, 0.7]], 0.7, 0.001);
+      b.modes(0.2, [[66, 0.3, 1], [99, 0.2, 0.6], [203, 0.1, 0.5], [417, 0.16, 0.24], [733, 0.12, 0.16]], 1, 0.002);
+      b.noise(0.2, 0.09, 1200, 400, 0.9, 0.6, decay(5), r, 'low');
+      return b.done(0.56);
+    case 'nzTurn':
+      // 自分の番: 柔らかい金の鐘が 2 つ（長 2 度下から上へ）
+      b = new Buf(sr, 1.2);
+      b.bell(0, 740, 0.42, 0.7, 0.5);
+      b.bell(0.13, 1108.7, 0.42, 0.9, 0.5);
+      return b.done(0.36);
   }
 }
 
@@ -968,4 +1030,5 @@ export const SFX_PRIORITY: Record<SfxId, 0 | 1 | 2 | 3 | 4> = {
   bigWin: 0, megaWin: 0, chime: 1,
   glass: 4, ice: 4, pour: 4, cup: 4, page: 4,
   spOpen: 1, spTie: 1, spRaise: 1, spGong: 0, spStrong: 0, spWeak: 0, spWin: 0, spTick: 2,
+  nzPlace: 2, nzCount: 2, nzZero: 1, nzTense: 1, nzFall: 0, nzLock: 1, nzTurn: 1,
 };

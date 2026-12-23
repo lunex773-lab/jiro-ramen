@@ -627,6 +627,16 @@ export class UndergroundRoom extends DurableObject<Env> {
       a.x = s.x + ((k % 3) - 1) * 0.6;
       a.z = s.z + Math.floor(k / 3) * 0.1;
       a.yaw = UG_MAP.elevator.yaw;
+    } else {
+      // 切れて戻った人は新しい接続（はじめの所はエレベーターの前）なので、座っている席の所へ
+      const at = this.casino.seatPlace(a.pid);
+      const def = at ? ugTable(at.table) : null;
+      const p = at ? def?.seats[at.seat] : null;
+      if (def && p) {
+        a.x = p.x;
+        a.z = p.z;
+        a.yaw = Math.atan2(def.pos.x - p.x, def.pos.z - p.z);
+      }
     }
     ws.serializeAttachment(a);
     const m = this.newMember(a);

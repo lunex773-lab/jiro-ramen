@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import {
+  NZ,
   BALANCE,
   GRAND,
   SLOT,
@@ -58,6 +59,8 @@ import { CrapsUi } from './craps-ui';
 import { PitfallUi } from './pitfall-ui';
 import { selectionDialog, SelectionUi } from './selection-ui';
 import { spCues, spStarted } from './selection-logic';
+import { nimDialog, NimUi, type NimHistory } from './nim-ui';
+import { nzCues, nzRunning } from './nim-logic';
 import { yenShort } from './casino-ui';
 import { BaccaratUi } from './baccarat-ui';
 import { TradeUi } from './trade-ui';
@@ -261,6 +264,10 @@ export class UndergroundMode {
   private tableUi: TableScreen | null = null;
   /** 観戦している台（座らずに台の画面だけを見る。SELECTION POKER。2026-12-22） */
   private watching: string | null = null;
+  /** ニム零式の画面が待っている答え（対戦履歴・自分の成績・シャッフルの検証） */
+  private nzWait = new Map<string, (m: Extract<UgServerMsg, { t: 'menu' }>) => void>();
+  /** ニム零式の対局の途中で席を離れているときの「席に戻る」 */
+  private nzBack: HTMLElement | null = null;
   /** 対戦履歴の答えを待っている（SELECTION POKER） */
   private spHist: ((games: SpGameRecord[]) => void) | null = null;
   /** スロットの効果音（地下にいる間ずっと。ジャックポットの知らせにも使う）。大きさは地下カジノの効果音の大きさに従う */
@@ -459,6 +466,7 @@ export class UndergroundMode {
         if (m.view.game === 'craps') this.scene.craps.setView(m.view);
         if (m.view.game === 'pitfall') this.scene.pitfall.setView(m.view);
         if (m.view.game === 'selection') this.scene.selection.setView(m.view);
+        if (m.view.game === 'nimzero') this.scene.nim.setView(m.view);
         this.onTable(m.view);
         break;
       case 'jackpot':
@@ -473,7 +481,11 @@ export class UndergroundMode {
       case 'menu':
         // SELECTION POKER の対戦履歴は、台の画面が開く
         if (m.q === 'sphist') this.spHist?.(m.games);
-        else this.menu.onAnswer(m);
+        else {
+          // ニム零式の画面（履歴・戦績・検証）も待っていれば渡す
+          this.nzWait.get(m.q)?.(m);
+          if (m.q !== 'nzhist' && m.q !== 'nzproof') this.menu.onAnswer(m);
+        }
         break;
       case 'money':
         this.setMoney(m.money);
@@ -508,6 +520,7 @@ export class UndergroundMode {
     if (!mine && !keep && this.seated === v.id) this.standUp();
     if (this.atTable() === v.id) this.tableUi?.update(v);
     if (this.cardFor === v.id) this.cardFor = null;
+    if (v.game === 'nimzero') this.nimAway(v);
   }
 
   // ───────────── VIP HIGH ROLLER（統合カジノ G9 2026-12-15） ─────────────
@@ -678,6 +691,14 @@ export class UndergroundMode {
         return;
       }
       this.sitDown(t.id);
+      return;
+    }
+    if (t.game === 'nimzero') {
+      const v = this.tables.get(t.id);
+      const pick = await nimDialog(this.o.root, t.name, v?.game === 'nimzero' ? v : undefined);
+      if (pick === null || this.atTable() || this.leaving) return;
+      if (pick === 'watch') this.watch(t.id);
+      else await this.nimSit(t.id);
       return;
     }
     if (t.game === 'pitfall') {
@@ -947,6 +968,8 @@ export class UndergroundMode {
       this.tableUi = { el: ui.el, update: (v) => v.game === 'pitfall' && ui.update(v), tick: () => ui.tick(), dispose: () => ui.dispose(), draw: (dt) => ui.draw(dt), bgmEnergy: () => ui.bgmEnergy() };
     } else if (def?.game === 'selection') {
       this.tableUi = this.selectionUi(id);
+    } else if (def?.game === 'nimzero') {
+      this.tableUi = this.nimUi(id);
     } else if (def?.game === 'baccarat') {
       const ui = new BaccaratUi(
         this.myId,
@@ -1036,14 +1059,126 @@ export class UndergroundMode {
   private watch(id: string): void {
     if (this.atTable()) return;
     const def = UG_MAP.tables.find((x) => x.id === id);
-    if (def?.game !== 'selection') return;
+    if (def?.game !== 'selection' && def?.game !== 'nimzero') return;
     this.watching = id;
     this.sfx.play('uiConfirm', { gain: 0.8 });
     this.o.controls.releaseAll();
     this.tableUi?.el.remove();
     this.tableUi?.dispose?.();
-    this.tableUi = this.selectionUi(id);
+    this.tableUi = def.game === 'nimzero' ? this.nimUi(id) : this.selectionUi(id);
     this.mountTableUi(id);
+    // 観戦の人数に数えてもらう（ニム零式。閉じると外す）
+    if (def.game === 'nimzero') void this.requestTable(id, { k: 'nim', action: { k: 'watch', on: true } });
+  }
+
+  // ───────────── ニム零式（2026-12-23） ─────────────
+
+  /** ニム零式の台の画面（座っていても観戦でも同じ画面。様子の me が −1 なら観戦） */
+  private nimUi(id: string): TableScreen {
+    const ui = new NimUi(
+      {
+        act: async (a) => {
+          const r = await this.requestTable(id, { k: 'nim', action: a });
+          if (typeof r.money === 'number') this.setMoney(r.money);
+          if (!r.ok) toast(this.o.root, r.reason ?? 'できませんでした', 'warn', 3000);
+          return r.ok;
+        },
+        leave: () => void this.nimLeave(id),
+        close: () => this.standUp(),
+        sit: () => void this.nimFromWatch(id),
+        money: () => this.money,
+        history: async () => {
+          const m = await this.nimAsk('nzhist', () => this.conn.menu('nzhist'));
+          return m?.q === 'nzhist' ? (m.games satisfies NimHistory) : null;
+        },
+        stats: async () => {
+          const m = await this.nimAsk('me', () => this.conn.menu('me'));
+          return m?.q === 'me' ? m.me : null;
+        },
+        proof: async (round) => {
+          const m = await this.nimAsk('nzproof', () => this.conn.nimProof(id, round));
+          return m?.q === 'nzproof' && m.round === round ? m.proof : null;
+        },
+        play: (sid, o) => this.sfx.play(sid, o),
+        say: (text) => this.sfx.say(text, 0.9),
+      },
+      () => this.fxLevel(),
+    );
+    return { el: ui.el, update: (v) => v.game === 'nimzero' && ui.update(v), tick: () => ui.tick(), dispose: () => ui.dispose(), bgmEnergy: () => ui.bgmEnergy() };
+  }
+
+  /** 地下のサーバーに 1 つ聞いて待つ（8 秒で諦める） */
+  private nimAsk(q: 'nzhist' | 'me' | 'nzproof', send: () => void): Promise<Extract<UgServerMsg, { t: 'menu' }> | null> {
+    return new Promise((resolve) => {
+      const got = (m: Extract<UgServerMsg, { t: 'menu' }>) => done(m);
+      const done = (m: Extract<UgServerMsg, { t: 'menu' }> | null) => {
+        window.clearTimeout(timer);
+        if (this.nzWait.get(q) === got) this.nzWait.delete(q);
+        resolve(m);
+      };
+      const timer = window.setTimeout(() => done(null), 8000);
+      this.nzWait.set(q, got);
+      send();
+    });
+  }
+
+  /** 座る・席に戻る（席に戻るのは、地下のどこにいてもできる） */
+  private async nimSit(id: string): Promise<boolean> {
+    const r = await this.requestTable(id, { k: 'sit' });
+    if (!r.ok) {
+      toast(this.o.root, r.reason ?? '座れませんでした', 'warn', 3000);
+      return false;
+    }
+    if (this.leaving || this.exited) return true;
+    if (this.watching) this.standUp();
+    this.sitDown(id);
+    return true;
+  }
+
+  /** 画面から座る: 途中で席を立った人は、そのまま席に戻る。ほかの人は参加の確認から */
+  private async nimFromWatch(id: string): Promise<void> {
+    const v = this.tables.get(id);
+    if (v?.game === 'nimzero' && v.me >= 0) {
+      await this.nimSit(id);
+      return;
+    }
+    const t = UG_MAP.tables.find((x) => x.id === id);
+    this.standUp();
+    if (t) await this.joinTable(t);
+  }
+
+  /** ニム零式の席を立つ（対局の途中は確かめてから） */
+  private async nimLeave(id: string): Promise<void> {
+    const v = this.tables.get(id);
+    const mid = v?.game === 'nimzero' && nzRunning(v);
+    if (mid && v.game === 'nimzero') {
+      const rest = NZ.rounds - v.round;
+      const now = v.phase === 'result' ? '' : v.phase === 'play' && !v.seats[v.me]?.fold ? 'このラウンドは、あなたの番に自動で 1 枚ずつ出します。' : 'このラウンドは自動で FOLD します。';
+      const later = rest > 0 ? `残りの ${rest} ラウンドも、参加費 ${yenStr(v.ante)} ずつを払って自動で FOLD します。` : '';
+      if (!(await confirmDialog(this.o.root, '席を立ちますか？', `対局の途中です。${now}${later}対局が終わるまでに席へ戻れば、続きから打てます。`, '席を立つ', true))) return;
+    }
+    const r = await this.requestTable(id, { k: 'leave' });
+    if (!r.ok) {
+      toast(this.o.root, r.reason ?? 'できませんでした', 'warn', 3000);
+      return;
+    }
+    if (typeof r.money === 'number') this.setMoney(r.money);
+    if (this.seated === id) this.standUp();
+  }
+
+  /** 対局の途中で席を離れている間だけ、画面の上に「席に戻る」を出す（切断から戻ったときも同じ） */
+  private nimAway(v: Extract<UgTableView, { game: 'nimzero' }>): void {
+    const s = v.seats[v.me];
+    if (!s?.leaving || !nzRunning(v)) {
+      this.nzBack?.remove();
+      this.nzBack = null;
+      return;
+    }
+    const text = `ニム零式の対局中（ラウンド ${v.round}/${NZ.rounds}）。席を離れている間は自動で進みます`;
+    if (!this.nzBack) {
+      this.nzBack = h('div', { class: 'ug-nzback', 'data-ug-nzback': '' }, h('span', null, text), h('button', { class: 'cas-btn gold small', type: 'button', onclick: () => void this.nimSit(v.id) }, '席に戻る'));
+      this.el.append(this.nzBack);
+    } else this.nzBack.firstElementChild!.textContent = text;
   }
 
   /** SELECTION POKER の席を立つ（勝負の途中は確かめてから。手札と賭け金は最後まで残る） */
@@ -1114,6 +1249,8 @@ export class UndergroundMode {
   }
 
   private standUp(): void {
+    // ニム零式の観戦をやめる: 観戦の人数から外してもらう
+    if (this.watching && !this.leaving && !this.exited && ugTable(this.watching)?.game === 'nimzero') void this.requestTable(this.watching, { k: 'nim', action: { k: 'watch', on: false } });
     this.seated = null;
     this.watching = null;
     this.tableUi?.el.remove();
@@ -1604,7 +1741,7 @@ export class UndergroundMode {
         h('div', { class: 'ug-card-title' }, info.title),
         h('div', { class: 'ug-card-seats' }, `参加 ${seatsOf(this.tables.get(tbl.id)).filter((x) => x).length} / ${tbl.seats.length} 人`),
         ...info.lines.map((l) => h('div', { class: 'ug-card-line' }, l)),
-        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : tbl.game === 'chinchiro' ? '「参加」で座り、勝負ごとに賭けます（負けの残りが払えなければツケ）' : tbl.game === 'roulette' ? '「参加」で座り、盤にチップを置いて賭けます（賭けたときに払う）' : tbl.game === 'baccarat' ? '「参加」で座り、プレイヤー・バンカー・タイに賭けます（賭けた側のカードは自分で絞る）' : tbl.game === 'sicbo' ? '「参加」で座り、盤にチップを置いて 3 つのサイコロの出目に賭けます（賭けたときに払う）' : tbl.game === 'craps' ? '「参加」で座り、盤にチップを置いて賭けます。シューターの番は画面をはじいて投げます' : tbl.game === 'pitfall' ? '「参加」で賭け金を払って座ります（相手が待っていればその額。勝てば 2 人分）' : tbl.game === 'selection' ? '「参加」で、座る・観戦するを選びます（最初の人が賭けるものを決める）' : '「参加」で席に座ります'),
+        h('div', { class: 'ug-card-note' }, tbl.game === 'holdem' ? '「参加」で持ち込みの額を決めて座ります' : tbl.game === 'mahjong' ? `「参加」で預かり金 ${yenStr((tbl.mjRate ?? 1000) * 100)} を預けて座ります` : tbl.game === 'slot' ? '「参加」でコインを買って座ります（立つときに精算）' : tbl.game === 'chinchiro' ? '「参加」で座り、勝負ごとに賭けます（負けの残りが払えなければツケ）' : tbl.game === 'roulette' ? '「参加」で座り、盤にチップを置いて賭けます（賭けたときに払う）' : tbl.game === 'baccarat' ? '「参加」で座り、プレイヤー・バンカー・タイに賭けます（賭けた側のカードは自分で絞る）' : tbl.game === 'sicbo' ? '「参加」で座り、盤にチップを置いて 3 つのサイコロの出目に賭けます（賭けたときに払う）' : tbl.game === 'craps' ? '「参加」で座り、盤にチップを置いて賭けます。シューターの番は画面をはじいて投げます' : tbl.game === 'pitfall' ? '「参加」で賭け金を払って座ります（相手が待っていればその額。勝てば 2 人分）' : tbl.game === 'selection' ? '「参加」で、座る・観戦するを選びます（最初の人が賭けるものを決める）' : tbl.game === 'nimzero' ? '「参加」で、座る・観戦するを選びます（4 人そろうと始まります）' : '「参加」で席に座ります'),
       );
       this.card.hidden = false;
     }
@@ -1874,6 +2011,13 @@ export class UndergroundMode {
       for (const c of spCues(prev, v)) if (DISTANT_OK.has(c.id)) this.sfx.playAt(c.id, def.pos, this.ear(), { delay: c.delay, gain: (c.gain ?? 1) * 0.7, ambient: true, maxDist: 14 });
       return;
     }
+    // ニム零式: 同じ（ほかの人には、札とチップの音だけを台の所から小さく）
+    if (v.game === 'nimzero' && prev.game === 'nimzero') {
+      const def = UG_MAP.tables.find((x) => x.id === v.id);
+      if (!def || this.atTable() === v.id) return;
+      for (const c of nzCues(prev, v)) if (DISTANT_OK.has(c.id)) this.sfx.playAt(c.id, def.pos, this.ear(), { delay: c.delay, gain: (c.gain ?? 1) * 0.7, ambient: true, maxDist: 14 });
+      return;
+    }
     let cues: Cue[] = [];
     if (v.game === 'blackjack' && prev.game === 'blackjack') cues = bjCues(prev, v, this.myId);
     else if (v.game === 'holdem' && prev.game === 'holdem') cues = heCues(prev, v, this.myId);
@@ -2116,9 +2260,9 @@ function hashSeed(id: string): number {
   return Math.abs(h);
 }
 
-/** まだ座っているか（麻雀の対局中・ピットフォールの攻略中・SELECTION POKER の勝負中に席を立った人は、決まるまで席が残るが座っていない扱い） */
+/** まだ座っているか（麻雀・ニム零式の対局中・ピットフォールの攻略中・SELECTION POKER の勝負中に席を立った人は、決まるまで席が残るが座っていない扱い） */
 function stillSeated(v: UgTableView, myId: string): boolean {
-  if (v.game === 'mahjong' || v.game === 'pitfall' || v.game === 'selection') return v.seats.some((x) => x?.pid === myId && !x.leaving);
+  if (v.game === 'mahjong' || v.game === 'pitfall' || v.game === 'selection' || v.game === 'nimzero') return v.seats.some((x) => x?.pid === myId && !x.leaving);
   return seatsOf(v).some((x) => x?.pid === myId);
 }
 

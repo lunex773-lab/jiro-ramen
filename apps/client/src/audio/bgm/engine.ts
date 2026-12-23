@@ -60,6 +60,9 @@ export function bgmSpaceFor(area: UgArea | null, seated: UgGame | null): BgmSpac
     case 'selection':
       // SELECTION POKER はオーナーが作った専用の曲（2026-12-22）
       return 'gambit';
+    case 'nimzero':
+      // ニム零式の専用の曲（2026-12-23。オーナーの曲が届くまでは合成の曲）
+      return 'nim';
     case 'pitfall':
       // ピットフォールは曲を流さない。洞窟の環境音（しずく・風・残り時間が少ないときの心臓の音）だけ（オーナーの判断 2026-12-15）
       return null;

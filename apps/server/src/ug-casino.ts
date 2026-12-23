@@ -729,6 +729,15 @@ export class UgCasino {
     return [...this.recs.values()].some((r) => this.seatOf(r, pid) >= 0);
   }
 
+  /** その人が座っている台と席の番号（座っていなければ null） */
+  seatPlace(pid: string): { table: string; seat: number } | null {
+    for (const [table, r] of this.recs) {
+      const seat = this.seatOf(r, pid);
+      if (seat >= 0) return { table, seat };
+    }
+    return null;
+  }
+
   /** 席にいる人（どの台でも） */
   seatedPids(): string[] {
     const out = new Set<string>();

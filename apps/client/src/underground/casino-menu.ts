@@ -163,7 +163,7 @@ export class CasinoMenu {
   }
 
   /** サーバーの答え */
-  onAnswer(m: Exclude<Extract<UgServerMsg, { t: 'menu' }>, { q: 'sphist' }>): void {
+  onAnswer(m: Exclude<Extract<UgServerMsg, { t: 'menu' }>, { q: 'sphist' | 'nzhist' | 'nzproof' }>): void {
     const now = Date.now();
     if (m.q === 'rank') {
       this.rank.set(m.rank.period, { at: now, v: m.rank });
@@ -532,8 +532,8 @@ function gameLines(tables: UgTableDef[]): string[] {
     const b = Math.max(...xs);
     return a === b ? f(a) : `${f(a)}〜${f(b)}`;
   };
-  const order: UgGame[] = ['blackjack', 'holdem', 'roulette', 'baccarat', 'sicbo', 'craps', 'chinchiro', 'mahjong', 'pitfall', 'selection', 'slot'];
-  const icon: Record<UgGame, string> = { blackjack: '🂡', holdem: '♠', roulette: '🎡', baccarat: '🎴', chinchiro: '🎲', mahjong: '🀄', slot: '🎰', sicbo: '⚄', craps: '⚂', pitfall: '🕳', selection: '♛' };
+  const order: UgGame[] = ['blackjack', 'holdem', 'roulette', 'baccarat', 'sicbo', 'craps', 'chinchiro', 'mahjong', 'pitfall', 'selection', 'nimzero', 'slot'];
+  const icon: Record<UgGame, string> = { blackjack: '🂡', holdem: '♠', roulette: '🎡', baccarat: '🎴', chinchiro: '🎲', mahjong: '🀄', slot: '🎰', sicbo: '⚄', craps: '⚂', pitfall: '🕳', selection: '♛', nimzero: '⓪' };
   for (const g of order) {
     const ts = tables.filter((t) => t.game === g);
     if (ts.length === 0) continue;
@@ -553,6 +553,8 @@ function gameLines(tables: UgTableDef[]): string[] {
     else if (g === 'pitfall') detail = `2 人対戦・賭け金 ${range(ts.map((t) => t.minBet ?? 0), yen)} から`;
     // SELECTION POKER: 参加費（最初に座った人がお金か店舗を選ぶ）
     else if (g === 'selection') detail = `2〜6 人対戦・参加費 ${range(ts.map((t) => t.minBet ?? 0), yen)}・総取り`;
+    // ニム零式: 1 ラウンドの参加費（4 人・3 ラウンド）
+    else if (g === 'nimzero') detail = `4 人対戦・3 ラウンド・参加費 1 ラウンド ${range(ts.map((t) => t.minBet ?? 0), yen)}`;
     // スロット: 機種と 1 枚の円（地下 2 階の高額台は ¥10,000。統合カジノ G4）
     else detail = `${[...new Set(ts.map((t) => SLOT_MODELS[t.slotModel ?? 'standard'].name))].join('・')}・1枚 ${range(ts.map((t) => t.coinYen ?? SLOT.coinYen), yen)}`;
     out.push(`${icon[g]} ${UG_GAME_NAME[g]} ${ts.length}${g === 'slot' || g === 'blackjack' || g === 'roulette' || g === 'baccarat' || g === 'sicbo' ? '台' : '卓'}（${detail}）`);

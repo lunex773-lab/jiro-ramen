@@ -17,6 +17,8 @@
 //   CRAPS VEGAS FUNK 金管のセクション・ワウのカッティング・クラビネット・エレキベース（指弾きとスラップ）・ドラム（地下2階のクラップス。統合カジノ G8）104 BPM・E。
 //                  サイコロを投げてから止まるまでは盛り上げた版（setEnergy 1）。止まったら「ジャン！」と決めて、ふだんに戻る
 //   VIP MIDNIGHT TRIO 深夜のジャズ・ピアノトリオ（ピアノ・ウッドベース・ブラシのドラム）とミュートのトランペット（VIP の部屋。統合カジノ G9）76 BPM・D♭
+//   NIM ZERO       時計の針・低いピアノの分散和音・弦の刻み・低いシンセ（地下2階のニム零式。2026-12-23。オーナーの曲が届くまで）92 BPM・F♯ マイナー。
+//                  合計が 8 以上になった番と決着の間は張りつめた版（setEnergy 1。心臓の低い打撃と、弦の速い刻み）
 //   MILLIONTH SECOND GAMBIT オーナーが作った曲（音声ファイル。SELECTION POKER の台。2026-12-22）150 BPM。合成ではなく file-track.ts が流す
 
 import { FilePlayer, type FileTrack } from './file-track';
@@ -2244,7 +2246,108 @@ class Midnight extends Bars {
   }
 }
 
-export type BgmSpace = 'lounge' | 'selection' | 'blackjack' | 'poker' | 'mahjong' | 'slot' | 'grand' | 'roulette' | 'baccarat' | 'sicbo' | 'craps' | 'vip' | 'gambit';
+// ───────────── NIM ZERO（2026-12-23・ニム零式。オーナーの曲が届いたら差し替える） ─────────────
+//
+// 頭脳戦の曲: 止まらない時計の針と、低いピアノの 3＋3＋2 の分散和音。弦と鐘は、数字が 1 つずつ増えるように音階を上がっていく。92 BPM・F♯ マイナー。16 小節（A A' B A''）。
+// 張りつめた版（合計 8 以上・決着の間）: 心臓のような 2 打の低い打撃、弦の 8 分の刻み、低いシンセの連打が、次の小節から重なる
+
+const NIM: Form = form([
+  // A
+  'F#m', 'F#m', 'Dmaj7', 'C#7b9',
+  // A'
+  'F#m', 'Bm7', 'G#m7b5', 'C#7alt',
+  // B
+  'Dmaj7', 'Dmaj7', 'Bm7', 'C#7sus',
+  // A''
+  'F#madd9', 'Dmaj7', 'G#m7b5', 'C#7b9',
+]);
+
+class NimZero extends Bars {
+  private piano: Ch;
+  private low: Ch;
+  private str: Ch;
+  private stac: Ch;
+  private bell: Ch;
+  private syn: Ch;
+  private kit: Ch;
+  private voice: number[] | null = null;
+
+  constructor(env: TrackEnv, t0: number) {
+    super(env, t0, 60 / 92);
+    this.piano = new Ch(env, { name: 'piano', gain: 0.95, pan: -0.12, verb: 0.38 });
+    this.low = new Ch(env, { name: 'low', gain: 0.8, verb: 0.08 });
+    this.str = new Ch(env, { name: 'str', gain: 0.42, pan: 0.16, verb: 0.5 });
+    this.stac = new Ch(env, { name: 'stac', gain: 0.6, pan: 0.22, verb: 0.34 });
+    this.bell = new Ch(env, { name: 'bell', gain: 0.4, pan: -0.32, verb: 0.8 });
+    this.syn = new Ch(env, { name: 'syn', gain: 0.42, verb: 0.06 });
+    this.kit = new Ch(env, { name: 'kit', gain: 0.8, pan: 0.05, verb: 0.16 });
+  }
+
+  protected compose(bar: number, t: number): void {
+    const e = this.env;
+    const r = this.r;
+    const i = bar % NIM.length;
+    const sec = Math.floor(i / 4);
+    const c = NIM[i]![0]!;
+    const hot = this.energy >= 1;
+    const intro = bar < 2;
+    // 時計の針: 拍ごとに 1 つ。裏は少し小さい「カチ・コチ」
+    for (let k = 0; k < 4; k++) {
+      drum(e, this.kit, 'tick', this.at(t, k, 0.5, 0.001), k % 2 === 0 ? 0.3 : 0.2);
+      if (!e.lowLoad || hot) drum(e, this.kit, 'tick', this.at(t, k + 0.5, 0.5, 0.001), 0.09);
+    }
+    // ピアノの分散和音（8 分・3＋3＋2 の区切りの頭が強い）。最初の 2 小節は 1 つおき
+    const root = fold(c.root + 48, 49, 60);
+    const tones = chordTones(c, root, root + 19);
+    const cell = [0, 2, 1, 0, 3, 1, 0, 2];
+    cell.forEach((n, k) => {
+      if (intro && k % 2 === 1) return;
+      const accent = k === 0 || k === 3 || k === 6;
+      const m = tones[n % tones.length]!;
+      note(e, this.piano, 'piano', m, this.at(t, k * 0.5, 0.5, 0.004), { gain: (accent ? 0.42 : 0.24) * between(r, 0.92, 1.05), dur: this.beat * (accent ? 0.9 : 0.5), rel: 0.35 });
+    });
+    // 低い根音: 2 小節に 1 度、オクターブで深く
+    if (i % 2 === 0) {
+      note(e, this.piano, 'piano', fold(c.root + 24, 30, 41), this.at(t, 0, 0.5, 0.004), { gain: 0.46, dur: this.barSec * 1.6, rel: 1.4 });
+      note(e, this.low, 'bass', fold(c.root + 36, 30, 41), this.at(t, 0, 0.5, 0.004), { gain: 0.7, dur: this.barSec * 0.9, rel: 0.3 });
+    } else if (!intro) note(e, this.low, 'bass', fold(c.root + 36, 30, 41), this.at(t, 1.5, 0.5, 0.006), { gain: 0.56, dur: this.beat * 1.6, rel: 0.2 });
+    if (intro) return;
+    // 心臓の代わりの柔らかいキックと、縁の音（張りつめた版では 2 打の低い打撃）
+    drum(e, this.kit, 'kickSoft', this.at(t, 0, 0.5, 0.003), 0.42);
+    drum(e, this.kit, 'kickSoft', this.at(t, 2.5, 0.5, 0.003), 0.26);
+    drum(e, this.kit, 'rim', this.at(t, 3, 0.5, 0.004), 0.16);
+    // 弦の持続（2 小節ごと。B は高く、A は低く）
+    if (i % 2 === 0) {
+      this.voice = voicing(c, sec === 2 ? 66 : 59, this.voice);
+      strings(e, this.str, e.lowLoad ? this.voice.slice(0, 2) : this.voice.slice(0, 3), t, this.barSec * 1.9, { gain: sec === 2 ? 0.24 : 0.18, attack: 0.9, release: 1.4, cutoff: sec === 2 ? 2400 : 1500, vib: 8 });
+    }
+    // 弦の刻み: 音階を 1 つずつ上がる（0・1・2・3。4 枚の札）。B と、ときどき A'
+    if (sec === 2 || (sec === 1 && chance(r, 0.6)) || hot) {
+      const sc = scaleNotes(c, 66, 84);
+      const at = Math.max(0, sc.indexOf(pick(r, chordTones(c, 66, 74))));
+      [0, 1, 2, 3].forEach((n, k) => {
+        const m = sc[Math.min(sc.length - 1, at + n)]!;
+        stacc(e, this.stac, [m], this.at(t, k * 0.75, 0.5, 0.004), this.beat * 0.3, 0.42 + k * 0.05);
+      });
+    }
+    // 鐘: 4 小節に 1 度、遠くで
+    if (i % 4 === 3 && chance(r, 0.75)) note(e, this.bell, 'bell', pick(r, chordTones(c, 78, 90)), this.at(t, 2, 0.5, 0.02), { gain: 0.34 });
+    if (i % 8 === 7) for (const [b, g] of [[3, 0.2], [3.25, 0.16], [3.5, 0.24], [3.75, 0.3]] as const) drum(e, this.kit, 'tomLow', this.at(t, b, 0.5, 0.004), g);
+    if (!hot) return;
+    // 張りつめた版
+    for (const b of [0, 2]) {
+      drum(e, this.kit, 'kickE', this.at(t, b, 0.5, 0.002), 0.4);
+      drum(e, this.kit, 'kickE', this.at(t, b + 0.4, 0.5, 0.002), 0.24);
+    }
+    const lowRoot = fold(c.root + 24, 30, 41);
+    for (let k = 0; k < 8; k++) synthBass(e, this.syn, lowRoot + (k === 7 ? 1 : 0), this.at(t, k * 0.5, 0.5, 0.002), this.beat * 0.32, k % 4 === 0 ? 0.8 : 0.55, 0.35);
+    // 高い弦が半音でぶつかりながら 8 分で刻む
+    const top = fold(c.root + 79, 78, 89);
+    for (let k = 0; k < (e.lowLoad ? 4 : 8); k++) stacc(e, this.stac, [k % 4 === 3 ? top + 1 : top], this.at(t, k * (e.lowLoad ? 1 : 0.5), 0.5, 0.003), this.beat * 0.22, 0.36);
+  }
+}
+
+export type BgmSpace = 'lounge' | 'selection' | 'blackjack' | 'poker' | 'mahjong' | 'slot' | 'grand' | 'roulette' | 'baccarat' | 'sicbo' | 'craps' | 'vip' | 'gambit' | 'nim';
 
 /** SELECTION POKER の曲（オーナーが作った曲。2026-12-22）: 150 BPM・2 分 55 秒。160 秒で弾き終わるので、余韻に重ねて 168 秒（420 拍）で頭に戻る */
 export const GAMBIT: FileTrack = {
@@ -2281,4 +2384,5 @@ export const TRACKS: Record<BgmSpace, TrackDef> = {
   craps: { title: 'CRAPS VEGAS FUNK', make: (e, t) => new Funk(e, t), level: 0.51 },
   vip: { title: 'VIP MIDNIGHT TRIO', make: (e, t) => new Midnight(e, t), level: 0.85 },
   gambit: { title: 'MILLIONTH SECOND GAMBIT', make: (e, t) => new FilePlayer(e.ctx, e.raw, GAMBIT, t, (at) => new Selection(e, at)), level: 0.98, file: { track: GAMBIT, level: 1 } },
+  nim: { title: 'NIM ZERO', make: (e, t) => new NimZero(e, t), level: 0.9 },
 };

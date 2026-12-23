@@ -812,7 +812,7 @@ export function grandChair(b: GeoBuilder, p: Vec2, faceTo: Vec2, leather: THREE.
 /** 台の上の吊り灯（真ちゅうの竿・黒い漆の傘・光る下面）と、傘の両側の看板 */
 export function tableLamp(b: GeoBuilder, t: UgTableDef, ceil: number, title: string, sub: string): void {
   const side = Math.abs(Math.sin(t.yaw)) > 0.5;
-  const len = t.game === 'holdem' ? 2.3 : t.game === 'roulette' ? 3.0 : t.game === 'baccarat' ? 2.3 : t.game === 'sicbo' ? 2.6 : t.game === 'craps' ? 3.2 : t.game === 'selection' ? 2.7 : 1.9;
+  const len = t.game === 'holdem' ? 2.3 : t.game === 'roulette' ? 3.0 : t.game === 'baccarat' ? 2.3 : t.game === 'sicbo' ? 2.6 : t.game === 'craps' ? 3.2 : t.game === 'selection' ? 2.7 : t.game === 'nimzero' ? 2.1 : 1.9;
   const y = 3.05;
   const w = side ? 0.56 : len;
   const d = side ? len : 0.56;

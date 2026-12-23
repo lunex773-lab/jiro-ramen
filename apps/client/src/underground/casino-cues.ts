@@ -19,7 +19,7 @@ export interface Cue {
 }
 
 /** 離れた台の音として鳴らしてよい音（勝ち負けの鐘・掛け声は鳴らさない） */
-export const DISTANT_OK: ReadonlySet<SfxId> = new Set<SfxId>(['card', 'flip', 'chip', 'chips', 'collect', 'knock', 'fold', 'shuffle', 'tileDraw', 'tileDiscard', 'tilePlace', 'mjShuffle', 'dora', 'score']);
+export const DISTANT_OK: ReadonlySet<SfxId> = new Set<SfxId>(['card', 'flip', 'chip', 'chips', 'collect', 'knock', 'fold', 'shuffle', 'tileDraw', 'tileDiscard', 'tilePlace', 'mjShuffle', 'dora', 'score', 'nzPlace']);
 
 const DEAL_GAP = 0.13;
 

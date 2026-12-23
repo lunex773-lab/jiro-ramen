@@ -4024,3 +4024,319 @@ details.amenities:not([open]) > :not(summary) { display: none; }
   .sp-bidbox.store .cas-btn.big { min-width: 96px; padding-left: 5px; padding-right: 5px; }
   .sp-stake { flex-basis: 92px; padding: 3px 7px; }
 }
+/* ───────── 高級カジノのニム零式（2026-12-23。黒と金の 4 人卓。nim-ui.ts） ─────────
+   まん中に合計の数字と 10 の目盛りの輪。8・9 で赤みが差して脈打ち、10 に届くと赤く崩れる */
+.cas-nz { --t0: 92px; --t1: 62%; --gold: #e0bb6c; --gold2: #8a6630; --crim: #b3182f; --serif: 'Cormorant Garamond', 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif JP', Georgia, 'Times New Roman', serif; background: #050404; }
+.cas-nz .nz-bg { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 42%, #2b221a 0%, #110d0a 46%, #040303 100%); }
+.cas-nz .nz-bg::before { content: ''; position: absolute; inset: 0; opacity: 0.55; background: repeating-linear-gradient(90deg, rgba(224, 187, 108, 0.05) 0 1px, transparent 1px 44px), repeating-linear-gradient(0deg, rgba(224, 187, 108, 0.05) 0 1px, transparent 1px 44px); -webkit-mask: radial-gradient(ellipse at 50% 45%, #000, transparent 78%); mask: radial-gradient(ellipse at 50% 45%, #000, transparent 78%); }
+/* 緊張（8・9）・決着（10 以上）の赤い光。大きさと濃さだけを動かす */
+.cas-nz .nz-bg::after { content: ''; position: absolute; inset: 0; opacity: 0; transition: opacity 0.5s; background: radial-gradient(ellipse at 50% 45%, transparent 30%, rgba(150, 14, 28, 0.55) 78%, rgba(110, 4, 14, 0.85) 100%); }
+.cas-nz.tense .nz-bg::after { opacity: 0.75; animation: nz-heart 1.15s ease-in-out infinite; }
+.cas-nz.t9 .nz-bg::after { opacity: 1; animation-duration: 0.72s; }
+.cas-nz.over .nz-bg::after { opacity: 1; animation: none; }
+.cas-nz.glory .nz-bg { background: radial-gradient(ellipse at 50% 42%, #6b4c18 0%, #2a1c08 50%, #080502 100%); }
+@keyframes nz-heart { 0%, 100% { opacity: 0.45; } 14% { opacity: 1; } 28% { opacity: 0.6; } 40% { opacity: 0.95; } }
+/* 台: 八角の黒い漆・金の線 */
+.nz-table { --oct: polygon(18% 0, 82% 0, 100% 27%, 100% 73%, 82% 100%, 18% 100%, 0 73%, 0 27%); position: absolute; left: 50%; top: var(--t0); width: min(70%, 940px); height: calc(var(--t1) - var(--t0)); transform: translateX(-50%); filter: drop-shadow(0 14px 26px rgba(0, 0, 0, 0.9)); }
+.nz-table::before { content: ''; position: absolute; inset: 0; clip-path: var(--oct); background: linear-gradient(135deg, #f7e2ab, #9a7234 24%, #e9c77c 48%, #7a5826 72%, #f0d596); }
+.nz-felt { position: absolute; inset: 3px; clip-path: var(--oct); background: radial-gradient(ellipse at 50% 34%, #37302a 0%, #1a1613 46%, #0a0808 100%); }
+.nz-felt::after { content: ''; position: absolute; inset: 0; background: linear-gradient(118deg, transparent 30%, rgba(255, 240, 210, 0.07) 44%, transparent 56%); }
+.nz-rim { position: absolute; inset: clamp(8px, 2.4cqh, 16px); clip-path: var(--oct); background: linear-gradient(135deg, rgba(224, 187, 108, 0.75), rgba(138, 102, 48, 0.4) 50%, rgba(224, 187, 108, 0.75)); }
+.nz-rim::after { content: ''; position: absolute; inset: 1.5px; clip-path: var(--oct); background: radial-gradient(ellipse at 50% 34%, #332c26 0%, #181411 46%, #0a0808 100%); }
+/* 上の帯 */
+.cas-nz .cas-info { background: rgba(9, 7, 6, 0.86); border-color: rgba(224, 187, 108, 0.4); flex-wrap: nowrap; white-space: nowrap; max-width: none; min-width: 0; }
+.nz-brand { font-family: var(--serif); letter-spacing: 0.1em; font-size: 14px; }
+.cas-nz .cas-info .nz-brand { color: var(--gold); }
+.cas-nz .cas-phase { color: #f7e6c0; }
+.cas-nz .cas-money { border-color: rgba(224, 187, 108, 0.6); color: var(--gold); }
+.nz-rounds { display: inline-flex; gap: 3px; }
+.nz-rounds i { width: 17px; height: 17px; display: grid; place-items: center; transform: rotate(45deg) scale(0.78); font: 700 0/1 var(--serif); border: 1.5px solid rgba(224, 187, 108, 0.6); }
+.nz-rounds i.done { background: rgba(224, 187, 108, 0.45); }
+.nz-rounds i.plus { background: #3f9a57; border-color: #9be8ab; }
+.nz-rounds i.minus { background: #99202f; border-color: #ff9a8a; }
+.nz-rounds i.now { background: linear-gradient(#ffe9ad, #cc9434); border-color: #fff2cc; box-shadow: 0 0 8px rgba(255, 210, 110, 0.9); }
+.nz-watching { background: #3a3120; border: 1px solid var(--gold); color: #ffe7ad; border-radius: 999px; padding: 0 8px; font-weight: 800; }
+.nz-eyes { color: #cdbb98; font-weight: 700; }
+.nz-en { font: italic 700 11px var(--serif); letter-spacing: 0.14em; color: rgba(224, 187, 108, 0.65); }
+/* まん中: 賭け金・合計の輪・直近の札 */
+.nz-mid { --mid: calc(var(--t0) + (var(--t1) - var(--t0)) * 0.4); position: absolute; left: 50%; top: var(--mid); transform: translate(-50%, -50%); display: flex; align-items: center; gap: clamp(10px, 3cqw, 40px); z-index: 2; pointer-events: none; }
+.nz-gauge { --g: clamp(112px, 31cqh, 290px); position: relative; flex: none; width: var(--g); height: var(--g); container-type: size; }
+.nz-gauge svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.nz-gauge::before { content: ''; position: absolute; inset: 14%; border-radius: 50%; background: radial-gradient(circle at 50% 36%, #2a231c, #0c0a08 74%); box-shadow: inset 0 0 0 1px rgba(224, 187, 108, 0.35), 0 0 30px rgba(0, 0, 0, 0.8); }
+.nz-tbase { fill: none; stroke: rgba(224, 187, 108, 0.16); stroke-width: 2; }
+.nz-time { fill: none; stroke: #f3d692; stroke-width: 3; stroke-linecap: round; }
+.nz-gauge.hot .nz-time { stroke: #ff5a4a; stroke-width: 4; }
+.nz-seg { fill: none; stroke: rgba(224, 187, 108, 0.2); stroke-width: 9; transition: stroke 0.15s; }
+.nz-seg.on { stroke: #e9c375; }
+.nz-seg.s8.on { stroke: #ffa53a; }
+.nz-seg.s9.on { stroke: #ff6f2e; }
+.nz-seg.s10 { stroke: rgba(214, 40, 58, 0.5); }
+.nz-seg.s10.on { stroke: #ff2f3f; }
+.nz-gin { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; line-height: 1; }
+.nz-glabel { font: 700 max(9px, 7.4cqh) var(--serif); letter-spacing: 0.18em; text-indent: 0.18em; color: rgba(224, 187, 108, 0.9); }
+.nz-num { font: 700 47cqh/0.98 var(--serif); color: #ffe9b4; font-variant-numeric: lining-nums tabular-nums; text-shadow: 0 0 22px rgba(255, 200, 100, 0.45), 0 2px 0 #3a2706; }
+.nz-gauge.long .nz-num { font-size: 16.5cqh; line-height: 1.4; }
+.nz-gauge.long.xl .nz-num { font-size: 12.5cqh; line-height: 1.7; }
+.nz-gauge.long .nz-glabel { letter-spacing: 0.02em; text-indent: 0; font-family: inherit; }
+.nz-gsub { font-weight: 800; font-size: max(9.5px, 6.8cqh); color: #dccba6; white-space: nowrap; }
+.nz-gauge.t8 .nz-num { color: #ffbe5c; text-shadow: 0 0 26px rgba(255, 130, 30, 0.9), 0 2px 0 #4a1e04; }
+.nz-gauge.t9 .nz-num { color: #ff8f4a; text-shadow: 0 0 30px rgba(255, 70, 30, 1), 0 2px 0 #4a0e04; animation: nz-pulse 0.72s ease-in-out infinite; }
+.nz-gauge.over .nz-num { color: #ff5a56; text-shadow: 0 0 34px rgba(255, 20, 40, 1), 0 2px 0 #3a0008; }
+.nz-gauge.t8 .nz-gsub, .nz-gauge.t9 .nz-gsub, .nz-gauge.over .nz-gsub { color: #ffc0a0; }
+@keyframes nz-pulse { 0%, 100% { scale: 1; } 16% { scale: 1.09; } 32% { scale: 1.01; } 46% { scale: 1.05; } }
+.nz-stake, .nz-last { flex: none; width: clamp(92px, 25cqh, 170px); display: flex; flex-direction: column; align-items: center; gap: clamp(1px, 0.7cqh, 5px); text-align: center; }
+.nz-stake.off, .nz-last.off { visibility: hidden; }
+.nz-stake small { font: 700 clamp(10px, 2.7cqh, 14px) var(--serif); letter-spacing: 0.16em; color: var(--gold); }
+.nz-stake b { font-size: clamp(16px, 5.2cqh, 32px); line-height: 1.1; color: #ffe7ad; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nz-stake span { font-size: clamp(10px, 2.6cqh, 13px); font-weight: 700; color: #cdbb98; white-space: nowrap; }
+.nz-stake .up { color: #ffcf6a; }
+.nz-stake.locked b { color: #ffd05c; }
+.nz-last span { font-size: clamp(10.5px, 2.8cqh, 14px); font-weight: 800; color: #f1e2c2; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nz-last i, .nz-b i { font: 800 9.5px/1.5 sans-serif; font-style: normal; background: rgba(255, 255, 255, 0.16); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
+/* 札: 象牙色に金の縁。裏は黒に金の「零」 */
+.nz-card { --nw: clamp(42px, 12.6cqh, 80px); position: relative; flex: none; box-sizing: border-box; width: var(--nw); height: calc(var(--nw) * 1.4); border-radius: calc(var(--nw) * 0.1); display: grid; place-items: center; background: linear-gradient(160deg, #fffaf0, #efe3c8); border: max(1px, calc(var(--nw) * 0.028)) solid #b98f43; box-shadow: inset 0 0 0 calc(var(--nw) * 0.035) #fffaf0, inset 0 0 0 calc(var(--nw) * 0.055) rgba(185, 143, 67, 0.6), 0 3px 9px rgba(0, 0, 0, 0.6); color: #17120c; }
+.nz-card b { font: 700 calc(var(--nw) * 0.86)/1 var(--serif); font-variant-numeric: lining-nums; }
+.nz-card small { position: absolute; left: 12%; top: 7%; font: 700 calc(var(--nw) * 0.24)/1 var(--serif); font-variant-numeric: lining-nums; }
+.nz-card i { position: absolute; left: 0; right: 0; bottom: 8%; text-align: center; font: normal calc(var(--nw) * 0.13)/1 sans-serif; letter-spacing: 0.16em; text-indent: 0.16em; color: #b98f43; }
+.nz-card.n0 { color: #8f681f; }
+.nz-card.n3 { color: #a3142b; }
+.nz-card.back { background: radial-gradient(circle at 50% 50%, #2b241c, #0c0a09 78%); box-shadow: inset 0 0 0 calc(var(--nw) * 0.05) #0c0a09, inset 0 0 0 calc(var(--nw) * 0.09) rgba(224, 187, 108, 0.7), 0 2px 6px rgba(0, 0, 0, 0.6); }
+.nz-card.back i { position: static; color: var(--gold); font: 700 calc(var(--nw) * 0.5)/1 var(--serif); letter-spacing: 0; text-indent: 0; }
+.nz-card.sm { --nw: clamp(17px, 5cqh, 30px); }
+.nz-card.mini { --nw: clamp(17px, 4.8cqh, 27px); }
+.nz-card.mini small, .nz-card.mini i { display: none; }
+.nz-card.huge { --nw: clamp(50px, 16cqh, 118px); }
+/* 場の履歴と、いまの説明 */
+.nz-under { position: absolute; left: 50%; top: calc(var(--t1) - clamp(6px, 2.6cqh, 22px)); transform: translate(-50%, -100%); width: 62%; display: flex; flex-direction: column; align-items: center; gap: clamp(1px, 0.8cqh, 6px); z-index: 2; pointer-events: none; }
+.nz-trail { display: flex; justify-content: center; align-items: center; gap: 3px; min-height: clamp(26px, 7.4cqh, 42px); max-width: 100%; }
+.nz-trail.bets { flex-wrap: wrap; gap: 3px 5px; }
+.nz-p { display: flex; flex-direction: column; align-items: center; position: relative; padding: 0 1px 0 8px; }
+.nz-p .cas-av { position: absolute; left: 0; top: -3px; z-index: 1; }
+.nz-p small { font: 800 clamp(9.5px, 2.5cqh, 12px)/1.2 sans-serif; color: #d9c69c; font-variant-numeric: tabular-nums; }
+.nz-p.hot small { color: #ff9a4a; }
+.nz-p.bust small { color: #ff5a56; }
+.nz-p.bust .nz-card { border-color: #ff3b46; box-shadow: 0 0 10px rgba(255, 40, 60, 0.95); }
+.cas-nz .cas-av { border-color: var(--gold); }
+.cas-nz .cas-av.xs { --av: 16px; border-width: 1px; }
+.nz-trail.many { gap: 1px; }
+.nz-trail.many .nz-p { padding-left: 4px; }
+.nz-trail.many .nz-card.mini { --nw: 18px; }
+.nz-b { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px 1px 2px; border-radius: 999px; font-weight: 800; font-size: clamp(10.5px, 2.7cqh, 13px); background: rgba(0, 0, 0, 0.6); border: 1px solid rgba(224, 187, 108, 0.35); color: #e9d9b6; white-space: nowrap; }
+.nz-b.raise { color: #2a1a00; background: linear-gradient(#ffe39a, #cf9a3a); }
+.nz-b.fold { color: #a59a88; }
+.nz-line { font-weight: 800; font-size: clamp(11.5px, 3.1cqh, 16px); color: #fbeed2; text-shadow: 0 1px 3px #000; white-space: nowrap; }
+/* 席 */
+.nz-seat { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 3px; z-index: 3; }
+.nz-seat.pos-top { left: 50%; top: 42px; transform: translateX(-50%); flex-direction: row; gap: 8px; }
+.nz-seat.pos-left { left: 6px; top: calc(var(--t0) + (var(--t1) - var(--t0)) * 0.46); transform: translateY(-50%); align-items: flex-start; }
+.nz-seat.pos-right { right: 6px; top: calc(var(--t0) + (var(--t1) - var(--t0)) * 0.46); transform: translateY(-50%); align-items: flex-end; }
+.nz-seat.pos-me { left: 50%; top: calc(var(--t1) + 14px); transform: translateX(-50%); }
+.nz-seat.pos-me.mine { flex-direction: row; align-items: center; gap: 14px; }
+.nz-seat.down { opacity: 0.55; }
+.nz-seat.away .nz-avwrap { filter: grayscale(1) brightness(0.7); }
+.nz-row { display: flex; align-items: center; gap: 5px; }
+.nz-seat.pos-right .nz-row { flex-direction: row-reverse; }
+.nz-who { display: flex; align-items: center; }
+.nz-avwrap { position: relative; z-index: 1; }
+.nz-plate { display: flex; flex-direction: column; align-items: flex-start; min-width: 74px; margin-left: -10px; padding: 2px 10px 2px 15px; line-height: 1.25; background: linear-gradient(#221c17, #0c0a09); border: 1px solid rgba(224, 187, 108, 0.45); border-radius: 0 8px 8px 0; }
+.nz-name { font-size: 11px; font-weight: 800; color: #f8ecd2; max-width: var(--t0); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nz-net { font-weight: 800; font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.cas-nz .plus { color: #8df09a; }
+.cas-nz .minus { color: #ff9a8a; }
+.cas-nz .zero { color: #cdbb98; }
+.cas-nz .cas-chip { background: none; padding: 0; font-size: 12px; color: #ffe08a; }
+.cas-nz .cas-chip-dot { width: 13px; height: 13px; background: radial-gradient(circle, #ffe9b0 0 22%, #17120d 24% 56%, #ffe9b0 58% 67%, #6d4d1b 69%); }
+.nz-seat.turn .nz-plate { border-color: #ffe9b0; box-shadow: 0 0 0 1px #ffe9b0, 0 0 18px rgba(255, 210, 110, 0.9); }
+.nz-seat.turn .nz-avwrap::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid #ffe9b0; animation: nz-turn 1.3s ease-out infinite; }
+@keyframes nz-turn { 0% { scale: 0.86; opacity: 1; } 100% { scale: 1.35; opacity: 0; } }
+.nz-seat.lit .nz-plate { border-color: #fff2cc; background: linear-gradient(#7a5b22, #2a1d08); box-shadow: 0 0 22px rgba(255, 214, 120, 1); }
+.nz-seat.win .nz-plate { border-color: #ffd86e; box-shadow: 0 0 0 1px #ffd86e, 0 0 24px rgba(255, 205, 80, 1); }
+.nz-seat.lost .nz-plate { border-color: #ff4a50; box-shadow: 0 0 0 1px #ff4a50, 0 0 24px rgba(255, 30, 50, 1); }
+.nz-act { font-weight: 900; font-size: 11px; padding: 1px 8px; border-radius: 4px; white-space: nowrap; background: rgba(0, 0, 0, 0.7); color: #e0d0ac; border: 1px solid rgba(224, 187, 108, 0.3); }
+.nz-act.raise, .nz-act.turn { background: linear-gradient(#ffe39a, #cf9a3a); color: #2a1a00; }
+.nz-act.call { background: linear-gradient(#4d4335, #2a231a); color: #ffe7ad; border-color: var(--gold); }
+.nz-act.fold { color: #a59a88; }
+.nz-act.win { background: linear-gradient(#fff0bf, #e0aa3e); color: #2a1a00; }
+.nz-act.lose, .nz-act.out { background: linear-gradient(#d3243c, #7a0a1a); color: #fff; border-color: #ff9a9a; }
+.nz-act.first { background: #fff2cc; color: #3a2700; }
+.nz-backs { display: flex; align-items: center; }
+.nz-backs .nz-card + .nz-card { margin-left: calc(var(--nw) * -0.3); }
+.nz-backs small { margin-left: 5px; font-size: 10.5px; font-weight: 800; color: #d9c69c; white-space: nowrap; }
+.nz-hand { display: flex; gap: clamp(4px, 1cqh, 8px); min-height: calc(clamp(42px, 12.6cqh, 80px) * 1.4); }
+.nz-hand.down, .nz-backs.down { filter: brightness(0.5); }
+.nz-card-b { appearance: none; position: relative; border: 0; padding: 0; margin: 0; background: none; color: inherit; font: inherit; border-radius: 8px; cursor: pointer; transition: transform 0.16s; touch-action: manipulation; }
+.nz-card-b:disabled { cursor: default; }
+.nz-hand.go .nz-card-b .nz-card { border-color: #ffd86e; box-shadow: inset 0 0 0 calc(var(--nw) * 0.035) #fffaf0, inset 0 0 0 calc(var(--nw) * 0.055) rgba(185, 143, 67, 0.6), 0 0 12px rgba(255, 210, 110, 0.65); }
+.nz-card-b.on { transform: translateY(-10px); }
+.nz-card-b.on .nz-card, .nz-hand.go .nz-card-b.on .nz-card { box-shadow: 0 0 0 3px #ffd45c, 0 8px 18px rgba(0, 0, 0, 0.7); }
+.nz-hand.go .nz-card-b.bad::after { content: '敗北'; position: absolute; left: 50%; bottom: 4%; transform: translateX(-50%); font: 900 10px/1.5 sans-serif; color: #fff; background: #b3182f; border-radius: 4px; padding: 0 6px; white-space: nowrap; }
+.nz-myside { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.nz-won { font-weight: 900; font-size: 13px; text-shadow: 0 1px 2px #000; white-space: nowrap; }
+.nz-empty { font-size: 11px; color: rgba(224, 187, 108, 0.55); border: 1px dashed rgba(224, 187, 108, 0.35); border-radius: 8px; padding: 6px 14px; }
+/* 操作 */
+.cas-nz .cas-controls { z-index: 7; }
+.cas-nz .cas-bar { background: rgba(9, 7, 6, 0.88); border: 1px solid rgba(224, 187, 108, 0.35); }
+.nz-clock { min-width: 1.5em; text-align: center; font: 700 clamp(18px, 5.4cqh, 28px)/1 var(--serif); font-variant-numeric: lining-nums tabular-nums; color: #ffe7ad; }
+.nz-clock:empty { display: none; }
+.nz-clock.hot { color: #ff6a5a; animation: nz-pulse 1s infinite; }
+.nz-submit { min-width: 148px; }
+.nz-betbox { display: flex; flex-direction: column; align-items: center; gap: 6px; background: rgba(9, 7, 6, 0.9); border: 1px solid rgba(224, 187, 108, 0.5); border-radius: 14px; padding: 7px 12px; max-width: 100%; }
+.nz-betinfo { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; color: #dccba6; white-space: nowrap; }
+.nz-betinfo .warn, .cas-nz .warn { color: #ffb09a; font-weight: 900; }
+.nz-raise { display: flex; align-items: center; justify-content: center; gap: 5px; }
+.nz-raise.none { font-size: 12px; font-weight: 700; color: #cdbb98; min-height: 30px; }
+.nz-raise .cas-coin { flex: none; padding: 0; white-space: nowrap; border-color: rgba(255, 240, 205, 0.9); }
+.nz-raise .cas-coin:disabled { opacity: 0.35; }
+.nz-raise .cas-coin.c1 { background: #6d5a3c; }
+.nz-raise .cas-coin.c2 { background: #2c2a35; }
+.nz-raise .cas-coin.c3 { background: #0e0c0b; }
+.nz-raise .cas-coin.c4 { background: linear-gradient(135deg, #d9ae4d, #8f6a28); }
+.nz-amt { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-weight: 800; color: #ffe7ad; white-space: nowrap; }
+.cas-amount.nz-amount { width: 78px; padding: 4px 6px; text-align: right; border-color: rgba(224, 187, 108, 0.6); }
+.nz-acts { display: flex; gap: 7px; }
+.nz-acts .cas-btn { min-width: 108px; }
+.cas-btn.call { background: linear-gradient(#5a4d39, #2a2219); color: #ffe7ad; box-shadow: inset 0 0 0 1.5px var(--gold), 0 3px 0 rgba(0, 0, 0, 0.4); }
+.nz-acts .cas-btn.ask { background: repeating-linear-gradient(-45deg, #b3182f 0 10px, #7a0a1a 10px 20px); color: #fff; box-shadow: 0 0 0 2px #ffd24a, 0 3px 0 rgba(0, 0, 0, 0.4); }
+/* 結果の表 */
+.nz-board { position: absolute; left: 50%; top: 44px; transform: translateX(-50%); width: min(620px, 80%); max-height: calc(100% - 118px); overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; z-index: 6; background: linear-gradient(rgba(33, 27, 21, 0.97), rgba(8, 6, 5, 0.98)); border: 1px solid var(--gold); border-radius: 12px; padding: 9px 14px; box-shadow: 0 0 0 4px rgba(0, 0, 0, 0.55), 0 0 0 5px rgba(224, 187, 108, 0.35), 0 6px 26px rgba(0, 0, 0, 0.8); }
+.nz-board.final { width: min(760px, 92%); }
+.nz-board-t { display: flex; align-items: baseline; gap: 12px; border-bottom: 1px solid rgba(224, 187, 108, 0.35); padding-bottom: 5px; margin-bottom: 3px; }
+.nz-board-t small { font: 700 12px var(--serif); letter-spacing: 0.14em; color: var(--gold); white-space: nowrap; }
+.nz-board-t b { flex: 1; min-width: 0; font-size: clamp(14px, 4cqh, 20px); color: #ffe7ad; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nz-board-t span { font-weight: 900; font-size: clamp(13px, 3.8cqh, 19px); color: #ffd05c; white-space: nowrap; }
+.nz-board table { width: 100%; border-collapse: collapse; font-size: clamp(11.5px, 3.2cqh, 15px); font-variant-numeric: tabular-nums; }
+.nz-board th { font-size: 0.8em; font-weight: 700; color: #b9a781; text-align: right; padding: 0 6px; }
+.nz-board td { padding: clamp(1px, 0.7cqh, 5px) 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); text-align: right; white-space: nowrap; }
+.nz-board td.n { text-align: left; max-width: 170px; overflow: hidden; text-overflow: ellipsis; font-weight: 800; color: #f3e6c9; }
+.nz-board td.sum { font-weight: 900; }
+.nz-board tr.me td { background: rgba(224, 187, 108, 0.12); }
+.nz-board tr.win .n { color: #ffd24a; font-weight: 900; }
+.nz-board tr.lose .o, .nz-board tr.out .o { color: #ff8a80; font-weight: 900; }
+.nz-board tr.win .o { color: #ffd24a; font-weight: 900; }
+.nz-board tr.fold .o, .nz-board tr.sat .o { color: #a59a88; }
+.nz-owed { margin: 6px 0 0; font-weight: 800; font-size: 12px; color: #ffb09a; background: rgba(140, 10, 20, 0.35); border-radius: 8px; padding: 3px 8px; }
+.nz-cancel { margin: 4px 0; font-size: 12px; font-weight: 700; color: #ffcf9a; }
+.nz-board-f { display: flex; justify-content: flex-end; gap: 6px; margin-top: 7px; }
+.nz-mine { display: flex; gap: 8px; margin-top: 7px; }
+.nz-mine > div { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; padding: 4px 6px; border-radius: 8px; background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(224, 187, 108, 0.3); }
+.nz-mine .sum { border-color: var(--gold); background: rgba(224, 187, 108, 0.12); }
+.nz-mine small { font-size: 11px; font-weight: 700; color: #cdbb98; white-space: nowrap; }
+.nz-mine b { font-size: clamp(13px, 4cqh, 20px); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* ルール・戦績・検証 */
+.nz-sheet { position: absolute; inset: 0; z-index: 12; display: grid; place-items: center; background: rgba(0, 0, 0, 0.7); padding: calc(var(--sat) + 8px) calc(var(--sar) + 10px) calc(var(--sab) + 8px) calc(var(--sal) + 10px); }
+.nz-sheet-in { width: min(780px, 100%); max-height: 100%; min-height: 0; display: flex; flex-direction: column; background: linear-gradient(#1f1914, #0a0807); border: 1px solid var(--gold); border-radius: 12px; padding: 10px 14px; }
+.nz-sheet-t { flex: none; display: flex; justify-content: space-between; align-items: center; color: var(--gold); padding-bottom: 6px; border-bottom: 1px solid rgba(224, 187, 108, 0.35); }
+.nz-sheet .nz-scroll { overflow-y: auto; min-height: 0; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+.nz-scroll { font-size: 13px; line-height: 1.6; color: #f1e6cf; }
+.nz-scroll p { margin: 7px 0; }
+.nz-scroll h4 { margin: 10px 0 2px; color: #e0bb6c; font-size: 13px; }
+.nz-scroll ol { margin: 6px 0; padding-left: 1.6em; }
+.nz-scroll .warn { color: #ffb09a; }
+.nz-statg { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; margin: 8px 0; }
+.nz-stat { display: flex; flex-direction: column; padding: 4px 10px; border-radius: 8px; background: rgba(224, 187, 108, 0.08); border: 1px solid rgba(224, 187, 108, 0.28); }
+.nz-stat small { font-size: 11px; color: #cdbb98; }
+.nz-stat b { font-size: 16px; font-variant-numeric: tabular-nums; color: #ffe7ad; }
+.nz-stat.plus b { color: #8df09a; }
+.nz-stat.minus b { color: #ff9a8a; }
+.nz-game { border-bottom: 1px solid rgba(224, 187, 108, 0.2); font-size: 12px; }
+.nz-game summary { display: flex; gap: 12px; align-items: baseline; cursor: pointer; padding: 6px 0; list-style-position: inside; }
+.nz-game summary .at { flex: none; color: #b9a781; font-variant-numeric: tabular-nums; }
+.nz-game summary .at::before { content: '▸ '; color: #e0bb6c; }
+.nz-game[open] summary .at::before { content: '▾ '; }
+.nz-game .ps { display: flex; flex-wrap: wrap; gap: 0 14px; }
+.nz-game .ps .me { color: #ffe39a; font-weight: 800; }
+.nz-game-r { display: grid; grid-template-columns: 30px 1fr; gap: 0 6px; padding: 3px 0 5px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.nz-game-r b { grid-row: 1 / 6; color: #e0bb6c; }
+.nz-game-r span { font-weight: 800; }
+.nz-game-r small { grid-column: 2; font-size: 11.5px; line-height: 1.5; color: #cdbb98; }
+.nz-proof code { display: block; font: 11px/1.4 ui-monospace, Menlo, monospace; word-break: break-all; color: #e0bb6c; background: rgba(0, 0, 0, 0.45); border-radius: 6px; padding: 4px 8px; }
+.nz-proof-r { border: 1px solid rgba(224, 187, 108, 0.3); border-radius: 10px; padding: 5px 10px; margin: 7px 0; }
+.nz-proof-r.ok { border-color: rgba(120, 220, 140, 0.6); }
+.nz-proof-r.ng { border-color: #ff5a5a; }
+.nz-proof-c { display: flex; flex-wrap: wrap; gap: 3px 5px; margin-top: 5px; }
+.nz-proof-c span { font-size: 11px; background: rgba(224, 187, 108, 0.13); border-radius: 999px; padding: 0 8px; }
+.nz-proof-c .mine { background: rgba(120, 220, 140, 0.2); }
+/* 演出 */
+.fx-flash.nz-gold { background: radial-gradient(circle, #fff4d2, #e0a83a 55%, #3a2406); }
+.fx-flash.nz-red { background: radial-gradient(circle, #ffd8c0, #d4112e 50%, #1a0004); }
+.fx-burst.nz-raise { font-family: Georgia, 'Times New Roman', serif; font-size: clamp(22px, 8.5cqh, 48px); color: #ffdf94; text-shadow: 0 0 18px rgba(255, 190, 60, 0.95), 0 3px 0 #3a2404; }
+.fx-burst.nz-fold { font-size: clamp(18px, 6.5cqh, 36px); color: #b9ad98; text-shadow: 0 2px 0 #000; }
+.fx-burst.nz-plus { font-family: Georgia, 'Times New Roman', serif; font-size: clamp(24px, 10cqh, 56px); color: #ffe7ad; text-shadow: 0 0 20px rgba(255, 200, 90, 0.95), 0 3px 0 #3a2404; }
+.fx-burst.nz-plus.v0 { color: #dff3ff; text-shadow: 0 0 22px rgba(140, 210, 255, 0.95), 0 3px 0 #0c2434; }
+.fx-burst.nz-plus.v3 { color: #ff9a86; text-shadow: 0 0 22px rgba(255, 60, 60, 0.95), 0 3px 0 #3a0408; }
+.fx-burst.nz-lose { font-size: clamp(24px, 10cqh, 58px); color: #ff9a8a; text-shadow: 0 0 20px rgba(160, 0, 20, 0.95), 0 3px 0 #2a0206; }
+.nz-big { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(2px, 1.4cqh, 12px); overflow: hidden; text-align: center; background: rgba(0, 0, 0, 0.64); animation: sp-big both; font-family: 'Cormorant Garamond', 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif JP', Georgia, 'Times New Roman', serif; }
+.nz-big-rays { position: absolute; left: 50%; top: 50%; width: 170cqmax; height: 170cqmax; margin: -85cqmax 0 0 -85cqmax; opacity: 0.45; background: repeating-conic-gradient(rgba(240, 200, 110, 0.36) 0 3deg, transparent 3deg 15deg); -webkit-mask: radial-gradient(circle, #000 0, transparent 44%); mask: radial-gradient(circle, #000 0, transparent 44%); animation: sp-spin 30s linear infinite; }
+.nz-big > small { z-index: 1; font-weight: 700; font-size: clamp(14px, 5cqh, 28px); letter-spacing: 0.12em; color: #f0d596; }
+.nz-big > b { z-index: 1; font-weight: 700; font-size: clamp(38px, 18cqh, 118px); line-height: 1.05; letter-spacing: 0.05em; color: #ffe9b4; text-shadow: 0 0 34px rgba(255, 190, 70, 0.85), 0 4px 0 #3a2606; font-variant-numeric: lining-nums tabular-nums; animation: sp-slam calc(0.5s * var(--fx-k, 1)) cubic-bezier(0.15, 1.25, 0.4, 1) both; }
+.nz-big > span { z-index: 1; font: 800 clamp(13px, 4.2cqh, 22px) sans-serif; color: #f6ead0; }
+.nz-big.lock > b { font-size: clamp(30px, 14cqh, 92px); }
+.nz-big.fall { background: radial-gradient(circle, rgba(70, 0, 10, 0.72), rgba(0, 0, 0, 0.86) var(--t1)); }
+.nz-big.fall > small { color: #ffb0a0; }
+.nz-big.fall > b { font-size: clamp(54px, 27cqh, 170px); color: #ff5a50; text-shadow: 0 0 40px rgba(255, 20, 40, 1), 0 5px 0 #2a0006; }
+.nz-big.fall .nz-big-rays { background: repeating-conic-gradient(rgba(220, 30, 50, 0.4) 0 2deg, transparent 2deg 12deg); }
+.nz-big.draw > b { color: #e9eef8; text-shadow: 0 0 34px rgba(150, 180, 235, 0.9), 0 4px 0 #1a2233; }
+.nz-shards { position: absolute; left: 50%; top: 50%; }
+.nz-shards i { position: absolute; width: var(--s); height: var(--s); margin: calc(var(--s) / -2); background: linear-gradient(135deg, #ffd9a0, #b3182f 60%, #30040a); clip-path: polygon(50% 0, 100% 62%, 22% 100%); animation: nz-shard calc(1.5s * var(--fx-k, 1)) cubic-bezier(0.1, 0.7, 0.3, 1) both; }
+@keyframes nz-shard { 0% { transform: rotate(var(--a)) translateY(0) scale(0.2); opacity: 1; } 100% { transform: rotate(var(--a)) translateY(calc(var(--d) * -1)) rotate(200deg) scale(1); opacity: 0; } }
+.nz-dust i { position: absolute; top: -8px; width: 7px; height: 7px; background: #ffd76a; border-radius: 1px; animation: sp-dust calc(1.7s * var(--fx-k, 1)) linear both; }
+/* 座る前の画面 */
+.modal.nz-modal { width: min(620px, 100%); display: flex; flex-direction: column; overflow: hidden; background: linear-gradient(#211a14, #0a0807); border-color: #c79a45; }
+.nz-modal-t { flex: none; text-align: center; border-bottom: 1px solid rgba(224, 187, 108, 0.35); padding-bottom: 5px; }
+.nz-modal-t small { display: block; font: 700 11px Georgia, 'Times New Roman', serif; letter-spacing: 0.42em; text-indent: 0.42em; color: #b9924a; }
+.nz-modal-t h3 { margin: 0; color: #f0cf88; font-family: 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif JP', Georgia, serif; letter-spacing: 0.2em; text-indent: 0.2em; }
+.nz-modal-b { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+.nz-modal-b > p { margin: 7px 0; font-size: 13px; line-height: 1.55; color: #ecdcc0; }
+.nz-modal-b .warn { color: #ffb09a; font-size: 12px; }
+.nz-modal-b .nz-lead { font-weight: 700; font-size: 14px; }
+.nz-tcard { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 12px; border-radius: 10px; border: 1px solid rgba(224, 187, 108, 0.55); background: radial-gradient(ellipse at 20% 0%, #3a2e1f, #110d0a); }
+.nz-tcard-s { display: flex; gap: 8px; }
+.nz-tcard-s > span { width: 62px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.nz-tcard-s .cas-av { --av: 32px; border-color: #e0bb6c; }
+.nz-tcard-s i { width: 32px; height: 32px; box-sizing: border-box; border-radius: 50%; border: 1px dashed rgba(224, 187, 108, 0.5); display: grid; place-items: center; font: 700 11px sans-serif; color: rgba(224, 187, 108, 0.6); }
+.nz-tcard-s small { max-width: 100%; font-size: 10.5px; color: #cdbb98; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nz-tcard-i { display: flex; flex-direction: column; align-items: flex-end; font-size: 12px; color: #cdbb98; text-align: right; }
+.nz-tcard-i b { font-size: 13px; color: #ffe7ad; }
+.nz-terms { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 5px; }
+.nz-terms li { display: flex; flex-direction: column; padding-left: 10px; border-left: 2px solid #c79a45; line-height: 1.45; }
+.nz-terms b { font-size: 13.5px; color: #ffe39a; }
+.nz-terms span { font-size: 12px; color: #dccdb2; }
+.nz-details summary { cursor: pointer; color: #e8c67a; font-weight: 800; padding: 4px 0; }
+.nz-modal-f { flex: none; display: flex; justify-content: flex-end; gap: 10px; padding-top: 8px; }
+.btn.nz-gold { background: linear-gradient(#ffe39a, #c89030); color: #2a1a00; border-color: #c89030; font-weight: 900; }
+.btn.nz-gold:disabled { opacity: 0.45; }
+/* 対局の途中で席を離れている間 */
+.ug-nzback { position: absolute; top: calc(var(--sat) + 48px); left: 50%; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 10px; padding: 5px 6px 7px 14px; border-radius: 12px; background: rgba(12, 9, 7, 0.92); border: 1px solid #c79a45; color: #ffe7ad; font-weight: 800; font-size: 12.5px; white-space: nowrap; }
+.ug-ui.ug-seated .ug-nzback { display: none; }
+/* 横向きのスマホ: 自分の札は左下、操作は右下 */
+@container app (max-height: 700px) {
+  .cas-nz { --t0: 58px; --t1: 71%; }
+  .nz-en { display: none; }
+  .nz-table { width: 72%; }
+  .nz-mid { --mid: calc(var(--t0) + (var(--t1) - var(--t0)) * 0.34); gap: clamp(6px, 1.6cqw, 18px); }
+  .nz-gauge { --g: clamp(92px, 29.5cqh, 200px); }
+  .nz-stake, .nz-last { width: clamp(84px, 24cqh, 118px); }
+  .nz-card.huge { --nw: clamp(44px, 14.5cqh, 66px); }
+  .nz-under { top: calc(var(--t1) - 5px); width: 66%; gap: 0; }
+  /* 自分が賭ける番は、操作の板が説明を兼ねる（板と重なるので出さない） */
+  .cas-nz.mybet .nz-line { visibility: hidden; }
+  .nz-seat.pos-top { top: 34px; }
+  .nz-seat.pos-left { left: 2px; }
+  .nz-seat.pos-right { right: 2px; }
+  .nz-seat.pos-me.mine { left: 2px; top: auto; bottom: 5px; transform: none; flex-direction: column; align-items: flex-start; gap: 4px; }
+  .nz-seat.pos-me.mine .nz-myside { flex-direction: row; align-items: center; gap: 5px; }
+  .nz-seat.pos-me:not(.mine) { left: 24%; top: auto; bottom: 5px; }
+  .nz-plate { min-width: 64px; padding: 1px 8px 1px 13px; line-height: 1.2; }
+  .nz-name { max-width: 84px; font-size: 10.5px; }
+  .cas-nz .cas-controls { left: auto; right: calc(var(--sar) + 4px); bottom: calc(var(--sab) + 4px); align-items: flex-end; max-width: 66%; }
+  .nz-betbox { padding: 5px 8px 7px; gap: 4px; }
+  .nz-raise { gap: 4px; }
+  .nz-raise .cas-coin { width: 40px; height: 40px; font-size: 10px; border-width: 2px; }
+  .cas-amount.nz-amount { width: 62px; }
+  .nz-acts .cas-btn { min-width: 96px; min-height: 36px; padding: 4px 10px; }
+  .nz-board { top: 42px; padding: 4px 12px; max-height: calc(100% - 98px); }
+  .nz-board-f { margin-top: 4px; }
+  .nz-mine { margin-top: 4px; }
+  .nz-mine > div { padding: 2px 6px; }
+  .modal.nz-modal { padding: 9px 14px; width: min(700px, 100%); }
+}
