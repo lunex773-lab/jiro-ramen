@@ -2,6 +2,7 @@
 // 締めで全員分を一度に引き、足りない分はツケ（未払金）。同じ鍵では一度だけ。端末は差分で追いつき、次の日も受け取られる
 import { describe, expect, it } from 'vitest';
 import {
+  NZ_CHARGE,
   SP_TSUKE_REASON,
   applyServerOp,
   autoPlayDay,
@@ -12,6 +13,7 @@ import {
   joinMarket,
   marketCatchUp,
   moneyBase,
+  nzMarketLimits,
   playerCompany,
   spMarketCharge,
   spMarketLimit,
@@ -90,6 +92,24 @@ describe('SELECTION POKER のお金', () => {
     expect(c1.state.arrears.length).toBe(1);
     // 残高と台帳の合計は食い違わない（ツケになった分は、払うときに台帳へ入る）
     expect([moneyBase(c1.state), moneyBase(c2.state)]).toEqual(base);
+  });
+
+  it('ニム零式: 同じ締めを、ニム零式の名前とツケの理由で使う。ラウンドの前に 4 人の上限をまとめて調べる（出せない人は 0）', () => {
+    const { m, c1, c2 } = mk();
+    casinoMoney(m, 'u1', 40 * M, 'x', 'テスト', NOW);
+    const lim = spMarketLimit(m, 'u1', NOW);
+    if (!lim.ok) throw new Error(lim.reason);
+    ugLeave(m, c2.id);
+    expect(nzMarketLimits(m, ['u1', 'u2', 'zz'], NOW)).toEqual([{ pid: 'u1', limit: lim.limit, cash: lim.cash }, { pid: 'u2', limit: 0, cash: 0 }, { pid: 'zz', limit: 0, cash: 0 }]);
+    const r = spMarketCharge(m, 'nz:gnz1:a:1', [{ ownerId: 'u1', amount: lim.limit }], NOW, NZ_CHARGE);
+    expect(r.rows[0]).toEqual({ pid: 'u1', paid: lim.limit, owed: lim.limit - lim.cash, money: 0 });
+    expect(c1.state.arrears.map((a) => a.reason)).toEqual(['地下のニム零式のツケ']);
+    expect(c1.state.transactions.find((t) => t.key === 'ug:nz:gnz1:a:1:u1')!.memo).toContain('ニム零式: 拠出金');
+    // 2 ラウンド目は別の鍵。払いの鍵も人とラウンドごとに 1 つ
+    expect(spMarketCharge(m, 'nz:gnz1:a:1', [{ ownerId: 'u1', amount: lim.limit }], NOW, NZ_CHARGE)).toEqual({ rows: [r.rows[0]], changed: [] });
+    const pay = () => casinoMoney(m, 'u1', 5 * M, 'nz:gnz1:a:1:pay:u1', 'ニム零式', NOW);
+    expect(pay()).toEqual({ ok: true, money: 5 * M });
+    expect(pay()).toMatchObject({ ok: true, money: 5 * M, duplicate: true });
   });
 
   it('賭けた額に足りなくても、出せる分は引く（資産を逃がして降りられないように）', () => {

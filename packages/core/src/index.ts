@@ -102,6 +102,8 @@ export * from './underground/craps';
 export * from './underground/pitfall';
 export * from './underground/selection';
 export * from './underground/selection-market';
+export * from './underground/nim';
+export * from './sha256';
 export * from './underground/grand';
 export * from './underground/casino-stats';
 export * from './underground/bigwin';

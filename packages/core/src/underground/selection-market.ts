@@ -119,16 +119,33 @@ export interface SpChargeRow {
   stores?: Id[];
 }
 
+/** 締めで残す取引の名前と、ツケの理由（ニム零式もこの締めを使う） */
+export interface ChargeLabel {
+  memo: string;
+  reason: string;
+}
+const SP_CHARGE: ChargeLabel = { memo: 'SELECTION POKER: 賭け金', reason: SP_TSUKE_REASON };
+/** ニム零式（2026-12-23。docs/NIM_ZERO_PLAN.md 3-2） */
+export const NZ_CHARGE: ChargeLabel = { memo: 'ニム零式: 拠出金', reason: '地下のニム零式のツケ' };
+
+/** ニム零式: ラウンドの前に、4 人の上限をまとめて調べる（読むだけ。出せない人は 0） */
+export function nzMarketLimits(m: MarketState, ownerIds: readonly string[], now: number): { pid: string; limit: number; cash: number }[] {
+  return ownerIds.map((pid) => {
+    const r = spMarketLimit(m, pid, now);
+    return { pid, limit: r.ok ? r.limit : 0, cash: r.ok ? r.cash : 0 };
+  });
+}
+
 /**
  * 締め: 全員の賭け金を会社から引く（現金から先に、足りない分はツケ）。key は勝負ごとに 1 つで、同じ鍵で何度呼んでも引くのは一度だけ。
  * 参加のあとで資産が減っていたら、出せる分だけ引く（賭けた額より少なくても引く。引かないと、手が悪いときに資産を逃がして降りられてしまう）。
  * 参加費に足りない人を失格にするのは地下のサーバー（spCharged）。会社がない・営業中・地下にいない会社からは引かない（paid 0）。
  * stores（店舗の卓）は、今も賭けられる店だけを返す（評価額が下がっただけの店はそのまま賭けられる）
  */
-export function spMarketCharge(m: MarketState, key: string, rows: readonly { ownerId: string; amount: number; stores?: readonly Id[] }[], now: number): { rows: SpChargeRow[]; changed: string[] } {
+export function spMarketCharge(m: MarketState, key: string, rows: readonly { ownerId: string; amount: number; stores?: readonly Id[] }[], now: number, label: ChargeLabel = SP_CHARGE): { rows: SpChargeRow[]; changed: string[] } {
   const out: SpChargeRow[] = [];
   const changed: string[] = [];
-  const memo = 'SELECTION POKER: 賭け金';
+  const { memo } = label;
   for (const r of rows) {
     const c = playerCompany(m, r.ownerId);
     if (!c) {
@@ -163,7 +180,7 @@ export function spMarketCharge(m: MarketState, key: string, rows: readonly { own
     const owed = total - pay;
     commitServerOp(m, c, {
       tx: [serverTxn(s, 'casino', pay > 0 ? -pay : 0, owed > 0 ? `${memo}（¥${owed.toLocaleString('ja-JP')} はツケ）` : memo, k)],
-      ...(owed > 0 ? { ar: [{ id: `${k}:ar`, amount: owed, reason: SP_TSUKE_REASON, sinceDay: s.day, dueDay: s.day }] } : {}),
+      ...(owed > 0 ? { ar: [{ id: `${k}:ar`, amount: owed, reason: label.reason, sinceDay: s.day, dueDay: s.day }] } : {}),
     });
     changed.push(c.id);
     out.push({ pid: r.ownerId, paid: total, owed, money: ugMoney(c), ...held });

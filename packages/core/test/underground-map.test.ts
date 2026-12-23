@@ -135,9 +135,9 @@ describe('地下の地図', () => {
     const t = rl[0]!;
     expect(ugLevelOf(t.pos)).toBe(2);
     expect(ugAreaAt(t.pos)).toBe('grand');
-    // 置いた所は予約から外した（G6 のバカラ・G7 のシックボー・G8 のクラップス・ピットフォール・SELECTION POKER も置いて、残り 1 か所）
+    // 置いた所は予約から外した（G6 のバカラ・G7 のシックボー・G8 のクラップス・ピットフォール・SELECTION POKER・ニム零式も置いて、空きはなくなった）
     expect(UG_MAP.grand.spots.some((p) => p.x === t.pos.x && p.z === t.pos.z)).toBe(false);
-    expect(UG_MAP.grand.spots).toHaveLength(1);
+    expect(UG_MAP.grand.spots).toHaveLength(0);
     // 台・席・ディーラーは赤い通路にかからない。台は敷物（±2.1 × ±2.4）の中
     const box = tableRect(t);
     expect(box.x1).toBeLessThan(-1.5 - R);
@@ -161,6 +161,29 @@ describe('地下の地図', () => {
     for (const p of [...t.seats, t.dealer!]) expect(p.x).toBeLessThan(-1.5 - R);
     // 席どうしは近すぎない
     for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) expect(Math.hypot(t.seats[i]!.x - t.seats[j]!.x, t.seats[i]!.z - t.seats[j]!.z)).toBeGreaterThan(0.9);
+    const ok = reachable(ugGate('liftB1')!.to);
+    const G = 0.2;
+    for (const p of t.seats) expect(ok.has(`${Math.round(p.x / G)},${Math.round(p.z / G)}`), `${p.x},${p.z}`).toBe(true);
+  });
+
+  it('ニム零式（2026-12-23）: 高級カジノの 3 段目の東（SELECTION POKER の向かい）に 1 台・4 席・参加費 ¥10,000,000。赤い通路をふさがず、どの席にも歩いて行ける', () => {
+    const nz = UG_MAP.tables.filter((t) => t.game === 'nimzero');
+    expect(nz.map((t) => [t.id, t.minBet, t.seats.length, t.dealer, t.pos])).toEqual([['gnz1', 10_000_000, 4, null, { x: 4.5, z: UG_B2_Z + 23 }]]);
+    const t = nz[0]!;
+    expect(ugAreaAt(t.pos)).toBe('grand');
+    // 台は敷物（±2.1 × ±2.4）の中。席は通路にかからず、四方に 1 つずつ
+    const box = tableRect(t);
+    expect(box.x0 >= t.pos.x - 2.1 && box.x1 <= t.pos.x + 2.1 && box.z0 >= t.pos.z - 2.4 && box.z1 <= t.pos.z + 2.4).toBe(true);
+    for (const p of t.seats) expect(p.x).toBeGreaterThan(1.5 + R);
+    // 次の番号の席は、座っている人から見て左（上から見て時計回り）
+    for (let i = 0; i < 4; i++) {
+      const a = t.seats[i]!;
+      const b = t.seats[(i + 1) % 4]!;
+      const fx = t.pos.x - a.x;
+      const fz = t.pos.z - a.z;
+      // 前が (fx, fz) のとき、左は (fz, −fx)
+      expect((b.x - t.pos.x) * fz - (b.z - t.pos.z) * fx).toBeGreaterThan(0);
+    }
     const ok = reachable(ugGate('liftB1')!.to);
     const G = 0.2;
     for (const p of t.seats) expect(ok.has(`${Math.round(p.x / G)},${Math.round(p.z / G)}`), `${p.x},${p.z}`).toBe(true);

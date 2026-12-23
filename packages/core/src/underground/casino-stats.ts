@@ -15,6 +15,7 @@ import { handValue, type BjTable } from './blackjack';
 import type { ChTable } from './chinchiro';
 import type { HeTable } from './holdem';
 import type { UgGame } from './map';
+import type { NzStatResult } from './nim';
 
 export const CSTAT = {
   /** 履歴に残す件数（1 件は同じ台で続けて遊んだひとまとまり） */
@@ -42,6 +43,7 @@ export const UG_GAME_NAME: Record<UgGame, string> = {
   craps: 'クラップス',
   pitfall: 'ピットフォール',
   selection: 'SELECTION POKER',
+  nimzero: 'ニム零式',
 };
 
 /** 履歴の 1 件（同じ台で続けて遊んだひとまとまり） */
@@ -89,6 +91,26 @@ export interface CasinoStatRow {
   at: number;
   /** 履歴（新しい順） */
   hist: CasinoHist[];
+  /** ニム零式の成績（遊んだ人だけ。2026-12-23） */
+  nz?: NzStat;
+}
+
+/** ニム零式の成績（参加は対局の数、ほかはラウンドの数。純損益 = 獲得 − 賭け金） */
+export interface NzStat {
+  /** 参加した対局・ラウンド */
+  m: number;
+  r: number;
+  w: number;
+  l: number;
+  /** 引き分け・FOLD（失格も） */
+  d: number;
+  f: number;
+  bet: number;
+  got: number;
+  /** 週間（wk の週の分） */
+  wk: string;
+  wr: number;
+  wNet: number;
 }
 
 /** 確定した勝負の 1 人分の結果 */
@@ -101,6 +123,8 @@ export interface CasinoResult {
   /** ゲームの数 */
   n: number;
   at: number;
+  /** ニム零式だけ: 成績に入れる中身 */
+  nz?: NzStatResult;
 }
 
 /** その時刻の週のキー（日本時間の月曜日。例 'W2026-12-07'） */
@@ -155,6 +179,27 @@ export function csRecord(row: CasinoStatRow, r: CasinoResult): void {
     if (row.hist.length > CSTAT.hist) row.hist.length = CSTAT.hist;
   }
   row.at = r.at;
+  if (r.nz) nzStatAdd(row, r.nz, net);
+}
+
+/** ニム零式の成績に 1 ラウンドを足す（csRecord から。週は csRoll のあとの row.wk） */
+function nzStatAdd(row: CasinoStatRow, x: NzStatResult, net: number): void {
+  const s = (row.nz ??= { m: 0, r: 0, w: 0, l: 0, d: 0, f: 0, bet: 0, got: 0, wk: row.wk, wr: 0, wNet: 0 });
+  if (s.wk !== row.wk) {
+    s.wk = row.wk;
+    s.wr = 0;
+    s.wNet = 0;
+  }
+  if (x.match) s.m += 1;
+  s.r += 1;
+  if (x.out === 'win') s.w += 1;
+  else if (x.out === 'lose') s.l += 1;
+  else if (x.out === 'draw') s.d += 1;
+  else s.f += 1;
+  s.bet += x.bet;
+  s.got += x.got;
+  s.wr += 1;
+  s.wNet += net;
 }
 
 /** VIP の入場料を払った（ゲームの収支とは別） */
@@ -285,6 +330,8 @@ export interface CsMe {
   /** 最初に記録した時刻（まだ遊んでいなければ null） */
   first: number | null;
   since: string;
+  /** ニム零式の成績（遊んでいなければ null。週が替わっていれば今週の分は 0） */
+  nz: NzStat | null;
 }
 
 export function csMe(row: CasinoStatRow | undefined, now: number): CsMe {
@@ -307,6 +354,7 @@ export function csMe(row: CasinoStatRow | undefined, now: number): CsMe {
     hist: row?.hist ?? [],
     first: row && row.games > 0 ? row.first : null,
     since: CSTAT.since,
+    nz: row?.nz ? { ...row.nz, ...(row.nz.wk === wk ? {} : { wk, wr: 0, wNet: 0 }) } : null,
   };
 }
 
