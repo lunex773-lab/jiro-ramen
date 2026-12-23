@@ -209,7 +209,20 @@ export class MarketRoom extends DurableObject<Env> {
     this.sql = ctx.storage.sql;
     void ctx.blockConcurrencyWhile(async () => {
       this.load();
+      this.dropSkipBackup();
     });
+  }
+
+  /** 2026-12-24 の特例（無人で 1000 日）の控えを消す（オーナーが結果を確定した）。市場が読めたときだけ。2 つの市場で消えたら、この処理も外す */
+  private dropSkipBackup(): void {
+    if (!this.market || !this.tableExists('store2_before_skip')) return;
+    try {
+      this.sql.exec('DROP TABLE store2_before_skip');
+      log('info', 'skip_backup_dropped', { marketId: this.meta?.marketId });
+    } catch (e) {
+      // 消せなくても市場は使える（次に起きたときにもう一度）
+      log('error', 'skip_backup_drop_failed', { marketId: this.meta?.marketId, error: String(e) });
+    }
   }
 
   now(): number {
