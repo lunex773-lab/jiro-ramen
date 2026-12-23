@@ -159,11 +159,33 @@ describe('地下の地図', () => {
     expect(ugAreaAt(t.pos)).toBe('grand');
     expect(UG_MAP.grand.spots.some((p) => p.x === t.pos.x && p.z === t.pos.z)).toBe(false);
     for (const p of [...t.seats, t.dealer!]) expect(p.x).toBeLessThan(-1.5 - R);
+    // 台は敷物（±2.1 × ±2.45）の中
+    const box = tableRect(t);
+    expect(box.x0 >= t.pos.x - 2.1 && box.x1 <= t.pos.x + 2.1 && box.z0 >= t.pos.z - 2.45 && box.z1 <= t.pos.z + 2.45).toBe(true);
     // 席どうしは近すぎない
     for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) expect(Math.hypot(t.seats[i]!.x - t.seats[j]!.x, t.seats[i]!.z - t.seats[j]!.z)).toBeGreaterThan(0.9);
     const ok = reachable(ugGate('liftB1')!.to);
     const G = 0.2;
     for (const p of t.seats) expect(ok.has(`${Math.round(p.x / G)},${Math.round(p.z / G)}`), `${p.x},${p.z}`).toBe(true);
+  });
+
+  it('高級カジノの西側の台（オーナーの指示 2026-12-23）: SELECTION POKER とポーカーも、ディーラーは台の西で中央の通路（x = 0）を向き、席は通路の側。どの席にも歩いて行ける', () => {
+    const ok = reachable(ugGate('liftB1')!.to);
+    const G = 0.2;
+    for (const id of ['gsp1', 'gpk1', 'gbj1', 'gbj2', 'grl1', 'gsb1']) {
+      const t = UG_MAP.tables.find((x) => x.id === id)!;
+      const npc = UG_MAP.npcs.find((n) => n.tableId === id)!;
+      expect(npc.pos, id).toEqual(t.dealer);
+      // 台の真西に立ち、向き（sin yaw, cos yaw）は +x
+      expect(npc.pos.x, id).toBeLessThan(t.pos.x);
+      expect(Math.sin(npc.yaw), id).toBeGreaterThan(0.8);
+      if (id !== 'grl1') expect(Math.sin(npc.yaw), id).toBeCloseTo(1, 6);
+      // 席はどれもディーラーより通路の側
+      for (const p of t.seats) expect(p.x - npc.pos.x, id).toBeGreaterThan(0.8);
+      // 座れる所まで歩ける（席のある升目か、そのとなり。升目の丸めで BJ の席は台の縁の升目に入ることがある）
+      const near = (p: { x: number; z: number }) => [-1, 0, 1].some((i) => [-1, 0, 1].some((j) => ok.has(`${Math.round(p.x / G) + i},${Math.round(p.z / G) + j}`)));
+      for (const p of t.seats) expect(near(p), `${id} ${p.x},${p.z}`).toBe(true);
+    }
   });
 
   it('ニム零式（2026-12-23）: 高級カジノの 3 段目の東（SELECTION POKER の向かい）に 1 台・4 席・参加費 ¥10,000,000。赤い通路をふさがず、どの席にも歩いて行ける', () => {

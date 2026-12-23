@@ -177,8 +177,8 @@ export class SelectionCorner {
     const P = t.pos;
     const scale = (r: number) => new THREE.Matrix4().makeScale(t.w * r, 1, t.d * r);
     const put = { x: P.x, z: P.z, ry: t.yaw };
-    // ほかの台の敷物（緑）と同じ大きさ
-    rug(b, M.rug(), { x0: P.x - 2.45, z0: P.z - 2.4, x1: P.x + 2.45, z1: P.z + 2.4 }, 0.06);
+    // 敷物: 手前のルーレット・シックボーの敷物と通路の側の線をそろえる（台は通路と平行に長い）
+    rug(b, M.rug(), { x0: P.x - 2.1, z0: P.z - 2.45, x1: P.x + 2.1, z1: P.z + 2.45 }, 0.06);
     // ── 台（黒い漆の脚・金の帯・黒革の縁・金の線・深紅の羅紗） ──
     b.add(G.lacquer(), new THREE.CylinderGeometry(0.31, 0.39, 0.7, 40).applyMatrix4(scale(1)), { ...put, y: 0.37 });
     b.add(G.gold(), new THREE.CylinderGeometry(1, 1, 0.035, 40, 1, true).applyMatrix4(scale(0.375)), { ...put, y: 0.06 });
@@ -187,9 +187,9 @@ export class SelectionCorner {
     b.add(G.gold(), new THREE.CylinderGeometry(1, 1, 0.02, 56, 1, true).applyMatrix4(scale(0.503)), { ...put, y: 0.775 });
     b.add(G.gold(), new THREE.CylinderGeometry(1, 1, 0.012, 56, 1, true).applyMatrix4(scale(0.447)), { ...put, y: 0.843 });
     b.add(M.felt(), new THREE.CircleGeometry(0.445, 56).rotateX(-Math.PI / 2).applyMatrix4(scale(1)), { ...put, y: TOP - 0.003 });
-    // カードの靴（シュー）と捨て札の台
+    // カードの靴（シュー。限度額の札と反対の側に置く。同じ側だと札が隠れる）
     const at = (a: number, back: number) => ({ x: P.x + Math.cos(t.yaw) * a + Math.sin(t.yaw) * back, z: P.z - Math.sin(t.yaw) * a + Math.cos(t.yaw) * back });
-    const shoe = at(-0.5, 0.52);
+    const shoe = at(0.5, 0.52);
     b.box(G.black(), 0.13, 0.09, 0.2, { x: shoe.x, y: TOP + 0.045, z: shoe.z, ry: t.yaw });
     b.box(G.gold(), 0.135, 0.01, 0.205, { x: shoe.x, y: TOP + 0.094, z: shoe.z, ry: t.yaw });
     for (const s of t.seats) grandChair(b, s, P, M.chair());

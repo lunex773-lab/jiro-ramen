@@ -908,14 +908,14 @@ function buildGrandTables(b: GeoBuilder): void {
       tableLamp(b, t, ceil, 'BLACKJACK', `¥${(t.minBet ?? 0).toLocaleString('ja-JP')}〜`);
     } else {
       // 楕円の台（ポーカー）: 茶の革の縁・金の線・印刷した羅紗・黒い漆の脚
-      const rx = side ? t.d : t.w;
-      const rz = side ? t.w : t.d;
-      const sc = (r: number) => new THREE.Matrix4().makeScale(rx * r, 1, rz * r);
-      b.add(G.leatherBrown(), new THREE.CylinderGeometry(0.5, 0.5, 0.11, 40).applyMatrix4(new THREE.Matrix4().makeScale(rx, 1, rz)), { x: t.pos.x, y: 0.78, z: t.pos.z });
-      b.add(G.gold(), new THREE.CylinderGeometry(1, 1, 0.012, 40, 1, true).applyMatrix4(sc(0.455)), { x: t.pos.x, y: 0.84, z: t.pos.z });
-      b.add(pokerFeltMat(t.id), new THREE.CylinderGeometry(0.45, 0.45, 0.02, 40).applyMatrix4(new THREE.Matrix4().makeScale(rx, 1, rz)), { x: t.pos.x, y: 0.835, z: t.pos.z });
-      b.add(G.lacquer(), new THREE.CylinderGeometry(0.3, 0.38, 0.72, 32).applyMatrix4(new THREE.Matrix4().makeScale(rx, 1, rz)), { x: t.pos.x, y: 0.37, z: t.pos.z });
-      b.add(G.gold(), new THREE.CylinderGeometry(1, 1, 0.04, 32, 1, true).applyMatrix4(sc(0.31)), { x: t.pos.x, y: 0.62, z: t.pos.z });
+      // 台ごと向きを回す（羅紗の文字が、どの向きの台でも席から正しく読める）
+      const sc = (r: number) => new THREE.Matrix4().makeScale(t.w * r, 1, t.d * r);
+      const put = { x: t.pos.x, z: t.pos.z, ry: t.yaw };
+      b.add(G.leatherBrown(), new THREE.CylinderGeometry(0.5, 0.5, 0.11, 40).applyMatrix4(sc(1)), { ...put, y: 0.78 });
+      b.add(G.gold(), new THREE.CylinderGeometry(1, 1, 0.012, 40, 1, true).applyMatrix4(sc(0.455)), { ...put, y: 0.84 });
+      b.add(pokerFeltMat(t.id), new THREE.CylinderGeometry(0.45, 0.45, 0.02, 40).applyMatrix4(sc(1)), { ...put, y: 0.835 });
+      b.add(G.lacquer(), new THREE.CylinderGeometry(0.3, 0.38, 0.72, 32).applyMatrix4(sc(1)), { ...put, y: 0.37 });
+      b.add(G.gold(), new THREE.CylinderGeometry(1, 1, 0.04, 32, 1, true).applyMatrix4(sc(0.31)), { ...put, y: 0.62 });
       const [sb, bb] = t.blinds ?? [0, 0];
       limitSign(b, t, [{ text: 'POKER', size: 74 }, { text: `¥${sb.toLocaleString('en-US')} / ${bb.toLocaleString('en-US')}`, size: 52, color: '#fff0c8' }, { text: 'POT LIMIT', size: 44 }], 0.75, 0.55, 0.85);
       tableLamp(b, t, ceil, 'POKER', `¥${sb.toLocaleString('ja-JP')} / ¥${bb.toLocaleString('ja-JP')}`);

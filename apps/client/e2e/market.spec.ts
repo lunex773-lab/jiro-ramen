@@ -2980,7 +2980,7 @@ test('高級カジノの高額台（統合カジノ G4 2026-12-11）: 西に BJ�
   await shot(page, 'g4-3-bj2');
   // ポーカー ¥1,000,000/2,000,000（紺のフェルト）
   const gpk1 = UG_MAP.tables.find((t) => t.id === 'gpk1')!;
-  await goTo(gpk1.pos.x + 0.2, gpk1.pos.z - 2.4, 0, -0.38);
+  await goTo(gpk1.pos.x + 2.4, gpk1.pos.z + 0.2, -Math.PI / 2, -0.38);
   await expect(card).toContainText('ポーカー ¥1,000,000/2,000,000');
   await shot(page, 'g4-4-poker');
   // 西の壁の絵・南の壁（入口の両側）の絵
@@ -4343,7 +4343,7 @@ test('SELECTION POKER（2026-12-22）: 高級カジノの深紅の 6 人卓。�
   };
   const sp1 = UG_MAP.tables.find((x) => x.id === 'gsp1')!;
   expect(sp1.game).toBe('selection');
-  await goTo(sp1.pos.x + 2.6, sp1.pos.z - 4.2, -0.55, -0.12);
+  await goTo(sp1.pos.x + 4.9, sp1.pos.z - 2.6, -1.05, -0.12);
   await shot(page, 'sp-1-room');
 
   // 2 人が先に勝負をしている台に近づく: 3D の台に札とチップが出る（手札は公開まで裏）
@@ -4358,13 +4358,13 @@ test('SELECTION POKER（2026-12-22）: 高級カジノの深紅の 6 人卓。�
   spBid(t, 'u2', 'raise', 80 * M, now, rand);
   spBid(t, 'u3', 'bet', 40 * M, now, rand);
   view();
-  await goTo(sp1.pos.x + 0.2, sp1.pos.z - 2.3, 0, -0.42);
+  await goTo(sp1.pos.x + 2.3, sp1.pos.z + 0.2, -Math.PI / 2, -0.42);
   await page.waitForTimeout(900);
   await shot(page, 'sp-2-table-3d');
   await expect(ug.locator('.ug-card')).toContainText('SELECTION POKER');
   await expect(ug.locator('.ug-card')).toContainText('¥10,000,000');
   // 観戦: 座らずに台の画面だけを見る。操作はなく、手札は届かない
-  await goTo(sp1.seats[2]!.x, sp1.seats[2]!.z + 0.3, 0, -0.4);
+  await goTo(sp1.seats[2]!.x - 0.3, sp1.seats[2]!.z, -Math.PI / 2, -0.4);
   await page.locator('.ug-act[aria-label="参加"]').click();
   const dlg = page.locator('[data-sp-dialog]');
   await expect(dlg).toBeVisible();
@@ -4701,7 +4701,7 @@ test('SELECTION POKER の店舗の卓（2026-12-22）: 持っている店を選�
   spBid(t, 'x1', 'raise', 5, now, rand);
   expect(t.phase).toBe('bet');
   view();
-  await goTo(sp1.pos.x + 0.2, sp1.pos.z - 2.3, 0, -0.42);
+  await goTo(sp1.pos.x + 2.3, sp1.pos.z + 0.2, -Math.PI / 2, -0.42);
   await page.waitForTimeout(1500);
   await shot(page, 'sps-1-table-3d');
   for (const p of ['x1', 'x2']) spStand(t, p, now, rand);
@@ -4711,7 +4711,7 @@ test('SELECTION POKER の店舗の卓（2026-12-22）: 持っている店を選�
 
   // 最初に座って「店舗の卓」を選ぶ → 賭けられる店が出る（本店は賭けられない）
   real = true;
-  await goTo(sp1.seats[2]!.x, sp1.seats[2]!.z + 0.3, 0, -0.4);
+  await goTo(sp1.seats[2]!.x - 0.3, sp1.seats[2]!.z, -Math.PI / 2, -0.4);
   await page.locator('.ug-act[aria-label="参加"]').click();
   await page.locator('[data-sp-dialog] [data-sp-modepick="store"]').click();
   const sp = page.locator('[data-sp-panel]');

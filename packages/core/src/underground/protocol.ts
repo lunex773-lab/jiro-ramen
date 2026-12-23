@@ -45,7 +45,8 @@ import type { SabotageOp, SabotageView } from '../sabotage';
 // 19: 高級カジノの SELECTION POKER（台 gsp1・賭けるものを選んで座る mode・参加／交換／積む／終了／チョイスの操作 selection・台の画面・台の対戦履歴 sphist。2026-12-22）
 // 20: SELECTION POKER の店舗の卓（賭ける店・承諾・ほかの人の額を結果まで伏せる。2026-12-22）
 // 21: 高級カジノのニム零式（台 gnz1・賭ける／札を出す／もう一度／観戦の操作 nim・台の画面・対戦履歴 nzhist・シャッフルの検証 nzproof。2026-12-23）
-export const UG_PROTOCOL = 21;
+// 22: 高級カジノの SELECTION POKER とポーカーの台の向き（席とディーラーの場所が変わる。古い端末は台と席の場所が食い違うので入れない。2026-12-23）
+export const UG_PROTOCOL = 22;
 /** 地下に同時にいられる人数（オーナーの設計書 4-1） */
 export const UG_MAX_MEMBERS = 16;
 /** 位置を送る・配る間隔（秒） */
