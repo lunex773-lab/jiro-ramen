@@ -38,7 +38,6 @@ import { planManagerDay, runManagerDay, standaloneArrivals } from './sim/manager
 import { makeCtx, type SimCtx } from './sim/notices';
 import { cleanStoreName, openStoreProblem, runAbsentStores, storeStatus } from './sim/stores';
 import { locationLabel, locationProblem, MARKET_SCOPE_LABEL, MARKET_SCOPES } from './sim/location';
-import { dropSkipped, finishSkip, skipLeg } from './market-skip';
 import { ensureStocks, stockExit, stocksAfterSync, votingShares, type StockMarket } from './stock';
 import { dropJournal, opsSince, type ServerOp } from './company-money';
 import { flushStoreMoves, type StoreMoveJob } from './underground/selection-market';
@@ -150,7 +149,7 @@ export interface MarketCompany {
   moneyBase?: number;
   /** VIP HIGH ROLLER の入場料を払った日（日本時間の日付。その日のうちは出入り自由。統合カジノ 2026-12-11。前の版にはない） */
   ugVipDay?: string;
-  /** 順位に数えない日（特例の一括の自動営業。market-skip.ts）の間に増えた企業価値。day = その直前の日付。次の集計で成長率から除いたら消す */
+  /** 順位に数えない日（2026-12-24 に 1 回だけ行った 1000 日の一括の自動営業）の間に増えた企業価値。day = その直前の日付。次の集計で成長率から除いたら消す */
   valueSkip?: { day: number; from: number; amount: number };
 }
 
@@ -270,15 +269,6 @@ export interface SyncRun {
   expiredDays: number;
   /** 今自動営業している日付の、企業ごとの客の取り合いの倍率（同じ日付を何回かに分けて計算するときに同じ値を使う） */
   dayDemand?: { day: number; demand: Record<string, Record<string, number>> };
-  /** 特例の一括の自動営業（market-skip.ts。0時の同期ではなく、全社を days 日先まで進める） */
-  skip?: SkipRun;
-}
-
-/** 特例の一括の自動営業の印。base = 始めたときにいちばん進んでいた日付（ここまでは普段の自動営業、この先は順位に数えない） */
-export interface SkipRun {
-  id: string;
-  days: number;
-  base: number | null;
 }
 
 export interface MarketState {
@@ -938,8 +928,8 @@ export function startDay(
   if (c.openDay) return { ok: true, ticket: ticketOf(c, c.openDay, true) };
   if (syncPending(m, now)) {
     return m.sync && m.sync.status !== 'done' && m.sync.status !== 'closing'
-      ? { ok: false, code: 'syncing', reason: m.sync.skip ? `市場を${m.sync.skip.days}日先へ進めています。終わるまでお待ちください` : '0時の計算中です。終わるまでお待ちください' }
-      : { ok: false, code: 'sync_pending', reason: m.sync?.skip ? `市場を${m.sync.skip.days}日先へ進めるため、終わるまで新しい日は始められません` : '0時を過ぎたので、計算が済むまで新しい日は始められません' };
+      ? { ok: false, code: 'syncing', reason: '0時の計算中です。終わるまでお待ちください' }
+      : { ok: false, code: 'sync_pending', reason: '0時を過ぎたので、計算が済むまで新しい日は始められません' };
   }
   if (baseVersion !== c.progress.stateVersion) return { ok: false, code: 'stale', reason: '会社の状態が新しくなっています。読み直してください' };
   // 地下にいる間は次の日を始められない（地下の計画 2026-12-01。地下で動かすお金と営業中の状態が食い違わないように）
@@ -1311,16 +1301,12 @@ export function runSync(m: MarketState, now: number, budget: number = B().syncBu
     const open = activeCompanies(m).filter((c) => c.openDay && c.openDay.periodId <= periodId);
     if (open.length > 0 && now < run.closeDeadline) return { status: 'waiting', until: run.closeDeadline, periodId };
     for (const c of open) {
-      log(m, c.id, `${c.openDay!.gameDate}日目は${run.skip ? '30分待っても' : '0時から30分を過ぎても'}届かなかったため無効になりました`, c.openDay!.gameDate);
+      log(m, c.id, `${c.openDay!.gameDate}日目は0時から30分を過ぎても届かなかったため無効になりました`, c.openDay!.gameDate);
       c.openDay = null;
       run.expiredDays += 1;
     }
     const live = activeCompanies(m);
     run.targetDate = live.length > 0 ? Math.max(...live.map((c) => c.progress.lastProcessedGameDate)) : m.commonMarketDate;
-    if (run.skip) {
-      run.skip.base = run.targetDate;
-      run.targetDate += run.skip.days;
-    }
     for (const c of live) {
       c.progress.autoSimulationDays = 0;
       c.progress.synchronizationStatus = 'syncing';
@@ -1328,39 +1314,33 @@ export function runSync(m: MarketState, now: number, budget: number = B().syncBu
     run.status = 'syncing';
   }
   if (run.status === 'syncing') {
-    const goal = run.targetDate ?? m.commonMarketDate;
+    const target = run.targetDate ?? m.commonMarketDate;
     let used = 0;
     for (;;) {
-      // 特例の一括の自動営業は区切りごとに全社をそろえる（貸し借りの期限の日に、その日のうちに返せるように）。0時の同期は一度で目標まで
-      const target = run.skip ? skipLeg(m, run.skip, goal) : goal;
-      for (;;) {
-        const lag = activeCompanies(m).filter((c) => c.progress.lastProcessedGameDate < target);
-        if (lag.length === 0) break;
-        const day = Math.min(...lag.map((c) => c.progress.lastProcessedGameDate)) + 1;
-        const group = lag.filter((c) => c.progress.lastProcessedGameDate === day - 1);
-        // 1回の呼び出しで budget 社・日まで（25社の市場でも1回の CPU 時間が増えないように、同じ日付の会社も分ける）
-        const n = autoPlayDate(m, day, group, periodId, budget - used, now);
-        used += n;
-        run.autoDays += n;
-        if (used >= budget) return { status: 'more', periodId };
-      }
-      const from = m.commonMarketDate + 1;
-      m.commonMarketDate = Math.max(m.commonMarketDate, target);
-      for (let d = from; d <= m.commonMarketDate; d++) m.history.push(marketDayLine(m, d, now));
-      if (m.history.length > 60) m.history.splice(0, m.history.length - 60);
-      for (const key of Object.keys(m.ledger)) if (Number(key) <= m.commonMarketDate) delete m.ledger[key];
-      // 企業間の貸し借り: 利息・期限の日の自動の返済・延滞・不履行（全社がそろい、端末で営業中の会社はない）
-      settleCredits(m, now, isEnded(m, now));
-      // 待っていた店の移動（SELECTION POKER の店舗の卓）
-      flushStoreMoves(m);
-      // 店の秘匿（統合修正 v2.0 VIP-003）: 期限の切れた契約・閉めた店の契約を閉じる（見せ方は時刻で決まるので、ここは記録の整理）
-      refreshIntel(m, now);
-      // 緑色の魔人の工作: 実行の前に店・会社がなくなった依頼を取り消し、古い記録を捨てる
-      refreshSabotage(m, now);
-      delete run.dayDemand;
-      if (run.skip) dropSkipped(m, run.skip);
-      if (m.commonMarketDate >= goal) break;
+      const lag = activeCompanies(m).filter((c) => c.progress.lastProcessedGameDate < target);
+      if (lag.length === 0) break;
+      const day = Math.min(...lag.map((c) => c.progress.lastProcessedGameDate)) + 1;
+      const group = lag.filter((c) => c.progress.lastProcessedGameDate === day - 1);
+      // 1回の呼び出しで budget 社・日まで（25社の市場でも1回の CPU 時間が増えないように、同じ日付の会社も分ける）
+      const n = autoPlayDate(m, day, group, periodId, budget - used, now);
+      used += n;
+      run.autoDays += n;
+      if (used >= budget) return { status: 'more', periodId };
     }
+    const from = m.commonMarketDate + 1;
+    m.commonMarketDate = Math.max(m.commonMarketDate, target);
+    for (let d = from; d <= m.commonMarketDate; d++) m.history.push(marketDayLine(m, d, now));
+    if (m.history.length > 60) m.history.splice(0, m.history.length - 60);
+    for (const key of Object.keys(m.ledger)) if (Number(key) <= m.commonMarketDate) delete m.ledger[key];
+    // 企業間の貸し借り: 利息・期限の日の自動の返済・延滞・不履行（全社がそろい、端末で営業中の会社はない）
+    settleCredits(m, now, isEnded(m, now));
+    // 待っていた店の移動（SELECTION POKER の店舗の卓）
+    flushStoreMoves(m);
+    // 店の秘匿（統合修正 v2.0 VIP-003）: 期限の切れた契約・閉めた店の契約を閉じる（見せ方は時刻で決まるので、ここは記録の整理）
+    refreshIntel(m, now);
+    // 緑色の魔人の工作: 実行の前に店・会社がなくなった依頼を取り消し、古い記録を捨てる
+    refreshSabotage(m, now);
+    delete run.dayDemand;
     run.status = 'ranking';
   }
   return { status: 'ranking', periodId };
@@ -1370,10 +1350,6 @@ export function runSync(m: MarketState, now: number, budget: number = B().syncBu
 export function finishSync(m: MarketState, now: number): void {
   const run = m.sync;
   if (!run || run.status !== 'ranking') return;
-  if (run.skip) {
-    finishSkip(m, run, now);
-    return;
-  }
   for (const c of m.companies) {
     if (c.status === 'active') c.progress.synchronizationStatus = 'synced';
     if (c.valueSkip && c.days.some((r) => r.periodId === run.periodId && r.gameDate > c.valueSkip!.day)) delete c.valueSkip;
@@ -1446,7 +1422,7 @@ export function periodSummary(m: MarketState, periodId: DateKey): CompanyPeriodS
     if (rs.length === 0) continue;
     const ok = rs.filter((r) => !r.flags);
     const last = rs[rs.length - 1]!;
-    // 順位に数えない日（特例の一括の自動営業）の企業価値の伸びは、成長率から除く。その日より後の日が初めて入る集計に 1 回だけ付ける
+    // 順位に数えない日（2026-12-24 の 1000 日の一括の自動営業）の企業価値の伸びは、成長率から除く。その日より後の日が初めて入る集計に 1 回だけ付ける
     const skip = c.valueSkip && last.gameDate > c.valueSkip.day ? c.valueSkip : null;
     const sum = (k: keyof CompanyDayRecord) => ok.reduce((a, r) => a + (r[k] as number), 0);
     const line: CompanyPeriodSummary = {

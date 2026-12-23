@@ -12,7 +12,6 @@ import type { Env } from './env';
 import { allowedOrigins, corsHeaders, dailyLimitError, errorResponse, HttpError, withCors } from './http';
 import { HTTP_LIMITS, type KeyedLimiter } from './ratelimit';
 import { ensureSchema } from './schema';
-import { runSpecialSkip, SPECIAL_SKIP } from './special-skip';
 import { log } from './util';
 
 export { GameRoom } from './room';
@@ -216,11 +215,7 @@ export default {
     }
   },
   /** 毎日の定時の処理（JST 1:30。wrangler.jsonc の triggers）: 昨日で終わった週・月・年の全体ランキングの上位に称号 */
-  async scheduled(ev: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    if (ev.cron === SPECIAL_SKIP.cron) {
-      ctx.waitUntil(runSpecialSkip(env, Date.now()));
-      return;
-    }
+  async scheduled(_ev: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(
       (async () => {
         await ensureSchema(env.DB);

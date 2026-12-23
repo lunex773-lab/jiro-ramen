@@ -42,10 +42,7 @@ export type AuditKind =
   /** 受け取ったが気になる点（不自然な値段など。人が見分けるための記録） */
   | 'market_day_watch'
   /** 株の売買の成立（docs/STOCK_PLAN.md。成立した値段と経営権の移り変わりを 1 回 1 行） */
-  | 'stock_auction'
-  /** 特例の一括の自動営業の始めと終わり（core の market-skip.ts。会社ごとの日付・所持金・店の数） */
-  | 'market_skip_start'
-  | 'market_skip_done';
+  | 'stock_auction';
 
 export interface AuditEntry {
   kind: AuditKind;
