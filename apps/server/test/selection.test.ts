@@ -155,7 +155,7 @@ describe('SELECTION POKER のサーバー', () => {
     expect(b.ctl.charges).toBe(0);
     // 積んだだけでは保存しない（お金は動いていない）
     expect(st.casinoPuts).toBe(puts);
-    expect(c.selectionLocked('a')).toBe(true);
+    expect(c.playLock('a')).toContain('SELECTION POKER');
     await act(c, 'a', { k: 'end' }, clock.f);
     await act(c, 'c', { k: 'end' }, clock.f);
     // 最高額の b のほかが終わった: 締め
@@ -179,7 +179,7 @@ describe('SELECTION POKER のサーバー', () => {
     expect(b.owed.b).toBe(25 * M);
     expect(b.recorded).toHaveLength(1);
     expect(b.recorded[0]).toMatchObject({ pot, choice: 'weak', chooser: 'B', mode: 'money' });
-    expect(c.selectionLocked('a')).toBe(false);
+    expect(c.playLock('a')).toBeNull();
     // 収支: 1 人ずつ 1 勝負
     const me = await c.me('b', 'B', clock.now);
     expect(me.hist[0]).toMatchObject({ g: 'selection' });

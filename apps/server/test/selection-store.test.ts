@@ -172,7 +172,7 @@ describe('店舗の卓のサーバー', () => {
     // お金は参加費だけを引く。お金の卓の上限の問い合わせはしない
     expect([x.ca.state.money, x.cb.state.money]).toEqual(before.map((n) => n - SP.ante));
     expect(x.ctl.limits).toBe(0);
-    expect(c.selectionLocked('a')).toBe(true);
+    expect(c.playLock('a')).toContain('SELECTION POKER');
     expect(await act(c, 'a', { k: 'choose', choice: 'strong' })).toEqual({ ok: true });
     await c.tick(t.deadline);
     expect(t.phase).toBe('result');

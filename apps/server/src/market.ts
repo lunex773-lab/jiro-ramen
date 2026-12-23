@@ -44,6 +44,9 @@ import {
   startDay,
   SP,
   spMarketCharge,
+  NZ,
+  NZ_CHARGE,
+  nzMarketLimits,
   spMarketLimit,
   spMarketMove,
   spMarketStores,
@@ -1008,6 +1011,8 @@ export class MarketRoom extends DurableObject<Env> {
       const body = safeJsonParse(await req.text());
       if (!isObj(body)) return json({ error: 'bad_request', message: '形式が不正です' }, 400);
       if (body.op === 'limit' && typeof body.ownerId === 'string') return json(spMarketLimit(m, body.ownerId, now));
+      // ニム零式（2026-12-23）: ラウンドの前に、4 人の上限をまとめて調べる（読むだけ）。締めは下の charge（game: 'nim'）
+      if (body.op === 'limits' && Array.isArray(body.owners) && body.owners.length <= NZ.seats) return json({ ok: true, rows: nzMarketLimits(m, body.owners.filter((x): x is string => typeof x === 'string'), now) });
       // 店舗の卓: 賭けられる店を調べる（読むだけ）・負けた人の店を勝った人へ移す（key で二重にしない。営業中の会社があれば、終わってから続ける）
       if (body.op === 'stores' && typeof body.ownerId === 'string') return json(spMarketStores(m, body.ownerId, now));
       if (body.op === 'move' && typeof body.key === 'string' && body.key.length <= 120 && typeof body.to === 'string' && Array.isArray(body.from) && body.from.length < SP.seats) {
@@ -1027,7 +1032,7 @@ export class MarketRoom extends DurableObject<Env> {
       if (body.op === 'charge' && typeof body.key === 'string' && body.key.length <= 120 && Array.isArray(body.rows) && body.rows.length <= SP.seats) {
         const rows: { ownerId: string; amount: number; stores?: string[] }[] = [];
         for (const r of body.rows) if (isObj(r) && typeof r.ownerId === 'string' && typeof r.amount === 'number') rows.push({ ownerId: r.ownerId, amount: r.amount, ...(Array.isArray(r.stores) ? { stores: r.stores.filter((x): x is string => typeof x === 'string') } : {}) });
-        const r = spMarketCharge(m, body.key, rows, now);
+        const r = body.game === 'nim' ? spMarketCharge(m, body.key, rows, now, NZ_CHARGE) : spMarketCharge(m, body.key, rows, now);
         if (r.changed.length > 0) {
           for (const id of r.changed) this.dirtyCompanies.add(id);
           this.save();

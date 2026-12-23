@@ -73,6 +73,9 @@ import {
   SP,
   type SpChargeRow,
   spGameView,
+  NZ,
+  nzGameView,
+  type NzGameRecord,
   type SpGameRecord,
   type SpLimitResult,
   type SpMoveResult,
@@ -86,7 +89,7 @@ import { TokenBucket } from './ratelimit';
 import { UgCasino } from './ug-casino';
 import { UgTrades, type TradeExecResult } from './ug-trade';
 import { ensureSchema } from './schema';
-import { readSelectionGames, writeSelectionGame } from './selection-log';
+import { readSelectionGames, writeSelectionGame, readNimGames, writeNimGame } from './selection-log';
 import { isObj, log, safeJsonParse } from './util';
 
 /** Worker が確かめた身元を渡すヘッダー（クライアントが付けたものは Worker で消す） */
@@ -193,6 +196,20 @@ export class UndergroundRoom extends DurableObject<Env> {
         this.spGames = null;
         return true;
       },
+      // ニム零式（2026-12-23）: ラウンドの前に 4 人の上限を調べる・賭け金の確定で全員分を引く・対局の記録を D1 に残す
+      nzLimits: async (owners) => (await this.marketSelection<{ rows: { pid: string; limit: number; cash: number }[] }>({ op: 'limits', owners })).rows,
+      nzCharge: async (key, rows) => {
+        const r = await this.marketSelection<{ ok: boolean; reason?: string; rows?: SpChargeRow[] }>({ op: 'charge', game: 'nim', key, rows });
+        if (!r.ok || !r.rows) throw new Error(r.reason ?? 'charge refused');
+        return r.rows;
+      },
+      nzRecord: async (g) => {
+        if (!this.env.DB || !this.marketId) return false;
+        await ensureSchema(this.env.DB);
+        await writeNimGame(this.env.DB, this.marketId, g, Math.random() < 0.05);
+        this.nzGames = null;
+        return true;
+      },
       // 台の様子は見る人ごと（ホールデムのホールカードは本人だけ）
       onTable: (id) => {
         for (const ws of this.ctx.getWebSockets()) {
@@ -256,7 +273,10 @@ export class UndergroundRoom extends DurableObject<Env> {
         return m ? { name: m.name, x: m.x, z: m.z } : null;
       },
       // SELECTION POKER の勝負の途中の人は取引できない（締めの前に、賭けたお金を仲間へ逃がせないように）
-      execute: async (a, aGive, b, bGive, key) => (this.casino.selectionLocked(a) || this.casino.selectionLocked(b) ? { ok: false, reason: SP_LOCK_REASON } : this.marketTrade(a, aGive, b, bGive, key)),
+      execute: async (a, aGive, b, bGive, key) => {
+        const lock = this.casino.playLock(a) ?? this.casino.playLock(b);
+        return lock ? { ok: false, reason: lock } : this.marketTrade(a, aGive, b, bGive, key);
+      },
     });
     // 保存したカジノの台を読む（途中で止まった勝負は中止して返金する）
     void ctx.blockConcurrencyWhile(async () => {
@@ -420,7 +440,8 @@ export class UndergroundRoom extends DurableObject<Env> {
       }
       case 'buy': {
         // 闇取引所（地下の計画 2026-12-01）: お金と保管庫は市場の DO が動かす（同じ rid は一度だけ）
-        if (this.casino.selectionLocked(a.pid)) return this.send(ws, { t: 'res', rid: msg.rid, ok: false, reason: SP_LOCK_REASON });
+        const lock = this.casino.playLock(a.pid);
+        if (lock) return this.send(ws, { t: 'res', rid: msg.rid, ok: false, reason: lock });
         const r = await this.marketBuy(a.pid, msg.item, msg.qty, `${a.pid}:${msg.rid}`);
         this.send(ws, { t: 'res', rid: msg.rid, ...r });
         return;
@@ -432,7 +453,8 @@ export class UndergroundRoom extends DurableObject<Env> {
           this.send(ws, { t: 'res', rid: msg.rid, ok: false, reason: '探偵のそばで話してください' });
           return;
         }
-        if (msg.op.k !== 'view' && this.casino.selectionLocked(a.pid)) return this.send(ws, { t: 'res', rid: msg.rid, ok: false, reason: SP_LOCK_REASON });
+        const lock = msg.op.k === 'view' ? null : this.casino.playLock(a.pid);
+        if (lock) return this.send(ws, { t: 'res', rid: msg.rid, ok: false, reason: lock });
         const r = await this.marketIntel(a.pid, msg.op, `${a.pid}:${msg.rid}`);
         this.send(ws, { t: 'res', rid: msg.rid, ...r });
         return;
@@ -444,7 +466,8 @@ export class UndergroundRoom extends DurableObject<Env> {
           this.send(ws, { t: 'res', rid: msg.rid, ok: false, reason: '緑色の魔人のそばで話してください' });
           return;
         }
-        if (msg.op.k !== 'view' && this.casino.selectionLocked(a.pid)) return this.send(ws, { t: 'res', rid: msg.rid, ok: false, reason: SP_LOCK_REASON });
+        const lock = msg.op.k === 'view' ? null : this.casino.playLock(a.pid);
+        if (lock) return this.send(ws, { t: 'res', rid: msg.rid, ok: false, reason: lock });
         const r = await this.marketSabotage(a.pid, msg.op, `${a.pid}:${msg.rid}`);
         this.send(ws, { t: 'res', rid: msg.rid, ...r });
         return;
@@ -526,6 +549,8 @@ export class UndergroundRoom extends DurableObject<Env> {
         if (msg.q === 'rank') this.send(ws, { t: 'menu', q: 'rank', rank: await this.casino.rank(msg.period, a.pid, at) });
         else if (msg.q === 'nrank') this.send(ws, { t: 'menu', q: 'nrank', rank: await this.national(msg.period, a.pid, at) });
         else if (msg.q === 'sphist') this.send(ws, { t: 'menu', q: 'sphist', games: await this.selectionGames() });
+        else if (msg.q === 'nzhist') this.send(ws, { t: 'menu', q: 'nzhist', games: (await this.nimGames()).map((g) => nzGameView(g, a.pid)) });
+        else if (msg.q === 'nzproof') this.send(ws, { t: 'menu', q: 'nzproof', round: msg.round, proof: this.casino.nimProof(msg.table, msg.round, a.pid) });
         else if (msg.q === 'wins') this.send(ws, { t: 'menu', q: 'wins', wins: await this.casino.recentWins() });
         else this.send(ws, { t: 'menu', q: 'me', me: await this.casino.me(a.pid, a.name, at) });
         return;
@@ -594,7 +619,9 @@ export class UndergroundRoom extends DurableObject<Env> {
     }
     a.hello = true;
     // 降りた所（ほかの人と重ならないように少しずらす）。席にいる人（切れて戻った人）は席のまま
-    if (!this.casino.isSeated(a.pid)) {
+    // （ニム零式の対局の途中で席を立った人は、座り直すまではエレベーターの前）
+    const seated = this.casino.isSeated(a.pid) && !this.casino.leftSeat(a.pid);
+    if (!seated) {
       const s = UG_MAP.elevator.spawn;
       const k = this.members.size;
       a.x = s.x + ((k % 3) - 1) * 0.6;
@@ -605,7 +632,6 @@ export class UndergroundRoom extends DurableObject<Env> {
     const m = this.newMember(a);
     this.members.set(a.pid, m);
     // 切れていた間も席にいた（勝負は自動で続いていた）: 席に戻る
-    const seated = this.casino.isSeated(a.pid);
     if (seated) {
       this.casino.away(a.pid, false, Date.now());
       m.g = 'sit';
@@ -634,6 +660,7 @@ export class UndergroundRoom extends DurableObject<Env> {
       this.broadcast({ t: 'part', pid: a.pid });
       this.trades.drop(a.pid);
       this.gateAt.delete(a.pid);
+      this.casino.unwatch(a.pid);
       // 台の席にいる人は、勝負が自動で続く（戻れば続きから。60秒戻らなければ勝負の終わりで席を立つ）。札は席を立つまで延ばす
       if (this.casino.isSeated(a.pid)) this.casino.away(a.pid, true, Date.now());
       else await this.leaveMarket(a.companyId);
@@ -1057,6 +1084,22 @@ export class UndergroundRoom extends DurableObject<Env> {
     }
   }
 
+  /** ニム零式の対戦履歴（この市場の最近の対局。次の対局が書かれるまで置いておく） */
+  private nzGames: NzGameRecord[] | null = null;
+
+  private async nimGames(): Promise<NzGameRecord[]> {
+    if (this.nzGames) return this.nzGames;
+    if (!this.env.DB || !this.marketId) return [];
+    try {
+      await ensureSchema(this.env.DB);
+      this.nzGames = await readNimGames(this.env.DB, this.marketId);
+      return this.nzGames;
+    } catch (e) {
+      log('warn', 'ug_nim_history_failed', { error: String(e) });
+      return [];
+    }
+  }
+
   private async marketTrade(a: string, aGive: TradeGive, b: string, bGive: TradeGive, key: string): Promise<TradeExecResult> {
     const st = this.market();
     if (!st) return { ok: false, reason: '市場につながりません' };
@@ -1190,7 +1233,8 @@ export function parseUgMsg(v: unknown): UgClientMsg | null {
     case 'menu':
       if (v.q === 'me') return { t: 'menu', q: 'me' };
       if (v.q === 'wins') return { t: 'menu', q: 'wins' };
-      if (v.q === 'sphist') return { t: 'menu', q: 'sphist' };
+      if (v.q === 'sphist' || v.q === 'nzhist') return { t: 'menu', q: v.q };
+      if (v.q === 'nzproof') return typeof v.table === 'string' && v.table.length <= 20 && typeof v.round === 'number' && Number.isInteger(v.round) && v.round >= 1 && v.round <= NZ.rounds ? { t: 'menu', q: 'nzproof', table: v.table, round: v.round } : null;
       if (v.period !== 'week' && v.period !== 'last' && v.period !== 'life') return null;
       if (v.q === 'rank') return { t: 'menu', q: 'rank', period: v.period };
       // 全国のランキング（統合カジノ G10）
@@ -1221,7 +1265,6 @@ export function parseUgMsg(v: unknown): UgClientMsg | null {
 const GATE_IDS = new Set<string>(UG_MAP.gates.map((g) => g.id));
 
 /** SELECTION POKER の勝負中に、ほかでお金を使う・渡すのを断る理由 */
-const SP_LOCK_REASON = 'SELECTION POKER の勝負中です。決着のあとにお使いください';
 
 // BJ のサレンダーはない（2026-12-15 からネットの一般的な決まり）
 const TABLE_ACTIONS = new Set(['hit', 'stand', 'double', 'split', 'insurance', 'noInsurance', 'fold', 'check', 'call', 'raise', 'allin']);
@@ -1373,6 +1416,19 @@ export function parseTableOp(o: Record<string, unknown>): UgTableOp | null {
       if (a.k === 'bid') return (a.kind === 'bet' || a.kind === 'raise') && isAmount(a.to) ? { k: 'selection', action: { k: 'bid', kind: a.kind, to: a.to } } : null;
       if (a.k === 'end') return { k: 'selection', action: { k: 'end' } };
       if (a.k === 'choose') return a.choice === 'strong' || a.choice === 'weak' ? { k: 'selection', action: { k: 'choose', choice: a.choice } } : null;
+      return null;
+    }
+    case 'nim': {
+      // ニム零式（2026-12-23）: 賭ける・札を出す（番の通し番号つき）・もう一度・観戦。形はここで、決まりは core で確かめる
+      if (!isObj(o.action)) return null;
+      const a = o.action;
+      const seq = typeof a.seq === 'number' && Number.isInteger(a.seq) && a.seq >= 0 ? a.seq : null;
+      if (a.k === 'bet' && seq !== null) {
+        if (a.a === 'raise') return isAmount(a.to) ? { k: 'nim', action: { k: 'bet', a: 'raise', to: a.to, seq } } : null;
+        return a.a === 'call' || a.a === 'fold' ? { k: 'nim', action: { k: 'bet', a: a.a, seq } } : null;
+      }
+      if (a.k === 'play' && seq !== null) return typeof a.p === 'number' && Number.isInteger(a.p) && a.p >= 0 && a.p < NZ.deck ? { k: 'nim', action: { k: 'play', p: a.p, seq } } : null;
+      if (a.k === 'again' || a.k === 'watch') return typeof a.on === 'boolean' ? { k: 'nim', action: { k: a.k, on: a.on } } : null;
       return null;
     }
     case 'slot': {
