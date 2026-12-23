@@ -474,7 +474,7 @@ function buildShell(b1: GeoBuilder, b2: GeoBuilder): void {
 function buildBar(b: GeoBuilder): void {
   const c = UG_MAP.bar.counter;
   const H = 1.08;
-  const T = 0.55;
+  const T = UG_MAP.bar.counterT;
   const cx = (c.x0 + c.x1) / 2;
   const cz = (c.z0 + c.z1) / 2;
   const w = c.x1 - c.x0;
@@ -494,8 +494,9 @@ function buildBar(b: GeoBuilder): void {
   b.box(M.brass(), 0.04, 0.04, d + 0.14, { x: c.x0 - 0.08, y: 0.18, z: cz });
   b.box(M.brass(), 0.04, 0.04, d + 0.14, { x: c.x1 + 0.08, y: 0.18, z: cz });
   // 中の酒棚（背の高い島。光る棚に瓶が並ぶ）
-  const sw = 1.6;
-  const sd = 2.2;
+  const sh = UG_MAP.bar.shelf;
+  const sw = sh.x1 - sh.x0;
+  const sd = sh.z1 - sh.z0;
   b.box(M.darkWood(), sw, 2.6, sd, { x: cx, y: 1.3, z: cz });
   for (let k = 0; k < 3; k++) {
     const y = 1.2 + k * 0.45;

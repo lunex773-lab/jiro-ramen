@@ -400,4 +400,28 @@ describe('地下の地図', () => {
     expect(ugAreaAt(w.pos)).toBe('vip');
     expect(ugWalkable(w.pos, 0.2)).toBe(true);
   });
+
+  it('だれも家具・壁の中に立っていない（オーナーの指摘 2026-12-23: 地下 1 階のバーテンダーが酒棚に埋もれていた）', () => {
+    const body = 0.2;
+    const hit = (p: Vec2, r: { x0: number; z0: number; x1: number; z1: number }) => p.x > r.x0 - body && p.x < r.x1 + body && p.z > r.z0 - body && p.z < r.z1 + body;
+    const { counter: c, counterT: T, shelf } = UG_MAP.bar;
+    // バーの島は「カウンターの 4 辺」と「中央の酒棚」に分けて見る（その間は、バーテンダーの歩ける通路）
+    const island = [
+      { x0: c.x0, z0: c.z0, x1: c.x1, z1: c.z0 + T },
+      { x0: c.x0, z0: c.z1 - T, x1: c.x1, z1: c.z1 },
+      { x0: c.x0, z0: c.z0, x1: c.x0 + T, z1: c.z1 },
+      { x0: c.x1 - T, z0: c.z0, x1: c.x1, z1: c.z1 },
+      shelf,
+    ];
+    const solid = [...UG_MAP.obstacles.filter((o) => o !== c), ...island];
+    for (const n of UG_MAP.npcs) {
+      expect(solid.filter((r) => hit(n.pos, r)), n.id).toEqual([]);
+      // 体の四方が、どれかの床の上（= 壁にかかっていない）
+      for (const [dx, dz] of [[-body, 0], [body, 0], [0, -body], [0, body]] as const) expect(ugAreaAt({ x: n.pos.x + dx, z: n.pos.z + dz }), n.id).not.toBeNull();
+    }
+    // バーテンダーは、エレベーターから来る人の正面（酒棚の手前）で、こちらを向く
+    const b = UG_MAP.npcs.find((n) => n.id === 'bartender')!;
+    expect(b.pos.z).toBeLessThan(shelf.z0);
+    expect(Math.cos(b.yaw)).toBeCloseTo(-1, 6);
+  });
 });

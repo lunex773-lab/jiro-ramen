@@ -335,7 +335,13 @@ export const UG_MAP = (() => {
   const bar = {
     /** 島形のカウンター（この中にバーテンダー。プレイヤーは入れない） */
     counter: { x0: -3.2, z0: 7.4, x1: 3.2, z1: 12.6 } as UgRect,
+    /** カウンターの厚み（この内側が、バーテンダーの歩ける通路） */
+    counterT: 0.55,
+    /** 島の中央の酒棚（床から人の背より高い箱。瓶は四方に 0.12 張り出す） */
+    shelf: { x0: -0.8, z0: 8.9, x1: 0.8, z1: 11.1 } as UgRect,
     center: { x: 0, z: 10 } as Vec2,
+    /** バーテンダーの立つ所: 酒棚の前、手前のカウンターの内側（エレベーターから来る人の正面） */
+    bartender: { x: 0, z: 8.38 } as Vec2,
   };
   const market = {
     counter: { x0: -3, z0: 32.6, x1: 3, z1: 33.6 } as UgRect,
@@ -493,7 +499,7 @@ export const UG_MAP = (() => {
     { id: 'vipOut', name: '高級カジノへ', door: grand.vipDoorIn, doorH: 2.6, reach: 1.4, to: { x: 0, z: B2 + 26.2 }, yaw: Math.PI, need: null, level: 2 },
   ];
   const npcs: UgNpcDef[] = [
-    { id: 'bartender', role: 'bartender', name: 'バーテンダー', pos: { x: 0, z: 10 }, yaw: Math.PI },
+    { id: 'bartender', role: 'bartender', name: 'バーテンダー', pos: bar.bartender, yaw: Math.PI },
     { id: 'merchant', role: 'merchant', name: '商人', pos: market.merchant, yaw: Math.PI },
     { id: 'grandBartender', role: 'bartender', name: 'バーテンダー', pos: { x: 11.4, z: B2 + 26.7 }, yaw: Math.PI },
     { id: 'concierge', role: 'concierge', name: 'VIP 受付', pos: { x: 2.7, z: B2 + 26.7 }, yaw: Math.PI },
