@@ -444,10 +444,12 @@ describe('楽器の音（合成）', () => {
     for (const id of ['kickSoft', 'kickE', 'brushTap', 'brushSwish', 'ride', 'hatPedal', 'hatC', 'hatO', 'rim', 'clap', 'tick', 'tomLow', 'scrape', 'tanggu', 'woodBlock', 'bo', 'snare', 'crash', 'cowbell', 'scratch'] as DrumId[]) all.push(renderDrum(id, 32000));
     for (const d of all) {
       let peak = 0;
+      let bad = 0;
       for (const x of d) {
-        expect(Number.isFinite(x)).toBe(true);
+        if (!Number.isFinite(x)) bad++;
         peak = Math.max(peak, Math.abs(x));
       }
+      expect(bad).toBe(0);
       expect(peak).toBeGreaterThan(0.05);
       expect(peak).toBeLessThanOrEqual(0.61);
     }

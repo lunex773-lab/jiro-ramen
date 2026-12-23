@@ -583,6 +583,11 @@ describe('ニム零式（本物の地下と市場の Durable Object）', () => {
     for (const c of players) expect((await c.op({ k: 'sit' })).ok).toBe(true);
     expect((await watcher.op({ k: 'nim', action: { k: 'watch', on: true } })).ok).toBe(true);
     await players[0]!.until((v) => v.watchers === 1);
+    // 切れてつなぎ直した人は、エレベーターの前ではなく自分の席の所に戻る（席も残っている）
+    players[3] = await join(ps[3]!, false);
+    const seat = (await players[3]!.until((v) => v.me >= 0)).me;
+    const place = ugTable(ID)!.seats[seat]!;
+    expect(await runInDurableObject(ug, (o: unknown) => ({ ...(o as any).members.get(ps[3]!.playerId) }))).toMatchObject({ x: place.x, z: place.z });
     /** 待ち時間を飛ばす（台の時計だけ進める） */
     const hurry = () =>
       runInDurableObject(ug, (o: unknown) => {
