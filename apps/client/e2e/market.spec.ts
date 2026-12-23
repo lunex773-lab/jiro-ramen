@@ -3,7 +3,7 @@
 // 端末で1日を営業すると、営業の終わり（閉店して精算したとき）にその日を送り、サーバーの確かめ方（verify）を通って受け取られることまで確かめる（じろ7 5）。
 // 営業の途中のセーブ（じろ7 4）も、core の決まり（checkpointProblem・validCheckpoint）で答える。
 import { gunzipSync } from 'node:zlib';
-import { expect, test, type Page, type Request } from './fixtures';
+import { expect, test, type Locator, type Page, type Request } from './fixtures';
 import {
   addDays,
   checkpointProblem,
@@ -251,6 +251,39 @@ import {
 import { computeRanking, type RankAggRow, type RankBoard, type RankMetric } from '../../server/src/ranking';
 
 const SERVER = 'https://mock.jiro.test';
+
+/**
+ * 流すはずの曲が name に変わったか。曲は次の数コマで切り替わるが、画面をソフトウェアで描く試験の機械では 1 コマに 1 秒以上かかることがあるので、
+ * 長めに待つ。5 秒より遅いときと変わらなかったときは、その間に何コマ描けたかを記録に残す（描くのが詰まっただけか、切り替えの不具合かの見分け）
+ */
+const expectBgm = async (ug: Locator, name: string) => {
+  const t0 = Date.now();
+  const count = await ug.evaluateHandle(() => {
+    const c = { n: 0, worst: 0, on: true };
+    let last = performance.now();
+    const f = (now: number) => {
+      if (!c.on) return;
+      c.n++;
+      c.worst = Math.max(c.worst, now - last);
+      last = now;
+      requestAnimationFrame(f);
+    };
+    requestAnimationFrame(f);
+    return c;
+  });
+  let ok = false;
+  try {
+    await expect(ug).toHaveAttribute('data-bgm', name, { timeout: 45_000 });
+    ok = true;
+  } finally {
+    const ms = Date.now() - t0;
+    const c = await count.evaluate((x) => {
+      x.on = false;
+      return { n: x.n, worst: Math.round(x.worst) };
+    });
+    if (!ok || ms > 5000) console.log(`[曲の切り替え] ${test.info().project.name} ${name || '（なし）'}: ${ok ? '' : '変わらない '}${ms}ms・${c.n}コマ・いちばん長い1コマ ${c.worst}ms`);
+  }
+};
 
 /** 同期が済んだ期間の集計から、ランキングのもとの行を作る（サーバーの rank_agg と同じ形。期間はまとめて1つ） */
 function rankRows(m: MarketState): RankAggRow[] {
@@ -1619,7 +1652,7 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug?.scene.members.size ?? 0)).toBe(1);
   await expect(ug.locator('.ug-fade')).toBeHidden();
   // BGM（統合演出設計書 2）: ロビーは CASINO LOUNGE。🎵 からオン/オフと大きさを変えると設定に保存される
-  await expect(ug).toHaveAttribute('data-bgm', 'lounge');
+  await expectBgm(ug, 'lounge');
   // 実際に鳴っている（エレベーターのボタンを押したときに音の再生環境が動き出している）
   await expect(ug).toHaveAttribute('data-bgm-playing', 'lounge');
   await ug.locator('[data-ug-bgm-btn]').click();
@@ -1668,7 +1701,7 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await expect(card).toContainText('最低賭け金');
   await expect(card).toContainText('参加 0 / 4 人');
   // カジノの部屋（台を選ぶ所）は THE SELECTION
-  await expect(ug).toHaveAttribute('data-bgm', 'selection');
+  await expectBgm(ug, 'selection');
   await shot(page, '71-underground-table');
   // 画面の確認用（SHOTS_DIR のときだけ）: 地下のあちこちを見る
   if (SHOTS) {
@@ -1708,7 +1741,7 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await join.click();
   const bjp = page.locator('[data-bj-panel]');
   await expect(bjp).toBeVisible();
-  await expect(ug).toHaveAttribute('data-bgm', 'blackjack');
+  await expectBgm(ug, 'blackjack');
   await expect(bjp).toContainText('賭けてください');
   const before = playerCompany(mock.market!, 'u1')!.state.money;
   // 台の画面の動き（オーナーの判断 2026-12-08）: 出てきた動きの名前を覚えておく（動きは短いので、終わったあとでも確かめられるように）
@@ -1773,7 +1806,7 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await page.locator('[data-he-buyin-ok]').click();
   const hep = page.locator('[data-he-panel]');
   await expect(hep).toBeVisible();
-  await expect(ug).toHaveAttribute('data-bgm', 'poker');
+  await expectBgm(ug, 'poker');
   expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(before2 - 100_000);
   await expect(hep.locator('[data-he-seat="0"] .pc:not(.back)')).toHaveCount(2);
   await expect(hep.locator('[data-he-seat="1"] .pc.back')).toHaveCount(2);
@@ -1808,7 +1841,7 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await page.locator('.modal').last().getByRole('button', { name: '預けて座る' }).click();
   const mjp = page.locator('[data-mj-panel]');
   await expect(mjp).toBeVisible();
-  await expect(ug).toHaveAttribute('data-bgm', 'mahjong');
+  await expectBgm(ug, 'mahjong');
   expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(before3 - MJ.deposit);
   await expect(mjp.locator('[data-mj-hand] .mj-hand-tile')).toHaveCount(14);
   await expect(mjp.locator('[data-mj-round]')).toContainText('東');
@@ -1850,7 +1883,7 @@ test('地下（地下の計画 2026-12-01）: その日を送ったあとエレ�
   await page.locator('.modal').last().locator('[data-slot-buy-ok]').click();
   const slp = page.locator('[data-slot-panel]');
   await expect(slp).toBeVisible();
-  await expect(ug).toHaveAttribute('data-bgm', 'slot');
+  await expectBgm(ug, 'slot');
   await expect(ug).toHaveAttribute('data-bgm-playing', 'slot');
   expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(before4 - 50_000);
   await expect(slp.locator('[data-slot-credit]')).toHaveText('500');
@@ -2965,7 +2998,7 @@ test('高級カジノの高額台（統合カジノ G4 2026-12-11）: 西に BJ�
   await goTo(-2.5, B2 + 6.2, -0.72, -0.06);
   await expect(ug).toHaveAttribute('data-ug-level', 'grand');
   // 地下2階を歩く間は「弦＋ジャズ」の GRAND CASINO（オーナーの判断 2026-12-11）
-  await expect(ug).toHaveAttribute('data-bgm', 'grand');
+  await expectBgm(ug, 'grand');
   await shot(page, 'g4-1-west');
   // BJ ¥100,000〜（緑のフェルト）: 席の側から
   const gbj1 = UG_MAP.tables.find((t) => t.id === 'gbj1')!;
@@ -3008,7 +3041,7 @@ test('高級カジノの高額台（統合カジノ G4 2026-12-11）: 西に BJ�
   const slp = page.locator('[data-slot-panel]');
   await expect(slp).toBeVisible();
   // 座ったら今までどおりスロットの曲
-  await expect(ug).toHaveAttribute('data-bgm', 'slot');
+  await expectBgm(ug, 'slot');
   expect(c().state.money).toBe(before - 5_000_000);
   await expect(slp.locator('[data-slot-credit]')).toHaveText('500');
   await expect(slp.locator('[data-slot-jp]')).toContainText('JIRO GRAND JACKPOT');
@@ -3036,7 +3069,7 @@ test('高級カジノの高額台（統合カジノ G4 2026-12-11）: 西に BJ�
   await slp.locator('[data-slot-leave]').click();
   await expect(slp).toHaveCount(0);
   expect(c().state.money).toBe(before - 5_000_000 + credits * coin);
-  await expect(ug).toHaveAttribute('data-bgm', 'grand');
+  await expectBgm(ug, 'grand');
 });
 
 test('ルーレット（統合カジノ G5 2026-12-11）: 高級カジノの手前の西の台。盤にチップを置いて「賭ける」で1回だけ送り、ほかの人の賭けも見え、玉が回って出た数字のポケットに止まり、配当が会社のお金に入る。最低額の決まりはその場で知らせ、リピートで前の賭けをもう一度置ける', async ({ page }) => {
@@ -3183,7 +3216,7 @@ test('ルーレット（統合カジノ G5 2026-12-11）: 高級カジノの手�
   await expect(rl.locator('[data-rl-min]')).toHaveText('最低 ¥100万');
   await expect(rl.locator('[data-rl-seat]')).toHaveCount(2);
   // 座るとルーレット専用の曲（タンゴ）に変わる。賭けている間はふつうの強さ
-  await expect(ug).toHaveAttribute('data-bgm', 'roulette');
+  await expectBgm(ug, 'roulette');
   await expect(ug).toHaveAttribute('data-bgm-energy', '0');
   // ほかの人のチップ（席の色）が盤に見える
   await expect(board.locator('.rlx-chip.other')).toHaveCount(3);
@@ -3265,7 +3298,7 @@ test('ルーレット（統合カジノ G5 2026-12-11）: 高級カジノの手�
   await expect(rl).toHaveCount(0);
   expect(t.seats.some((x) => x?.pid === 'u1')).toBe(false);
   // 立つとフロアの曲に戻る
-  await expect(ug).toHaveAttribute('data-bgm', 'grand');
+  await expectBgm(ug, 'grand');
   expect(RL.spinMs).toBe(10_000);
 });
 
@@ -3445,7 +3478,7 @@ test('バカラ（統合カジノ G6 2026-12-12）: 高級カジノの手前の�
   await expect(bc.locator('[data-bc-min]')).toHaveText('最低 ¥100万');
   await expect(bc.locator('[data-bc-seat]')).toHaveCount(2);
   // 座っている間はバカラ専用のボサノバ（絞るまではふだんの版）
-  await expect(ug).toHaveAttribute('data-bgm', 'baccarat');
+  await expectBgm(ug, 'baccarat');
   await expect(ug).toHaveAttribute('data-bgm-energy', '0');
   // 罫線: これまでの 41 勝負（B・P・T の数）と次の予測
   await expect(bc.locator('[data-bc-counts]')).toContainText('#41');
@@ -3597,7 +3630,7 @@ test('バカラ（統合カジノ G6 2026-12-12）: 高級カジノの手前の�
   await bc.locator('[data-bc-leave]').click();
   await expect(bc).toHaveCount(0);
   expect(t.seats.some((x) => x?.pid === 'u1')).toBe(false);
-  await expect(ug).toHaveAttribute('data-bgm', 'grand');
+  await expectBgm(ug, 'grand');
 });
 
 test('シックボー（統合カジノ G7 2026-12-15）: 中央 2 段目の西の台。盤にチップを置いて「賭ける」で1回だけ送り、ほかの人の賭けも見え、ガラスのドームの電動シェーカーでサイコロが跳ねて出目に止まり、当たりの所が光り、配当が会社のお金に入る。部屋を歩く人にもシェーカーが見える', async ({ page }) => {
@@ -3762,7 +3795,7 @@ test('シックボー（統合カジノ G7 2026-12-15）: 中央 2 段目の西�
   await expect(sb.locator('[data-sb-min]')).toHaveText('1 か所 ¥100万〜');
   await expect(sb.locator('[data-sb-seat]')).toHaveCount(2);
   // 座るとシックボー専用の曲（中華風）に変わる。賭けている間はふつうの強さ
-  await expect(ug).toHaveAttribute('data-bgm', 'sicbo');
+  await expectBgm(ug, 'sicbo');
   await expect(ug).toHaveAttribute('data-bgm-energy', '0');
   // 前の出目（2・5・5）が履歴に出る
   await expect(sb.locator('[data-sb-hist] .sbx-pill.last')).toHaveText('12');
@@ -3856,7 +3889,7 @@ test('シックボー（統合カジノ G7 2026-12-15）: 中央 2 段目の西�
   await expect(sb).toHaveCount(0);
   expect(t.seats.some((x) => x?.pid === 'u1')).toBe(false);
   // 立つと高級カジノの曲に戻る
-  await expect(ug).toHaveAttribute('data-bgm', 'grand');
+  await expectBgm(ug, 'grand');
   expect(SB.rollMs).toBe(5000);
 });
 
@@ -4045,7 +4078,7 @@ test('クラップス（統合カジノ G8 2026-12-15）: 中央 2 段目の東�
   await expect(cr.locator('[data-cr-min]')).toHaveText('1 か所 ¥100万〜');
   await expect(cr.locator('[data-cr-seat]')).toHaveCount(2);
   // 座るとクラップス専用の曲（ラスベガスのファンク）に変わる。賭けている間はふつうの強さ
-  await expect(ug).toHaveAttribute('data-bgm', 'craps');
+  await expectBgm(ug, 'craps');
   await expect(ug).toHaveAttribute('data-bgm-energy', '0');
   await expect(cr.locator('[data-cr-seat="0"]')).toHaveClass(/shooter/);
   await expect(cr.locator('[data-cr-phase]')).toHaveText('ラーメン大王 が投げます');
@@ -4209,7 +4242,7 @@ test('クラップス（統合カジノ G8 2026-12-15）: 中央 2 段目の東�
   await expect(cr).toHaveCount(0);
   expect(t.seats.some((x) => x?.pid === 'u1')).toBe(false);
   // 立つと高級カジノの曲に戻る
-  await expect(ug).toHaveAttribute('data-bgm', 'grand');
+  await expectBgm(ug, 'grand');
   expect(CR.rollMs).toBe(3600);
 });
 
@@ -4382,13 +4415,13 @@ test('SELECTION POKER（2026-12-22）: 高級カジノの深紅の 6 人卓。�
   await expect(sp.locator('.pc[data-card]')).toHaveCount(0);
   await expect(sp.locator('[data-sp-bidbox]')).toHaveCount(0);
   // 観戦の間も、オーナーが作った専用の曲
-  await expect(ug).toHaveAttribute('data-bgm', 'gambit');
+  await expectBgm(ug, 'gambit');
   await expect(ug).toHaveAttribute('data-bgm-playing', 'gambit');
   expect(modes).toEqual([]);
   await shot(page, 'sp-4-watch');
   await sp.locator('[data-sp-close]').click();
   await expect(sp).toHaveCount(0);
-  await expect(ug).toHaveAttribute('data-bgm', 'grand');
+  await expectBgm(ug, 'grand');
   // 2 人が帰って台が空く
   spStand(t, 'u2', now, rand);
   spStand(t, 'u3', now, rand);
@@ -4508,7 +4541,7 @@ test('SELECTION POKER（2026-12-22）: 高級カジノの深紅の 6 人卓。�
   await sp.locator('[data-sp-leave]').click();
   await expect(sp).toHaveCount(0);
   expect(t.seats.some((s) => s?.pid === 'u1')).toBe(false);
-  await expect(ug).toHaveAttribute('data-bgm', 'grand');
+  await expectBgm(ug, 'grand');
 });
 
 /** 支店を持たせる（サーバーの会社の状態に直接。設備と在庫を足して、店舗の卓に賭けられる評価額にする） */
@@ -4962,7 +4995,7 @@ test('ピットフォール（2026-12-15・盤は横 8・縦 10 に 2026-12-16�
   expect(t.phase).toBe('placing');
   expect(c().state.money).toBe(499_700_000);
   // 曲は止まる（洞窟の環境音だけ）
-  await expect(ug).toHaveAttribute('data-bgm', '');
+  await expectBgm(ug, '');
   await expect(pf.locator('[data-pf-stake]')).toHaveText('賭け金 ¥30万');
   await expect(pf.locator('[data-pf-phase]')).toHaveText('相手の盤に罠を置いてください');
   await expect(pf.locator('[data-pf-seat]')).toHaveCount(2);
@@ -5149,7 +5182,7 @@ test('ピットフォール（2026-12-15・盤は横 8・縦 10 に 2026-12-16�
   await pf.locator('[data-pf-leave]').click();
   await expect(pf).toHaveCount(0);
   expect(t.seats.some((x) => x?.pid === 'u1')).toBe(false);
-  await expect(ug).toHaveAttribute('data-bgm', 'grand');
+  await expectBgm(ug, 'grand');
   expect(PF.attackMs).toBe(120_000);
 });
 
@@ -5257,7 +5290,7 @@ test('VIP HIGH ROLLER（統合カジノ G9 2026-12-15）: 24m×14m の部屋に�
   await expect(ug).toHaveAttribute('data-ug-level', 'vip');
   await expect(ug.locator('.ug-title')).toContainText('VIP HIGH ROLLER');
   // VIP の部屋を歩く間は夜のジャズ・ピアノトリオ（オーナーの判断 2026-12-15）
-  await expect(ug).toHaveAttribute('data-bgm', 'vip');
+  await expectBgm(ug, 'vip');
   await shot(page, 'g9-1-entrance');
   await goTo(-4.6, V + 9.8, Math.atan2(-5.4, -4.8), -0.12);
   await shot(page, 'g9-2-lounge');
@@ -5277,7 +5310,7 @@ test('VIP HIGH ROLLER（統合カジノ G9 2026-12-15）: 24m×14m の部屋に�
   await expect(act).toHaveAttribute('aria-label', '立つ');
   await expect(act).toHaveAttribute('data-ug-lounge', '0');
   // ラウンジに座っても台のゲームではないので、曲は VIP の部屋のまま
-  await expect(ug).toHaveAttribute('data-bgm', 'vip');
+  await expectBgm(ug, 'vip');
   expect(lounge).toEqual([0]);
   const p1 = await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.pos);
   expect(p1).toEqual({ x: s0.x, z: s0.z });
@@ -5725,7 +5758,9 @@ test('16 人の地下（統合カジノ G10）: 地下1階に自分と 15 人が
   join();
   await expect(ug.locator('.ug-count')).toHaveText(/👥 16\//);
   await page.waitForTimeout(800);
-  const crowd = await measure();
+  let crowd = await measure();
+  // 3 秒で 5〜10 枚しか描けない機械では、1 枚の差で結果が変わる。ほかの処理で一時的に遅れただけなら、測り直せば戻る
+  for (let i = 0; i < 2 && crowd.fps <= Math.min(10, alone.fps * 0.5); i++) crowd = await measure();
   console.log(`[16人] ${test.info().project.name} 1人: ${JSON.stringify(alone)} / 16人: ${JSON.stringify(crowd)} / 送った members ${sent}`);
   await shot(page, 'ug-16-members');
   // 15 人ふえても、1 人あたりの描画の回数・三角形・画像はおさまる（人形・名札）。
@@ -5942,12 +5977,12 @@ test('ニム零式（2026-12-23）: 高級カジノの黒と金の 4 人卓。�
   await expect.poll(() => watch).toEqual([true]);
   await expect(nz.locator('[data-nz-watchers]')).toHaveText('観戦 2 人');
   await expect(nz.locator('[data-nz-hand], [data-nz-submit], [data-nz-betbox]')).toHaveCount(0);
-  await expect(ug).toHaveAttribute('data-bgm', 'nim');
+  await expectBgm(ug, 'nim');
   await expect(ug).toHaveAttribute('data-bgm-playing', 'nim');
   await nz.locator('[data-nz-close]').click();
   await expect(nz).toHaveCount(0);
   await expect.poll(() => watch).toEqual([true, false]);
-  await expect(ug).toHaveAttribute('data-bgm', 'grand');
+  await expectBgm(ug, 'grand');
 
   // 空いた台に座る → 4 人そろって自動で始まる。参加費は、賭け金の確定までは引かれない
   t = nzNewTable('gnz1');
@@ -6031,14 +6066,14 @@ test('ニム零式（2026-12-23）: 高級カジノの黒と金の 4 人卓。�
   const back = ug.locator('[data-ug-nzback]');
   await expect(back).toContainText('ニム零式の対局中（ラウンド 2/3）');
   expect(t.seats[0]).toMatchObject({ pid: 'u1', leaving: true });
-  await expect(ug).toHaveAttribute('data-bgm', 'grand');
+  await expectBgm(ug, 'grand');
   await goTo(0, UG_MAP.floors.find((f) => f.id === 'grand')!.z0 + 6, 0, 0);
   await shot(page, 'nz-5-away');
   await back.getByRole('button', { name: '席に戻る' }).click();
   await expect(nz).toBeVisible();
   await expect(back).toHaveCount(0);
   expect(t.seats[0]).toMatchObject({ leaving: false });
-  await expect(ug).toHaveAttribute('data-bgm', 'nim');
+  await expectBgm(ug, 'nim');
   // 時計回りに 1 つずれて、ラーメン大王から。だれかが降りていき、残り 1 人で決着
   bet('u2', 'raise', 11 * M);
   bet('u3', 'fold');
@@ -6092,6 +6127,6 @@ test('ニム零式（2026-12-23）: 高級カジノの黒と金の 4 人卓。�
   await nz.locator('[data-nz-leave]').click();
   await expect(nz).toHaveCount(0);
   expect(t.seats.some((s) => s?.pid === 'u1')).toBe(false);
-  await expect(ug).toHaveAttribute('data-bgm', 'grand');
+  await expectBgm(ug, 'grand');
   expect(sent.every((a) => a.k !== 'watch')).toBe(true);
 });
