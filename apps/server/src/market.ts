@@ -42,6 +42,7 @@ import {
   retireCompany,
   runSync,
   startDay,
+  startSkip,
   SP,
   spMarketCharge,
   NZ,
@@ -686,6 +687,8 @@ export class MarketRoom extends DurableObject<Env> {
         await this.ctx.storage.setAlarm(step.until);
         return;
       }
+      // 特例の一括の自動営業: 1 日も進めていない保存の中身を控える（進めた分はまだ保存していない）
+      if (m.sync?.skip && !this.skipBackedUp(m.sync.skip.id)) this.backupBeforeSkip(m.sync.skip.id);
       if (step.status === 'more') {
         // 自動営業した会社は版が進んでいるので、保存のときに見つかる（全社を文字列にしない: CPU）
         this.syncSteps++;
@@ -697,8 +700,11 @@ export class MarketRoom extends DurableObject<Env> {
       // 期間ごとの集計を D1 へ（同じ行を同じ値で書き直すので、二重に書いても同じ）
       this.markAll();
       this.save();
+      const skipped = !!m.sync?.skip;
       try {
-        await this.writePeriod(step.periodId, now);
+        // 特例は順位に数えないので、期間の集計は書かない（会社の破産だけを一覧に写す）
+        if (skipped) await this.writeStatuses(now);
+        else await this.writePeriod(step.periodId, now);
       } catch (e) {
         log('error', 'market_period_write_failed', { marketId: this.meta?.marketId, period: step.periodId, error: String(e) });
         await this.ctx.storage.setAlarm(now + RETRY_MS);
@@ -707,12 +713,74 @@ export class MarketRoom extends DurableObject<Env> {
       finishSync(m, now);
       this.markAll();
       this.save();
+      if (skipped) this.ctx.waitUntil(this.auditSkip('market_skip_done', m));
       // 次の期間が残っていれば、すぐ続ける
       if (syncPending(m, now)) await this.ctx.storage.setAlarm(Date.now());
       else await this.ensureAlarm(now);
     } finally {
       this.syncBusy = false;
     }
+  }
+
+  /** プレイヤーの企業の状態（破産など）と名前を、D1 の一覧に写す文（変わったものだけ書く） */
+  private companyStatusStatements(now: number): D1PreparedStatement[] {
+    const m = this.market!;
+    return m.companies
+      .filter((c) => c.kind === 'player' && c.ownerId)
+      .map((c) =>
+        this.env.DB
+          .prepare('UPDATE market_companies SET status = ?, name = ?, updated_at = ? WHERE market_id = ? AND company_id = ? AND (status != ? OR name != ?)')
+          .bind(c.status, c.name, now, m.id, c.id, c.status, c.name),
+      );
+  }
+
+  private async writeStatuses(now: number): Promise<void> {
+    const stmts = this.companyStatusStatements(now);
+    if (stmts.length === 0) return;
+    await ensureSchema(this.env.DB);
+    await this.env.DB.batch(stmts);
+  }
+
+  // ───────────────────────── 特例の一括の自動営業（core の market-skip.ts。2026-12-24 の 1 回だけ） ─────────────────────────
+
+  /** 特例を始める（定時の処理から。何度呼んでも 1 度だけ動く。止まっていれば続きを進める） */
+  private async skip(id: string, days: number): Promise<Response> {
+    const m = this.market!;
+    const now = this.now();
+    const r = startSkip(m, id, days, now);
+    if (r === 'started') {
+      this.markAll();
+      this.save();
+      await this.auditSkip('market_skip_start', m);
+    }
+    if (r === 'started' || r === 'running') await this.ctx.storage.setAlarm(Date.now());
+    else await this.ensureAlarm(now);
+    return json({ ok: true, state: r, sync: m.sync ? { status: m.sync.status, targetDate: m.sync.targetDate, autoDays: m.sync.autoDays } : null, commonMarketDate: m.commonMarketDate });
+  }
+
+  private skipBackedUp(id: string): boolean {
+    if (!this.tableExists('store2_before_skip')) return false;
+    return this.sql.exec('SELECT 1 FROM store2_before_skip WHERE k = ?', `skip:${id}`).toArray().length > 0;
+  }
+
+  /** 保存してある市場を、まるごと別の表に控える（オーナーが結果を見て「戻して」と言えるように。確かめが済んだら消す） */
+  private backupBeforeSkip(id: string): void {
+    this.tx(() => {
+      this.exec('DROP TABLE IF EXISTS store2_before_skip');
+      this.exec('CREATE TABLE store2_before_skip (k TEXT NOT NULL PRIMARY KEY, h TEXT NOT NULL, d TEXT NOT NULL) WITHOUT ROWID');
+      this.exec('INSERT INTO store2_before_skip SELECT k, h, d FROM store2');
+      this.exec('INSERT INTO store2_before_skip (k, h, d) VALUES (?, ?, ?)', `skip:${id}`, '', String(this.now()));
+    });
+  }
+
+  /** 特例の始めと終わりの会社ごとの様子を監査記録に残す（市場の外から進み具合を確かめる） */
+  private async auditSkip(kind: 'market_skip_start' | 'market_skip_done', m: MarketState): Promise<void> {
+    const base = m.sync?.skip?.base ?? Infinity;
+    const companies = m.companies.filter((c) => c.status === 'active' || (c.bankruptDay !== null && c.bankruptDay > base));
+    await audit(this.env.DB, {
+      kind,
+      detail: { m: m.id.slice(0, 8), day: m.commonMarketDate, auto: m.sync?.autoDays, c: companies.map((c) => [c.id, c.status[0], c.progress.lastProcessedGameDate, Math.round(c.state.money / 1e4), c.state.company.stores.length]) },
+    });
   }
 
   private async writePeriod(periodId: string, now: number): Promise<void> {
@@ -762,14 +830,7 @@ export class MarketRoom extends DurableObject<Env> {
     // ランキングの集計（追加の数値と、企業ごとの週・月・年・累計の作り直し）
     stmts.push(...rankStatements(db, m.id, m.settings.entry, rows, periodId, now));
     // プレイヤーの企業の状態（破産など）
-    for (const c of m.companies) {
-      if (c.kind !== 'player' || !c.ownerId) continue;
-      stmts.push(
-        db
-          .prepare('UPDATE market_companies SET status = ?, name = ?, updated_at = ? WHERE market_id = ? AND company_id = ? AND (status != ? OR name != ?)')
-          .bind(c.status, c.name, now, m.id, c.id, c.status, c.name),
-      );
-    }
+    stmts.push(...this.companyStatusStatements(now));
     await db.batch(stmts);
     // その日で週・月・年が終わるなら、コミュニティ内の上位に称号（同じ順位で二度は渡さない）
     await grantCommunityRewards(db, m.id, periodId, now);
@@ -858,6 +919,11 @@ export class MarketRoom extends DurableObject<Env> {
     if (this.destroyed) return json({ error: 'market_not_found', message: '市場が見つかりません' }, 404);
     if (this.corrupt) return json({ error: 'market_corrupt', message: '市場のデータが壊れているため開けません' }, 503);
     if (!this.meta || !this.market) return json({ error: 'market_not_found', message: '市場が見つかりません' }, 404);
+    // 特例の一括の自動営業（Worker の定時の処理から）
+    if (url.pathname === '/internal/skip' && req.method === 'POST') {
+      const body = (await req.json()) as { id: string; days: number };
+      return this.skip(body.id, body.days);
+    }
     const playerId = req.headers.get(MARKET_IDENTITY.playerId);
     if (!playerId) return json({ error: 'unauthorized', message: '本人の情報がありません' }, 401);
     const now = this.now();

@@ -31,8 +31,8 @@ export function rankStatements(db: D1Database, marketId: string, entry: string, 
   for (const r of rows) {
     out.push(
       db
-        .prepare('INSERT OR REPLACE INTO company_period_ext (market_id, company_id, period, emp_sat_sum, emp_sat_days, quality_sum, quality_days, value_start, value_end, cap_end) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .bind(marketId, r.companyId, period, r.empSatSum, r.empSatDays, r.qualitySum, r.qualityDays, Math.round(r.valueStart), Math.round(r.valueEnd), r.cap === null || r.cap === undefined ? null : Math.round(r.cap)),
+        .prepare('INSERT OR REPLACE INTO company_period_ext (market_id, company_id, period, emp_sat_sum, emp_sat_days, quality_sum, quality_days, value_start, value_end, cap_end, value_skip) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(marketId, r.companyId, period, r.empSatSum, r.empSatDays, r.qualitySum, r.qualityDays, Math.round(r.valueStart), Math.round(r.valueEnd), r.cap === null || r.cap === undefined ? null : Math.round(r.cap), r.valueSkip === undefined ? null : Math.round(r.valueSkip)),
     );
     for (const s of scopesFor(period)) {
       out.push(
@@ -44,7 +44,7 @@ export function rankStatements(db: D1Database, marketId: string, entry: string, 
                SUM(p.satisfaction_sum), SUM(p.satisfaction_count), SUM(p.market_net_sales),
                COALESCE(SUM(x.emp_sat_sum), 0), COALESCE(SUM(x.emp_sat_days), 0), COALESCE(SUM(x.quality_sum), 0), COALESCE(SUM(x.quality_days), 0),
                COALESCE((SELECT a.value_start FROM company_period_ext a WHERE a.market_id = p.market_id AND a.company_id = p.company_id AND a.period BETWEEN ? AND ? ORDER BY a.period ASC LIMIT 1), 0),
-               COALESCE((SELECT b.value_end FROM company_period_ext b WHERE b.market_id = p.market_id AND b.company_id = p.company_id AND b.period BETWEEN ? AND ? ORDER BY b.period DESC LIMIT 1), 0),
+               COALESCE((SELECT b.value_end FROM company_period_ext b WHERE b.market_id = p.market_id AND b.company_id = p.company_id AND b.period BETWEEN ? AND ? ORDER BY b.period DESC LIMIT 1), 0) - COALESCE(SUM(x.value_skip), 0),
                (SELECT c.cap_end FROM company_period_ext c WHERE c.market_id = p.market_id AND c.company_id = p.company_id AND c.period BETWEEN ? AND ? ORDER BY c.period DESC LIMIT 1),
                ?
              FROM company_periods p
