@@ -127,8 +127,12 @@ const RETRY_MS = 60_000;
  * 続きはすぐ次のアラームで進める（結果は一度に計算したときと同じ）。計測: 1社1日 約0.6〜1.7ミリ秒（docs/MARKET_RANKING_REPORT.md 6章）
  */
 export const SYNC_STEP_BUDGET = 4;
-/** 小分けの途中は数回に1回だけ保存する（保存の書き込み行数を抑える。止まっても、保存した所から計算し直せば同じ結果） */
-const SYNC_SAVE_EVERY = 5;
+/**
+ * 小分けの途中は数回に1回だけ保存する（保存の書き込み行数を抑える。止まっても、保存した所から計算し直せば同じ結果）。
+ * 店の多い会社は 1 回の保存で会社ごとに 10 行以上になる。5 回ごと（20 社・日）では、本番の 6 社・175 店の市場で 1 社 1 日あたり約 3.4 行、
+ * 1,000 日まとめて進めた日は 0 時の計算だけで約 1.7 万行（無料枠の 17%）になるため、25 回ごと（100 社・日。計算し直しても 10 秒ほど）にした
+ */
+const SYNC_SAVE_EVERY = 25;
 /** 同期を進めている最中に来たアラームを、かけ直すまでの時間 */
 const ALARM_BUSY_RETRY_MS = 500;
 
@@ -195,6 +199,10 @@ export class MarketRoom extends DurableObject<Env> {
   private hasTable = false;
   /** 古い形（v1）から読んだ市場で、まだ新しい形に書き写していない */
   private fromV1 = false;
+  /** 保存に失敗して、メモリの中身が保存してあるものより進んでいる（次の要求の前に読み直す） */
+  private stale = false;
+  /** 処理している最中の要求の数（途中の要求が持っている市場を、読み直しで差し替えない） */
+  private inflight = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -219,6 +227,7 @@ export class MarketRoom extends DurableObject<Env> {
     this.market = null;
     this.meta = null;
     this.fromV1 = false;
+    this.stale = false;
     this.cids = new Map();
     this.dirtyCompanies.clear();
     this.forget();
@@ -470,6 +479,8 @@ export class MarketRoom extends DurableObject<Env> {
    */
   private save(extra?: () => void): void {
     if (!this.market || !this.meta || this.destroyed) return;
+    // 書けたら下ろす。途中で失敗したら（無料枠の上限など）立ったまま残り、次の要求の前に読み直す
+    this.stale = true;
     const m = this.market;
     if (this.fromV1) this.markAll();
     for (const c of m.companies) if (this.savedVersions.get(c.id) !== c.progress.stateVersion) this.dirtyCompanies.add(c.id);
@@ -505,6 +516,16 @@ export class MarketRoom extends DurableObject<Env> {
     this.fromV1 = false;
     for (const c of dirty) this.savedVersions.set(c.id, c.progress.stateVersion);
     this.dirtyCompanies.clear();
+    this.stale = false;
+  }
+
+  /**
+   * 保存に失敗した要求の中身を、メモリに残さない（保存してあるものを読み直す）。
+   * 残すと、保存していないのに次の要求に「もう済んでいる」と答え、Durable Object が休んだときに消える
+   * （無料枠の上限のとき。オーナーの報告 2026-12-23）。上限のあいだは読み直しも失敗し、その要求もエラーになる
+   */
+  private reloadIfStale(): void {
+    if (this.stale && this.inflight === 0 && !this.syncBusy && !this.destroyed) this.load();
   }
 
   // ───────────────────────── 古い形（v1: kv と chunks の表）から読む ─────────────────────────
@@ -526,6 +547,8 @@ export class MarketRoom extends DurableObject<Env> {
       this.save();
       log('info', 'market_storage_v2', { marketId: this.meta.marketId, rows: this.rowsWritten - w });
     } catch (e) {
+      // 読んだ中身は保存してあるものと同じ（形が古いだけ）なので、読み直さない
+      this.stale = false;
       log('warn', 'market_storage_v2_failed', { marketId: this.meta.marketId, error: String(e) });
     }
   }
@@ -783,8 +806,16 @@ export class MarketRoom extends DurableObject<Env> {
   private async destroy(): Promise<Response> {
     if (this.syncBusy) return json({ error: 'market_syncing', message: '0時の計算中です。少しあとでもう一度お試しください' }, 409);
     this.destroyed = true;
-    await this.ctx.storage.deleteAlarm();
-    await this.ctx.storage.deleteAll();
+    try {
+      await this.ctx.storage.deleteAlarm();
+      await this.ctx.storage.deleteAll();
+    } catch (e) {
+      // 消せなかった（無料枠の上限など）: 市場はまだあるので、使えるまま残す
+      this.destroyed = false;
+      this.stale = true;
+      throw e;
+    }
+    this.stale = false;
     this.forget();
     this.hasTable = false;
     this.market = null;
@@ -795,6 +826,7 @@ export class MarketRoom extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
+    this.reloadIfStale();
     if (!this.market || this.corrupt || this.destroyed) return;
     // 要求の処理で同期を進めている最中なら、少しあとにかけ直す（アラームは一度動くと消えるので、そのまま返すと続きが止まる）
     if (this.syncBusy) {
@@ -809,6 +841,16 @@ export class MarketRoom extends DurableObject<Env> {
   // ───────────────────────── HTTP（Worker からの内部呼び出し） ─────────────────────────
 
   override async fetch(req: Request): Promise<Response> {
+    this.reloadIfStale();
+    this.inflight++;
+    try {
+      return await this.handle(req);
+    } finally {
+      this.inflight--;
+    }
+  }
+
+  private async handle(req: Request): Promise<Response> {
     const url = new URL(req.url);
     if (url.pathname === '/internal/init' && req.method === 'POST') return this.init(await req.json());
     // 市場を消す（作った人だけ。Worker が確かめてから呼ぶ）。何度呼んでもよい

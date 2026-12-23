@@ -145,6 +145,25 @@ describe('育てた会社を別のコミュニティへ（判断 15・16）', ()
     const row = await env.DB.prepare('SELECT status FROM market_companies WHERE market_id = ? AND player_id = ?').bind(src.marketId, a.playerId).first<{ status: string }>();
     expect(row!.status).toBe('active');
   });
+
+  it('移す途中で止まった会社（元の市場から出たまま、どこにも入っていない）は、もう一度持っていける', async () => {
+    const a = await newPlayer('止まった人');
+    const src = await create(a, '途中の店', { periodDays: 30 });
+    await playDay(a, src.marketId);
+    const b = await newPlayer('受け取る人');
+    const dst = await create(b, '受け取る市場', { visibility: 'public' });
+    await setClock(src.marketId, 31, 9);
+    const mine = (await view(a, src.marketId)).body.mine!;
+    // 元の市場から出したところで止まる（無料枠の上限で、入れることも戻すこともできなかった）
+    const out = await env.MARKETS.get(env.MARKETS.idFromName(src.marketId)).fetch('https://market/internal/export', { method: 'POST', headers: { 'X-Jiro-Player-Id': a.playerId } });
+    expect(out.status).toBe(200);
+    await out.text();
+    expect((await view(a, src.marketId)).body.mine).toBeNull();
+    const j = await callJson('/api/v1/market/join', { token: a.token, body: { marketId: dst.marketId, bring: { marketId: src.marketId, companyId: mine.companyId } } });
+    expect(j.status, JSON.stringify(j.body)).toBe(200);
+    expect((await view(a, dst.marketId)).body.mine!.state.money).toBe(mine.state.money);
+    expect((await view(a, src.marketId)).body.myStatus).toBe('moved');
+  });
 });
 
 describe('引退と終わったあとの営業（判断 16）', () => {

@@ -31,6 +31,16 @@ export function rawJson(text: string, status = 200): Response {
 }
 
 /**
+ * Cloudflare の無料枠の 1 日の上限に達したときのエラーなら、いつ戻るかが分かる応答にする（それ以外は null）。
+ * 上限は UTC の 0 時 = 日本時間の朝 9 時に戻る。もとの文:
+ * 「Exceeded allowed rows written in Durable Objects free tier.」「Your account has exceeded D1's free tier daily row write limit. …」
+ */
+export function dailyLimitError(e: unknown): HttpError | null {
+  if (e instanceof HttpError || !/exceeded.*free tier/i.test(String((e as Error)?.message ?? e))) return null;
+  return new HttpError(503, 'daily_limit', 'サーバーの1日の利用上限に達しました。朝9時（日本時間）を過ぎると、また使えます');
+}
+
+/**
  * エラー応答。クライアント（apps/client/src/net/api.ts）は body.error をそのまま画面に出すので、
  * error には日本語のメッセージを入れ、機械可読な種別は code に入れる。
  */

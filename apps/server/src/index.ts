@@ -9,7 +9,7 @@ import { jstDateKey } from '@jiro/core';
 import { actMarketApi, checkpointApi, commitDayApi, contestMarketApi, stocksMarketApi, missileMarketApi, createMarketApi, creditBoxApi, creditMarketApi, deleteMarketApi, joinMarketApi, listMarketsApi, publicCommunitiesApi, retireCompanyApi, startDayApi, undergroundConnect, undergroundEnterApi, undergroundLeaveApi, updateMarketSettingsApi, viewMarketApi } from './api/market';
 import { requirePlayer } from './auth';
 import type { Env } from './env';
-import { allowedOrigins, corsHeaders, errorResponse, HttpError, withCors } from './http';
+import { allowedOrigins, corsHeaders, dailyLimitError, errorResponse, HttpError, withCors } from './http';
 import { HTTP_LIMITS, type KeyedLimiter } from './ratelimit';
 import { ensureSchema } from './schema';
 import { log } from './util';
@@ -209,6 +209,8 @@ export default {
       if (e instanceof HttpError) return withCors(errorResponse(e), cors);
       // 予期しないエラー。URL のクエリ（参加トークン）や Authorization はログに出さない
       log('error', 'unhandled', { method: req.method, path: new URL(req.url).pathname, error: String((e as Error)?.stack ?? e) });
+      const limited = dailyLimitError(e);
+      if (limited) return withCors(errorResponse(limited), cors);
       return withCors(errorResponse(new HttpError(500, 'internal_error', 'サーバーでエラーが発生しました')), cors);
     }
   },

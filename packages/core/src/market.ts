@@ -1531,6 +1531,7 @@ export function exportCompany(m: MarketState, ownerId: string, now: number): { o
 
 /** 移す先で受け取れなかった会社を、元の市場に戻す */
 export function restoreCompany(m: MarketState, ownerId: string): boolean {
+  if (playerCompany(m, ownerId)) return false;
   const c = m.companies.find((x) => x.kind === 'player' && x.ownerId === ownerId && x.status === 'moved');
   if (!c) return false;
   c.status = 'active';

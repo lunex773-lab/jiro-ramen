@@ -336,6 +336,8 @@ export function openMarketLobby(app: App, onBack: () => void): HTMLElement {
               open(c.api, c.auth, r.marketId);
             } catch (e) {
               status.textContent = errText(e);
+              // 作れたのに返事だけ届かなかったときに、もう 1 つ作ってしまわないように、一覧を読み直して見せる
+              void refreshList();
             } finally {
               busy(false, status.textContent ?? '');
             }

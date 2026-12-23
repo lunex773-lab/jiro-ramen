@@ -112,6 +112,37 @@ function parseSettings(v: unknown): Record<string, unknown> {
   return out;
 }
 
+/** 市場の行を D1 からまとめて消す（一時的に失敗したら、もう 1 回だけ） */
+async function deleteMarketRows(env: Env, marketId: string): Promise<void> {
+  const del = (table: string) => env.DB.prepare(`DELETE FROM ${table} WHERE market_id = ?`).bind(marketId);
+  const run = () =>
+    env.DB.batch([
+      del('rank_agg'),
+      del('company_period_ext'),
+      del('company_periods'),
+      del('sync_runs'),
+      del('market_companies'),
+      del('market_members'),
+      del('community_cities'),
+      del('communities'),
+      env.DB.prepare('DELETE FROM markets WHERE id = ?').bind(marketId),
+    ]);
+  await run().catch(run);
+}
+
+/**
+ * 作りかけの市場を片付ける。一覧（D1）の書き込みは、失敗と言われても書けていることがあるので、行を消せたときだけ本体を消す。
+ * 行を消せなければ本体を残す（一覧に出ても、ちゃんと開ける市場になる）。一覧に出ない本体は、開かれないので 0 時の計算もしない
+ */
+async function discardMarket(env: Env, player: AuthedPlayer, marketId: string, listed: boolean): Promise<void> {
+  try {
+    if (listed) await deleteMarketRows(env, marketId);
+    await stub(env, marketId).fetch('https://market/internal/destroy', { method: 'POST', headers: identity(player) });
+  } catch (e) {
+    log('warn', 'market_create_cleanup_failed', { marketId, error: String(e) });
+  }
+}
+
 /** POST /api/v1/market/create {name, companyName, settings?} → {marketId, code} */
 export async function createMarketApi(req: Request, env: Env, ctx: ExecutionContext, player: AuthedPlayer): Promise<Response> {
   const body = await readJson(req, MARKET_BODY_LIMIT);
@@ -128,59 +159,61 @@ export async function createMarketApi(req: Request, env: Env, ctx: ExecutionCont
     .first<{ n: number }>();
   if ((open?.n ?? 0) >= MAX_OPEN_MARKETS_PER_PLAYER) throw new HttpError(409, 'too_many_markets', `作れる市場は${MAX_OPEN_MARKETS_PER_PLAYER}つまでです`);
   await requireCompanySlot(env, player.id);
-  const marketId = crypto.randomUUID();
-  const now = Date.now();
-  let code = '';
+  // 市場の本体（Durable Object）を先に作り、できてから一覧（D1）に 1 回でまとめて書く。
+  // 前は一覧へ先に書いていたため、無料枠の上限で本体が作れないと、開けない市場だけが一覧に残っていた（オーナーの報告 2026-12-23）
   for (let attempt = 0; ; attempt++) {
-    code = randomRoomCode();
+    const marketId = crypto.randomUUID();
+    const code = randomRoomCode();
+    const now = Date.now();
+    let listed = false;
     try {
+      const init = await stub(env, marketId).fetch('https://market/internal/init', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ marketId, code, name, ownerId: player.id, companyName, settings }),
+      });
+      if (!init.ok) {
+        log('error', 'market_init_failed', { marketId, status: init.status });
+        throw new HttpError(503, 'market_unavailable', '市場を作成できませんでした。時間をおいて再度お試しください');
+      }
+      const out = (await init.json()) as { companyId?: string | null; settings?: Record<string, unknown> };
+      const st = out.settings ?? {};
+      listed = true;
       await env.DB.batch([
         env.DB.prepare("INSERT INTO markets (id, code, owner_id, name, created_at, status) VALUES (?, ?, ?, ?, ?, 'open')").bind(marketId, code, player.id, name, now),
         env.DB.prepare('INSERT INTO market_members (market_id, player_id, joined_at) VALUES (?, ?, ?)').bind(marketId, player.id, now),
+        env.DB.prepare(
+          'INSERT INTO communities (market_id, description, visibility, entry, ai_fill, max_companies, period_days, starts_at, ends_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        ).bind(
+          marketId,
+          typeof st.description === 'string' ? st.description : '',
+          st.visibility === 'public' ? 'public' : 'invite',
+          st.entry === 'fresh' ? 'fresh' : 'grown',
+          st.aiFill === false ? 0 : 1,
+          typeof st.maxCompanies === 'number' ? st.maxCompanies : BALANCE.market.maxCompanies,
+          typeof st.periodDays === 'number' ? st.periodDays : null,
+          typeof st.startsAt === 'number' ? st.startsAt : now,
+          typeof st.endsAt === 'number' ? st.endsAt : null,
+        ),
+        ...(typeof st.cityCode === 'string' ? [env.DB.prepare('INSERT INTO community_cities (market_id, city_code) VALUES (?, ?)').bind(marketId, st.cityCode)] : []),
+        env.DB.prepare("INSERT INTO market_companies (market_id, company_id, player_id, name, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?)").bind(
+          marketId,
+          out.companyId ?? 'c1',
+          player.id,
+          companyName,
+          now,
+          now,
+        ),
       ]);
-      break;
+      ctx.waitUntil(audit(env.DB, { kind: 'market_create', playerId: player.id, detail: { marketId } }));
+      return json({ marketId, code, name }, 201);
     } catch (e) {
+      await discardMarket(env, player, marketId, listed);
+      // 招待コードがほかの市場と重なったときは、別のコードで作り直す
       if (attempt < 5 && /UNIQUE/i.test(String(e))) continue;
       throw e;
     }
   }
-  const init = await stub(env, marketId).fetch('https://market/internal/init', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ marketId, code, name, ownerId: player.id, companyName, settings }),
-  });
-  if (!init.ok) {
-    log('error', 'market_init_failed', { marketId, status: init.status });
-    throw new HttpError(503, 'market_unavailable', '市場を作成できませんでした。時間をおいて再度お試しください');
-  }
-  const out = (await init.json()) as { companyId?: string | null; settings?: Record<string, unknown> };
-  const st = out.settings ?? {};
-  await env.DB.batch([
-    env.DB.prepare(
-      'INSERT OR REPLACE INTO communities (market_id, description, visibility, entry, ai_fill, max_companies, period_days, starts_at, ends_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    ).bind(
-      marketId,
-      typeof st.description === 'string' ? st.description : '',
-      st.visibility === 'public' ? 'public' : 'invite',
-      st.entry === 'fresh' ? 'fresh' : 'grown',
-      st.aiFill === false ? 0 : 1,
-      typeof st.maxCompanies === 'number' ? st.maxCompanies : BALANCE.market.maxCompanies,
-      typeof st.periodDays === 'number' ? st.periodDays : null,
-      typeof st.startsAt === 'number' ? st.startsAt : now,
-      typeof st.endsAt === 'number' ? st.endsAt : null,
-    ),
-    ...(typeof st.cityCode === 'string' ? [env.DB.prepare('INSERT OR REPLACE INTO community_cities (market_id, city_code) VALUES (?, ?)').bind(marketId, st.cityCode)] : []),
-    env.DB.prepare("INSERT OR IGNORE INTO market_companies (market_id, company_id, player_id, name, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?)").bind(
-      marketId,
-      out.companyId ?? 'c1',
-      player.id,
-      companyName,
-      now,
-      now,
-    ),
-  ]);
-  ctx.waitUntil(audit(env.DB, { kind: 'market_create', playerId: player.id, detail: { marketId } }));
-  return json({ marketId, code, name }, 201);
 }
 
 interface CommunityRow {
@@ -227,6 +260,8 @@ export async function joinMarketApi(req: Request, env: Env, ctx: ExecutionContex
   const bring = isObj(body.bring) ? body.bring : null;
   let b: Record<string, unknown>;
   let companyName: string;
+  // 一覧（D1）に書くもの。元の市場の「移った」と新しい市場の行は、必ずいっしょに書く
+  const stmts: D1PreparedStatement[] = [];
   if (bring) {
     if (m.entry === 'fresh') throw new HttpError(409, 'fresh_only', 'この市場は新規の企業だけが参加できます');
     if (typeof bring.marketId !== 'string' || !isUuid(bring.marketId) || typeof bring.companyId !== 'string') throw new HttpError(400, 'bad_request', '持っていく会社の指定が不正です');
@@ -235,7 +270,12 @@ export async function joinMarketApi(req: Request, env: Env, ctx: ExecutionContex
       .first<{ name: string }>();
     if (!own) throw new HttpError(404, 'company_not_found', '持っていける会社が見つかりません');
     // 元の市場から出す（終わった市場だけ）→ 新しい市場に入れる。入れられなければ元に戻す
-    const ex = await readBody(await stub(env, bring.marketId).fetch('https://market/internal/export', { method: 'POST', headers: identity(player) }));
+    const from = stub(env, bring.marketId);
+    const post = (path: string) => from.fetch(`https://market/internal/${path}`, { method: 'POST', headers: identity(player) });
+    let out = await post('export');
+    // 前に移そうとして途中で止まった会社（元の市場では「移った」のに、まだどこにも入っていない）は、戻してからやり直す
+    if (out.status === 409 && (await readBody(await post('restore'))).ok === true) out = await post('export');
+    const ex = await readBody(out);
     try {
       b = await readBody(
         await stub(env, m.id).fetch('https://market/internal/import', {
@@ -245,11 +285,12 @@ export async function joinMarketApi(req: Request, env: Env, ctx: ExecutionContex
         }),
       );
     } catch (e) {
-      await stub(env, bring.marketId).fetch('https://market/internal/restore', { method: 'POST', headers: identity(player) });
+      // 戻せなくても（無料枠の上限など）、もう一度持っていこうとしたときに上で戻る
+      await post('restore').catch((x: unknown) => log('warn', 'market_restore_failed', { marketId: bring.marketId, error: String(x) }));
       throw e;
     }
     companyName = own.name;
-    await env.DB.prepare("UPDATE market_companies SET status = 'moved', updated_at = ? WHERE market_id = ? AND company_id = ?").bind(now, bring.marketId, bring.companyId).run();
+    stmts.push(env.DB.prepare("UPDATE market_companies SET status = 'moved', updated_at = ? WHERE market_id = ? AND company_id = ?").bind(now, bring.marketId, bring.companyId));
   } else {
     companyName = cleanName(body.companyName) ?? '';
     if (!companyName) throw new HttpError(400, 'invalid_name', '会社（店）の名前は1〜20文字で入力してください');
@@ -265,7 +306,7 @@ export async function joinMarketApi(req: Request, env: Env, ctx: ExecutionContex
     );
   }
   const companyId = typeof b.companyId === 'string' ? b.companyId : null;
-  const stmts = [env.DB.prepare('INSERT OR IGNORE INTO market_members (market_id, player_id, joined_at) VALUES (?, ?, ?)').bind(m.id, player.id, now)];
+  stmts.push(env.DB.prepare('INSERT OR IGNORE INTO market_members (market_id, player_id, joined_at) VALUES (?, ?, ?)').bind(m.id, player.id, now));
   if (companyId) {
     stmts.push(
       env.DB.prepare("INSERT OR IGNORE INTO market_companies (market_id, company_id, player_id, name, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?)").bind(
@@ -278,7 +319,8 @@ export async function joinMarketApi(req: Request, env: Env, ctx: ExecutionContex
       ),
     );
   }
-  await env.DB.batch(stmts);
+  // 会社はもう市場に入っているので、一覧に書けなければもう 1 回だけ書く（同じ行は二重に入らない）
+  await env.DB.batch(stmts).catch(() => env.DB.batch(stmts));
   ctx.waitUntil(audit(env.DB, { kind: 'market_join', playerId: player.id, detail: { marketId: m.id, brought: bring ? bring.marketId : null } }));
   return json({ marketId: m.id, companyId });
 }
@@ -338,18 +380,7 @@ export async function deleteMarketApi(env: Env, ctx: ExecutionContext, player: A
   if (m.owner_id !== player.id) throw new HttpError(403, 'not_owner', '市場を作った人だけが消せます');
   const others = await env.DB.prepare('SELECT COUNT(*) AS n FROM market_companies WHERE market_id = ? AND player_id != ?').bind(marketId, player.id).first<{ n: number }>();
   await readBody(await stub(env, marketId).fetch('https://market/internal/destroy', { method: 'POST', headers: identity(player) }));
-  const del = (table: string) => env.DB.prepare(`DELETE FROM ${table} WHERE market_id = ?`).bind(marketId);
-  await env.DB.batch([
-    del('rank_agg'),
-    del('company_period_ext'),
-    del('company_periods'),
-    del('sync_runs'),
-    del('market_companies'),
-    del('market_members'),
-    del('community_cities'),
-    del('communities'),
-    env.DB.prepare('DELETE FROM markets WHERE id = ?').bind(marketId),
-  ]);
+  await deleteMarketRows(env, marketId);
   ctx.waitUntil(audit(env.DB, { kind: 'market_delete', playerId: player.id, detail: { marketId, name: m.name, otherCompanies: others?.n ?? 0 } }));
   return json({ ok: true });
 }
