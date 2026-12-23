@@ -2,7 +2,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FilePlayer, SEAM, chunkAt, type FileTrack } from '../src/audio/bgm/file-track';
-import { GAMBIT, type Composer } from '../src/audio/bgm/tracks';
+import { GAMBIT, GREEN_FELT, type Composer } from '../src/audio/bgm/tracks';
 
 interface Started {
   url: string;
@@ -177,6 +177,25 @@ describe('MILLIONTH SECOND GAMBIT', () => {
   });
   it('1 本 500KB まで・全部で 5MB まで', () => {
     const dir = new URL('../src/assets/bgm/gambit/', import.meta.url);
+    const sizes = readdirSync(dir).map((f) => readFileSync(new URL(f, dir)).length);
+    expect(Math.max(...sizes)).toBeLessThan(500_000);
+    expect(sizes.reduce((a, b) => a + b, 0)).toBeLessThan(5_000_000);
+  });
+});
+
+describe('UNDER THE GREEN FELT（ニム零式の曲）', () => {
+  it('11 本で 175 秒。頭に戻るのは最後のファイルの余韻の間で、6 秒ごとの一打（160 BPM の 16 拍）にそろう', () => {
+    expect(GREEN_FELT.urls).toHaveLength(11);
+    expect(GREEN_FELT.urls.every((u, i) => u.includes(String(i).padStart(2, '0')) && u !== GAMBIT.urls[i])).toBe(true);
+    expect(Math.ceil(GREEN_FELT.seconds / GREEN_FELT.chunk)).toBe(11);
+    expect(GREEN_FELT.loopAt).toBeGreaterThan(160);
+    expect(GREEN_FELT.loopAt).toBeLessThan(GREEN_FELT.seconds);
+    expect(GREEN_FELT.loopAt % 6).toBe(0);
+    expect(GREEN_FELT.loopAt / (60 / 160)).toBeCloseTo(448, 9);
+    expect(chunkAt(GREEN_FELT, 11)).toEqual({ i: 0, at: 168 });
+  });
+  it('1 本 500KB まで・全部で 5MB まで', () => {
+    const dir = new URL('../src/assets/bgm/greenfelt/', import.meta.url);
     const sizes = readdirSync(dir).map((f) => readFileSync(new URL(f, dir)).length);
     expect(Math.max(...sizes)).toBeLessThan(500_000);
     expect(sizes.reduce((a, b) => a + b, 0)).toBeLessThan(5_000_000);

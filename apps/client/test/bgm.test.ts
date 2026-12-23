@@ -80,13 +80,13 @@ describe('曲の選び方（オーナーの判断 2026-12-02）', () => {
   it('SELECTION POKER に座ったら（観戦も）オーナーが作った曲', () => {
     expect(bgmSpaceFor('grand', 'selection')).toBe('gambit');
   });
-  it('ニム零式に座ったら（観戦も）専用の曲', () => {
+  it('ニム零式に座ったら（観戦も）オーナーが作った曲', () => {
     expect(bgmSpaceFor('grand', 'nimzero')).toBe('nim');
   });
   it('14 の空間すべてに別の曲がある', () => {
     const titles = Object.values(TRACKS).map((t) => t.title);
     expect(new Set(titles).size).toBe(14);
-    expect(titles).toEqual(['CASINO LOUNGE', 'THE SELECTION', 'BLACKJACK', 'POKER ROOM', 'MAHJONG ROOM', 'SLOT FLOOR', 'GRAND CASINO', 'ROULETTE TANGO', 'BACCARAT BOSSA', 'SIC BO SHANGHAI', 'CRAPS VEGAS FUNK', 'VIP MIDNIGHT TRIO', 'MILLIONTH SECOND GAMBIT', 'NIM ZERO']);
+    expect(titles).toEqual(['CASINO LOUNGE', 'THE SELECTION', 'BLACKJACK', 'POKER ROOM', 'MAHJONG ROOM', 'SLOT FLOOR', 'GRAND CASINO', 'ROULETTE TANGO', 'BACCARAT BOSSA', 'SIC BO SHANGHAI', 'CRAPS VEGAS FUNK', 'VIP MIDNIGHT TRIO', 'MILLIONTH SECOND GAMBIT', 'UNDER THE GREEN FELT']);
   });
 });
 

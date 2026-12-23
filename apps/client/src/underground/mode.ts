@@ -1736,6 +1736,7 @@ export class UndergroundMode {
     } else if (this.cardFor !== tbl.id) {
       this.cardFor = tbl.id;
       if (tbl.game === 'selection') this.bgm.prepare('gambit');
+      if (tbl.game === 'nimzero') this.bgm.prepare('nim');
       const info = tableInfo(tbl);
       this.card.replaceChildren(
         h('div', { class: 'ug-card-title' }, info.title),

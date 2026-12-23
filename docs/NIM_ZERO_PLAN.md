@@ -14,7 +14,7 @@
 | 席を立った・切断 30 秒で戻らない人 | 残りのラウンドも**参加費を払って自動 FOLD**（カードを出す番なら自動で 1 枚）。途中で戻れば続きから |
 | 順番 | 1 ラウンド目の最初の人を抽選し、次のラウンドから時計回りに 1 人ずつ移る。賭け金もカードも同じ人から（FOLD していれば次の残っている人から） |
 | シャッフルの検証 | 伏せた札は明かさない。40 枚それぞれの封印（ハッシュ）を配る前に決め、終わったあとに、場に出た札と自分の手札だけを照合できる |
-| BGM | オーナーがあとで曲を送る。届くまでは作った曲を流す |
+| BGM | オーナーが作った「Under the Green Felt」（2026-12-23 に届いた）。読めないときだけ、作った曲「NIM ZERO」を流す |
 
 ## 2. 設計書の矛盾・今の仕組みとの食い違いと、合わせ方
 
@@ -97,7 +97,7 @@
 |---|---|
 | 1. 決まり（core）と単体テスト | 済み。`packages/core/src/underground/nim.ts`・`sha256.ts` |
 | 2. サーバー（席・締め・払い・切断・観戦・記録）と試験 | 済み。`apps/server/src/ug-casino.ts`・`underground.ts`・`market.ts`・`migrations/0010_nim.sql` |
-| 3. 画面・3D の台・音・BGM・観戦・戦績 | 済み。`apps/client/src/underground/nim-ui.ts`・`nim-logic.ts`・`nim-corner.ts`。曲は作った「NIM ZERO」（オーナーの曲が届いたら替える） |
+| 3. 画面・3D の台・音・BGM・観戦・戦績 | 済み。`apps/client/src/underground/nim-ui.ts`・`nim-logic.ts`・`nim-corner.ts`。曲はオーナーの「Under the Green Felt」（`apps/client/src/assets/bgm/greenfelt`） |
 | 4. 全試験・E2E・公開・本番の確認 | 試験は通した。公開と本番の確認の結果は 5 章 |
 
 ### 4-1. 試験で見つけて直したもの

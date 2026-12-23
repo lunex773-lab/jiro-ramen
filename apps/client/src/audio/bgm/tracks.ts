@@ -17,9 +17,10 @@
 //   CRAPS VEGAS FUNK 金管のセクション・ワウのカッティング・クラビネット・エレキベース（指弾きとスラップ）・ドラム（地下2階のクラップス。統合カジノ G8）104 BPM・E。
 //                  サイコロを投げてから止まるまでは盛り上げた版（setEnergy 1）。止まったら「ジャン！」と決めて、ふだんに戻る
 //   VIP MIDNIGHT TRIO 深夜のジャズ・ピアノトリオ（ピアノ・ウッドベース・ブラシのドラム）とミュートのトランペット（VIP の部屋。統合カジノ G9）76 BPM・D♭
-//   NIM ZERO       時計の針・低いピアノの分散和音・弦の刻み・低いシンセ（地下2階のニム零式。2026-12-23。オーナーの曲が届くまで）92 BPM・F♯ マイナー。
+//   NIM ZERO       時計の針・低いピアノの分散和音・弦の刻み・低いシンセ（地下2階のニム零式。2026-12-23。オーナーの曲が読めないときの替わり）92 BPM・F♯ マイナー。
 //                  合計が 8 以上になった番と決着の間は張りつめた版（setEnergy 1。心臓の低い打撃と、弦の速い刻み）
 //   MILLIONTH SECOND GAMBIT オーナーが作った曲（音声ファイル。SELECTION POKER の台。2026-12-22）150 BPM。合成ではなく file-track.ts が流す
+//   UNDER THE GREEN FELT オーナーが作った曲（音声ファイル。ニム零式の台。2026-12-23）160 BPM。同じく file-track.ts が流す
 
 import { FilePlayer, type FileTrack } from './file-track';
 import {
@@ -2246,7 +2247,7 @@ class Midnight extends Bars {
   }
 }
 
-// ───────────── NIM ZERO（2026-12-23・ニム零式。オーナーの曲が届いたら差し替える） ─────────────
+// ───────────── NIM ZERO（2026-12-23・ニム零式。オーナーの曲 UNDER THE GREEN FELT が読めないときに流す） ─────────────
 //
 // 頭脳戦の曲: 止まらない時計の針と、低いピアノの 3＋3＋2 の分散和音。弦と鐘は、数字が 1 つずつ増えるように音階を上がっていく。92 BPM・F♯ マイナー。16 小節（A A' B A''）。
 // 張りつめた版（合計 8 以上・決着の間）: 心臓のような 2 打の低い打撃、弦の 8 分の刻み、低いシンセの連打が、次の小節から重なる
@@ -2360,6 +2361,17 @@ export const GAMBIT: FileTrack = {
   seconds: 175.25,
 };
 
+/** ニム零式の曲（オーナーが作った曲。2026-12-23）: 160 BPM・2 分 55 秒。6 秒（16 拍）ごとの大きな一打が 162 秒で終わるので、次の一打が来る 168 秒（448 拍）で、余韻に重ねて頭に戻る */
+export const GREEN_FELT: FileTrack = {
+  urls: Object.entries(import.meta.glob<string>('../../assets/bgm/greenfelt/*.mp3', { eager: true, query: '?url', import: 'default' }))
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([, url]) => url),
+  chunk: 16,
+  pad: 0.1,
+  loopAt: 168,
+  seconds: 175.5,
+};
+
 export interface TrackDef {
   /** 設計書の曲名 */
   title: string;
@@ -2384,5 +2396,5 @@ export const TRACKS: Record<BgmSpace, TrackDef> = {
   craps: { title: 'CRAPS VEGAS FUNK', make: (e, t) => new Funk(e, t), level: 0.51 },
   vip: { title: 'VIP MIDNIGHT TRIO', make: (e, t) => new Midnight(e, t), level: 0.85 },
   gambit: { title: 'MILLIONTH SECOND GAMBIT', make: (e, t) => new FilePlayer(e.ctx, e.raw, GAMBIT, t, (at) => new Selection(e, at)), level: 0.98, file: { track: GAMBIT, level: 1 } },
-  nim: { title: 'NIM ZERO', make: (e, t) => new NimZero(e, t), level: 0.71 },
+  nim: { title: 'UNDER THE GREEN FELT', make: (e, t) => new FilePlayer(e.ctx, e.raw, GREEN_FELT, t, (at) => new NimZero(e, at)), level: 0.71, file: { track: GREEN_FELT, level: 1.02 } },
 };
