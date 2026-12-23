@@ -2384,5 +2384,5 @@ export const TRACKS: Record<BgmSpace, TrackDef> = {
   craps: { title: 'CRAPS VEGAS FUNK', make: (e, t) => new Funk(e, t), level: 0.51 },
   vip: { title: 'VIP MIDNIGHT TRIO', make: (e, t) => new Midnight(e, t), level: 0.85 },
   gambit: { title: 'MILLIONTH SECOND GAMBIT', make: (e, t) => new FilePlayer(e.ctx, e.raw, GAMBIT, t, (at) => new Selection(e, at)), level: 0.98, file: { track: GAMBIT, level: 1 } },
-  nim: { title: 'NIM ZERO', make: (e, t) => new NimZero(e, t), level: 0.9 },
+  nim: { title: 'NIM ZERO', make: (e, t) => new NimZero(e, t), level: 0.71 },
 };

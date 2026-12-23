@@ -223,6 +223,29 @@ import {
   type Action,
   type GameState,
   type MarketState,
+  NZ,
+  NZ_CHARGE,
+  nzAgain,
+  nzBet,
+  nzCharged,
+  nzCharges,
+  nzGameRecord,
+  nzGameView,
+  nzKey,
+  nzMarketLimits,
+  nzNewTable,
+  nzPayoutsDone,
+  nzPlay,
+  nzPrepReady,
+  nzPrepared,
+  nzRoundResults,
+  nzSit,
+  nzStand,
+  nzTick,
+  nzView,
+  type NzAct,
+  type NzAction,
+  type NzTable,
 } from '@jiro/core';
 
 import { computeRanking, type RankAggRow, type RankBoard, type RankMetric } from '../../server/src/ranking';
@@ -5715,4 +5738,359 @@ test('16 人の地下（統合カジノ G10）: 地下1階に自分と 15 人が
   expect(sent).toBeGreaterThan(8);
   expect(errors).toEqual([]);
   if (timer) clearInterval(timer);
+});
+
+test('ニム零式（2026-12-23）: 高級カジノの黒と金の 4 人卓。観戦・参加の確認・抽選・賭け・ツケ・賭け金の確定・札の提出・分配・途中で席を立って戻る・3 ラウンドの総合結果・戦績まで通る', async ({ page }) => {
+  test.setTimeout(240_000);
+  page.setDefaultTimeout(30_000);
+  const mock = mockMarket(page);
+  await mock.install();
+  const M = 1_000_000;
+  let t: NzTable = nzNewTable('gnz1');
+  // 決まった乱数（配る札を同じにする）
+  let seed = 41;
+  const rand = (n: number) => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return Math.floor((seed / 4294967296) * n);
+  };
+  let match = 0;
+  // 台の時計。待ち時間を飛ばした分だけ進める（端末には、この時計での「今」が届く）
+  let skew = 0;
+  const clock = () => Date.now() + skew;
+  let watching = 1;
+  const sent: NzAction[] = [];
+  const watch: boolean[] = [];
+  const asked: string[] = [];
+  const charges: number[] = [];
+  let stat: CasinoStatRow | null = null;
+  let recorded = 0;
+  let push: ((m: unknown) => void) | null = null;
+  const c = () => playerCompany(mock.market!, 'u1')!;
+  const view = () => push?.({ t: 'table', view: nzView(t, 'u1', clock(), watching) });
+  // 手札は決めておく（席の順）。1 ラウンド目は、最初の人が自分
+  const HANDS: Record<number, number[][]> = {
+    1: [[1, 3, 0, 2], [3, 1, 2, 2], [2, 2, 1, 0], [3, 0, 3, 1]],
+    2: [[2, 3, 1, 1], [3, 3, 1, 0], [2, 2, 2, 0], [3, 0, 1, 1]],
+    3: [[0, 0, 1, 2], [3, 3, 3, 1], [3, 2, 1, 0], [3, 2, 1, 1]],
+  };
+  // サーバー（ug-casino.ts の nzPrep・nzClose・精算）と同じ順番: 払い → 4 人の上限を調べて配る → 締めたら全員分を 1 回で引く
+  const after = () => {
+    for (const m of [...t.payouts]) {
+      if (m.pid === 'u1') casinoMoney(mock.market!, 'u1', m.amount, m.key, m.memo, mock.now());
+      nzPayoutsDone(t, [m.key]);
+      push?.({ t: 'money', money: c().state.money });
+    }
+    if (nzPrepReady(t)) {
+      const own = nzMarketLimits(mock.market!, ['u1'], mock.now());
+      if (t.round === 1) t.lead = t.first = 0;
+      nzPrepared(t, t.seats.map((s) => own.find((r) => r.pid === s!.pid) ?? { pid: s!.pid, limit: 900 * M, cash: 900 * M }), clock(), rand);
+      HANDS[t.round]!.forEach((h, i) => (t.seats[i]!.hand = t.seats[i]!.hand.map((x, k) => ({ p: x.p, v: h[k]! }))));
+    }
+    if (t.phase === 'closing' && !t.charged) {
+      const rows = nzCharges(t);
+      const own = spMarketCharge(mock.market!, nzKey(t), rows.filter((x) => x.pid === 'u1').map((x) => ({ ownerId: x.pid, amount: x.amount })), mock.now(), NZ_CHARGE);
+      charges.push(rows.find((x) => x.pid === 'u1')?.amount ?? 0);
+      nzCharged(t, rows.map((x) => own.rows.find((r) => r.pid === x.pid) ?? { pid: x.pid, paid: x.amount, owed: 0, money: 0 }), clock());
+      push?.({ t: 'money', money: c().state.money });
+    }
+    if (t.rounds.length > recorded) {
+      recorded = t.rounds.length;
+      const mine = nzRoundResults(t).find((x) => x.pid === 'u1');
+      if (mine) csRecord((stat ??= csNewRow('u1', '大富豪亭', clock())), { pid: 'u1', name: '大富豪亭', game: 'nimzero', table: 'gnz1', net: mine.net, n: 1, at: clock(), nz: mine.nz });
+    }
+    view();
+  };
+  /** 待ち時間を飛ばして 1 つ進める */
+  const next = () => {
+    skew += Math.max(0, t.deadline - clock()) + 1;
+    nzTick(t, clock(), rand, () => `m${++match}`);
+    after();
+  };
+  const until = (p: NzTable['phase']) => {
+    for (let i = 0; i < 40 && t.phase !== p; i++) next();
+    expect(t.phase).toBe(p);
+  };
+  /** ほかの人の操作（番の人が、その席の人であることも確かめる） */
+  const bet = (pid: string, a: NzAct, to?: number) => {
+    expect(nzBet(t, pid, a, to, t.seq, clock()), `${pid} ${a}`).toBeNull();
+    after();
+  };
+  const play = (pid: string, v: number) => {
+    const s = t.seats[t.turn]!;
+    expect(s.pid).toBe(pid);
+    expect(nzPlay(t, pid, s.hand.find((x) => x.v === v)!.p, t.seq, clock())).toBeNull();
+    after();
+  };
+  await page.routeWebSocket(/\/underground\/ws/, (ws) => {
+    push = (m) => ws.send(JSON.stringify(m));
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw)) as { t: string; table?: string; q?: string; round?: number };
+      if (m.t === 'hello') {
+        ws.send(JSON.stringify({ t: 'welcome', you: 'u1', name: '大富豪亭', spawn: { x: 0, z: -3.8, yaw: 0 }, members: [{ pid: 'u1', name: '大富豪亭', x: 0, z: -3.8, yaw: 0, mv: false, g: null, gs: 0 }] }));
+        view();
+      }
+      if (m.t === 'menu') {
+        asked.push(m.q!);
+        if (m.q === 'me') ws.send(JSON.stringify({ t: 'menu', q: 'me', me: stat ? csMe(stat, clock()) : null }));
+        if (m.q === 'nzhist') {
+          const g = nzGameRecord(t, Date.now());
+          ws.send(JSON.stringify({ t: 'menu', q: 'nzhist', games: g ? [nzGameView(g, 'u1')] : [] }));
+        }
+      }
+      if (m.t === 'table' && m.table === 'gnz1') {
+        const o = m as unknown as { rid: string; op: { k: string; action?: NzAction } };
+        const res = (r: Record<string, unknown>) => ws.send(JSON.stringify({ t: 'res', rid: o.rid, ...r }));
+        const done = (bad: string | null) => {
+          if (bad) return res({ ok: false, reason: bad });
+          after();
+          return res({ ok: true });
+        };
+        if (o.op.k === 'sit') {
+          const l = spMarketLimit(mock.market!, 'u1', mock.now());
+          const r = l.ok ? nzSit(t, 'u1', '大富豪亭', l.limit, clock()) : { error: l.reason };
+          if ('error' in r) return done(r.error);
+          view();
+          return res({ ok: true, seat: r.seat });
+        }
+        if (o.op.k === 'leave') {
+          nzStand(t, 'u1', clock());
+          return done(null);
+        }
+        const a = o.op.action!;
+        if (a.k === 'watch') {
+          watch.push(a.on);
+          watching = a.on ? 2 : 1;
+          view();
+          return res({ ok: true });
+        }
+        sent.push(a);
+        if (a.k === 'bet') return done(nzBet(t, 'u1', a.a, a.a === 'raise' ? a.to : undefined, a.seq, clock()));
+        if (a.k === 'play') return done(nzPlay(t, 'u1', a.p, a.seq, clock()));
+        if (a.k === 'again') return done(nzAgain(t, 'u1', a.on, 900 * M, clock()));
+      }
+      if (m.t === 'leave') {
+        ws.close();
+        setTimeout(() => ugLeaveCore(mock.market!, playerCompany(mock.market!, 'u1')!.id), 400);
+      }
+    });
+  });
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('大富豪亭');
+  await lobby.locator('[data-create-market]').click();
+  await page.locator('.screen.market [data-market-play]').click();
+  await expect(page.locator('.hud-top')).toBeVisible();
+  type App = { host: { state: GameState; speed: number; tick(dt: number): void; act(a: Action): Promise<{ ok: boolean }> }; debugFace(id: string): boolean; ug: { pos: { x: number; z: number }; area: string | null } | null; controls: { yaw: number; pitch: number } };
+  await page.evaluate(async () => {
+    const h = (window as unknown as { __jiro: App }).__jiro.host;
+    await h.act({ type: 'openShop' });
+    h.speed = 3;
+    for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
+  });
+  await expect.poll(() => mock.commits.length).toBe(1);
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('elevator'))).toBe(true);
+  await page.locator('.act[aria-label^="エレベーターに乗る"]').click();
+  const ug = page.locator('[data-underground]');
+  await expect(ug).toBeVisible();
+  await expect(ug.locator('.ug-fade')).toBeHidden();
+  c().state.money = 60 * M;
+  const lot = c().state.inventory.find((l) => l.qty > 0)!;
+  c().state.inventory.push({ ...lot, id: 'e2e-lot', qty: 1000, unitCost: 40_000 });
+  push!({ t: 'money', money: c().state.money });
+  await expect(ug.locator('[data-ug-money]')).toHaveText('¥60,000,000');
+  const goTo = async (x: number, z: number, yaw: number, pitch: number) => {
+    await page.evaluate(
+      ([x, z, yaw, pitch]) => {
+        const a = (window as unknown as { __jiro: App }).__jiro;
+        a.ug!.pos = { x, z };
+        a.controls.yaw = yaw;
+        a.controls.pitch = pitch;
+      },
+      [x, z, yaw, pitch] as const,
+    );
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.area)).toBe('grand');
+    await page.waitForTimeout(900);
+  };
+  const gnz = UG_MAP.tables.find((x) => x.id === 'gnz1')!;
+  expect(gnz.game).toBe('nimzero');
+
+  // 4 人が先に対局している台に近づく
+  ['u5', 'u6', 'u7', 'u8'].forEach((p, i) => nzSit(t, p, ['ラーメン大王', '麺屋こってり', '豚骨の星', '味噌一番'][i]!, 900 * M, clock()));
+  next();
+  until('bet');
+  for (let i = 0; i < 4; i++) bet(t.seats[t.turn]!.pid, i === 0 ? 'raise' : 'call', i === 0 ? 40 * M : undefined);
+  expect(t.phase as string).toBe('play');
+  await goTo(gnz.pos.x + 0.2, gnz.pos.z - 2.3, 0, -0.42);
+  await shot(page, 'nz-1-table-3d');
+  await expect(ug.locator('.ug-card')).toContainText('ニム零式');
+  await goTo(gnz.seats[0]!.x, gnz.seats[0]!.z - 0.3, 0, -0.4);
+  await page.locator('.ug-act[aria-label="参加"]').click();
+  const dlg = page.locator('[data-nz-dialog]');
+  await expect(dlg).toBeVisible();
+  await expect(dlg.locator('[data-nz-join]')).toBeDisabled();
+  await dlg.locator('[data-nz-watch]').click();
+  // 観戦: 操作はなく、手札は届かない。対局の曲が鳴る
+  const nz = page.locator('[data-nz-panel]');
+  await expect(nz.locator('[data-nz-watching]')).toBeVisible();
+  await expect.poll(() => watch).toEqual([true]);
+  await expect(nz.locator('[data-nz-watchers]')).toHaveText('観戦 2 人');
+  await expect(nz.locator('[data-nz-hand], [data-nz-submit], [data-nz-betbox]')).toHaveCount(0);
+  await expect(ug).toHaveAttribute('data-bgm', 'nim');
+  await expect(ug).toHaveAttribute('data-bgm-playing', 'nim');
+  await nz.locator('[data-nz-close]').click();
+  await expect(nz).toHaveCount(0);
+  await expect.poll(() => watch).toEqual([true, false]);
+  await expect(ug).toHaveAttribute('data-bgm', 'grand');
+
+  // 空いた台に座る → 4 人そろって自動で始まる。参加費は、賭け金の確定までは引かれない
+  t = nzNewTable('gnz1');
+  match = 100;
+  recorded = 0;
+  view();
+  await page.locator('.ug-act[aria-label="参加"]').click();
+  await expect(dlg).toContainText('払えなければ破産します');
+  await dlg.locator('[data-nz-join]').click();
+  await expect(nz).toBeVisible();
+  await expect(nz.locator('[data-nz-back]')).toHaveCount(0);
+  expect(t.seats[0]?.pid).toBe('u1');
+  ['u2', 'u3', 'u4'].forEach((p, i) => nzSit(t, p, ['ラーメン大王', '麺屋こってり', '豚骨の星'][i]!, 900 * M, clock()));
+  view();
+  next();
+  expect(t.phase as string).toBe('deal');
+  await expect(nz.locator('[data-nz-card]')).toHaveCount(4);
+  expect(c().state.money).toBe(60 * M);
+  await shot(page, 'nz-2-deal');
+  next();
+  /** 確かめたあと、もう一度押す（描画が重くて確かめの時間〔6 秒〕を過ぎたら、もう一度はじめから） */
+  const again = (sel: string, ok: () => boolean) =>
+    expect(async () => {
+      await page.waitForTimeout(400);
+      if (!ok()) await nz.locator(sel).click({ timeout: 5000 });
+      await expect.poll(ok, { timeout: 1500 }).toBe(true);
+    }).toPass({ timeout: 60_000 });
+  // ベッティング: 自分から。7,000 万まで上げる（所持金 6,000 万を超える 1,000 万はツケ）
+  await expect(nz.locator('[data-nz-betbox]')).toBeVisible();
+  await nz.locator('[data-nz-amount]').fill('7000');
+  await nz.locator('[data-nz-amount]').blur();
+  await nz.locator('[data-nz-raise]').click();
+  await expect(nz.locator('.nz-betinfo')).toContainText('¥1,000万 がツケ');
+  await again('[data-nz-raise]', () => t.top === 70 * M);
+  expect(c().state.money).toBe(60 * M);
+  bet('u2', 'call');
+  bet('u3', 'fold');
+  bet('u4', 'call');
+  // 締め: まとめて引かれ、札の番へ
+  expect(t.phase as string).toBe('play');
+  expect(charges.at(-1)).toBe(70 * M);
+  expect(c().state.money).toBe(0);
+  expect(c().state.arrears.map((a) => a.amount)).toEqual([10 * M]);
+  skew += NZ.introMs;
+  view();
+  await expect(nz.locator('[data-nz-submit]')).toBeVisible();
+  await nz.locator('[data-nz-card="1"]').click();
+  await nz.locator('[data-nz-submit]').click();
+  await expect.poll(() => t.total).toBe(1);
+  play('u2', 3);
+  play('u4', 3);
+  await expect(nz.locator('[data-nz-total]')).toHaveText('7', { timeout: 10_000 });
+  await nz.locator('[data-nz-card="0"]').click();
+  await nz.locator('[data-nz-submit]').click();
+  await expect.poll(() => t.plays.length).toBe(4);
+  play('u2', 2);
+  await expect(nz.locator('[data-nz-total]')).toHaveText('9', { timeout: 10_000 });
+  await shot(page, 'nz-3-nine');
+  // 豚骨の星が 3 を出して 12 で負け
+  play('u4', 3);
+  expect(t.loser).toBe(3);
+  next();
+  // 分配: 負けた 7,000 万 ＋ FOLD の 1,000 万 を、残った 2 人で等分
+  await expect(nz.locator('[data-nz-board="1"]')).toBeVisible({ timeout: 10_000 });
+  await expect(nz.locator('[data-nz-row]')).toHaveCount(4);
+  expect(c().state.money).toBe(70 * M + 40 * M);
+  await expect(nz.locator('[data-nz-owed]')).toContainText('¥10,000,000');
+  expect(c().state.arrears.map((a) => a.amount)).toEqual([10 * M]);
+  await page.waitForTimeout(500);
+  await shot(page, 'nz-4-result');
+
+  // 2 ラウンド目の途中で席を立つ → 地下のどこにいても帯から席に戻れる
+  next();
+  expect(t.round).toBe(2);
+  next();
+  expect(t.phase as string).toBe('bet');
+  await nz.locator('[data-nz-leave]').click();
+  await expect(page.getByText('対局の途中です')).toBeVisible();
+  await page.getByRole('button', { name: '席を立つ' }).last().click();
+  await expect(nz).toHaveCount(0);
+  const back = ug.locator('[data-ug-nzback]');
+  await expect(back).toContainText('ニム零式の対局中（ラウンド 2/3）');
+  expect(t.seats[0]).toMatchObject({ pid: 'u1', leaving: true });
+  await expect(ug).toHaveAttribute('data-bgm', 'grand');
+  await goTo(0, UG_MAP.floors.find((f) => f.id === 'grand')!.z0 + 6, 0, 0);
+  await shot(page, 'nz-5-away');
+  await back.getByRole('button', { name: '席に戻る' }).click();
+  await expect(nz).toBeVisible();
+  await expect(back).toHaveCount(0);
+  expect(t.seats[0]).toMatchObject({ leaving: false });
+  await expect(ug).toHaveAttribute('data-bgm', 'nim');
+  // 時計回りに 1 つずれて、ラーメン大王から。だれかが降りていき、残り 1 人で決着
+  bet('u2', 'raise', 11 * M);
+  bet('u3', 'fold');
+  bet('u4', 'fold');
+  await expect(nz.locator('[data-nz-fold]')).toBeVisible();
+  await nz.locator('[data-nz-fold]').click();
+  await again('[data-nz-fold]', () => t.rounds.length === 2);
+  expect(c().state.money).toBe(110 * M - 10 * M);
+  until('result');
+  await expect(nz.locator('[data-nz-board="2"]')).toBeVisible({ timeout: 10_000 });
+
+  // 3 ラウンド目: 全員 CALL。自分は 0 でしのぎ、ほかの人が 10 に届かせる
+  until('bet');
+  bet('u3', 'call');
+  bet('u4', 'call');
+  await nz.locator('[data-nz-call]').click();
+  await expect.poll(() => t.turn).toBe(1);
+  bet('u2', 'call');
+  expect(t.phase as string).toBe('play');
+  expect(c().state.money).toBe(90 * M);
+  play('u3', 3);
+  play('u4', 3);
+  skew += NZ.introMs;
+  view();
+  await nz.locator('[data-nz-card="0"]').first().click();
+  await nz.locator('[data-nz-submit]').click();
+  await expect.poll(() => t.plays.length).toBe(3);
+  play('u2', 3);
+  play('u3', 1);
+  expect(t.loser).toBe(2);
+  until('final');
+  // 総合結果: 負けた 1,000 万を 3 人で分ける（割り切れない 1 円は最初の人から）
+  await expect(nz.locator('[data-nz-final]')).toBeVisible({ timeout: 10_000 });
+  await expect(nz.locator('[data-nz-totalrow]')).toHaveCount(4);
+  const net = 40 * M - 10 * M + 3_333_333;
+  expect(c().state.money).toBe(60 * M + 10 * M + net);
+  await expect(nz.locator('[data-nz-mine]')).toHaveAttribute('data-nz-mine', String(net));
+  await expect(nz.locator('[data-nz-cash]')).toHaveAttribute('data-nz-cash', String(net + 10 * M));
+  await expect(nz.locator('[data-nz-debt]')).toHaveAttribute('data-nz-debt', String(10 * M));
+  await page.waitForTimeout(500);
+  await shot(page, 'nz-6-final');
+  // 戦績と対戦履歴
+  await nz.locator('[data-nz-stats]').click();
+  await expect(nz.locator('[data-nz-statg]')).toContainText('1 局・3 ラウンド');
+  await expect(nz.locator('[data-nz-game]')).toHaveCount(1);
+  expect(asked).toEqual(expect.arrayContaining(['me', 'nzhist']));
+  await shot(page, 'nz-7-stats');
+  await nz.locator('[data-nz-sheet-close]').click();
+  await nz.locator('[data-nz-again]').click();
+  await expect.poll(() => t.seats[0]?.again).toBe(true);
+  await nz.locator('[data-nz-leave]').click();
+  await expect(nz).toHaveCount(0);
+  expect(t.seats.some((s) => s?.pid === 'u1')).toBe(false);
+  await expect(ug).toHaveAttribute('data-bgm', 'grand');
+  expect(sent.every((a) => a.k !== 'watch')).toBe(true);
 });

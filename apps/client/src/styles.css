@@ -4308,6 +4308,7 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 /* 対局の途中で席を離れている間 */
 .ug-nzback { position: absolute; top: calc(var(--sat) + 48px); left: 50%; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 10px; padding: 5px 6px 7px 14px; border-radius: 12px; background: rgba(12, 9, 7, 0.92); border: 1px solid #c79a45; color: #ffe7ad; font-weight: 800; font-size: 12.5px; white-space: nowrap; }
 .ug-ui.ug-seated .ug-nzback { display: none; }
+.ug-nzback button { pointer-events: auto; }
 /* 横向きのスマホ: 自分の札は左下、操作は右下 */
 @container app (max-height: 700px) {
   .cas-nz { --t0: 58px; --t1: 71%; }

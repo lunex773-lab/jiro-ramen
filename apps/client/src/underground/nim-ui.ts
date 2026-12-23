@@ -277,7 +277,7 @@ export class NimUi {
       this.introOn = intro;
       this.render();
     }
-    if (this.ask && performance.now() - this.askAt > 4000) {
+    if (this.ask && performance.now() - this.askAt > 6000) {
       this.ask = null;
       this.render();
     }

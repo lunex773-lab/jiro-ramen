@@ -67,16 +67,16 @@ const M = {
         }
         c.textAlign = 'center';
         c.textBaseline = 'middle';
-        c.font = `700 40px ${SERIF}`;
+        c.font = `700 37px ${SERIF}`;
         for (let i = 0; i < 4; i++) {
           c.save();
           c.translate(o, o);
           c.rotate((i * Math.PI) / 2);
-          c.fillText('NIM  ZERO', 0, o * 0.845);
+          c.fillText('NIM  ZERO', 0, o * 0.79);
           c.restore();
         }
       });
-      return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.24, metalness: 0.25 });
+      return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.34, metalness: 0.2 });
     }),
 };
 
@@ -149,7 +149,8 @@ export class NimCorner {
     b.add(G.lacquer(), oct(R, R - 0.03, 0.1), { ...put, y: 0.79 });
     b.add(G.gold(), oct(R + 0.006, R + 0.006, 0.022, true), { ...put, y: 0.79 });
     b.add(G.gold(), oct(R + 0.003, R + 0.003, 0.008, true), { ...put, y: 0.838 });
-    b.add(M.top(), new THREE.CircleGeometry(R * OCT, 8).rotateZ(Math.PI / 8).rotateX(-Math.PI / 2), { ...put, y: TOP - 0.004 });
+    // 角の向きは、形を回すのではなく作り始めの角度で決める（絵は台の向きのまま貼られる）
+    b.add(M.top(), new THREE.CircleGeometry(R * OCT, 8, Math.PI / 8).rotateX(-Math.PI / 2), { ...put, y: TOP - 0.004 });
     // ── まん中の柱と、四方の表示の枠 ──
     b.add(G.gold(), oct(0.17, 0.2, 0.02), { ...put, y: TOP + 0.01 });
     b.add(G.lacquer(), oct(0.08, 0.12, 0.09), { ...put, y: TOP + 0.06 });
