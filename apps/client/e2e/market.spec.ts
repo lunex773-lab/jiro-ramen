@@ -2152,10 +2152,11 @@ test('地下2階（統合カジノ 2026-12-11）: 闇取引所の棚の隠しエ
   c().state.money = 200_000_000;
   await page.waitForTimeout(1100);
   await act.click();
+  // 知らせは 3.6 秒で消えるので、出たらすぐ確かめる（明るくなるのを待つ間に消えることがある）
+  await expect(page.locator('.toast').filter({ hasText: 'JIRO GRAND CASINO へようこそ' })).toBeVisible();
   await expect(ug).toHaveAttribute('data-ug-level', 'grand');
   await expect(ug.locator('.ug-title')).toContainText('GRAND CASINO');
   await expect(ug.locator('.ug-fade')).toBeHidden();
-  await expect(page.locator('.toast').filter({ hasText: 'JIRO GRAND CASINO へようこそ' })).toBeVisible();
   const p1 = await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.pos);
   expect(p1).toEqual(lift.to);
   // 高級カジノを見回す（ブロックアウト）
@@ -2190,9 +2191,9 @@ test('地下2階（統合カジノ 2026-12-11）: 闇取引所の棚の隠しエ
   const dlg = page.locator('.modal').last();
   await expect(dlg).toContainText('本日の入場料 ¥100,000,000');
   await dlg.getByRole('button', { name: '払って入る' }).click();
+  await expect(page.locator('.toast').filter({ hasText: '入場料' }).last()).toBeVisible();
   await expect(ug).toHaveAttribute('data-ug-level', 'vip');
   await expect(ug.locator('.ug-title')).toContainText('VIP HIGH ROLLER');
-  await expect(page.locator('.toast').filter({ hasText: '入場料' }).last()).toBeVisible();
   expect(c().state.money).toBe(11_900_000_000);
   await expect(ug.locator('[data-ug-money]')).toHaveText('¥11,900,000,000');
   expect(c().ugVipDay).toBe(jstDateKey(mock.now()));

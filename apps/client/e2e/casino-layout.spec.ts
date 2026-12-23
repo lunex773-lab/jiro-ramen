@@ -222,6 +222,13 @@ for (const [label, kind] of MJ_SCENES) {
       ui.update(view);
       ui.tick();
       await new Promise((r) => setTimeout(r, 200));
+      // 滑り込む・弾む動きが終わってから測る（重い機械では 200ミリ秒では終わらない。ずっと続く動きは待たない）
+      await Promise.all(
+        (ui.el as HTMLElement)
+          .getAnimations({ subtree: true })
+          .filter((x) => Number.isFinite(Number(x.effect?.getComputedTiming().endTime)))
+          .map((x) => x.finished.catch(() => null)),
+      );
       const sel =
         '.mjx-riv-row, .mjx-pl-top, .mjx-dora, .mjx-auto, .mjx-acts, .mjx-hand, .cas-right, .mjx-hid-top, .mjx-pl-melds, .mjx-riichi, .mjx-cp, .mjx-hid, .mjx-wait, .mjx-res-who, .mjx-res-hand, .mjx-res-dora, .mjx-res-yaku, .mjx-res-pts, .mjx-ok, .mjx-rank-pl, .mjx-rank-round, .mjx-final-row, .mjx-settle, .mjx-final-btns, .mjx-res-title, .mjx-res-tenpai, .mjx-deltas';
       // 結果・順位・終局の画面が出ているときは、その中だけを調べる（下の卓は隠れている）
