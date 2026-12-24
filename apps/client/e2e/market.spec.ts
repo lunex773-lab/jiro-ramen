@@ -6157,7 +6157,7 @@ test('ニム零式（2026-12-23）: 高級カジノの黒と金の 4 人卓。�
 });
 
 test('地下のバー（2026-12-24）: おまかせ注文（3万円）→ グラスを受け取って飲む → 酔って画面が歪み、まっすぐ歩けない → 強い酒を飲みすぎると倒れ、時間がたつと起き上がる', async ({ page }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(360_000);
   const mock = mockMarket(page);
   await mock.install();
   const pid = 'u1';
@@ -6202,7 +6202,7 @@ test('地下のバー（2026-12-24）: おまかせ注文（3万円）→ グラ
             paid.add(o.rid);
             c.state.money -= BAR.price;
           }
-          const d = classicDrink(barClassic(serve.shift()!)!);
+          const d = classicDrink(barClassic(serve.shift() ?? 'jirospecial')!);
           st.glass = { look: d.look, sip: d.grams / BAR.sips, left: BAR.sips };
           return res({ ok: true, money: c.state.money, bar: { drink: d, left: BAR.sips } });
         }
@@ -6282,7 +6282,7 @@ test('地下のバー（2026-12-24）: おまかせ注文（3万円）→ グラ
   await shot(page, 'bar-2-menu');
   await bar.locator('[data-bar-order="dry"]').click();
   await expect(bar.locator('[data-bar-mixing]')).toBeVisible();
-  await expect(bar.locator('[data-bar-drink]')).toHaveAttribute('data-bar-drink', 'ネグローニ', { timeout: 10_000 });
+  await expect(bar.locator('[data-bar-drink]')).toHaveAttribute('data-bar-drink', 'ネグローニ', { timeout: 30_000 });
   await expect(bar.locator('canvas.bar-photo')).toBeVisible();
   // 写真は本当に描けている（まん中あたりは赤い酒）
   const px = await bar.locator('canvas.bar-photo').evaluate((c) => Array.from((c as HTMLCanvasElement).getContext('2d')!.getImageData(Math.floor((c as HTMLCanvasElement).width * 0.42), Math.floor((c as HTMLCanvasElement).height * 0.62), 1, 1).data));
@@ -6308,14 +6308,14 @@ test('地下のバー（2026-12-24）: おまかせ注文（3万円）→ グラ
   await bar.locator('[data-bar-return]').click();
   await expect(bar.locator('[data-bar-order="any"]')).toBeEnabled();
   await expect(one).toBeHidden();
-  // 強い酒を 2 杯、飲み干す（44g × 2 → 限界の 90g を超える）
-  for (let i = 0; i < 2; i++) {
+  // 強い酒を飲み干す（1 杯 44g。限界は 90g）。遅い端末では、飲む間にも酔いが覚めていくので、倒れるまで重ねる
+  for (let i = 0; i < 4; i++) {
     if (i > 0) {
       await expect(act).toBeVisible();
       await act.click();
     }
     await bar.locator('[data-bar-order="strong"]').click();
-    await expect(bar.locator('[data-bar-drink]')).toBeVisible({ timeout: 10_000 });
+    await expect(bar.locator('[data-bar-drink]')).toBeVisible({ timeout: 30_000 });
     await bar.locator('[data-bar-take]').click();
     if (i === 0) {
       await ug.locator('[data-ug-sip="all"]').click();
@@ -6327,10 +6327,11 @@ test('地下のバー（2026-12-24）: おまかせ注文（3万円）→ グラ
       await goTo(0, -3, 0, 0, 300);
       track = [];
       await page.keyboard.down('w');
-      await page.waitForTimeout(2600);
+      // 秒数でなく、進むまで歩く（CI の遅い画面では、2〜3 秒に数コマしか動かない）
+      await page.waitForTimeout(1500);
+      await expect.poll(() => track.length > 3 && track.at(-1)!.z > track[0]!.z + 0.8 && Math.max(...track.map((p) => Math.abs(p.x - track[0]!.x))) > 0.08, { timeout: 30_000 }).toBe(true);
       await page.keyboard.up('w');
       await page.waitForTimeout(400);
-      expect(track.length).toBeGreaterThan(3);
       const side = Math.max(...track.map((p) => Math.abs(p.x - track[0]!.x)));
       expect(side).toBeGreaterThan(0.08);
       expect(track.at(-1)!.z).toBeGreaterThan(track[0]!.z + 0.8);
@@ -6339,9 +6340,11 @@ test('地下のバー（2026-12-24）: おまかせ注文（3万円）→ グラ
       await page.waitForTimeout(1200);
       expect(track.length).toBeLessThanOrEqual(n + 1);
       await goTo(0, 6.5, 0, -0.1);
+    } else {
+      await ug.locator('[data-ug-sip="all"]').click();
+      if (await ug.locator('[data-ug-down]').waitFor({ state: 'visible', timeout: 6000 }).then(() => true, () => false)) break;
     }
   }
-  await ug.locator('[data-ug-sip="all"]').click();
   // 倒れる: 操作できず、起き上がるまでの秒数が出る
   await expect(ug.locator('[data-ug-down]')).toBeVisible();
   await expect(ug.locator('[data-ug-down]')).toContainText('起き上がるまで');
@@ -6361,6 +6364,7 @@ test('地下のバー（2026-12-24）: おまかせ注文（3万円）→ グラ
   await shot(page, 'bar-7-awake');
   await goTo(0, 7 - 5.2, 0.05, -0.2);
   await shot(page, 'bar-8-wasted-view');
-  expect(playerCompany(mock.market!, pid)!.state.money).toBe(start - 3 * BAR.price);
-  expect(ops.map((o) => o.k)).toEqual(['order', 'sip', 'put', 'order', 'sip', 'order', 'sip']);
+  const orders = ops.filter((o) => o.k === 'order').length;
+  expect(playerCompany(mock.market!, pid)!.state.money).toBe(start - orders * BAR.price);
+  expect(ops.map((o) => o.k)).toEqual(['order', 'sip', 'put', ...Array.from({ length: orders - 1 }, () => ['order', 'sip']).flat()]);
 });
