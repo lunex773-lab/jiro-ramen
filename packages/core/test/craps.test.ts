@@ -19,6 +19,7 @@ import {
   crProfit,
   crRefundBetting,
   crRoll,
+  crHouse,
   crRoundResults,
   crSit,
   crStand,
@@ -31,6 +32,7 @@ import {
   type CrTable,
   type Rand,
 } from '../src';
+import { houseMatches } from './helpers';
 
 const MIN = 1_000_000;
 const T0 = 1_000_000;
@@ -364,6 +366,7 @@ describe('クラップスの進行（シューターは席の人が順番に・1
     expect(t.payouts).toEqual([]);
     expect(t.seats[1]!.bets).toEqual({ pass: MIN });
     expect(t.seats[1]!.last).toMatchObject({ back: 0, net: -MIN, lost: ['field'] });
+    expect(houseMatches(crHouse(t), crRoundResults(t))).toBe(true);
     expect(crRoundResults(t)).toEqual([{ pid: 'b', name: 'B', net: -MIN }]);
     expect(t.log[0]).toBe('ポイントは 8');
     expect(crTick(t, end + CR.showSec * 1000, none)).toBe(true);
@@ -386,6 +389,7 @@ describe('クラップスの進行（シューターは席の人が順番に・1
     // 11（ナチュラル）: パスの勝ち。1 人 1 回にまとめて払う
     expect(t.event).toBe('natural');
     expect(t.payouts).toEqual([{ key: 'cr:gcr1:1:a:pay', pid: 'a', amount: 2 * MIN, memo: expect.stringContaining('5・6（11）') }]);
+    expect(houseMatches(crHouse(t), crRoundResults(t))).toBe(true);
     expect(crRoundResults(t)).toEqual([{ pid: 'a', name: 'A', net: MIN }]);
     // 配当を入れ終わるまで次に進まない
     expect(crTick(t, T0 + 60_000, none)).toBe(false);
@@ -670,6 +674,7 @@ describe('お金の出入りの釣り合い（4 人がいろいろ賭けて 3,00
       }
       crTick(t, now, rand);
       if (t.phase === 'settle') {
+        expect(houseMatches(crHouse(t), crRoundResults(t))).toBe(true);
         for (const r of crRoundResults(t)) net[r.pid] = (net[r.pid] ?? 0) + r.net;
         for (const p of t.payouts) {
           expect(keys.has(p.key), p.key).toBe(false);

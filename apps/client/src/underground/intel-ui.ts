@@ -293,14 +293,6 @@ export class IntelUi {
           ),
         )
       : null;
-    const st = f.stock;
-    const stock = [
-      row('上場', st.listed ? 'している' : 'していない', 'listed'),
-      st.price ? row('株価（最後の値段）', rangeYen(st.price)) : null,
-      st.cap ? row('時価総額', rangeYen(st.cap)) : null,
-      st.top && st.top.length > 0 ? row('大株主', st.top.map(([n, p]) => `${n} ${p}%`).join('・')) : null,
-      st.holds && st.holds.length > 0 ? row('持っている他社株', st.holds.map(([n, s, p]) => `${n}${s > 0 ? ` ${s.toLocaleString('ja-JP')}株` : ''} ${p}%`).join('・')) : null,
-    ];
     return [
       h(
         'div',
@@ -317,7 +309,7 @@ export class IntelUi {
         sec('💰 お金', row('所持金', rangeYen(f.money), 'money'), row('総資産', rangeYen(f.assets), 'assets'), f.netAssets ? row('純資産', rangeYen(f.netAssets), 'netAssets') : null),
         sec(f.salesDays > 0 ? `📈 経営（直近${f.salesDays}日）` : '📈 経営（確定した日はまだない）', row('純売上', rangeYen(f.sales), 'sales'), row('営業利益', rangeYen(f.profit), 'profit')),
         sec('👥 従業員', row('従業員の数', rangeNum(f.staff, '人'), 'staff')),
-        sec('📊 株式', ...stock),
+        f.bank ? sec('🏦 JIRO BANK', row('口座', f.bank.open ? 'ある' : 'ない', 'bank'), f.bank.dep ? row('預金残高', rangeYen(f.bank.dep), 'dep') : null) : null,
       ),
     ];
   }

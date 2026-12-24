@@ -63,7 +63,7 @@ import { loadSettings, saveSettings, slowConfigOf, type Settings } from './setti
 import { findFocus, interactableBoxes } from './targeting';
 import { openLobby } from '../ui/lobby';
 import { MarketScreen, openMarketLobby } from '../ui/market';
-import { openStockScreen } from '../ui/stocks';
+import { openBankScreen, type BankReply } from '../ui/bank';
 import { applyCommitRange, MarketHost, MarketSession, prepareState, type MarketViewLite } from './market-play';
 import { RankingScreen } from '../ui/ranking';
 import type { Api, Auth } from '../net/api';
@@ -451,10 +451,14 @@ export class App {
     session.onCredit = (rs) => {
       for (const r of rs) {
         const yen = `¥${Math.abs(r.amount).toLocaleString('ja-JP')}`;
+        // 銀行の画面を開いている間の預け入れ・引き出しは、銀行の画面が知らせる
+        if (r.applied && this.closeBank && r.memo.startsWith('JIRO BANK')) continue;
         if (!r.applied) toast(this.uiLayer, `💴 ${r.memo}: お金が足りず、できませんでした（${yen} が要ります）`, 'warn', 4000);
         else toast(this.uiLayer, r.amount > 0 ? `💴 ${r.memo}: ${yen} が入りました` : `💴 ${r.memo}: ${yen} を払いました`, r.amount > 0 ? 'good' : 'info', 3500);
       }
     };
+    // JIRO BANK の口座に送金が届いていた（営業のあと・次の日の前に、サーバーで動いたお金を受け取ったとき）
+    session.onTransfer = (amount) => toast(this.uiLayer, `🏦 JIRO BANK の口座に送金が届いています（差し引き +¥${amount.toLocaleString('ja-JP')}）`, 'good', 5000);
     // SELECTION POKER の店舗の卓で店の持ち主が変わった（地下から戻ったとき・営業のあとに届いたとき）
     session.onStores = (lost, got) => {
       const names = (l: string[]) => `${l.slice(0, 3).map((n) => `「${n}」`).join('・')}${l.length > 3 ? ` ほか ${l.length - 3}店` : ''}`;
@@ -627,6 +631,9 @@ export class App {
       if (this.marketPlay?.session.hasPending()) toast(this.uiLayer, '送信待ちの日を送れるまで、次の日には進めません', 'warn', 4000);
       return;
     }
+    // 期限を過ぎた支払いにお金が足りなければ、JIRO BANK の預金から足りない分を引き出してから進む
+    await this.coverFromBank();
+    if (this.host !== host) return;
     const res = await host.act({ type: 'nextDay' });
     if (res.ok) {
       this.afterMarketNextDay();
@@ -845,7 +852,7 @@ export class App {
       onHelp: () => this.showHelp(() => this.show(null)),
       onFire: () => this.fireWeapon(),
       onElevator: () => this.rideElevator(),
-      onSecurities: () => this.openSecurities(),
+      onBank: () => this.openBank(),
       onResults: () => this.showResults(),
       resultsLabel: () => (this.reportSeen ? '📋 営業報告へ' : '🔒 お店を閉める'),
       // 共通市場の会社だけ保管庫に出る（市場の営業はゲームを始めたあとにつなぐので、押したときに確かめる）
@@ -965,7 +972,7 @@ export class App {
     this.unsub = [];
     this.manage?.close();
     this.editor?.close();
-    this.closeSecurities?.();
+    this.closeBank?.();
     this.hud?.dispose();
     if (this.tutorial) this.stripObserver?.unobserve(this.tutorial.el);
     this.tutorial?.dispose();
@@ -1268,38 +1275,91 @@ export class App {
     }
   }
 
-  /** まんぷく証券の画面を閉じる（開いている間だけ） */
-  private closeSecurities: (() => void) | null = null;
+  /** JIRO BANK の画面を閉じる（開いている間だけ） */
+  private closeBank: (() => void) | null = null;
 
   /**
-   * まんぷく証券（docs/STOCK_PLAN.md 12 章。店の左隣の建物）: 共通市場の会社だけ。証券の画面を開く（市場の画面の「証券」と同じ）。
-   * ひとりプレイの営業はメニューと同じく時間を止める。お金の預かり・返金の届け物はすぐ端末の状態に入れる
+   * JIRO BANK（docs/BANK_PLAN.md。店の左隣の建物）: 共通市場の会社だけ。銀行の画面を開く（市場の画面の「JIRO BANK」と同じ）。
+   * ひとりプレイの営業はメニューと同じく時間を止める。預け入れ・引き出しのお金はすぐ端末の状態に入れる
    */
-  private openSecurities(): void {
+  private openBank(): void {
     const host = this.host;
     const mp = this.marketPlay;
     if (!host || !mp || !(host instanceof MarketHost)) {
-      toast(this.uiLayer, 'まんぷく証券は、共通市場（コミュニティ）の会社だけが使えます', 'info', 3500);
+      toast(this.uiLayer, 'JIRO BANK は、共通市場（コミュニティ）の会社だけが使えます', 'info', 3500);
       return;
     }
-    if (this.closeSecurities) return;
+    if (this.closeBank) return;
+    const here = () => this.marketPlay?.session === mp.session && this.host === host;
     this.controls?.releaseAll();
-    this.closeSecurities = openStockScreen(
+    this.closeBank = openBankScreen(
       {
         root: this.uiLayer,
         api: mp.api,
         auth: mp.auth,
         marketId: mp.marketId,
-        onInbox: async (items) => {
-          if (this.marketPlay?.session === mp.session && this.host) await mp.session.syncCredits(this.host.state, items);
+        shop: {
+          // 手元のお金（足りなければその場で理由つきで断ってもらう）
+          money: () => (here() ? host.state.money : null),
+          version: () => mp.session.version,
+          settle: async (r, since) => {
+            if (here()) await this.settleBank(r, since);
+          },
         },
-        // 営業中の手元のお金（買い注文のときにサーバーへ添え、足りなければその場で理由つきで断ってもらう）
-        deviceMoney: () => (this.marketPlay?.session === mp.session && this.host ? this.host.state.money : null),
       },
       () => {
-        this.closeSecurities = null;
+        this.closeBank = null;
       },
     );
+  }
+
+  /** 銀行の操作の返事に付いてきたお金の動き（営業中は届け物・そうでなければ会社の状態の差分）を、手元の状態に入れる */
+  private async settleBank(r: BankReply, since: number): Promise<void> {
+    const mp = this.marketPlay;
+    const host = this.host;
+    if (!mp || !host) return;
+    if (r.inbox) {
+      if (r.inbox.length > 0) await mp.session.syncCredits(host.state, r.inbox);
+      return;
+    }
+    if (!r.sync) return;
+    let done = mp.session.applySync(host.state, r.sync, since) as 'ok' | 'reload' | 'moved' | 'network';
+    if (done === 'moved') done = await mp.session.catchUp(host.state);
+    if (done === 'reload' && this.host === host) {
+      toast(this.uiLayer, 'サーバーの会社の状態が新しくなっていたため、読み直します', 'info', 4000);
+      await this.startMarketPlay(mp.api, mp.auth, mp.marketId);
+    }
+  }
+
+  /**
+   * 期限を過ぎた未払金を払えないとき、JIRO BANK の預金から足りない分だけを引き出す（オーナーの判断 2026-12-25「預金から自動で払う」）。
+   * 引き出せたら true。預金がない・足りない・つながらないときは false（前と同じく、どうするかを選んでもらう）
+   */
+  private async coverFromBank(): Promise<boolean> {
+    const mp = this.marketPlay;
+    const host = this.host;
+    const f = host ? overdueShortfall(host.state) : null;
+    if (!mp || !host || !f || f.shortfall <= 0 || (host.state.bank?.dep ?? 0) <= 0) return false;
+    let amount = Math.min(Math.ceil(f.shortfall), host.state.bank!.dep);
+    try {
+      // 手元の預金の写しは、同じ日に送金した分だけ多いことがある: 断られたら、サーバーの残高までにしてもう一度
+      for (let i = 0; i < 2 && amount > 0; i++) {
+        const since = mp.session.version;
+        const r = await mp.api.bankOp<BankReply>(mp.auth.token, mp.marketId, { rid: `cover-${host.state.day}-${amount}-${Date.now().toString(36)}`, op: { k: 'withdraw', amount, auto: true }, since });
+        if (this.host !== host) return false;
+        await this.settleBank(r, since);
+        if (r.ok) {
+          toast(this.uiLayer, `🏦 ${r.text ?? 'JIRO BANK の預金から引き出しました'}`, 'info', 5000);
+          return true;
+        }
+        const bal = r.view?.me?.bal ?? 0;
+        if (bal >= amount) return false;
+        amount = bal;
+      }
+    } catch {
+      // つながらない: どうするかを選んでもらう
+    }
+    return false;
   }
 
   /** エレベーターに乗れない理由（乗れるなら null） */
@@ -1364,7 +1424,7 @@ export class App {
     const s = host.state;
     // 確認の画面（撮影の許可・取材）を開いている間も、ひとりプレイでは時間を止める
     this.requestPrompt?.update(s);
-    const blocking = !!this.screenEl || this.manage?.isOpen || !!this.editor || !!this.requestPrompt?.isOpen || !!this.closeSecurities;
+    const blocking = !!this.screenEl || this.manage?.isOpen || !!this.editor || !!this.requestPrompt?.isOpen || !!this.closeBank;
     // 爆発事故: 気を失っている間は動けない。営業の画面は隠し、焼け跡を歩けるようにする
     const acc = s.events?.accident ?? null;
     const av = accidentView(acc);

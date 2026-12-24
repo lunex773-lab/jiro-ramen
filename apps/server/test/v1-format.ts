@@ -19,6 +19,8 @@ export interface V1Options {
   checkpoints?: Map<string, string>;
   /** 会社の状態をまるごと 1 つの塊にした、もっと古い形で書く会社 */
   whole?: ReadonlySet<string>;
+  /** 廃止した株式の記録（前の版の形。stocks・stockLog・stockCandles の 3 つの塊） */
+  stocks?: { trades: unknown; events: unknown; candles: unknown } & Record<string, unknown>;
 }
 
 export function v1Blob(sql: SqlStorage, key: string, text: string, chunks = splitText(text, V1_CHUNK)): void {
@@ -61,10 +63,10 @@ export function toV1(room: V1Room, o: V1Options = {}): void {
       v1Put(sql, `cs:${c.id}`, JSON.stringify({ order, big }));
     }
     for (const [id, text] of o.checkpoints ?? []) v1Blob(sql, `cp:${id}:${m.companies.find((c) => c.id === id)!.checkpoint!.slot ?? 0}`, text);
-    const { stocks, intel, sabotage, ...rest } = m;
+    const { intel, sabotage, ...rest } = m;
     v1Blob(sql, 'shell', JSON.stringify({ ...rest, companies: m.companies.map(({ state: _s, ...r }) => r) }));
-    if (stocks) {
-      const { trades, events, candles, ...core } = stocks;
+    if (o.stocks) {
+      const { trades, events, candles, ...core } = o.stocks;
       v1Blob(sql, 'stocks', JSON.stringify(core));
       v1Blob(sql, 'stockLog', JSON.stringify({ trades, events }));
       v1Blob(sql, 'stockCandles', JSON.stringify(candles));

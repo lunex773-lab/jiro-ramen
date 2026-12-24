@@ -41,8 +41,10 @@ export type AuditKind =
   | 'market_day_expired'
   /** 受け取ったが気になる点（不自然な値段など。人が見分けるための記録） */
   | 'market_day_watch'
-  /** 株の売買の成立（docs/STOCK_PLAN.md。成立した値段と経営権の移り変わりを 1 回 1 行） */
-  | 'stock_auction';
+  /** 株式の廃止のときの精算（市場ごとに 1 回。前の記録には 'stock_auction' もある） */
+  | 'stock_retire'
+  /** JIRO BANK の送金（送った人・送り先の会社・額） */
+  | 'bank_transfer';
 
 export interface AuditEntry {
   kind: AuditKind;

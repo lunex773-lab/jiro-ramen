@@ -22,10 +22,10 @@ type Room = Omit<V1Room, 'market'> & {
   fetch(req: Request): Promise<Response>;
 };
 
-/** 読み直しで同じかを見る形（会社の中の state の位置と、株式などの位置は読み直すと最後になるので、分けて比べる） */
+/** 読み直しで同じかを見る形（会社の中の state の位置と、探偵などの位置は読み直すと最後になるので、分けて比べる） */
 const snap = (m: MarketState) => {
-  const { stocks, intel, sabotage, ...rest } = m;
-  return JSON.stringify([m.companies.map((c) => c.state), { ...rest, companies: m.companies.map(({ state: _s, ...r }) => r) }, stocks ?? null, intel ?? null, sabotage ?? null]);
+  const { intel, sabotage, ...rest } = m;
+  return JSON.stringify([m.companies.map((c) => c.state), { ...rest, companies: m.companies.map(({ state: _s, ...r }) => r) }, intel ?? null, sabotage ?? null]);
 };
 
 const internal = (room: Room, path: string, body: unknown, playerId = 'underground') =>
@@ -247,7 +247,7 @@ describe('市場の画面の様子: 会社の状態は変わったときだけ�
 });
 
 describe('古い保存の形（v1）からの移行', () => {
-  it('読むと新しい形に書き写し、市場・会社の状態・株式・操作の記録・途中のセーブがそのまま。古い表は残る。次からは新しい形を読む', async () => {
+  it('読むと新しい形に書き写し、市場・会社の状態・廃止した株式の記録・操作の記録・途中のセーブがそのまま。古い表は残る。次からは新しい形を読む', async () => {
     await inNewMarket('移行', async (room, playerId) => {
       const c = grow(room, playerId);
       // 重複を防ぐ記録（操作を 1 つ）
@@ -255,10 +255,10 @@ describe('古い保存の形（v1）からの移行', () => {
       await act();
       const { stateText } = await startAndSave(room, playerId, 5);
       c.checkpoint!.slot = 1;
-      expect(room.market.stocks).toBeTruthy();
+      const stocks = { listings: {}, orders: [], tobs: [], trades: [[1, 2]], events: [], candles: { c1: [] } };
       const before = snap(room.market);
       // もっと古い形（状態をまるごと 1 つ）の会社も混ぜる
-      toV1(room, { checkpoints: new Map([[c.id, stateText]]), whole: new Set([room.market.companies[2]!.id]) });
+      toV1(room, { checkpoints: new Map([[c.id, stateText]]), whole: new Set([room.market.companies[2]!.id]), stocks });
       const v1 = () => JSON.stringify([room.sql.exec('SELECT * FROM kv ORDER BY k').toArray(), room.sql.exec('SELECT * FROM chunks ORDER BY key, idx').toArray()]);
       const old = v1();
       room.load();

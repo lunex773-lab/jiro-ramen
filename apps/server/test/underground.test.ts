@@ -1193,8 +1193,13 @@ describe('地下', () => {
       await sleep(340);
       await runInDurableObject(ug, (x: unknown) => {
         const c = (x as { casino: { recs: Map<string, { t: SlotMachine }>; jp: { poolYen: number } } }).casino;
-        c.recs.get('sl1')!.t.lastLever = 0;
+        const t = c.recs.get('sl1')!.t;
+        t.lastLever = 0;
         c.jp.poolYen = 90;
+        // 抽選があるのは BET を払うゲームだけ: 当たる前にコインがなくなったり、ボーナスが続いたりしないようにする（80 回とも外れるのは 0.02%）
+        t.replay = false;
+        t.bonus = null;
+        t.seat!.credits = Math.max(t.seat!.credits, 100);
       });
       await op({ k: 'slot', action: { k: 'spin' } });
       for (const reel of [0, 1, 2]) await op({ k: 'slot', action: { k: 'stop', reel, press: 3 } });

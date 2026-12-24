@@ -3,6 +3,7 @@
 //   店の秘匿（1 店 × 1 日 ¥5,000万・1〜90 日・延長・期限で自動で外れる。LEVEL 1〜3 と公開の情報から消え、LEVEL 4 は「秘匿中」の印つき）
 import { describe, expect, it } from 'vitest';
 import {
+  bankOp,
   createMarket,
   hiddenStoreIds,
   INTEL,
@@ -185,7 +186,7 @@ describe('VIP-001 探偵への依頼', () => {
 });
 
 describe('VIP-002 精度（LEVEL ごとの中身）', () => {
-  it('LEVEL 1: 地方・店の数の目安・お金の規模（桁）・上場の有無だけ', () => {
+  it('LEVEL 1: 地方・店の数の目安・お金の規模（桁）・口座の有無だけ', () => {
     const { m, b } = setup();
     const r = ok(intelOp(m, 'u1', { k: 'probe', target: b.id, fee: FEE[1] }, 'l1', T0));
     const f = r.view.reports[0]!.facts;
@@ -195,7 +196,7 @@ describe('VIP-002 精度（LEVEL ごとの中身）', () => {
     expect(f.storeCount).toEqual([2, 4]);
     expect(f.money).toEqual([3_000_000_000, 10_000_000_000]);
     expect(f.netAssets).toBeUndefined();
-    expect(f.stock.price).toBeUndefined();
+    expect(f.bank).toEqual({ open: false });
     expect(r.view.reports[0]!.level).toBe(1);
   });
 
@@ -210,6 +211,25 @@ describe('VIP-002 精度（LEVEL ごとの中身）', () => {
     expect(lo).toBeLessThanOrEqual(b.state.money);
     expect(hi).toBeGreaterThanOrEqual(b.state.money);
     expect(hi - lo).toBeGreaterThan(b.state.money * 0.4);
+  });
+
+  it('JIRO BANK の預金: LEVEL 1 は口座の有無だけ、2 は ±30%、3 は ±5% の範囲、4 は正確な額。口座がなければどの LEVEL でも額はない', () => {
+    const { m, b } = setup();
+    const DEP = 1_234_567_890;
+    const probe = (lv: 1 | 2 | 3 | 4, key: string) => ok(intelOp(m, 'u1', { k: 'probe', target: b.id, fee: FEE[lv] }, key, T0)).view.reports[0]!.facts.bank!;
+    expect(probe(4, 'none')).toEqual({ open: false });
+    b.state.money = DEP + 5_000_000_000;
+    expect(bankOp(m, b, { k: 'open' }, T0).ok).toBe(true);
+    expect(bankOp(m, b, { k: 'deposit', amount: DEP }, T0).ok).toBe(true);
+    expect(probe(1, 'd1')).toEqual({ open: true });
+    for (const [lv, w] of [[2, 0.6], [3, 0.1]] as const) {
+      const [lo, hi] = probe(lv, `d${lv}`).dep!;
+      expect(lo).toBeLessThanOrEqual(DEP);
+      expect(hi).toBeGreaterThanOrEqual(DEP);
+      expect(hi - lo).toBeGreaterThanOrEqual(DEP * w);
+      expect(hi - lo).toBeLessThan(DEP * w * 1.4);
+    }
+    expect(probe(4, 'd4')).toEqual({ open: true, dep: [DEP, DEP] });
   });
 
   it('LEVEL 3: 店ごとの市区町村と場所・細かい範囲（±5%）・純資産。店名やシェルターは出ない', () => {

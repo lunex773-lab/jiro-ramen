@@ -1,6 +1,6 @@
 // バックエンド（Cloudflare Workers）の HTTP API クライアント（設計書 18.1）。
 
-import type { Action, ActionResult, ArmorySummary, CheckpointMeta, CommitResult, CreditOp, DayTicket, DeliveryView, GameState, SaveFile, ServerOp } from '@jiro/core';
+import type { Action, ActionResult, ArmorySummary, BankOp, CheckpointMeta, CommitResult, CreditOp, DayTicket, DeliveryView, GameState, SaveFile, ServerOp } from '@jiro/core';
 import { bodyOf, packJson, type PackedBody } from './packed';
 
 const URL_KEY = 'jiro.serverUrl';
@@ -234,21 +234,21 @@ export class Api {
     return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/contest`, { method: 'POST', token, body: JSON.stringify({ op }) });
   }
 
-  /** 株式（docs/STOCK_PLAN.md）: 株式市場の様子（証券の画面を開いたときだけ） */
-  stocks<T>(token: string, marketId: string, withDetail?: string | null): Promise<T> {
-    // withDetail: その銘柄の詳しい様子（detail）も同じ通信で（無料枠の要求数を減らす）
-    const q = withDetail ? `?c=${encodeURIComponent(withDetail)}&all=1` : '';
-    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/stocks${q}`, { token });
+  /** JIRO BANK（docs/BANK_PLAN.md）: 銀行の様子（銀行の画面を開いたとき）。withWs: 金利の知らせの接続に使うトークン（ws）も受け取る */
+  bank<T>(token: string, marketId: string, withWs = false): Promise<T> {
+    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/bank${withWs ? '?ws=1' : ''}`, { token });
   }
 
-  /** 1 つの銘柄の詳しい様子（板・約定・日足・内訳。銘柄を開いたときだけ） */
-  stockDetail<T>(token: string, marketId: string, companyId: string): Promise<T> {
-    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/stocks?c=${encodeURIComponent(companyId)}`, { token });
+  /** 銀行の操作（要求 ID で一度だけ。送り直してよい）。端末の会社の状態の版（since）を添えると、サーバーで動いたお金も返る */
+  bankOp<T>(token: string, marketId: string, body: { rid: string; op: BankOp; since?: number; device?: number }): Promise<T> {
+    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/bank`, { method: 'POST', token, body: JSON.stringify(body) });
   }
 
-  /** 株式の操作（要求 ID で一度だけ。送り直してよい）。端末で営業中なら、お金の預かり・返金の届け物（inbox）も返る */
-  stockOp(token: string, marketId: string, rid: string, op: { kind: string } & Record<string, unknown>): Promise<{ ok: boolean; reason?: string; data?: { text?: string }; inbox?: DeliveryView[] }> {
-    return this.req(`/api/v1/market/${encodeURIComponent(marketId)}/stocks`, { method: 'POST', token, body: JSON.stringify({ rid, op }) });
+  bankWsUrl(marketId: string, bankToken: string): string {
+    const u = new URL(`${this.base}/api/v1/market/${encodeURIComponent(marketId)}/bank/ws`);
+    u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+    u.searchParams.set('token', bankToken);
+    return u.toString();
   }
 
   /** 届け物を入れた・断ったの返事 */

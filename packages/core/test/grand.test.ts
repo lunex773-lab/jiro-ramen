@@ -3,15 +3,14 @@
 // 地下 2 階は地下 1 階と歩いてはつながらず、エレベーターの着く所から全部の場所・扉へ歩いて行ける
 import { describe, expect, it } from 'vitest';
 import {
+  bankOp,
   BALANCE,
   GRAND,
   UG_B2_Z,
   UG_MAP,
   createMarket,
   enterpriseValue,
-  holdingsValue,
   jstMidnight,
-  moveShares,
   playerCompany,
   ugAreaAt,
   ugAssets,
@@ -24,7 +23,6 @@ import {
   ugRenew,
   ugWalkable,
   ugWalls,
-  type HolderId,
   type MarketState,
   type Vec2,
 } from '../src';
@@ -105,15 +103,16 @@ describe('地下 2 階の地図', () => {
 });
 
 describe('入場の決まり', () => {
-  it('総資産は純資産＋他社株（武器・核は数えない）。閉店後に端末で使った分は引く', () => {
+  it('総資産は純資産（JIRO BANK の預金を含む。武器・核は数えない）。閉店後に端末で使った分は引く', () => {
     const m = mk();
     const c = playerCompany(m, 'u1')!;
-    const ai = Object.values(m.stocks!.listings)[0]!;
-    moveShares(ai, Object.keys(ai.holdings).find((h) => h.startsWith('i:')) as HolderId, `c:${c.id}`, 1000);
-    ai.lastPrice = 5000;
-    ai.theoretical = 6000;
-    expect(ugAssets(m, c)).toBe(enterpriseValue(c.state) + holdingsValue(m.stocks, c.id));
-    expect(holdingsValue(m.stocks, c.id)).toBe(5_000_000);
+    const cashOnly = ugAssets(m, c);
+    expect(cashOnly).toBe(enterpriseValue(c.state));
+    expect(bankOp(m, c, { k: 'open' }, T0).ok).toBe(true);
+    expect(bankOp(m, c, { k: 'deposit', amount: c.state.money }, T0).ok).toBe(true);
+    expect(c.state.money).toBe(0);
+    expect(ugAssets(m, c)).toBe(cashOnly);
+    expect(bankOp(m, c, { k: 'withdraw', amount: null }, T0).ok).toBe(true);
     const before = ugAssets(m, c);
     c.state.armory = { ...(c.state.armory ?? {}), missiles: 50 } as typeof c.state.armory;
     expect(ugAssets(m, c)).toBe(before);
@@ -205,10 +204,7 @@ describe('入場の決まり', () => {
     const c = playerCompany(m, 'u1')!;
     expect(ugEnter(m, 'u1', T0).ok).toBe(true);
     c.state.money = 50_000_000;
-    const ai = Object.values(m.stocks!.listings)[0]!;
-    moveShares(ai, Object.keys(ai.holdings).find((h) => h.startsWith('i:')) as HolderId, `c:${c.id}`, ai.holdings[Object.keys(ai.holdings).find((h) => h.startsWith('i:')) as HolderId]!);
-    ai.lastPrice = 1e9;
-    ai.theoretical = 1e9;
+    c.state.bank = { dep: 20_000_000_000, x: 0 };
     expect(ugAssets(m, c)).toBeGreaterThan(GRAND.vipMinAssets);
     const r = ugGateCheck(m, 'u1', 'vip', true, T0);
     expect(r.ok).toBe(false);

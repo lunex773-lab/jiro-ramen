@@ -136,7 +136,7 @@ describe('無料枠の消費（本番に近い市場で操作ごとに測る）'
     // 4) 大きさ
     out.size = await inRoom((room) => {
       const me = playerCompany(room.market, a.playerId)!;
-      const { companies, stocks: _st, intel: _i, sabotage: _s, ...rest } = room.market as any;
+      const { companies, intel: _i, sabotage: _s, ...rest } = room.market as any;
       const shell = JSON.stringify({ ...rest, companies: companies.map(({ state: _x, ...r }: any) => r) });
       const states = room.market.companies.map((c) => JSON.stringify(c.state).length);
       const cnt = (q: string) => (((room as any).__realSql as SqlStorage).exec(q).toArray()[0] as { n: number }).n;

@@ -3,6 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   CSTAT,
+  bjHouse,
+  chHouse,
   bjActionCost,
   bjApply,
   bjNewTable,
@@ -35,6 +37,7 @@ import {
   type CasinoStatRow,
   type HeAction,
 } from '../src';
+import { houseMatches } from './helpers';
 
 /** 日本時間の日時（UTC のミリ秒） */
 const jst = (y: number, mo: number, d: number, h = 0, mi = 0) => Date.UTC(y, mo - 1, d, h - 9, mi);
@@ -206,6 +209,7 @@ describe('各ゲームの確定した結果 = 実際に動いたお金', () => {
           t.payouts.map((p) => p.key),
         );
         const results = bjRoundResults(t);
+        expect(houseMatches(bjHouse(t), results)).toBe(true);
         for (const r of results) {
           expect(r.net).toBe(flow.get(r.pid) ?? 0);
           checked += 1;
@@ -262,6 +266,7 @@ describe('各ゲームの確定した結果 = 実際に動いたお金', () => {
         );
         for (const r of chRoundResults(t)) expect(r.net).toBe(flow.get(r.pid));
         expect(chRoundResults(t)).toHaveLength(3);
+        expect(houseMatches(chHouse(t), chRoundResults(t))).toBe(true);
         flow.clear();
         rounds += 1;
       }

@@ -91,6 +91,21 @@ import {
   bcPlaceBets,
   bcRefundBetting,
   bcRoundResults,
+  bcHouse,
+  bjHouse,
+  chHouse,
+  crHouse,
+  slotHouse,
+  stakeHouse,
+  bankCarry,
+  newOutbox,
+  outboxAck,
+  outboxPush,
+  OUTBOX,
+  type BankGame,
+  type BankOutbox,
+  type CasinoSettle,
+  type HouseRound,
   bcSeatOf,
   bcSit,
   bcStand,
@@ -397,9 +412,24 @@ interface Saved {
   jp?: SlotJackpot;
   /** 地下 2 階の高額スロットの基金（統合カジノ G4。地下 1 階とは別。初期 1 万コイン = ¥1億） */
   jp2?: SlotJackpot;
+  /** JIRO BANK へまだ届けていない決済（docs/BANK_PLAN.md 6 章。台と同じ書き込みに入れるので、保存の回数は増えない） */
+  bank?: BankOutbox;
 }
 
+/** 銀行へ送る決済のまとまり（e = 一覧の印）と、銀行の返事（ここまで受け取った） */
+export interface BankBatch {
+  e: string;
+  ev: CasinoSettle[];
+}
+export type BankAck = { e: string; n: number };
+
+/** 相乗りできなかった決済を、これだけまとめてから単独で送る（台が動いている間）・この数になったらすぐ送る */
+const BANK_FLUSH_MS = 5_000;
+const BANK_FLUSH_MAX = 50;
+
 export interface CasinoHooks {
+  /** JIRO BANK: 決済のまとまりを市場のサーバーへ送る（返事がなければ null。同じものをもう一度送る） */
+  bank?(batch: BankBatch): Promise<BankAck | null>;
   /** SELECTION POKER: 1 勝負に出せる上限を市場で確かめる（読むだけ） */
   spLimit?(pid: string): Promise<SpLimitResult>;
   /** SELECTION POKER: 締め。全員の賭け金を市場の会社から 1 回で引く（同じ鍵では一度だけ） */
@@ -542,6 +572,11 @@ export class UgCasino {
   private nat: CsNatState | null = null;
   private natSeed = '';
   private natFresh = false;
+  /** JIRO BANK へまだ届けていない決済と、保存し終わった番号（保存したものだけを送る）・たまり始めた時刻・送っている途中 */
+  private bank: BankOutbox = newOutbox('');
+  private bankSaved = 0;
+  private bankAt = 0;
+  private bankFlying = false;
   /** 最近の大当たり（統合カジノ G3。`bw` に残す。null はまだ読んでいない） */
   private wins: BigWin[] | null = null;
   private winsLoading: Promise<BigWin[]> | null = null;
@@ -603,9 +638,18 @@ export class UgCasino {
     const legacy = saved?.tables as Record<string, { kind?: string; t: BjTable; pending: PendingDebit[] }> | undefined;
     for (const [id, r] of Object.entries(legacy ?? {})) if (!r.kind && this.recs.get(id)?.kind === 'bj') this.recs.set(id, { kind: 'bj', t: r.t, pending: r.pending });
     for (const [pid, cid] of Object.entries(saved?.companies ?? {})) this.companies.set(pid, cid);
+    this.bank = saved?.bank ?? newOutbox(crypto.randomUUID());
+    this.bankSaved = saved?.bank?.n ?? 0;
+    this.bankAt = now;
     if (!saved) return;
     // 読んだままの中身。中止・返金で変わらなければ、書き直さない（休止から戻るたびに書かないように）
     this.lastSig = this.sig();
+    // JIRO BANK の開業（この版で初めて起きたとき 1 回だけ）: 今週の実績を引き継ぐ。下の save で台と一緒に残るので、二度は入れない
+    if (!saved.bank) {
+      this.lastSig = '';
+      for (const x of bankCarry([...(await this.loadStats()).values()], now)) outboxPush(this.bank, x.g, x.tb, x.mark, x.at, x.round);
+      log('info', 'ug_bank_carry', { n: this.bank.q.length, net: this.bank.q.reduce((a, e) => a + e.net, 0) });
+    }
     for (const rec of this.recs.values()) {
       // 払う途中だったもの: 本当に払っていたら戻す
       for (const p of rec.pending) await this.hooks.money(p.pid, p.amount, `undo:${p.key}`, 'カジノ: 取り消し（払う途中で止まった）', p.key);
@@ -667,7 +711,7 @@ export class UgCasino {
 
   /** 保存が要る中身を 1 つの文字列にする */
   private sig(): string {
-    return JSON.stringify([[...this.recs.values()].map(tableSig), [...this.companies.entries()].sort(), this.jp.wins, this.jp2.wins]);
+    return JSON.stringify([[...this.recs.values()].map(tableSig), [...this.companies.entries()].sort(), this.jp.wins, this.jp2.wins, this.bank.n, this.busy() ? -1 : this.bank.q.length]);
   }
 
   /** お金・席・勝負の区切りが変わったときだけ保存する（勝負の途中の様子が変わっただけなら書かない） */
@@ -678,12 +722,67 @@ export class UgCasino {
     if (sig === this.lastSig) return;
     const tables: Record<string, TableRec> = {};
     for (const [id, r] of this.recs) tables[id] = r;
-    await this.storage.put('casino', { tables, companies: Object.fromEntries(this.companies), jp: this.jp, jp2: this.jp2 } satisfies Saved);
+    const n = this.bank.n;
+    await this.storage.put('casino', { tables, companies: Object.fromEntries(this.companies), jp: this.jp, jp2: this.jp2, bank: this.bank } satisfies Saved);
     this.lastSig = sig;
+    this.bankSaved = Math.max(this.bankSaved, n);
+  }
+
+  // ───────────────────────── JIRO BANK（docs/BANK_PLAN.md 6 章） ─────────────────────────
+
+  /** 胴元のゲームの 1 勝負の決済を「未送の一覧」に足す（呼ぶのは確定したとき 1 回だけ。台の印と同じ保存に入る） */
+  private settled(g: BankGame, tb: string, mark: string, at: number, r: HouseRound): void {
+    if (this.bank.q.length === 0) this.bankAt = at;
+    const lost = outboxPush(this.bank, g, tb, mark, at, r);
+    if (lost > 0) log('error', 'ug_bank_outbox_full', { lost });
+    this.dirty = true;
+  }
+
+  /** 送る決済のまとまり（保存し終わったものだけ・番号の順。ほかのまとまりを送っている途中・なければ null）。市場への別の通信に相乗りさせる */
+  bankTake(): BankBatch | null {
+    if (this.bankFlying || !this.bank.e) return null;
+    const ev = this.bank.q.filter((x) => x.n <= this.bankSaved).slice(0, OUTBOX.batch);
+    if (ev.length === 0) return null;
+    this.bankFlying = true;
+    return { e: this.bank.e, ev };
+  }
+
+  /** 送ったまとまりの返事（届かなかったら null。次にもう一度送る） */
+  bankDone(ack: unknown, now = Date.now()): void {
+    this.bankFlying = false;
+    const n = outboxAck(this.bank, ack);
+    if (n > 0) {
+      this.retry.delete('bank');
+      this.bankAt = now;
+      // 消したことは、台が動いている間は次の保存に任せる。止まるなら書く（休止から戻るたびに送り直さないように）
+      this.dirty = true;
+    } else if (!ack) this.failed('bank', now);
+  }
+
+  /** 銀行の開業のとき、市場のサーバーが取りに来る（保存し終わった未送の決済。消すのは、いつもの返事を受けてから） */
+  bankPeek(): BankBatch {
+    return { e: this.bank.e, ev: this.bank.q.filter((x) => x.n <= this.bankSaved) };
+  }
+
+  /** 相乗りできずに残っている決済を送る（最後の決済から数秒まとめて。台が止まるときはすぐ） */
+  private async bankFlush(now: number): Promise<void> {
+    if (!this.hooks.bank || this.bank.q.length === 0 || this.waiting('bank', now)) return;
+    if (this.busy() && now - this.bankAt < BANK_FLUSH_MS && this.bank.q.length < BANK_FLUSH_MAX) return;
+    const batch = this.bankTake();
+    if (!batch) return;
+    let ack: BankAck | null = null;
+    try {
+      ack = await this.hooks.bank(batch);
+    } catch (e) {
+      log('warn', 'ug_bank_failed', { error: String(e) });
+    }
+    this.bankDone(ack, now);
   }
 
   /** 会社に入れるお金が残っている（入れ終わるまで tick を続ける） */
   owes(): boolean {
+    // JIRO BANK へまだ届けていない決済があれば、届くまで休まない（送り先がない試験などでは待たない）
+    if (this.hooks.bank && this.bank.q.length > 0) return true;
     return [...this.recs.values()].some((r) =>
       r.kind === 'bj' || r.kind === 'ch' || r.kind === 'rl' || r.kind === 'bc' || r.kind === 'sb' || r.kind === 'cr' || r.kind === 'pf' || r.kind === 'sp' || r.kind === 'nz' ? r.t.payouts.length > 0 || (r.kind === 'sp' && (r.t.phase === 'closing' || r.t.moves.length > 0)) || (r.kind === 'nz' && (r.t.phase === 'closing' || r.t.phase === 'prep')) : r.kind === 'he' ? r.t.cashouts.length > 0 : r.kind === 'slot' ? r.payouts.length > 0 : r.payouts.length > 0 || r.settle !== null || r.t.phase === 'ended',
     );
@@ -1881,6 +1980,7 @@ export class UgCasino {
     // 収支: 座ってから買ったコインと、立つときのコインの差（前の保存で買った数がわからない座りは数えない）
     if (seat.bought !== undefined && ((seat.spins ?? 0) > 0 || coins !== seat.bought)) {
       this.record('slot', rec.t.id, [{ pid, name: seat.name, net: (coins - seat.bought) * coin, n: Math.max(1, seat.spins ?? 0) }], now);
+      this.settled('slot', rec.t.id, `s${rec.seq + 1}`, now, slotHouse(seat.bought, coins, coin));
     }
     rec.seq += 1;
     if (coins > 0) rec.payouts.push({ key: `slot:${rec.t.id}:${pid}:cash:${rec.seq}`, pid, amount: coins * coin, memo: `スロット: ${why}（${coins.toLocaleString('ja-JP')}枚を円に戻す）` });
@@ -2072,6 +2172,8 @@ export class UgCasino {
     }
     this.unseatCheck();
     await this.save();
+    await this.bankFlush(now);
+    await this.save();
     // 収支: 勝負をしている台がなくなったら、すぐ書く（休止する前に）
     await this.flushStats(now, !this.busy());
   }
@@ -2099,32 +2201,38 @@ export class UgCasino {
       if (rec.mark === m) return;
       rec.mark = m;
       this.record('blackjack', rec.t.id, bjRoundResults(rec.t), Date.now(), m);
+      this.settled('blackjack', rec.t.id, m, Date.now(), bjHouse(rec.t));
     } else if (rec.kind === 'ch' && rec.t.phase === 'settle') {
       const m = `r${rec.t.round}`;
       if (rec.mark === m) return;
       rec.mark = m;
       this.record('chinchiro', rec.t.id, chRoundResults(rec.t), Date.now(), m);
+      this.settled('chinchiro', rec.t.id, m, Date.now(), chHouse(rec.t));
     } else if (rec.kind === 'rl' && rec.t.phase === 'settle') {
       const m = `r${rec.t.round}`;
       if (rec.mark === m) return;
       rec.mark = m;
       this.record('roulette', rec.t.id, rlRoundResults(rec.t), Date.now(), m);
+      this.settled('roulette', rec.t.id, m, Date.now(), stakeHouse(rec.t));
     } else if (rec.kind === 'bc' && rec.t.phase === 'settle') {
       const m = `r${rec.t.round}`;
       if (rec.mark === m) return;
       rec.mark = m;
       this.record('baccarat', rec.t.id, bcRoundResults(rec.t), Date.now(), m);
+      this.settled('baccarat', rec.t.id, m, Date.now(), bcHouse(rec.t));
     } else if (rec.kind === 'sb' && rec.t.phase === 'settle') {
       const m = `r${rec.t.round}`;
       if (rec.mark === m) return;
       rec.mark = m;
       this.record('sicbo', rec.t.id, sbRoundResults(rec.t), Date.now(), m);
+      this.settled('sicbo', rec.t.id, m, Date.now(), stakeHouse(rec.t));
     } else if (rec.kind === 'cr' && rec.t.phase === 'settle') {
       // クラップスは 1 投ごと（その投げで決まった分の収支。賭けが台に残るだけの人は 0）
       const m = `r${rec.t.round}`;
       if (rec.mark === m) return;
       rec.mark = m;
       this.record('craps', rec.t.id, crRoundResults(rec.t), Date.now(), m);
+      this.settled('craps', rec.t.id, m, Date.now(), crHouse(rec.t));
     } else if (rec.kind === 'pf' && rec.t.result) {
       // ピットフォール: 結果が出たら 1 回（2 人とも途中で立ってすぐ空いた台も。結果は次の勝負が始まるまで残る）
       const m = `r${rec.t.round}`;

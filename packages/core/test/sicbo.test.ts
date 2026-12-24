@@ -17,6 +17,7 @@ import {
   sbRefundBetting,
   sbReturn,
   sbRoundResults,
+  stakeHouse,
   sbSit,
   sbStand,
   sbTick,
@@ -27,6 +28,7 @@ import {
   type SbDice,
   type SbTable,
 } from '../src';
+import { houseMatches } from './helpers';
 
 const MIN = 1_000_000;
 const T0 = 1_000_000;
@@ -236,6 +238,7 @@ describe('シックボーの進行', () => {
     // 合計 9 は小: 大は負け
     expect(t.payouts).toEqual([]);
     expect(t.seats[0]!.payout).toBe(0);
+    expect(houseMatches(stakeHouse(t), sbRoundResults(t))).toBe(true);
     expect(sbRoundResults(t)).toEqual([{ pid: 'a', name: 'A', net: -MIN }]);
     expect(t.log[0]).toContain('−¥1,000,000');
     const showEnd = T0 + 20_000 + SB.rollMs + SB.showSec * 1000;
@@ -263,6 +266,7 @@ describe('シックボーの進行', () => {
     sbTick(t, T0 + 2 + SB.rollMs, none);
     // 6 のゾロ目: A は 181 倍、B の大・偶数はゾロ目で負け
     expect(t.payouts).toEqual([{ key: 'sb:gsb1:1:a:pay', pid: 'a', amount: 181 * MIN, memo: expect.stringContaining('6・6・6（6 のゾロ目（合計 18）') }]);
+    expect(houseMatches(stakeHouse(t), sbRoundResults(t))).toBe(true);
     expect(sbRoundResults(t)).toEqual([
       { pid: 'a', name: 'A', net: 180 * MIN },
       { pid: 'b', name: 'B', net: -3 * MIN },
@@ -283,6 +287,7 @@ describe('シックボーの進行', () => {
     expect(t.payouts).toHaveLength(1);
     expect(t.payouts[0]!.amount).toBe(want);
     expect(t.seats[0]!.payout).toBe(want);
+    expect(houseMatches(stakeHouse(t), sbRoundResults(t))).toBe(true);
     expect(sbRoundResults(t)[0]!.net).toBe(want - 8 * MIN);
   });
 

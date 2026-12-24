@@ -27,6 +27,7 @@ import {
   bcPredict,
   bcRefundBetting,
   bcReturn,
+  bcHouse,
   bcRoundResults,
   bcSit,
   bcSqueezeSide,
@@ -43,6 +44,7 @@ import {
   type BcTable,
   type Rand,
 } from '../src';
+import { houseMatches } from './helpers';
 
 const MIN = 1_000_000;
 const T0 = 1_000_000;
@@ -311,6 +313,7 @@ describe('バカラの進行', () => {
     expect(t.winner).toBe('T');
     // タイ: プレイヤーは返し、タイは 9 倍
     expect(t.payouts).toEqual([{ key: 'bc:gbc1:1:a:pay', pid: 'a', amount: MIN + 900_000, memo: expect.stringContaining('タイ') }]);
+    expect(houseMatches(bcHouse(t), bcRoundResults(t))).toBe(true);
     expect(bcRoundResults(t)).toEqual([{ pid: 'a', name: 'A', net: 800_000 }]);
     expect(t.roads).toBe('T44');
     // 配当を入れ終わるまで次へ進まない
@@ -361,6 +364,7 @@ describe('バカラの進行', () => {
     expect(t.winner).toBe('B');
     // バンカー 1.95 倍。切れた人の賭けもそのまま勝負する
     expect(t.payouts).toEqual([{ key: 'bc:gbc1:1:a:pay', pid: 'a', amount: 1_950_000, memo: expect.stringContaining('バンカー') }]);
+    expect(houseMatches(bcHouse(t), bcRoundResults(t))).toBe(true);
     expect(bcRoundResults(t)).toEqual([
       { pid: 'a', name: 'A', net: 950_000 },
       { pid: 'b', name: 'B', net: -100_000 },

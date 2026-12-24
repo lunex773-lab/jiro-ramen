@@ -6,7 +6,7 @@
 // 営業の途中の状態はサーバーに「途中のセーブ」として保存でき（じろ7 4）、次に始めるときはそこから続ける。
 // 会社の状態はサーバーにあり、端末のセーブのスロットには保存しない。
 
-import { applyDeliveries, applyServerOp, checksum, ensureStartingUnlocks, hasPrepSnapshot, serverOpConflict, storeDisplayName, takePrepSnapshot, type Action, type ActionResult, type CheckpointMeta, type CommitResult, type DayTicket, type DeliveryView, type GameState } from '@jiro/core';
+import { applyDeliveries, applyServerOp, checksum, ensureStartingUnlocks, hasPrepSnapshot, serverOpConflict, storeDisplayName, takePrepSnapshot, type Action, type ActionResult, type CheckpointMeta, type CommitResult, type DayTicket, type DeliveryView, type GameState, type ServerOp } from '@jiro/core';
 import { Api, ApiError, type Auth } from '../net/api';
 import { packJson, type PackedBody } from '../net/packed';
 import { LocalHost } from './host';
@@ -106,6 +106,8 @@ export class MarketSession {
   onCredit: ((r: { amount: number; memo: string; applied: boolean }[]) => void) | null = null;
   /** サーバーで店の持ち主が変わったとき（SELECTION POKER の店舗の卓。失った店・手に入れた店の名前。App が入れる） */
   onStores: ((lost: string[], got: string[]) => void) | null = null;
+  /** JIRO BANK の口座に、ほかの会社からの送金が届いていた（差し引きの増えた額） */
+  onTransfer: ((amount: number) => void) | null = null;
   private creditSyncing = false;
   private catching: Promise<'ok' | 'reload' | 'network'> | null = null;
 
@@ -202,7 +204,7 @@ export class MarketSession {
   }
 
   /**
-   * サーバーが会社の状態を動かした差分（地下カジノ・闇取引所・取引・企業間の貸し借り・株式など。core の company-money.ts）を受け取り、
+   * サーバーが会社の状態を動かした差分（地下カジノ・闇取引所・取引・企業間の貸し借り・JIRO BANK など。core の company-money.ts）を受け取り、
    * サーバーと同じ式（applyServerOp）で手元の状態に入れて、版を合わせる（オーナーの指示 2026-12-08「裏カジノで稼いだものはそのまま地上でも一致するように」）。
    * まるごと読み直さないので、閉店後に手元でした変更（まだ送っていない）が消えない。
    * ok = 追いついた、reload = 差分がつながらない（まるごと読み直す）、network = 届かなかった（あとでもう一度）
@@ -213,24 +215,13 @@ export class MarketSession {
     if (this.catching) return this.catching;
     const run = async (): Promise<'ok' | 'reload' | 'network'> => {
       try {
-        const r = await this.api.creditInbox(this.auth.token, this.marketId, this.version);
-        const sync = r.sync;
-        if (!sync || sync.reload || !Array.isArray(sync.ops)) return 'reload';
-        // 届くまでの間に版が変わった（日を送った・読み直した）: 入れない
-        if (this.ticket) return 'ok';
-        // SELECTION POKER の店舗の卓で渡した店の中身が手元と違う（ふつうは起きない）: 途中まで入れずに、まるごと読み直す
-        const before = new Map(state.company.stores.map((e) => [e.id, storeDisplayName(state, e)]));
-        for (const op of sync.ops) {
-          if (serverOpConflict(state, op)) return 'reload';
-          applyServerOp(state, op);
+        for (let i = 0; i < 3; i++) {
+          const since = this.version;
+          const r = await this.api.creditInbox(this.auth.token, this.marketId, since);
+          const done = this.applySync(state, r.sync, since);
+          if (done !== 'moved') return done;
         }
-        const now = new Set(state.company.stores.map((e) => e.id));
-        const lost = [...before].flatMap(([id, name]) => (now.has(id) ? [] : [name]));
-        const got = state.company.stores.filter((e) => !before.has(e.id)).map((e) => storeDisplayName(state, e));
-        if (lost.length + got.length > 0) this.onStores?.(lost, got);
-        if (sync.ops.length > 0) state.version = (state.version ?? 0) + 1;
-        this.version = sync.version;
-        return 'ok';
+        return 'reload';
       } catch (e) {
         return errorCode(e).code === 'network' ? 'network' : 'reload';
       }
@@ -241,6 +232,34 @@ export class MarketSession {
     } finally {
       this.catching = null;
     }
+  }
+
+  /**
+   * サーバーが動かした差分（since の版からの続き）を手元の状態に入れる（銀行の操作の返事に付いてきたものにも使う）。
+   * moved = 待っている間に手元の版が変わった（入れると二重になるので入れない。もう一度もらう）
+   */
+  applySync(state: GameState, sync: { version: number; ops?: ServerOp[]; reload?: true } | undefined, since: number): 'ok' | 'reload' | 'moved' {
+    // 届くまでの間に日を始めた: 入れない（このあとは届け物で届く）
+    if (this.ticket) return 'ok';
+    if (this.version !== since) return 'moved';
+    if (!sync || sync.reload || !Array.isArray(sync.ops)) return 'reload';
+    const sent = state.bank?.x ?? 0;
+    // SELECTION POKER の店舗の卓で渡した店の中身が手元と違う（ふつうは起きない）: 途中まで入れずに、まるごと読み直す
+    const before = new Map(state.company.stores.map((e) => [e.id, storeDisplayName(state, e)]));
+    for (const op of sync.ops) {
+      if (serverOpConflict(state, op)) return 'reload';
+      applyServerOp(state, op);
+    }
+    const now = new Set(state.company.stores.map((e) => e.id));
+    const lost = [...before].flatMap(([id, name]) => (now.has(id) ? [] : [name]));
+    const got = state.company.stores.filter((e) => !before.has(e.id)).map((e) => storeDisplayName(state, e));
+    if (lost.length + got.length > 0) this.onStores?.(lost, got);
+    if (sync.ops.length > 0) state.version = (state.version ?? 0) + 1;
+    this.version = sync.version;
+    // JIRO BANK の口座に、ほかの会社からの送金が届いていた
+    const x = (state.bank?.x ?? 0) - sent;
+    if (x > 0) this.onTransfer?.(x);
+    return 'ok';
   }
 
   /**
@@ -323,6 +342,8 @@ export class MarketSession {
    * その日を始めている間（サーバーがこの会社のお金を動かせない間）だけ。inbox を渡せば、それを入れる（操作の答えに入っていたもの）
    */
   async syncCredits(state: GameState, inbox?: DeliveryView[]): Promise<void> {
+    // 操作の答えに入っていた届け物は、見回りの途中なら終わるのを待って必ず入れる（同じ届け物は二度入れない）
+    for (let i = 0; inbox && this.creditSyncing && i < 100; i++) await new Promise((r) => setTimeout(r, 100));
     if (!this.ticket || this.creditSyncing) return;
     this.creditSyncing = true;
     try {

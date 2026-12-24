@@ -153,15 +153,15 @@ export function armoryDoorPos(st: StageDef): Vec2 {
   return { x: r.x1, z: (r.z0 + r.z1) / 2 };
 }
 
-/** まんぷく証券（docs/STOCK_PLAN.md 12 章。オーナーの判断: 店の左隣の建物の表通り側）の入口の自動ドアの幅と高さ */
-export const SECURITIES_DOOR_W = 1.3;
-export const SECURITIES_DOOR_H = 2.2;
+/** JIRO BANK（docs/BANK_PLAN.md。オーナーの判断 2026-12-25: まんぷく証券だった、店の左隣の建物の表通り側）の入口の扉の幅と高さ */
+export const BANK_DOOR_W = 1.3;
+export const BANK_DOOR_H = 2.2;
 
 /**
- * まんぷく証券の入口（自動ドア）の真ん中。左隣の建物の表の面（表通りを向く）。
+ * JIRO BANK の入口（扉）の真ん中。左隣の建物の表の面（表通りを向く）。
  * 入口の左の自動販売機（集客施設。x −2.05〜−1.15）にかからない位置
  */
-export function securitiesDoorPos(st: StageDef): Vec2 {
+export function bankDoorPos(st: StageDef): Vec2 {
   return { x: blockRect(st).x0 + 2.6, z: -STORE_WALL_T - 0.05 };
 }
 

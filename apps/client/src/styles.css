@@ -2801,154 +2801,219 @@ details.amenities:not([open]) > :not(summary) { display: none; }
   .slx-machine { padding: 4px 8px 6px; gap: 3px; }
 }
 
-/* ───────── 証券（まんぷく証券。docs/STOCK_PLAN.md 12 章）─────────
-   値上がりは赤・値下がりは青（日本の証券会社の慣わし。この画面の中だけ）。数字は桁がそろう字形 */
-.stk { --up: #ff5d5d; --down: #4aa3ff; display: flex; flex-direction: column; gap: 8px; font-variant-numeric: tabular-nums; }
-.stk .up, .stk-up.stk-k-value .kpi-value, .stk-up.stk-k-sub .kpi-sub { color: var(--up); }
-.stk .down, .stk-down.stk-k-value .kpi-value, .stk-down.stk-k-sub .kpi-sub { color: var(--down); }
-.stk .flat { color: var(--muted); }
-.stk-up.stk-k-value { border-color: rgba(255, 93, 93, 0.45); }
-.stk-down.stk-k-value { border-color: rgba(74, 163, 255, 0.45); }
-.stk-head { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; padding: 8px 12px; border-radius: 12px; background: linear-gradient(115deg, #17283a 0%, #13202e 55%, #1a1613 100%); border: 1px solid rgba(93, 173, 226, 0.32); }
-.stk-brand { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.stk-logo { font-size: 20px; align-self: center; }
-.stk-brand b { font-size: 18px; letter-spacing: 0.08em; white-space: nowrap; }
-.stk-brand small { color: var(--muted); font-size: 12px; white-space: nowrap; }
-.stk-clock { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-left: auto; }
-.stk-clock b { color: var(--text); font-size: 17px; min-width: 4.6em; text-align: right; }
-.stk-clock .btn { min-height: 40px; padding: 4px 12px; font-size: 13px; }
-.stk-closed { color: var(--warn); font-weight: 800; }
-.stk-tabs { position: sticky; top: 0; z-index: 2; display: flex; gap: 4px; padding: 4px 0; background: var(--ink); overflow-x: auto; }
-.stk-body .grid2 { align-items: start; }
-.stk-body .card { margin-bottom: 0; }
-.stk-kpis { grid-column: 1 / -1; margin-bottom: 0; }
-.stk-kpis .kpi-value { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.stk-chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 8px; }
-.stk-chips .chip { min-height: 38px; }
-.stk-chips .chip:disabled { opacity: 0.5; cursor: default; }
-/* 銘柄の一覧 */
-.stk-rows { display: flex; flex-direction: column; }
-.stk-row { display: grid; grid-template-columns: minmax(0, 1.5fr) 84px minmax(0, 1fr) minmax(0, 1.3fr); align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 6px 8px; border: none; border-bottom: 1px solid var(--line); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 8px; }
-.stk-row:active { background: rgba(255, 255, 255, 0.05); }
-.stk-row.mine { background: rgba(242, 194, 0, 0.07); }
-.stk-row.gone { opacity: 0.5; }
-.stk-holdings .stk-row { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1.3fr); }
-.stk-name { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.stk-name b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.stk-price { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; }
-.stk-price b { font-size: 16px; white-space: nowrap; }
-.stk-price i { font-style: normal; font-size: 12.5px; font-weight: 800; white-space: nowrap; }
-.stk-meta { display: flex; flex-direction: column; gap: 1px; color: var(--muted); font-size: 11.5px; min-width: 0; }
-.stk-meta small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; }
-.stk-meta .cheap { color: var(--good); }
-.stk-meta .dear { color: var(--warn); }
-.stk-spark { display: block; }
-.stk-tags { display: flex; gap: 3px; flex-wrap: wrap; }
-.stk-tag { font-style: normal; font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 999px; background: var(--s3); color: var(--muted); }
-.stk-tag.mine { background: rgba(242, 194, 0, 0.18); color: var(--yellow); }
-.stk-tag.sub { background: rgba(93, 173, 226, 0.18); color: var(--info); }
-.stk-tag.ai { background: rgba(255, 255, 255, 0.06); }
-.stk-tag.gone { background: rgba(231, 76, 60, 0.18); color: var(--bad); }
-@container app (max-width: 720px) {
-  .stk-row { grid-template-columns: minmax(0, 1.4fr) 70px minmax(0, 1fr); }
-  .stk-row .stk-meta { display: none; }
-  .stk-holdings .stk-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+/* ───────── JIRO BANK（docs/BANK_PLAN.md 9 章）─────────
+   黒と金の銀行の画面。数字は桁のそろう字形・明朝。色は黒い地で読める明るさにそろえた（文字は色だけで区別しない） */
+.jb {
+  --g1: #f3dca2; --g2: #d9b25a; --g3: #a67a2c; --bk: #0d0b09; --bk2: #15120e; --bk3: #1d1913; --hair: rgba(217, 178, 90, 0.24); --hair2: rgba(217, 178, 90, 0.12); --tx: #f4ecdc; --tx2: #b7a98f;
+  --jb-serif: 'Didot', 'Bodoni 72', 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif JP', 'Times New Roman', serif;
+  display: flex; flex-direction: column; gap: 10px; color: var(--tx);
+  background: radial-gradient(120% 60% at 50% 0%, #211a10 0%, var(--bk) 62%); border: 1px solid var(--hair); border-radius: 16px; padding: 12px; container-type: inline-size;
 }
-.stk-rank { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
-.stk-rank > b { font-size: 12px; color: var(--muted); }
-.stk-rank-row { display: flex; justify-content: space-between; gap: 8px; min-height: 36px; align-items: center; padding: 4px 6px; border: none; border-bottom: 1px solid var(--line); background: transparent; color: inherit; font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
-.stk-rank-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stk-rank-row i { font-style: normal; font-weight: 800; }
-.stk-ev { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.stk-ev li { display: flex; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 1.4; }
-.stk-ev li small { flex: 0 0 auto; color: var(--dim); font-size: 11.5px; padding-top: 1px; }
-/* 銘柄 */
-.stk-pick { width: 100%; margin-bottom: 8px; }
-.stk-quote-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
-.stk-quote-name { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.stk-quote-name b { font-size: 18px; }
-.stk-quote-name small { color: var(--muted); font-size: 12px; }
-.stk-quote-price { display: flex; flex-direction: column; align-items: flex-end; }
-.stk-quote-price b { font-size: 28px; line-height: 1.1; }
-.stk-quote-price span { font-size: 13px; font-weight: 800; }
-.stk-quote-price.up b { color: var(--up); }
-.stk-quote-price.down b { color: var(--down); }
-.stk-quote-price.flat b { color: var(--text); }
-.stk-chart { display: block; max-width: 100%; border-radius: 8px; margin-bottom: 8px; }
-.stk-quote .kpi-row { margin-bottom: 0; }
-/* 注文 */
-.seg-row { display: flex; gap: 0; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-.seg { flex: 1 1 0; min-height: 42px; border: none; background: transparent; color: var(--muted); font: inherit; font-weight: 800; cursor: pointer; }
-.seg + .seg { border-left: 1px solid var(--line); }
-.seg.on { background: var(--s3); color: var(--text); }
-.seg.buy.on { background: rgba(255, 93, 93, 0.22); color: #ffb3b3; }
-.seg.sell.on { background: rgba(74, 163, 255, 0.22); color: #b5d9ff; }
-.stk-stepper { display: flex; align-items: center; gap: 4px; }
-.stk-stepper .btn { min-width: 40px; min-height: 40px; padding: 0 8px; font-size: 18px; }
-.stk-num { width: 9em; min-height: 40px; padding: 6px 8px; text-align: right; }
-.stk-tob .kv .stk-num, .stk-issue .kv .stk-num, .stk-buyback .kv .stk-num { width: 10em; }
-.stk-band { display: block; margin: 2px 0 4px; text-align: right; }
-.stk-band.warn, .tsub.warn { color: var(--warn); }
-.stk-presets { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; margin: 4px 0; }
-.stk-presets .chip { min-height: 34px; font-size: 13px; }
-.stk-estimate { margin: 6px 0 10px; padding: 6px 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.25); }
-.stk-estimate .kv:last-of-type { border-bottom: none; }
-.stk-order .btn.big { width: 100%; }
-/* 差し戻した注文の理由（統合修正 v2.0 FIX-003） */
-.stk-rejected .tname .stk-reason { display: block; margin-top: 2px; color: var(--warn); white-space: normal; line-height: 1.35; }
-.btn.stk-buy { background: #c0392b; border-color: #e35a4a; color: #fff; }
-.btn.stk-sell { background: #1f5fa3; border-color: #3d86d4; color: #fff; }
-/* 板 */
-.stk-book-row { position: relative; display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 4px 8px; font-size: 13.5px; border-radius: 4px; overflow: hidden; }
-.stk-book-row i { position: absolute; top: 2px; bottom: 2px; right: 0; border-radius: 3px; opacity: 0.22; }
-.stk-book-row.ask i { background: var(--down); }
-.stk-book-row.bid i { background: var(--up); }
-.stk-book-row span { position: relative; color: var(--muted); }
-.stk-book-row b { position: relative; }
-.stk-book-row.ask b { color: var(--down); }
-.stk-book-row.bid b { color: var(--up); }
-.stk-book-row.mkt b { color: var(--text); }
-.stk-book-mid { display: flex; justify-content: space-between; align-items: baseline; padding: 6px 8px; margin: 3px 0; border-top: 1px dashed var(--line2); border-bottom: 1px dashed var(--line2); }
-.stk-book-mid b { font-size: 16px; }
-.stk-book-mid small { color: var(--muted); font-size: 11.5px; }
-/* 株主 */
-.stk-holder { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(40px, 1fr) 4.2em; grid-template-rows: auto auto; column-gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
-.stk-holder > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stk-holder > b { text-align: right; }
-.stk-holder > small { grid-column: 1 / -1; color: var(--dim); font-size: 11px; }
-.stk-holder.mine > span { color: var(--yellow); font-weight: 800; }
-.stk-holder.ctrl .meter-fill { background: var(--warn); }
-/* 自社株・経営権 */
-.stk-incorporate .meter { height: 12px; margin: 6px 0 2px; }
-.stk-dilution { margin: 8px 0 10px; padding: 8px 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.25); }
-.stk-dilution > b { font-size: 12.5px; color: var(--muted); }
-.stk-issue .btn, .stk-buyback .btn { width: 100%; margin-top: 6px; }
-.stk-status { padding: 10px 12px; border-radius: 10px; }
-.stk-status b { font-size: 16px; }
-.stk-status p { margin: 4px 0 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
-.stk-status.ind { background: rgba(46, 204, 113, 0.08); border: 1px solid rgba(46, 204, 113, 0.3); }
-.stk-status.ind b { color: var(--good); }
-.stk-status.sub { background: rgba(243, 156, 18, 0.08); border: 1px solid rgba(243, 156, 18, 0.35); }
-.stk-status.sub b { color: var(--warn); }
-.stk-sub-row { padding: 8px 0 4px; border-bottom: 1px solid var(--line); }
-.stk-sub-row > .card { margin: 6px 0 0; padding: 8px 10px; background: rgba(0, 0, 0, 0.2) !important; }
-.stk-tobs .trow .tbtns .stk-num { width: 7em; }
-.stk .note.warn { color: var(--warn); }
-/* まんぷく証券の建物から開いた画面 */
-.screen.stocks-screen { background: radial-gradient(ellipse at top, #16283b 0%, #11161c 70%); }
-.screen.stocks-screen .card { background: var(--s1); border: 1px solid var(--line); border-radius: 12px; }
-.screen.stocks-screen .card h4 { color: var(--text); font-size: 14px; }
-.screen.stocks-screen .screen-inner.wide { max-width: 1100px; }
-.screen.stocks-screen [data-stocks-close] { margin-top: 12px; }
-/* 時価総額ランキング（証券の画面の市場） */
-.stk-caprank-mine { margin: 0 0 6px; font-size: 13.5px; color: var(--muted); }
-.stk-caprank-mine b { color: var(--yellow); }
-.stk-caprank-list { list-style: none; margin: 0; padding: 0; }
-.stk-caprank-row { display: grid; grid-template-columns: 2.2em minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 8px; row-gap: 3px; align-items: center; width: 100%; min-height: 44px; padding: 5px 4px; border: none; border-bottom: 1px solid var(--line); background: transparent; color: inherit; font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
-.stk-caprank-row .meter { grid-column: 2 / -1; }
-.stk-caprank-no { grid-row: 1 / span 2; text-align: center; font-weight: 900; color: var(--muted); font-size: 15px; }
-.stk-caprank-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stk-caprank-list li.mine .stk-caprank-name { color: var(--yellow); font-weight: 800; }
+.screen.bank-screen { background: radial-gradient(ellipse at top, #241b0e 0%, #0a0806 70%); }
+.screen.bank-screen .screen-inner.wide { max-width: 1100px; }
+.screen.bank-screen .jb { border: none; background: none; padding: 0; }
+.jb-num { font-family: var(--jb-serif); font-variant-numeric: tabular-nums lining-nums; font-weight: 500; letter-spacing: 0.01em; }
+.jb-num i { font-style: normal; }
+.jb small { font-size: 11.5px; }
+/* 見出し */
+.jb-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 4px 10px; border-bottom: 1px solid var(--hair); }
+.jb-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.jb-emblem { width: 46px; height: 46px; flex: 0 0 auto; }
+.jb-brand b { display: block; font-family: var(--jb-serif); font-weight: 500; font-size: 22px; letter-spacing: 0.2em; line-height: 1.15; white-space: nowrap; background: linear-gradient(180deg, #fbeab8, #d0a24a 60%, #f0d48c); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.jb-brand small { display: block; color: var(--tx2); font-size: 9.5px; letter-spacing: 0.42em; white-space: nowrap; }
+.jb-rate { display: flex; align-items: baseline; gap: 10px; padding: 6px 16px; border: 1px solid var(--hair); border-radius: 999px; background: rgba(0, 0, 0, 0.35); white-space: nowrap; }
+.jb-rate small { color: var(--tx2); }
+.jb-rate b { font-family: var(--jb-serif); font-weight: 500; font-size: 22px; line-height: 1; color: var(--g1); font-variant-numeric: tabular-nums lining-nums; }
+.jb-rate b i { font-style: normal; font-size: 0.6em; margin-left: 2px; }
+.jb-rate.flash { animation: jb-flash 1.8s ease-out; }
+@keyframes jb-flash { 0% { box-shadow: 0 0 0 0 rgba(243, 220, 162, 0.75); background: rgba(217, 178, 90, 0.4); } 100% { box-shadow: 0 0 0 18px rgba(243, 220, 162, 0); } }
+.jb-nav { position: sticky; top: 0; z-index: 2; display: flex; gap: 0; background: var(--bk); border-bottom: 1px solid var(--hair2); }
+.screen.bank-screen .jb-nav { background: #14100a; }
+.screen.market .jb-nav { position: static; }
+.jb-tab { position: relative; flex: 1 1 0; min-height: 44px; padding: 6px 8px; border: none; background: transparent; color: var(--tx2); font: inherit; font-size: 14px; font-weight: 600; letter-spacing: 0.08em; white-space: nowrap; cursor: pointer; transition: color 0.2s; }
+.jb-tab::after { content: ''; position: absolute; left: 50%; right: 50%; bottom: -1px; height: 2px; background: linear-gradient(90deg, var(--g3), var(--g1), var(--g3)); transition: left 0.28s ease, right 0.28s ease; }
+.jb-tab.on { color: var(--g1); }
+.jb-tab.on::after { left: 18%; right: 18%; }
+.jb button:focus-visible, .jb-sheet button:focus-visible, .jb-hit:focus-visible { outline: 2px solid var(--g1); outline-offset: 2px; }
+.jb-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; animation: jb-in 0.32s ease-out; }
+@keyframes jb-in { from { opacity: 0; transform: translateY(6px); } }
+.jb-page > * { min-width: 0; }
+.jb-loading { padding: 48px 12px; text-align: center; color: var(--tx2); font-family: var(--jb-serif); letter-spacing: 0.1em; }
+.jb-foot { margin: 10px 4px 0; color: var(--tx2); font-size: 11.5px; line-height: 1.6; }
+.jb-note { margin: 0; color: var(--tx2); font-size: 12.5px; line-height: 1.6; }
+.jb-note.bad { color: #ff9f8c; }
+.jb-empty { margin: 0; padding: 18px 0; text-align: center; color: var(--tx2); font-size: 13px; }
+.jb-panel { background: linear-gradient(180deg, var(--bk3), var(--bk2)); border: 1px solid var(--hair2); border-radius: 14px; padding: 12px 14px; }
+.jb-panel h4 { margin: 0 0 8px; font-size: 14px; font-weight: 600; letter-spacing: 0.08em; color: var(--g1); }
+.jb-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.jb-h h4 { margin: 0; }
+.jb-link { min-height: 36px; padding: 4px 8px; border: none; background: transparent; color: var(--g2); font: inherit; font-size: 13px; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+/* 残高のカード */
+.jb-card { position: relative; overflow: hidden; display: flex; flex-direction: column; gap: 10px; padding: 16px 20px 14px; border-radius: 18px; border: 1px solid rgba(217, 178, 90, 0.5); background: linear-gradient(125deg, #2a2115 0%, #100d09 42%, #1a150d 70%, #2c2214 100%); box-shadow: inset 0 1px 0 rgba(255, 236, 188, 0.18), 0 14px 30px rgba(0, 0, 0, 0.45); }
+.jb-card::before { content: ''; position: absolute; inset: 0; background: repeating-radial-gradient(circle at 112% 130%, transparent 0 13px, rgba(217, 178, 90, 0.07) 13px 14px); pointer-events: none; }
+.jb-card::after { content: ''; position: absolute; top: -60%; bottom: -60%; left: -40%; width: 26%; transform: rotate(18deg); background: linear-gradient(90deg, transparent, rgba(255, 240, 205, 0.1), transparent); animation: jb-sheen 7s ease-in-out infinite; pointer-events: none; }
+@keyframes jb-sheen { 0%, 55% { left: -40%; } 85%, 100% { left: 130%; } }
+.jb-card > * { position: relative; }
+.jb-card-top { display: flex; justify-content: space-between; color: var(--tx2); font-size: 12.5px; letter-spacing: 0.1em; }
+.jb-no { font-family: var(--jb-serif); font-variant-numeric: tabular-nums lining-nums; letter-spacing: 0.14em; }
+.jb-balance small { display: block; color: var(--tx2); letter-spacing: 0.1em; margin-bottom: 2px; }
+.jb-balance b { display: block; font-size: clamp(28px, 7.6cqw, 50px); line-height: 1.12; color: var(--tx); white-space: nowrap; }
+.jb-balance b i { font-size: 0.62em; color: var(--g2); margin-right: 0.18em; }
+.jb-card-foot { display: flex; justify-content: space-between; align-items: flex-end; min-height: 20px; color: var(--g2); font-size: 13px; }
+.jb-watermark { position: absolute; right: -4px; bottom: -4px; width: 92px; height: 92px; opacity: 0.22; }
+.jb-acts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.jb-act { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; padding: 6px 8px; border-radius: 12px; border: 1px solid var(--hair); background: var(--bk3); color: var(--g1); font: inherit; font-size: 15px; font-weight: 700; letter-spacing: 0.06em; cursor: pointer; transition: transform 0.12s, background 0.2s, border-color 0.2s; }
+.jb-act:hover { border-color: var(--g2); }
+.jb-act:active, .jb-btn:active, .jb-key:active { transform: scale(0.97); }
+.jb-act.gold, .jb-btn.gold { border-color: #f0d48c; background: linear-gradient(180deg, #f1d790, #c8993f 58%, #b18230); color: #1a1206; }
+.jb-icon { width: 22px; height: 22px; flex: 0 0 auto; }
+.jb-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.jb-stats.two { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 8px; }
+.jb-stats.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.jb-stat { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--hair2); background: var(--bk2); }
+.jb-panel .jb-stat { border: none; background: rgba(0, 0, 0, 0.28); }
+.jb-stat > small { color: var(--tx2); letter-spacing: 0.04em; }
+.jb-stat > b { font-size: clamp(17px, 3.1cqw, 24px); line-height: 1.2; color: var(--tx); overflow-wrap: anywhere; }
+.jb-stat > b i { font-size: 0.68em; color: var(--g2); }
+.jb-stat > span { color: var(--tx2); font-size: 11.5px; line-height: 1.4; }
+.jb-stat.big > b { font-size: clamp(24px, 5cqw, 38px); color: var(--g1); }
+.jb-stat.neg > b, .jb-table .neg { color: #9ccbf5; }
+/* 取引 */
+.jb-txs, .jb-changes { list-style: none; margin: 0; padding: 0; }
+.jb-tx { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--hair2); }
+.jb-txs li:last-child, .jb-changes li:last-child { border-bottom: none; }
+.jb-tx-i { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--hair); color: var(--g2); }
+.jb-tx-i .jb-icon { width: 18px; height: 18px; }
+.jb-tx-t, .jb-tx-a { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.jb-tx-t b { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jb-tx small { color: var(--tx2); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jb-tx-a { align-items: flex-end; }
+.jb-tx-a b { font-size: 16px; white-space: nowrap; }
+.jb-tx.in .jb-tx-a b { color: var(--g1); }
+.jb-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.jb-chip { min-height: 38px; padding: 4px 14px; border-radius: 999px; border: 1px solid var(--hair2); background: transparent; color: var(--tx2); font: inherit; font-size: 13px; cursor: pointer; }
+.jb-chip.on { border-color: var(--g2); color: var(--g1); background: rgba(217, 178, 90, 0.12); }
+.jb-chips.small .jb-chip { min-height: 34px; padding: 2px 11px; font-size: 12px; }
+/* 金利の表（段）・原資 */
+.jb-tiers { list-style: none; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; margin: 10px 0 0; padding: 0; }
+.jb-tiers li { display: flex; flex-direction: column; gap: 2px; padding: 8px 4px 7px; text-align: center; border-top: 3px solid var(--hair2); color: var(--tx2); }
+.jb-tiers li b { font-size: 15px; }
+.jb-tiers li small { font-size: 10.5px; line-height: 1.3; }
+.jb-tiers li.done { border-top-color: var(--g3); }
+.jb-tiers li.on { border-top-color: var(--g1); color: var(--tx); background: linear-gradient(180deg, rgba(217, 178, 90, 0.2), transparent); }
+.jb-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--hair2); font-size: 13px; color: var(--tx2); }
+.jb-row b { color: var(--tx); font-size: 15px; text-align: right; overflow-wrap: anywhere; }
+.jb-changes li { display: grid; grid-template-columns: 6.4em minmax(0, 1fr) auto; align-items: baseline; gap: 2px 10px; padding: 7px 0; border-bottom: 1px solid var(--hair2); font-size: 13px; }
+.jb-changes time { color: var(--tx2); font-variant-numeric: tabular-nums; }
+.jb-changes b { font-size: 15px; }
+.jb-changes i { font-style: normal; font-size: 12px; color: var(--tx2); }
+.jb-changes i.up { color: var(--g1); }
+.jb-changes i.down { color: #9ccbf5; }
+.jb-changes small { grid-column: 2 / -1; color: var(--tx2); }
+.jb-fund { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 3px 10px; padding: 7px 0; font-size: 13px; }
+.jb-fund span small { display: block; color: var(--tx2); }
+.jb-fund b { font-size: 16px; }
+.jb-meter { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: rgba(217, 178, 90, 0.14); overflow: hidden; }
+.jb-meter i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--g3), var(--g2)); transition: width 0.6s ease; }
+.jb-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.jb-table th, .jb-table td { padding: 7px 6px; border-bottom: 1px solid var(--hair2); text-align: right; font-weight: 400; }
+.jb-table th:first-child { text-align: left; }
+.jb-table thead th { color: var(--tx2); font-size: 11.5px; }
+.jb-table td { font-size: 14.5px; }
+/* グラフ */
+.jb-chart { position: relative; }
+.jb-plot svg { display: block; }
+.jb-hit { position: absolute; inset: 0; touch-action: pan-y; cursor: crosshair; border-radius: 6px; }
+.jb-chart .grid { stroke: rgba(255, 244, 220, 0.09); stroke-width: 1; }
+.jb-chart .base { stroke: rgba(255, 244, 220, 0.28); stroke-width: 1; }
+.jb-chart .tick { fill: var(--tx2); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.jb-chart .end { text-anchor: end; }
+.jb-chart .val { fill: var(--tx); font-size: 14px; font-family: var(--jb-serif); }
+.jb-chart .line { fill: none; stroke: #c08f2c; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.jb-chart .wash { fill: #c08f2c; opacity: 0.1; }
+.jb-chart .dot { fill: #c08f2c; stroke: var(--bk2); stroke-width: 2; }
+.jb-chart .hair { stroke: rgba(255, 244, 220, 0.4); stroke-width: 1; }
+.jb-chart .pos, .jb-legend .pos { fill: #c08f2c; background: #c08f2c; }
+.jb-chart .neg, .jb-legend .neg { fill: #3987e5; background: #3987e5; }
+.jb-legend { display: flex; align-items: center; gap: 6px; color: var(--tx2); font-size: 12px; }
+.jb-legend i { width: 10px; height: 10px; border-radius: 3px; }
+.jb-legend i + i, .jb-legend .neg { margin-left: 8px; }
+.jb-tip { position: absolute; top: 4px; z-index: 1; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--hair); background: rgba(10, 8, 6, 0.94); pointer-events: none; white-space: nowrap; }
+.jb-tip b { display: block; font-family: var(--jb-serif); font-weight: 500; font-size: 16px; }
+.jb-tip small { color: var(--tx2); }
+/* ボタン・口座の開設 */
+.jb-btn { min-height: 46px; padding: 8px 20px; border-radius: 12px; border: 1px solid var(--hair, rgba(217, 178, 90, 0.24)); background: #1d1913; color: #f3dca2; font: inherit; font-weight: 700; letter-spacing: 0.06em; cursor: pointer; transition: transform 0.12s; }
+.jb-btn.big { min-height: 54px; padding: 8px 40px; font-size: 17px; }
+.jb-btn:disabled { opacity: 0.4; cursor: default; transform: none; }
+.jb-leave { margin: 14px 0 4px; }
+.jb-auto { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.jb-auto p { margin: 0; font-size: 13px; line-height: 1.6; }
+.jb-welcome { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 22px 14px; text-align: center; }
+.jb-seal { width: 96px; height: 96px; }
+.jb-welcome h3 { margin: 4px 0 0; font-family: var(--jb-serif); font-weight: 500; font-size: 24px; letter-spacing: 0.1em; color: var(--g1); }
+.jb-welcome > p { margin: 0; color: var(--tx2); font-size: 14px; line-height: 1.7; }
+.jb-welcome ul { list-style: none; display: flex; justify-content: center; margin: 12px 0; padding: 0; }
+.jb-welcome li { display: flex; flex-direction: column; gap: 2px; padding: 2px 26px; border-right: 1px solid var(--hair); }
+.jb-welcome li:last-child { border-right: none; }
+.jb-welcome li b { font-family: var(--jb-serif); font-weight: 500; font-size: 20px; color: var(--g1); white-space: nowrap; }
+.jb-welcome li span { color: var(--tx2); font-size: 12px; }
+/* 預け入れ・引き出し・送金の画面 */
+.jb-overlay { background: rgba(4, 3, 2, 0.78); }
+.jb-sheet { --g1: #f3dca2; --g2: #d9b25a; --g3: #a67a2c; --hair: rgba(217, 178, 90, 0.24); --hair2: rgba(217, 178, 90, 0.12); --tx: #f4ecdc; --tx2: #b7a98f; --jb-serif: 'Didot', 'Bodoni 72', 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif JP', 'Times New Roman', serif;
+  display: flex; flex-direction: column; width: min(720px, 100%); max-height: 100%; padding: 14px 18px; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; color: var(--tx); border-radius: 18px; border: 1px solid rgba(217, 178, 90, 0.5); background: linear-gradient(160deg, #241c11, #0e0b08 55%); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6); animation: jb-in 0.24s ease-out; }
+.jb-sheet.sending { opacity: 0.6; pointer-events: none; }
+.jb-sheet h3 { margin: 0 0 8px; font-family: var(--jb-serif); font-weight: 500; font-size: 19px; letter-spacing: 0.14em; color: var(--g1); }
+.jb-sheet-main { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; }
+.jb-sheet-l { display: flex; flex-direction: column; min-width: 0; }
+.jb-amount { padding: 4px 0 8px; border-bottom: 2px solid var(--g2); margin-bottom: 4px; }
+.jb-amount b { display: block; font-size: 29px; line-height: 1.2; overflow-wrap: anywhere; }
+.jb-amount b i { font-size: 0.65em; color: var(--g2); margin-right: 4px; }
+.jb-amount small { color: var(--tx2); font-size: 12px; }
+.jb-amount.bad { border-color: #ff8a73; }
+.jb-sheet .jb-row { padding: 5px 0; }
+.jb-sheet .jb-note { margin-top: 6px; }
+.jb-pad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; align-content: start; }
+.jb-key { min-height: 42px; border-radius: 10px; border: 1px solid var(--hair2); background: rgba(255, 244, 220, 0.05); color: var(--tx); font-family: var(--jb-serif); font-size: 20px; cursor: pointer; }
+.jb-key.unit { color: var(--g1); font-family: inherit; font-size: 16px; font-weight: 700; }
+.jb-key.sub { background: transparent; color: var(--tx2); font-family: inherit; font-size: 13.5px; }
+.jb-sheet-foot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; margin-top: 12px; }
+.jb-confirm { margin-bottom: 8px; }
+.jb-confirm .jb-row b { font-size: 17px; }
+.jb-tos { display: flex; gap: 6px; flex-wrap: wrap; max-height: 92px; overflow-y: auto; touch-action: pan-y; margin-bottom: 6px; }
+.jb-to { min-height: 38px; max-width: 100%; padding: 4px 12px; border-radius: 10px; border: 1px solid var(--hair); background: transparent; color: var(--tx); font: inherit; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.jb-to.on { border-color: var(--g1); background: rgba(217, 178, 90, 0.2); color: var(--g1); }
+/* 広い画面: ホームは左に残高・右に取引、金利と統計は 2 列 */
+@container (min-width: 640px) {
+  .jb-p-home { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); grid-template-rows: auto; align-items: start; }
+  .jb-p-home > .jb-auto, .jb-p-home > .jb-note, .jb-p-home > .jb-welcome { grid-column: 1 / -1; }
+  .jb-p-home > .jb-card, .jb-p-home > .jb-acts, .jb-p-home > .jb-stats { grid-column: 1; }
+  .jb-p-home > .jb-recent { grid-column: 2; grid-row: var(--jb-r, 1) / span 3; }
+  .jb-p-rate, .jb-p-stats { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+  .jb-p-rate > .jb-ratehero, .jb-p-stats > .wide { grid-column: 1 / -1; }
+}
+@container (max-width: 560px) {
+  .jb-stats, .jb-stats.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .jb-tiers { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .jb-head .jb-rate small { display: none; }
+  .jb-brand b { font-size: 18px; letter-spacing: 0.12em; }
+}
+@container app (max-width: 560px) {
+  .jb-sheet-main { grid-template-columns: minmax(0, 1fr); }
+}
+@container app (max-height: 420px) {
+  .jb-sheet { padding: 8px 14px; }
+  .jb-sheet h3 { margin-bottom: 2px; font-size: 16px; }
+  .jb-key { min-height: 36px; font-size: 18px; }
+  .jb-pad { gap: 4px; }
+  .jb-sheet-foot { margin-top: 6px; }
+  .jb-sheet-foot .jb-btn { min-height: 40px; padding: 4px 16px; }
+  .jb-amount b { font-size: 24px; }
+  .jb-tos { max-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .jb-card::after, .jb-page, .jb-rate.flash, .jb-sheet { animation: none; }
+  .jb-tab::after, .jb-meter i, .jb-act, .jb-btn { transition: none; }
+}
 
 /* ───────── 地下カジノの台の画面の動き（オーナーの判断 2026-12-03。casino-anim.ts）─────────
    動かすのは translate・rotate・scale・opacity だけ（個別の変形のプロパティなので、もとの transform と重なっても壊れない）。
@@ -3144,6 +3209,10 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .store-back { margin-bottom: 6px; }
 .store-mode-box { margin: 6px 0 10px; }
 .store-mode-box h5 { margin: 0 0 6px; }
+.seg-row { display: flex; gap: 0; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.seg { flex: 1 1 0; min-height: 42px; border: none; background: transparent; color: var(--muted); font: inherit; font-weight: 800; cursor: pointer; }
+.seg + .seg { border-left: 1px solid var(--line); }
+.seg.on { background: var(--s3); color: var(--text); }
 .store-mode-box .seg:disabled { opacity: 0.45; cursor: default; }
 
 /* ───── チンチロ（オーナーの指示 2026-12-08）: まん中は 3D の座卓と丼（透かして見せる）。上に親、左右に子の 4 席 ───── */

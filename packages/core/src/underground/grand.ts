@@ -1,6 +1,6 @@
 // 高級カジノ（地下 2 階）と VIP HIGH ROLLER の入場の決まり（統合カジノの計画 docs/GRAND_CASINO_PLAN.md。オーナーの回答 2026-12-11）:
 //   ・闇取引所の隠しエレベーターに乗れるのは、総資産 1 億円以上の会社だけ（Q1・Q2）
-//   ・総資産 = 純資産（企業価値: 現金＋貸したお金＋設備の売値＋在庫など − 借金 − 未払金）＋ 持っている他社株（Q4）。武器・核ミサイルは数えない
+//   ・総資産 = 純資産（企業価値: 現金＋JIRO BANK の預金＋貸したお金＋設備の売値＋在庫など − 借金 − 未払金。Q4）。武器・核ミサイルは数えない
 //     閉店後に端末で使ったお金（まだ送っていない分）は引く（地下で使えるお金と同じ考え方。company-money.ts）
 //   ・乗るたびに確かめる。中で下回っても、出るまでは遊べる（Q5）。高級カジノのふつうの入場料はない（Q6）
 //   ・VIP は総資産 100 億円以上 ＋ 入場料 1 億円。入場料は日本時間の 1 日ごと（その日のうちは出入り自由。返金なし。Q7）
@@ -11,7 +11,7 @@ import type { MarketCompany, MarketState } from '../market';
 import { playerCompany } from '../market';
 import { serverCash } from '../company-money';
 import { jstDateKey } from '../jst';
-import { companyValue } from '../stock/value';
+import { enterpriseValue } from '../sim/metrics';
 import { ugInside, ugMoney, ugSpendable } from './market-link';
 
 export const GRAND = {
@@ -43,7 +43,7 @@ export type UgGateResult = { ok: true; info: UgGateInfo; money: number; charged:
 
 /** 総資産（入場の判定に使う） */
 export function ugAssets(m: MarketState, c: MarketCompany): number {
-  return companyValue(m, c) + Math.min(0, c.underground?.offset ?? 0);
+  return enterpriseValue(c.state) + Math.min(0, c.underground?.offset ?? 0);
 }
 
 const yen = (n: number) => `¥${Math.round(n).toLocaleString('ja-JP')}`;

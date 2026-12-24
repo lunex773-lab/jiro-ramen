@@ -6,7 +6,7 @@ import { connectRoom, createSession, joinSession, leaveSession } from './api/ses
 import { rankingsApi, rewardsApi } from './api/ranking';
 import { grantEndedCommunities, grantGlobalRewards } from './rank-store';
 import { jstDateKey } from '@jiro/core';
-import { actMarketApi, checkpointApi, commitDayApi, contestMarketApi, stocksMarketApi, missileMarketApi, createMarketApi, creditBoxApi, creditMarketApi, deleteMarketApi, joinMarketApi, listMarketsApi, publicCommunitiesApi, retireCompanyApi, startDayApi, undergroundConnect, undergroundEnterApi, undergroundLeaveApi, updateMarketSettingsApi, viewMarketApi } from './api/market';
+import { actMarketApi, bankConnect, bankMarketApi, checkpointApi, commitDayApi, contestMarketApi, missileMarketApi, createMarketApi, creditBoxApi, creditMarketApi, deleteMarketApi, joinMarketApi, listMarketsApi, publicCommunitiesApi, retireCompanyApi, startDayApi, undergroundConnect, undergroundEnterApi, undergroundLeaveApi, updateMarketSettingsApi, viewMarketApi } from './api/market';
 import { requirePlayer } from './auth';
 import type { Env } from './env';
 import { allowedOrigins, corsHeaders, dailyLimitError, errorResponse, HttpError, withCors } from './http';
@@ -51,6 +51,12 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     limit(HTTP_LIMITS.ws, ip);
     return undergroundConnect(req, env, decodeURIComponent(ugWs[1]!));
   }
+  // JIRO BANK の金利の知らせ（銀行の画面を開いている間だけ。docs/BANK_PLAN.md）
+  const bankWs = /^\/api\/v1\/market\/([^/]+)\/bank\/ws$/.exec(path);
+  if (bankWs && m === 'GET') {
+    limit(HTTP_LIMITS.ws, ip);
+    return bankConnect(req, env, decodeURIComponent(bankWs[1]!));
+  }
   const ws = /^\/api\/v1\/room\/([^/]+)\/ws$/.exec(path);
   if (ws && m === 'GET') {
     limit(HTTP_LIMITS.ws, ip);
@@ -65,8 +71,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   const marketCredit = /^\/api\/v1\/market\/([^/]+)\/credit$/.exec(path);
   // 月間ラーメン大賞（じろ8）
   const marketContest = /^\/api\/v1\/market\/([^/]+)\/contest$/.exec(path);
-  // 株式（docs/STOCK_PLAN.md）
-  const marketStocks = /^\/api\/v1\/market\/([^/]+)\/stocks$/.exec(path);
+  // JIRO BANK（docs/BANK_PLAN.md）
+  const marketBank = /^\/api\/v1\/market\/([^/]+)\/bank$/.exec(path);
   // 地下に入る（地下の計画 2026-12-01）
   const marketUnderground = /^\/api\/v1\/market\/([^/]+)\/underground\/enter$/.exec(path);
   const marketUgLeave = /^\/api\/v1\/market\/([^/]+)\/underground\/leave$/.exec(path);
@@ -93,7 +99,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     marketSettings !== null ||
     marketCredit !== null ||
     marketContest !== null ||
-    marketStocks !== null ||
+    marketBank !== null ||
     marketMissile !== null ||
     marketUnderground !== null ||
     marketUgLeave !== null ||
@@ -144,9 +150,9 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     limit(HTTP_LIMITS.session, player.id);
     return missileMarketApi(req, env, ctx, player, decodeURIComponent(marketMissile[1]!));
   }
-  if (marketStocks && (m === 'GET' || m === 'POST')) {
+  if (marketBank && (m === 'GET' || m === 'POST')) {
     limit(HTTP_LIMITS.session, player.id);
-    return stocksMarketApi(req, env, player, decodeURIComponent(marketStocks[1]!));
+    return bankMarketApi(req, env, ctx, player, decodeURIComponent(marketBank[1]!));
   }
   if (marketContest && m === 'POST') {
     limit(HTTP_LIMITS.session, player.id);

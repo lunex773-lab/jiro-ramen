@@ -663,32 +663,43 @@ export async function contestMarketApi(req: Request, env: Env, player: AuthedPla
 }
 
 /**
- * 株式（docs/STOCK_PLAN.md）: GET /api/v1/market/:id/stocks → 株式市場の様子（証券の画面を開いたときだけ）。
- * POST /api/v1/market/:id/stocks {rid, op} → 操作（株式会社化・注文など）。決まりは Durable Object（core の stock）が確かめる
+ * JIRO BANK（docs/BANK_PLAN.md）: GET /api/v1/market/:id/bank → 銀行の様子（銀行の画面を開いたときだけ。?ws=1 なら金利の知らせの接続のトークンつき）。
+ * POST /api/v1/market/:id/bank {rid, op, since?, device?} → 操作（口座開設・預金・引き出し・送金）。決まりは Durable Object（core の bank）が確かめる。
+ * 送金は監査記録に残す
  */
-export async function stocksMarketApi(req: Request, env: Env, player: AuthedPlayer, marketId: string): Promise<Response> {
+export async function bankMarketApi(req: Request, env: Env, ctx: ExecutionContext, player: AuthedPlayer, marketId: string): Promise<Response> {
   if (!isUuid(marketId)) throw new HttpError(404, 'market_not_found', '市場が見つかりません');
   await requireMember(env, marketId, player.id);
   if (req.method === 'GET') {
-    // ?c=<会社> は銘柄の詳しい様子（板・約定・日足・内訳）
-    // ?c=<会社>&all=1 は全体の様子と銘柄の詳しい様子をまとめて（1 回の通信で）
-    const sp = new URL(req.url).searchParams;
-    const c = sp.get('c');
-    if (c !== null && (c.length === 0 || c.length > 64)) throw new HttpError(400, 'bad_stock', '銘柄の指定が不正です');
-    const q = c ? `?c=${encodeURIComponent(c)}${sp.get('all') === '1' ? '&all=1' : ''}` : '';
-    return passThrough(await stub(env, marketId).fetch(`https://market/internal/stocks${q}`, { method: 'GET', headers: identity(player) }));
+    const res = await stub(env, marketId).fetch('https://market/internal/bank', { headers: identity(player) });
+    if (new URL(req.url).searchParams.get('ws') !== '1' || !res.ok) return passThrough(res);
+    const { token } = await signJoinToken(env, { roomId: `bank:${marketId}`, playerId: player.id, name: player.name, host: false });
+    return json({ ...(await readBody(res)), ws: token });
   }
   const body = await readJson(req, MARKET_BODY_LIMIT);
-  if (!isObj(body) || !isObj(body.op) || typeof body.op.kind !== 'string' || typeof body.rid !== 'string' || body.rid.length === 0 || body.rid.length > 64) {
-    throw new HttpError(400, 'bad_stock_op', '株式の操作の形式が不正です');
+  if (!isObj(body) || !isObj(body.op) || typeof body.rid !== 'string' || body.rid.length === 0 || body.rid.length > 64) {
+    throw new HttpError(400, 'bad_bank_op', '銀行の操作の形式が不正です');
   }
-  return passThrough(
-    await stub(env, marketId).fetch('https://market/internal/stocks', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...identity(player) },
-      body: JSON.stringify({ rid: body.rid, op: body.op }),
-    }),
-  );
+  const res = await stub(env, marketId).fetch('https://market/internal/bank', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...identity(player) },
+    body: JSON.stringify({ rid: body.rid, op: body.op, since: body.since, device: body.device }),
+  });
+  const { sent, ...b } = await readBody(res);
+  if (isObj(sent)) ctx.waitUntil(audit(env.DB, { kind: 'bank_transfer', playerId: player.id, detail: { marketId, to: sent.to, amount: sent.amount } }));
+  return json(b, res.status);
+}
+
+/** 銀行の金利の知らせ: GET /api/v1/market/:id/bank/ws?token=…（トークンは bankMarketApi が出したもの。銀行の画面を開いている間だけ） */
+export async function bankConnect(req: Request, env: Env, marketId: string): Promise<Response> {
+  if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') throw new HttpError(426, 'upgrade_required', 'WebSocket で接続してください');
+  if (!isUuid(marketId)) throw new HttpError(404, 'market_not_found', '市場が見つかりません');
+  const p = await verifyJoinToken(env, new URL(req.url).searchParams.get('token'));
+  if (!p || p.roomId !== `bank:${marketId}`) throw new HttpError(401, 'unauthorized', '銀行の接続のトークンが無効か期限切れです');
+  const headers = new Headers();
+  for (const [k, v] of req.headers) if (!k.toLowerCase().startsWith('x-jiro-')) headers.set(k, v);
+  headers.set(MARKET_IDENTITY.playerId, p.playerId);
+  return stub(env, marketId).fetch('https://market/internal/bank/ws', { headers });
 }
 
 /**

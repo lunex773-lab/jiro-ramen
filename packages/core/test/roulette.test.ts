@@ -17,6 +17,7 @@ import {
   rlRefundBetting,
   rlReturn,
   rlRoundResults,
+  stakeHouse,
   rlSit,
   rlStand,
   rlTick,
@@ -25,6 +26,7 @@ import {
   type RlBets,
   type RlTable,
 } from '../src';
+import { houseMatches } from './helpers';
 
 const MIN = 1_000_000;
 const T0 = 1_000_000;
@@ -227,6 +229,7 @@ describe('ルーレットの進行', () => {
     // 17 は黒: 赤は負け
     expect(t.payouts).toEqual([]);
     expect(t.seats[0]!.payout).toBe(0);
+    expect(houseMatches(stakeHouse(t), rlRoundResults(t))).toBe(true);
     expect(rlRoundResults(t)).toEqual([{ pid: 'a', name: 'A', net: -MIN }]);
     expect(t.log[0]).toContain('−¥1,000,000');
     const showEnd = T0 + 20_000 + RL.spinMs + RL.showSec * 1000;
@@ -254,6 +257,7 @@ describe('ルーレットの進行', () => {
     rlTick(t, T0 + 2 + RL.spinMs, fixed(0));
     // 0: A の 1 目が当たり（36 倍）、B は全部負け
     expect(t.payouts).toEqual([{ key: 'rl:grl1:1:a:pay', pid: 'a', amount: 36 * MIN, memo: expect.stringContaining('0（緑）') }]);
+    expect(houseMatches(stakeHouse(t), rlRoundResults(t))).toBe(true);
     expect(rlRoundResults(t)).toEqual([
       { pid: 'a', name: 'A', net: 35 * MIN },
       { pid: 'b', name: 'B', net: -2 * MIN },
@@ -275,6 +279,7 @@ describe('ルーレットの進行', () => {
     expect(t.payouts).toHaveLength(1);
     expect(t.payouts[0]!.amount).toBe(want);
     expect(t.seats[0]!.payout).toBe(want);
+    expect(houseMatches(stakeHouse(t), rlRoundResults(t))).toBe(true);
     expect(rlRoundResults(t)[0]!.net).toBe(want - t.seats[0]!.staked);
   });
 

@@ -20,9 +20,6 @@ import { enterpriseValue } from './sim/metrics';
 import { totalDebt } from './sim/economy';
 import { shelterState } from './sim/missile';
 import { storeDisplayName, storeStatus } from './sim/stores';
-import { holdingsValue } from './stock/value';
-import { holdingOf, ratioOf, votingShares, type HolderId } from './stock/model';
-import { holderName } from './stock/setup';
 import { ugInside, ugMoney, ugSpendable } from './underground/market-link';
 import type { Id, StoreEntry } from './types';
 import { hashString } from './util';
@@ -55,10 +52,10 @@ export type IntelLevel = 1 | 2 | 3 | 4;
 export const INTEL_LEVELS: readonly IntelLevel[] = [1, 2, 3, 4];
 /** 精度の名前と、わかること（画面に出す） */
 export const INTEL_LEVEL_INFO: Readonly<Record<IntelLevel, { name: string; grade: string; brief: string }>> = {
-  1: { name: '概算', grade: '低', brief: '出店している地方、店の数・従業員の数の目安、お金の規模（桁）、株を上場しているか' },
-  2: { name: '範囲', grade: '中', brief: '出店している都道府県と店の数、お金・資産・売上・利益の範囲（±30%）、株価と時価総額の範囲' },
-  3: { name: '詳細', grade: '高', brief: '店ごとの市区町村と場所、お金・資産・売上・利益の細かい範囲（±5%）、従業員の数、大株主と持っている他社株' },
-  4: { name: '正確', grade: '最高', brief: '店名・従業員・シェルターまで店ごとに正確に。秘匿中の店も「秘匿中」の印つきで見える。お金・株も正確な値' },
+  1: { name: '概算', grade: '低', brief: '出店している地方、店の数・従業員の数の目安、お金の規模（桁）、JIRO BANK の口座があるか' },
+  2: { name: '範囲', grade: '中', brief: '出店している都道府県と店の数、お金・預金・資産・売上・利益の範囲（±30%）' },
+  3: { name: '詳細', grade: '高', brief: '店ごとの市区町村と場所、お金・預金・資産・売上・利益の細かい範囲（±5%）、従業員の数' },
+  4: { name: '正確', grade: '最高', brief: '店名・従業員・シェルターまで店ごとに正確に。秘匿中の店も「秘匿中」の印つきで見える。お金・預金も正確な値' },
 };
 
 /** 幅のある値 [下, 上]（同じなら正確な値） */
@@ -78,15 +75,10 @@ export interface IntelStoreLine {
   opened?: number;
 }
 
-export interface IntelStock {
-  listed: boolean;
-  /** LEVEL 2〜: 最後の値段（円/株）と時価総額 */
-  price?: IntelRange;
-  cap?: IntelRange;
-  /** LEVEL 3〜: 大株主（名前・議決権の割合 %） */
-  top?: [name: string, pct: number][];
-  /** LEVEL 3〜: 持っている他社株（会社名・株数〔LEVEL 4 だけ。ほかは 0〕・割合 %） */
-  holds?: [name: string, shares: number, pct: number][];
+/** JIRO BANK の預金（オーナーの判断 2026-12-25）。LEVEL 1 は口座があるかだけ、LEVEL 2〜 は残高 */
+export interface IntelBank {
+  open: boolean;
+  dep?: IntelRange;
 }
 
 /** 調べてわかったこと（調べた時点の値） */
@@ -100,7 +92,7 @@ export interface IntelFacts {
   storeCount: IntelRange;
   /** LEVEL 4: そのうち秘匿中の店の数 */
   hiddenCount?: number;
-  /** 所持金・総資産（純資産 ＋ 借金 ＋ 持っている他社株）・純資産（LEVEL 3〜） */
+  /** 所持金・総資産（純資産 ＋ 借金。預金を含む）・純資産（LEVEL 3〜） */
   money: IntelRange;
   assets: IntelRange;
   netAssets?: IntelRange;
@@ -110,7 +102,8 @@ export interface IntelFacts {
   salesDays: number;
   /** 従業員（臨時は数えない） */
   staff: IntelRange;
-  stock: IntelStock;
+  /** 2026-12-25 より前の報告にはない（代わりに株の項目 stock があるが、もう見せない） */
+  bank?: IntelBank;
 }
 
 export interface IntelReport {
@@ -261,12 +254,10 @@ export function intelCountSpread(n: number, u: number): IntelRange {
   return [lo, lo + width];
 }
 
-/** 総資産（純資産 ＋ 借金 ＋ 持っている他社株） */
-export function grossAssets(m: MarketState, c: MarketCompany): number {
-  return enterpriseValue(c.state) + totalDebt(c.state) + holdingsValue(m.stocks, c.id);
+/** 総資産（純資産 ＋ 借金） */
+export function grossAssets(c: MarketCompany): number {
+  return enterpriseValue(c.state) + totalDebt(c.state);
 }
-
-const pct = (r: number, digits: number) => Math.round(r * 100 * 10 ** digits) / 10 ** digits;
 
 /** その LEVEL の報告に載る店（LEVEL 4 は秘匿中の店も。1〜3 は秘匿中の店を除く） */
 function intelShown(m: MarketState, t: MarketCompany, level: IntelLevel, hidden: ReadonlySet<Id>): StoreEntry[] {
@@ -323,12 +314,11 @@ export function intelFacts(m: MarketState, t: MarketCompany, level: IntelLevel, 
   const facts: IntelFacts = {
     storeCount: level === 1 ? intelCountBand(shown.length) : [shown.length, shown.length],
     money: money('money', s.money),
-    assets: money('assets', grossAssets(m, t)),
+    assets: money('assets', grossAssets(t)),
     sales: [0, 0],
     profit: [0, 0],
     salesDays: 0,
     staff: count('staff', shown.reduce((a, e) => a + staffOf(e), 0)),
-    stock: { listed: false },
   };
   // 出店している地域（LEVEL 1: 地方・2: 都道府県と店の数・3〜4: 店ごと）
   if (level === 1 || level === 2) {
@@ -357,37 +347,15 @@ export function intelFacts(m: MarketState, t: MarketCompany, level: IntelLevel, 
     if (level === 3) facts.stores.sort((a, b) => a.pref.localeCompare(b.pref, 'ja') || a.city.localeCompare(b.city, 'ja'));
     if (level === 4) facts.hiddenCount = shown.filter((e) => hidden.has(e.id)).length;
   }
-  if (level >= 3) facts.netAssets = money('net', enterpriseValue(s) + holdingsValue(m.stocks, t.id));
+  if (level >= 3) facts.netAssets = money('net', enterpriseValue(s));
   // 直近の確定した日の純売上・営業利益
   const days = t.days.slice(-INTEL.salesDays);
   facts.salesDays = days.length;
   facts.sales = money('sales', days.reduce((a, d) => a + d.netSales, 0));
   facts.profit = money('profit', days.reduce((a, d) => a + d.operatingProfit, 0));
-  // 株式
-  const l = m.stocks?.listings[t.id];
-  if (l && !l.delisted) {
-    facts.stock.listed = true;
-    if (level >= 2) {
-      facts.stock.price = money('price', l.lastPrice);
-      facts.stock.cap = money('cap', l.lastPrice * votingShares(l));
-    }
-    if (level >= 3) {
-      const holders = (Object.entries(l.holdings) as [HolderId, number][]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
-      facts.stock.top = holders.slice(0, level === 4 ? 5 : 3).map(([h]) => [holderName(m, h), pct(ratioOf(l, h), level === 4 ? 1 : 0)]);
-    }
-  }
-  if (level >= 3) {
-    const holds: [string, number, number][] = [];
-    for (const x of Object.values(m.stocks?.listings ?? {})) {
-      if (x.companyId === t.id || x.delisted) continue;
-      const h: HolderId = `c:${t.id}`;
-      const n = holdingOf(x, h);
-      if (n <= 0) continue;
-      const name = m.companies.find((c) => c.id === x.companyId)?.name ?? '（いない会社）';
-      holds.push([name, level === 4 ? n : 0, pct(ratioOf(x, h), level === 4 ? 1 : 0)]);
-    }
-    if (holds.length > 0) facts.stock.holds = holds.sort((a, b) => b[2] - a[2]).slice(0, 10);
-  }
+  // JIRO BANK の預金
+  const account = m.bank?.accounts[t.id];
+  facts.bank = { open: !!account, ...(account && level >= 2 ? { dep: money('dep', account.bal) } : {}) };
   return facts;
 }
 

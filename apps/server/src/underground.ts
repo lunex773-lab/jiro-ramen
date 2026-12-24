@@ -93,7 +93,7 @@ import { MARKET_IDENTITY } from './market';
 import { TokenBucket } from './ratelimit';
 import { DOWN_REASON, UgBar, type BarHooks, type BarState } from './ug-bar';
 import { CRAFT_BUSY, UgCraft } from './ug-craft';
-import { UgCasino } from './ug-casino';
+import { UgCasino, type BankAck, type BankBatch } from './ug-casino';
 import { UgTrades, type TradeExecResult } from './ug-trade';
 import { ensureSchema } from './schema';
 import { readSelectionGames, writeSelectionGame, readNimGames, writeNimGame } from './selection-log';
@@ -209,6 +209,8 @@ export class UndergroundRoom extends DurableObject<Env> {
     }
     this.casino = new UgCasino(ctx.storage, {
       money: (pid, delta, key, memo, ifKey, partial, tsuke) => this.marketMoney(pid, delta, key, memo, ifKey, partial, tsuke),
+      // JIRO BANK（docs/BANK_PLAN.md 6 章）: 賭け金・配当の通信に相乗りできなかった決済を、まとめて送る
+      bank: (batch) => this.marketBank(batch),
       // SELECTION POKER（2026-12-22）: 上限を確かめる・締めで全員分を引く・対戦履歴を D1 に残す
       spLimit: (pid) => this.marketSelection<SpLimitResult>({ op: 'limit', ownerId: pid }),
       spCharge: async (key, rows) => {
@@ -332,6 +334,12 @@ export class UndergroundRoom extends DurableObject<Env> {
     const url = new URL(req.url);
     if (url.pathname === '/ws') return this.accept(req);
     if (url.pathname === '/internal/count' && req.method === 'GET') return Response.json({ count: this.members.size });
+    // JIRO BANK の開業: 市場のサーバーが、今週の実績とまだ届いていない決済を取りに来る
+    if (url.pathname === '/internal/bank' && req.method === 'GET') {
+      const batch = this.casino.bankPeek();
+      if (this.active(Date.now())) this.startLoop();
+      return Response.json(batch);
+    }
     // 地下から出す（市場の画面の「地下から出る」。本人だけ。オーナーの報告 2026-12-02）
     if (url.pathname === '/internal/kick' && req.method === 'POST') {
       let body: unknown = null;
@@ -1192,13 +1200,37 @@ export class UndergroundRoom extends DurableObject<Env> {
   private async marketMoney(ownerId: string, delta: number, key: string, memo: string, ifKey?: string, partial?: boolean, tsuke?: boolean): Promise<{ ok: boolean; reason?: string; money?: number; paid?: number; owed?: number; duplicate?: boolean }> {
     const st = this.market();
     if (!st) return { ok: false, reason: '市場につながりません' };
-    const res = await st.fetch('https://market/internal/underground/money', {
+    // JIRO BANK へまだ届けていない決済があれば相乗りさせる（要求を増やさない）
+    const bank = this.casino.bankTake();
+    let b: { ok?: boolean; reason?: string; message?: string; money?: number; paid?: number; owed?: number; duplicate?: boolean; bank?: BankAck };
+    try {
+      const res = await st.fetch('https://market/internal/underground/money', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [MARKET_IDENTITY.playerId]: 'underground' },
+        body: JSON.stringify({ ownerId, delta, key, memo, ifKey, partial: partial === true, ...(tsuke ? { tsuke: true } : {}), ...(bank ? { bank } : {}) }),
+      });
+      b = (await res.json()) as typeof b;
+    } catch (e) {
+      if (bank) this.casino.bankDone(null);
+      throw e;
+    }
+    if (bank) this.casino.bankDone(b.bank ?? null);
+    return b.ok === true ? { ok: true, money: b.money, paid: b.paid, owed: b.owed, duplicate: b.duplicate === true } : { ok: false, reason: b.reason ?? b.message ?? 'お金を動かせませんでした' };
+  }
+
+  /** JIRO BANK: カジノの決済のまとまりを市場のサーバーへ送る（つながらなければ例外・受け取れなければ null。同じものをやり直す） */
+  private async marketBank(batch: BankBatch): Promise<BankAck | null> {
+    const st = this.market();
+    if (!st) return null;
+    const res = await st.fetch('https://market/internal/underground/bank', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', [MARKET_IDENTITY.playerId]: 'underground' },
-      body: JSON.stringify({ ownerId, delta, key, memo, ifKey, partial: partial === true, ...(tsuke ? { tsuke: true } : {}) }),
+      body: JSON.stringify(batch),
     });
-    const b = (await res.json()) as { ok?: boolean; reason?: string; message?: string; money?: number; paid?: number; owed?: number; duplicate?: boolean };
-    return b.ok === true ? { ok: true, money: b.money, paid: b.paid, owed: b.owed, duplicate: b.duplicate === true } : { ok: false, reason: b.reason ?? b.message ?? 'お金を動かせませんでした' };
+    // 市場がもうない: 届ける先がないので、全部届いたことにする
+    if (res.status === 404) return { e: batch.e, n: Number.MAX_SAFE_INTEGER };
+    if (!res.ok) return null;
+    return ((await res.json()) as { bank?: BankAck }).bank ?? null;
   }
 
   /** SELECTION POKER: 市場の会社の上限を確かめる・締めで全員分を引く（つながらなければ例外。引くほうは同じ鍵でやり直す） */

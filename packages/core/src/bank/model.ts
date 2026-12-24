@@ -13,8 +13,17 @@ import type { Id } from '../types';
 import { BANK } from './config';
 
 /** 胴元のゲーム（純利益に数える。プレイヤー同士の卓は手数料がないので入らない） */
-export type BankGame = 'blackjack' | 'slot' | 'chinchiro' | 'roulette' | 'baccarat' | 'sicbo' | 'craps';
-export const BANK_GAMES: readonly BankGame[] = ['blackjack', 'slot', 'chinchiro', 'roulette', 'baccarat', 'sicbo', 'craps'];
+export type BankGame =
+  | 'blackjack'
+  | 'slot'
+  | 'chinchiro'
+  | 'roulette'
+  | 'baccarat'
+  | 'sicbo'
+  | 'craps'
+  /** 銀行の開業のときに引き継いだ、ゲームの分からない今週の実績 */
+  | 'carry';
+export const BANK_GAMES: readonly BankGame[] = ['blackjack', 'slot', 'chinchiro', 'roulette', 'baccarat', 'sicbo', 'craps', 'carry'];
 
 /** カジノの 1 勝負の決済（地下のサーバーが作る。確定したものだけ） */
 export interface CasinoSettle {

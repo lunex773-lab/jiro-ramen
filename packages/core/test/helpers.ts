@@ -157,3 +157,8 @@ export function cookAndServe(s: GameState, ctx: SimCtx, o: Order, askCall: boole
 export function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T;
 }
+
+/** カジノの 1 勝負の決済（JIRO BANK）: 純利益（賭け金 − 払戻金 − 返金）が、客の収支の合計の反対になる */
+export function houseMatches(r: { bet: number; pay: number; ref: number }, results: { net: number }[]): boolean {
+  return Math.min(r.bet, r.pay, r.ref) >= 0 && r.bet - r.pay - r.ref === -results.reduce((a, x) => a + x.net, 0);
+}

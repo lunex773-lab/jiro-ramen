@@ -39,7 +39,6 @@ import { makeCtx, type SimCtx } from './sim/notices';
 import { cleanStoreName, openStoreProblem, runAbsentStores, storeStatus } from './sim/stores';
 import { locationLabel, locationProblem, MARKET_SCOPE_LABEL, MARKET_SCOPES } from './sim/location';
 import { bankCover, bankExit, bankMirror, bankOf, refreshBankMirrors, type BankLog, type BankState } from './bank';
-import { ensureStocks, stockExit, stocksAfterSync, votingShares, type StockMarket } from './stock';
 import { dropJournal, opsSince, type ServerOp } from './company-money';
 import { flushStoreMoves, type StoreMoveJob } from './underground/selection-market';
 import { ackDeliveries, creditOp, creditsFor, exitCredits, flushCredits, inboxOf, settleCredits, type CompanyCredit, type CreditDelivery, type CreditOp, type CreditResult, type DeliveryView, type PendingCredit } from './credit';
@@ -310,8 +309,8 @@ export interface MarketState {
   /** JIRO BANK（docs/BANK_PLAN.md。市場ごとに 1 つ。なければ最初に使うときに開業する）と、口座ごとの取引の記録 */
   bank?: BankState;
   bankLog?: BankLog;
-  /** 株式市場（docs/STOCK_PLAN.md。古い市場にはない → 読み込んだときに ensureStocks で作る） */
-  stocks?: StockMarket;
+  /** 株式を精算して廃止した時刻（株があった市場だけ。stock-retire.ts） */
+  stocksRetired?: number;
   /** サーバーが会社の状態を動かした差分の記録（会社の id → 差分。端末が読み直さずに追いつくため。company-money.ts） */
   journals?: Record<string, ServerOp[]>;
   /** VIP の探偵の報告と店の秘匿の契約（統合修正 v2.0 VIP-001〜003。intel.ts。保存は別の塊 'intel'。古い市場にはない） */
@@ -494,8 +493,6 @@ export function createMarket(o: CreateMarketOptions): MarketState {
       addCompany(m, 'ai', a.name, null, a.strategy);
     }
   }
-  // AI 企業は最初から上場（創業家 35%・AI の投資家 65%。docs/STOCK_PLAN.md）
-  ensureStocks(m, now);
   return m;
 }
 
@@ -532,15 +529,12 @@ export function joinMarket(m: MarketState, ownerId: string, companyName: string,
   const problem = joinProblem(m, ownerId);
   if (problem) return { ok: false, reason: problem };
   if (activeCompanies(m).length >= m.settings.maxCompanies) {
-    // ほかの会社が株を持っている AI 企業は、入れ替えの対象にしない（全部に株主がいれば、いちばん弱い会社。株は時価で精算）
-    const owned = (c: MarketCompany) => Object.keys(m.stocks?.listings[c.id]?.holdings ?? {}).some((h) => h.startsWith('c:'));
     const ais = activeCompanies(m)
       .filter((c) => c.kind === 'ai')
-      .sort((a, b) => Number(owned(a)) - Number(owned(b)) || marketShare(m, a.id) - marketShare(m, b.id) || b.joinedDay - a.joinedDay);
+      .sort((a, b) => marketShare(m, a.id) - marketShare(m, b.id) || b.joinedDay - a.joinedDay);
     const ai = ais[0]!;
     ai.status = 'retired';
     ai.bankruptDay = ai.progress.lastProcessedGameDate;
-    stockExit(m, ai, now ?? 0, 'replace');
     log(m, ai.id, `新しい企業の参加で市場から撤退しました（市場シェア ${(marketShare(m, ai.id) * 100).toFixed(1)}%）`);
   }
   const c = addCompany(m, 'player', cleanName(companyName), ownerId, null);
@@ -606,15 +600,12 @@ export function updateMarketSettings(m: MarketState, patch: MarketSettingsPatch,
   }
   // 多すぎる AI 企業は撤退する（市場シェアの小さい順）
   while (activeCompanies(m).length > st.maxCompanies) {
-    // ほかの会社が株を持っている AI 企業は、あとに回す（株は時価で精算）
-    const owned = (c: MarketCompany) => Object.keys(m.stocks?.listings[c.id]?.holdings ?? {}).some((h) => h.startsWith('c:'));
     const ai = activeCompanies(m)
       .filter((c) => c.kind === 'ai')
-      .sort((a, b) => Number(owned(a)) - Number(owned(b)) || marketShare(m, a.id) - marketShare(m, b.id) || b.joinedDay - a.joinedDay)[0];
+      .sort((a, b) => marketShare(m, a.id) - marketShare(m, b.id) || b.joinedDay - a.joinedDay)[0];
     if (!ai) break;
     ai.status = 'retired';
     ai.bankruptDay = ai.progress.lastProcessedGameDate;
-    stockExit(m, ai, meta?.now ?? 0, 'replace');
     log(m, ai.id, `市場の会社の数の上限が${st.maxCompanies}社になり、市場から撤退しました`);
   }
   // AI で埋める: 空いた枠に、まだいない AI 企業が参加する
@@ -1389,8 +1380,6 @@ export function finishSync(m: MarketState, now: number): void {
     c.days = c.days.filter((r, i) => r.periodId > run.periodId || i >= c.days.length - keep);
   }
   m.pendingPeriods = m.pendingPeriods.filter((p) => p !== run.periodId);
-  // 株式: 理論株価を計算し直し、その日の終わりの値段を次の日の値幅の基準にする。破産した会社の株は紙くず
-  stocksAfterSync(m, run.periodId, now);
   run.status = 'done';
   run.finishedAt = now;
   m.syncLog.push({ ...run });
@@ -1440,8 +1429,6 @@ export interface CompanyPeriodSummary {
   valueEnd: number;
   /** この期間までに、順位に数えない日で増えた企業価値（あるときだけ。成長率から除く） */
   valueSkip?: number;
-  /** 期間の終わり（0時の同期のとき）の時価総額（最後の値段 × 議決権のある株）。上場していない・上場をやめた会社は null（時価総額のランキングに載らない） */
-  cap: number | null;
 }
 
 export function periodSummary(m: MarketState, periodId: DateKey): CompanyPeriodSummary[] {
@@ -1483,20 +1470,12 @@ export function periodSummary(m: MarketState, periodId: DateKey): CompanyPeriodS
       valueStart: (rs[0]!.valueStart ?? rs[0]!.money - rs[0]!.debt) - (skip && rs[0]!.gameDate > skip.day ? skip.amount : 0),
       ...(skip ? { valueSkip: skip.amount } : {}),
       valueEnd: last.value ?? last.money - last.debt,
-      cap: capOf(m, c.id),
     };
     market += line.netSales;
     out.push(line);
   }
   for (const x of out) x.marketNetSales = market;
   return out;
-}
-
-/** 時価総額（上場していて上場をやめていない会社だけ。docs/STOCK_PLAN.md） */
-function capOf(m: MarketState, companyId: Id): number | null {
-  const l = m.stocks?.listings[companyId];
-  if (!l || l.delisted) return null;
-  return l.lastPrice * votingShares(l);
 }
 
 /** その企業の市場シェア（直近 shareDays 日の純売上の割合。市場の合計が0なら0） */
@@ -1590,15 +1569,12 @@ export function importCompany(m: MarketState, ownerId: string, exp: ExportedComp
   const problem = joinProblem(m, ownerId);
   if (problem) return { ok: false, reason: problem };
   if (activeCompanies(m).length >= m.settings.maxCompanies) {
-    // ほかの会社が株を持っている AI 企業は、入れ替えの対象にしない（全部に株主がいれば、いちばん弱い会社。株は時価で精算）
-    const owned = (c: MarketCompany) => Object.keys(m.stocks?.listings[c.id]?.holdings ?? {}).some((h) => h.startsWith('c:'));
     const ais = activeCompanies(m)
       .filter((c) => c.kind === 'ai')
-      .sort((a, b) => Number(owned(a)) - Number(owned(b)) || marketShare(m, a.id) - marketShare(m, b.id) || b.joinedDay - a.joinedDay);
+      .sort((a, b) => marketShare(m, a.id) - marketShare(m, b.id) || b.joinedDay - a.joinedDay);
     const ai = ais[0]!;
     ai.status = 'retired';
     ai.bankruptDay = ai.progress.lastProcessedGameDate;
-    stockExit(m, ai, now, 'replace');
     log(m, ai.id, `新しい企業の参加で市場から撤退しました（市場シェア ${(marketShare(m, ai.id) * 100).toFixed(1)}%）`);
   }
   const s = exp.state;
@@ -1652,8 +1628,6 @@ export function retireCompany(m: MarketState, ownerId: string, now: number): { o
   c.status = 'retired';
   if (wasActive) c.bankruptDay = c.progress.lastProcessedGameDate;
   exitCredits(m, c, now, wasActive ? '市場を抜けた' : '破産した');
-  // 株式: 引退した会社の株は時価で精算し、持っていた他社株は発行した会社が買い取る（破産していた会社はお金なし）
-  stockExit(m, c, now, wasActive ? 'retire' : 'bankrupt');
   log(m, c.id, wasActive && !isEnded(m, now) ? `${c.name}は市場を抜けて引退しました（記録と順位は残ります。店は市場から消えました）` : `${c.name}は引退しました（記録は残ります）`);
   return { ok: true };
 }

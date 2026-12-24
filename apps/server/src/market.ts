@@ -61,9 +61,18 @@ import {
   sabotageOp,
   type SabotageBook,
   casinoMoney,
+  bankIngest,
+  bankOf,
+  bankOp,
+  bankRatePush,
+  bankView,
+  parseBankOp,
+  type BankLog,
+  type BankState,
   giveShapeProblem,
   tradeExecute,
   ugEnter,
+  ugInside,
   ugGateCheck,
   ugLeave,
   ugRenew,
@@ -71,17 +80,9 @@ import {
   updateMarketSettings,
   validCheckpoint,
   validateState,
-  ensureStocks,
-  parseStockOp,
-  stockOp,
-  stockView,
-  stockDetail,
-  runAuction,
-  dueAuction,
-  nextAuctionAt,
-  orderStockKeys,
-  marketLive,
-  type StockMarket,
+  oldStocks,
+  retireStocks,
+  type OldStocks,
   type Action,
   type ActionResult,
   type CheckpointMeta,
@@ -143,6 +144,8 @@ export interface MarketMeta {
   name: string;
   ownerId: string;
   createdAt: number;
+  /** JIRO BANK: 地下のサーバーから今週の実績を受け取った（この記録が始まる前からある市場だけ、開業のときに 1 回取りに行く） */
+  bank?: 1;
 }
 
 /** 画面に出す時計（サーバーの時刻。端末の時計は使わない） */
@@ -158,6 +161,16 @@ export interface MarketClock {
 
 /** Worker から渡される本人の情報（Durable Object は Worker からしか呼べないので信用してよい） */
 export const MARKET_IDENTITY = { playerId: 'X-Jiro-Player-Id', name: 'X-Jiro-Player-Name' } as const;
+
+/** 銀行の操作の返事（同じ要求 ID には同じ返事をする） */
+type BankAnswer = { ok: true; text: string; pending?: boolean } | { ok: false; reason: string };
+/** 銀行の画面の接続（本人。Worker が確かめて付ける）と、接続の数の上限（同じ人） */
+const BANK_SOCKETS_PER_PLAYER = 3;
+/** 銀行の接続に覚えておくもの（最後に知らせた年利） */
+interface BankSocket {
+  pid: string;
+  bp: number;
+}
 
 function json(v: unknown, status = 200): Response {
   return new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
@@ -205,6 +218,8 @@ export class MarketRoom extends DurableObject<Env> {
   /** 処理している最中の要求の数（途中の要求が持っている市場を、読み直しで差し替えない） */
   private inflight = 0;
   private feeReader: NpcFeeReader | null = null;
+  /** 前の版の株式の記録（まだ精算していない市場だけ） */
+  private oldStocks: OldStocks | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -232,7 +247,7 @@ export class MarketRoom extends DurableObject<Env> {
   //
   // キー: meta / m:（市場の短い項目）・m:<項目>（長い項目）/ c:<会社>（会社の記録。状態を除く）/
   //       s:<会社>:（会社の状態の短い項目）・s:<会社>:<項目>（長い項目）/ cp:<会社>（途中のセーブ）/ x:<人>（操作の重複を防ぐ記録）/
-  //       stocks・stockLog・stockCandles / intel / sabotage
+  //       stocks・stockLog・stockCandles / intel / sabotage / bank・bankLog
 
   private load(): void {
     this.corrupt = false;
@@ -292,26 +307,20 @@ export class MarketRoom extends DurableObject<Env> {
     for (const c of companies) this.savedVersions.set(c.id, c.progress.stateVersion);
   }
 
-  /** 株式・探偵・魔人の記録を読んで市場に付ける（ない市場はそのまま。壊れていれば false） */
+  /** 探偵・魔人・銀行の記録を読んで市場に付ける（ない市場はそのまま。壊れていれば false） */
   private loadBooks(market: MarketState, read: (key: string) => string | null | undefined): boolean {
-    // 株式（docs/STOCK_PLAN.md）は 3 つの塊: 'stocks'（銘柄・注文・投資家。注文のたびに変わる）・'stockLog'（約定・出来事）・
-    // 'stockCandles'（日足。成立のときだけ変わる）。古い市場にはない（要求のときに ensureStocks で作る）
-    const stocksText = read('stocks');
-    if (stocksText !== undefined) {
-      const sm = this.parse(stocksText);
-      const logText = read('stockLog');
-      const lg = logText === undefined ? {} : this.parse(logText);
-      const cdText = read('stockCandles');
-      const cd = cdText === undefined ? null : this.parse(cdText);
-      if (!isObj(sm) || !isObj(lg) || (cdText !== undefined && !isObj(cd))) {
-        this.fail('market_stocks_corrupt');
-        return false;
+    // 株式（2026-12 に廃止）: まだ精算していない市場だけ、前の版の記録を読んで精算の用意をする（精算は settleOldStocks。
+    // 'stocks'・'stockLog'・'stockCandles' の行は、記録としてそのまま残す。読むのはこの 1 回だけ）
+    this.oldStocks = null;
+    if (!market.stocksRetired) {
+      const text = read('stocks');
+      if (text !== undefined) {
+        this.oldStocks = oldStocks(this.parse(text));
+        if (!this.oldStocks) {
+          this.fail('market_stocks_corrupt');
+          return false;
+        }
       }
-      // 前の版（1 つの塊）なら、そのまま
-      if (Array.isArray(lg.trades)) sm.trades = lg.trades;
-      if (Array.isArray(lg.events)) sm.events = lg.events;
-      if (cd) sm.candles = cd;
-      market.stocks = orderStockKeys(sm as unknown as StockMarket);
     }
     // 探偵の報告と店の秘匿の契約（統合修正 v2.0 VIP-001〜003）。初めて頼んだときに作る
     const intelText = read('intel');
@@ -332,6 +341,20 @@ export class MarketRoom extends DurableObject<Env> {
         return false;
       }
       market.sabotage = sb as unknown as SabotageBook;
+    }
+    // JIRO BANK（docs/BANK_PLAN.md）は 2 つの塊: 'bank'（残高・資金の区分・集計）・'bankLog'（取引と利息の記録。お金が動いたときだけ変わる）
+    const bankText = read('bank');
+    if (bankText !== undefined) {
+      const bk = this.parse(bankText);
+      const bl = this.parse(read('bankLog') ?? undefined);
+      if (!isObj(bk) || !isObj(bk.accounts) || !Array.isArray(bk.hours)) {
+        this.fail('market_bank_corrupt');
+        return false;
+      }
+      market.bank = bk as unknown as BankState;
+      // 記録は残高の計算に使わないので、読めなければ空から始める
+      if (isObj(bl) && isObj(bl.tx) && isObj(bl.interest)) market.bankLog = bl as unknown as BankLog;
+      else log('error', 'market_bank_log_missing', { marketId: this.meta?.marketId });
     }
     return true;
   }
@@ -502,8 +525,8 @@ export class MarketRoom extends DurableObject<Env> {
       const diff = checkMoney(c);
       if (diff !== 0) log('warn', 'market_money_mismatch', { marketId: m.id, companyId: c.id, kind: c.kind, day: c.state.day, version: c.progress.stateVersion, money: c.state.money, diff });
     }
-    // 市場の項目（会社は id の並びだけ。株式・探偵・魔人は別の塊）
-    const top = Object.entries(m).filter(([k]) => k !== 'stocks' && k !== 'intel' && k !== 'sabotage');
+    // 市場の項目（会社は id の並びだけ。探偵・魔人・銀行は別の塊）
+    const top = Object.entries(m).filter(([k]) => k !== 'intel' && k !== 'sabotage' && k !== 'bank' && k !== 'bankLog');
     const entries = top.map(([k, v]): [string, unknown] => [k, k === 'companies' ? m.companies.map((c) => c.id) : v]);
     this.tx(() => {
       if (!this.hasTable) this.exec('CREATE TABLE IF NOT EXISTS store2 (k TEXT NOT NULL PRIMARY KEY, h TEXT NOT NULL, d TEXT NOT NULL) WITHOUT ROWID');
@@ -512,15 +535,10 @@ export class MarketRoom extends DurableObject<Env> {
       this.writeObj('m:', entries);
       for (const { state: _s, ...c } of m.companies) this.writeBlob(`c:${c.id}`, JSON.stringify(c));
       for (const c of dirty) this.writeObj(`s:${c.id}:`, Object.entries(c.state));
-      if (m.stocks) {
-        // 注文のたびに変わる所と、成立のときだけ変わる所（約定・出来事・日足）を分ける
-        const { trades, events, candles, ...core } = m.stocks;
-        this.writeBlob('stocks', JSON.stringify(core));
-        this.writeBlob('stockLog', JSON.stringify({ trades, events }));
-        this.writeBlob('stockCandles', JSON.stringify(candles));
-      }
       if (m.intel) this.writeBlob('intel', JSON.stringify(m.intel));
       if (m.sabotage) this.writeBlob('sabotage', JSON.stringify(m.sabotage));
+      if (m.bank) this.writeBlob('bank', JSON.stringify(m.bank));
+      if (m.bankLog) this.writeBlob('bankLog', JSON.stringify(m.bankLog));
       for (const [id, c] of this.cids) this.writeBlob(`x:${id}`, JSON.stringify(c.entries()));
       extra?.();
     });
@@ -556,7 +574,13 @@ export class MarketRoom extends DurableObject<Env> {
     this.fromV1 = true;
     try {
       const w = this.rowsWritten;
-      this.save();
+      // 廃止した株式の記録もそのまま写す（精算はこのあと settleOldStocks）
+      this.save(() => {
+        for (const k of ['stocks', 'stockLog', 'stockCandles']) {
+          const text = this.v1Blob(k);
+          if (text) this.writeBlob(k, text);
+        }
+      });
       log('info', 'market_storage_v2', { marketId: this.meta.marketId, rows: this.rowsWritten - w });
     } catch (e) {
       // 読んだ中身は保存してあるものと同じ（形が古いだけ）なので、読み直さない
@@ -669,10 +693,7 @@ export class MarketRoom extends DurableObject<Env> {
 
   private async ensureAlarm(now: number): Promise<void> {
     if (!this.market) return;
-    const sync = nextSyncAt(this.market, now);
-    // 株の注文があれば、次の成立の時刻にも起きる（注文がなければ起きない。無料枠の要求の数）
-    const auction = this.auctionWanted(now) ? nextAuctionAt(now) : null;
-    const at = sync === null ? auction : auction === null ? sync : Math.min(sync, auction);
+    const at = nextSyncAt(this.market, now);
     if (at === null) return;
     const cur = await this.ctx.storage.getAlarm();
     if (cur === null || cur > at) await this.ctx.storage.setAlarm(at);
@@ -789,29 +810,21 @@ export class MarketRoom extends DurableObject<Env> {
     if (m.settings.endsAt !== null && periodId >= jstDateKey(m.settings.endsAt - 1)) await grantFinalRewards(db, m.id, m.name, now);
   }
 
-  /** 次の成立の時刻に起きる必要があるか（注文があるか、AI の投資家が動く市場。動いていない市場は起きない: 無料枠） */
-  private auctionWanted(now = this.now()): boolean {
-    const m = this.market;
-    if (!m?.stocks) return false;
-    return m.stocks.orders.length > 0 || m.stocks.tobs.length > 0 || (m.stocks.investors.length > 0 && marketLive(m, now));
-  }
-
   /**
-   * 株の売買をまとめて成立させる（時刻が来ていれば。0時の計算中はしない）。お金の動いた会社を保存し、
-   * 成立した値段と経営権の移り変わりを監査記録に 1 行で残す
+   * 前の版の株式を 1 回だけ精算する（オーナーの判断 2026-12-25: 預かりは全額返し、株は最後の株価で発行した会社が買い取る）。
+   * 済んだ印と会社のお金は同じ保存に入る（途中で止まれば、次にもう一度最初から）
    */
-  private runStockAuction(now: number): void {
-    const m = this.market;
-    // 注文がなければ成立させない（書き込みをしない。前の時刻の成立をあとで行っても、その時刻より後の注文は出さない）
-    if (!m || !this.auctionWanted(now) || syncPending(m, now) || this.syncBusy || dueAuction(m.stocks, now) === null) return;
+  private settleOldStocks(now: number): void {
+    const old = this.oldStocks;
+    if (!old || !this.market || this.syncBusy || syncPending(this.market, now)) return;
+    this.oldStocks = null;
     const before = this.versions();
-    const r = runAuction(m, now);
+    const r = retireStocks(this.market, old, now);
     if (!r) return;
     this.markChanged(before);
     this.save();
-    if (r.prints.length > 0 || r.controlChanges.length > 0) {
-      this.ctx.waitUntil(audit(this.env.DB, { kind: 'stock_auction', detail: { marketId: this.meta?.marketId, at: r.at, prints: r.prints, control: r.controlChanges } }));
-    }
+    log('info', 'market_stocks_retired', { marketId: this.meta?.marketId, ...r });
+    this.ctx.waitUntil(audit(this.env.DB, { kind: 'stock_retire', detail: { marketId: this.meta?.marketId, ...r } }));
   }
 
   /** 市場のデータをすべて消す（アラームも止める）。0時の集計を書いている最中は断る（消したあとに集計が書き戻されないように） */
@@ -846,8 +859,94 @@ export class MarketRoom extends DurableObject<Env> {
       return;
     }
     const now = this.now();
-    this.runStockAuction(now);
+    await this.openBank(now);
     await this.advanceSync(now);
+    this.settleOldStocks(this.now());
+  }
+
+  // ───────────────────────── JIRO BANK（docs/BANK_PLAN.md） ─────────────────────────
+
+  /**
+   * 前からある市場の銀行の開業（1 回だけ）: 地下のサーバーから、今週のカジノの実績とまだ届いていない決済を受け取る。
+   * つながらなければ、次に銀行を開いたとき・次のアラームでもう一度（地下のサーバーが自分で送ってきたときも、番号で二重に数えない）
+   */
+  private async openBank(now: number): Promise<void> {
+    if (!this.meta || !this.market || this.meta.bank) return;
+    try {
+      const res = await this.env.UNDERGROUND.get(this.env.UNDERGROUND.idFromName(this.meta.marketId)).fetch('https://underground/internal/bank');
+      const batch = res.ok ? ((await res.json()) as unknown) : null;
+      // 待っている間に市場が消された・別の要求が済ませた
+      if (!isObj(batch) || typeof batch.e !== 'string' || !Array.isArray(batch.ev) || !this.meta || !this.market || this.meta.bank) return;
+      const { b, log: book } = bankOf(this.market, now);
+      const r = bankIngest(b, book, batch.e, batch.ev, now);
+      this.meta.bank = 1;
+      this.save();
+      log('info', 'bank_opened', { marketId: this.meta.marketId, added: r.added, sum: b.sum, bp: b.bp });
+    } catch (e) {
+      log('warn', 'bank_open_failed', { marketId: this.meta?.marketId, error: String(e) });
+    }
+  }
+
+  /** 地下のサーバーから届いた決済のまとまりを数える（保存は呼んだ側）。返事は「ここまで受け取った」（形が違えば null） */
+  private takeSettles(v: unknown, now: number): { ack: { e: string; n: number }; changed: boolean } | null {
+    if (!isObj(v) || typeof v.e !== 'string' || v.e.length === 0 || v.e.length > 64 || !Array.isArray(v.ev) || v.ev.length > 2000) return null;
+    const { b, log: book } = bankOf(this.market!, now);
+    const r = bankIngest(b, book, v.e, v.ev, now);
+    if (r.bad > 0) log('error', 'bank_bad_settles', { marketId: this.meta?.marketId, bad: r.bad });
+    return { ack: { e: v.e, n: r.ack }, changed: r.added > 0 || r.bad > 0 };
+  }
+
+  /** 銀行の画面を開いている人のうち、最後に知らせた年利と違う人にだけ、今の金利を送る。to はもう一度読み直してほしい人（送金を受け取った） */
+  private pushBank(to?: string): void {
+    const msg = this.market ? bankRatePush(this.market) : null;
+    if (!msg) return;
+    for (const ws of this.ctx.getWebSockets('bank')) {
+      try {
+        const a = ws.deserializeAttachment() as BankSocket | null;
+        if (!a) continue;
+        if (a.bp !== msg.bp) {
+          ws.send(JSON.stringify(msg));
+          ws.serializeAttachment({ ...a, bp: msg.bp } satisfies BankSocket);
+        }
+        if (to !== undefined && a.pid === to) ws.send('{"t":"me"}');
+      } catch {
+        // 切れかけの接続（閉じる知らせがあとで来る）
+      }
+    }
+  }
+
+  /** 銀行の画面の接続（金利が変わったときだけ、サーバーから送る。休止しても切れない） */
+  private bankSocket(req: Request, playerId: string): Response {
+    if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response('websocket required', { status: 426 });
+    const mine = this.ctx.getWebSockets(`b:${playerId}`);
+    for (const old of mine.slice(0, Math.max(0, mine.length - BANK_SOCKETS_PER_PLAYER + 1))) old.close(1000, 'replaced');
+    const pair = new WebSocketPair();
+    this.ctx.acceptWebSocket(pair[1], ['bank', `b:${playerId}`]);
+    pair[1].serializeAttachment({ pid: playerId, bp: this.market?.bank?.bp ?? -1 } satisfies BankSocket);
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  /** 端末からは何も受け取らない（送ってきた接続は閉じる） */
+  override webSocketMessage(ws: WebSocket): void {
+    ws.close(1008, 'no messages');
+  }
+
+  override webSocketClose(ws: WebSocket, code: number): void {
+    try {
+      ws.close(code === 1005 || code === 1006 ? 1000 : code);
+    } catch {
+      // もう閉じている
+    }
+  }
+
+  override webSocketError(): void {
+    // 閉じる知らせで片付く
+  }
+
+  /** 銀行の様子（自分の口座の中身つき） */
+  private bankFor(playerId: string, now: number) {
+    const c = playerCompany(this.market!, playerId);
+    return { ...bankView(this.market!, c?.id ?? null, now), ...(c?.openDay ? { busy: true } : {}) };
   }
 
   // ───────────────────────── HTTP（Worker からの内部呼び出し） ─────────────────────────
@@ -878,10 +977,8 @@ export class MarketRoom extends DurableObject<Env> {
     const m = this.market;
     // 月間ラーメン大賞の月の区切り（過ぎた月の発表・AI 企業の出品。じろ8）
     if (ensureContests(m, now)) this.save();
-    // 株式市場（古い市場には読み込んだときに足す。AI 企業の上場。docs/STOCK_PLAN.md）
-    if (ensureStocks(m, now)) this.save();
-    // 成立の時刻が過ぎていれば先に成立させる（アラームが遅れても同じ結果）
-    this.runStockAuction(now);
+    // 前の版の株式の精算（1 回だけ）
+    this.settleOldStocks(now);
     if (url.pathname === '/internal/join' && req.method === 'POST') {
       const body = (await req.json()) as { companyName?: unknown };
       const r = joinMarket(m, playerId, typeof body.companyName === 'string' ? body.companyName : '', now);
@@ -955,39 +1052,47 @@ export class MarketRoom extends DurableObject<Env> {
         stateVersion: me?.progress.stateVersion ?? null,
       });
     }
-    // 株式（docs/STOCK_PLAN.md）: 様子（証券の画面を開いたときだけ）と操作（要求 ID で一度だけ）
-    if (url.pathname === '/internal/stocks' && req.method === 'GET') {
-      const cid = url.searchParams.get('c');
-      // 全体と詳しい様子をまとめて（端末の読み直しを 1 回の通信にする）
-      if (cid && url.searchParams.get('all') === '1') return json({ ...stockView(m, playerId, now), detail: stockDetail(m, playerId, cid, now) });
-      if (cid) {
-        const d = stockDetail(m, playerId, cid, now);
-        return d ? json(d) : json({ error: 'not_found', message: 'その銘柄はありません' }, 404);
-      }
-      return json(stockView(m, playerId, now));
+    // JIRO BANK（docs/BANK_PLAN.md）: 様子（銀行の画面を開いたときだけ）・金利の知らせの接続・操作（要求 ID で一度だけ）
+    if (url.pathname === '/internal/bank/ws') return this.bankSocket(req, playerId);
+    if (url.pathname === '/internal/bank' && req.method === 'GET') {
+      await this.openBank(now);
+      return json(this.bankFor(playerId, now));
     }
-    if (url.pathname === '/internal/stocks' && req.method === 'POST') {
+    if (url.pathname === '/internal/bank' && req.method === 'POST') {
       const body = safeJsonParse(await req.text());
-      const op = isObj(body) ? parseStockOp(body.op) : null;
-      const rid = isObj(body) && typeof body.rid === 'string' && body.rid.length <= 64 ? body.rid : null;
-      if (!op || !rid) return json({ error: 'bad_request', message: '形式が不正です' }, 400);
+      const op = isObj(body) ? parseBankOp(body.op) : null;
+      const rid = isObj(body) && typeof body.rid === 'string' && body.rid.length > 0 && body.rid.length <= 64 ? body.rid : null;
+      if (!isObj(body) || !op || !rid) return json({ error: 'bad_request', message: '形式が不正です' }, 400);
+      if (this.syncBusy || syncPending(m, now)) return json({ ok: false, reason: '0時の計算中です。少しあとでもう一度お試しください' });
+      const c = playerCompany(m, playerId);
+      if (!c) return json({ ok: false, reason: 'この市場に会社がありません' });
+      if (ugInside(c, now)) return json({ ok: false, reason: '地下にいる間は利用できません。地上に戻ってからお試しください' });
       const cache = this.cids.get(playerId) ?? new RidCache(100);
-      const key = `stk:${rid}`;
-      const done = cache.get(key);
-      if (done) return json(done);
-      const before = this.versions();
-      const r = stockOp(m, playerId, op, now, this.syncBusy || syncPending(m, now));
-      const res = r.ok ? { ok: true, data: { text: r.text } } : { ok: false, reason: r.reason };
-      if (r.ok) {
-        cache.set(key, res);
-        this.cids.set(playerId, cache);
-        this.markChanged(before);
-        this.save();
-        await this.ensureAlarm(now);
+      const key = `bnk:${rid}`;
+      let res = cache.get(key) as BankAnswer | undefined;
+      let sent: { to: string; amount: number } | null = null;
+      if (!res) {
+        const before = this.versions();
+        const r = bankOp(m, c, op, now, typeof body.device === 'number' ? body.device : undefined);
+        res = r.ok ? { ok: true, text: r.text, ...(r.pending ? { pending: true } : {}) } : { ok: false, reason: r.reason };
+        if (r.ok) {
+          cache.set(key, res);
+          this.cids.set(playerId, cache);
+          this.markChanged(before);
+          this.save();
+          const dest = op.k === 'transfer' ? m.companies.find((x) => x.id === op.to) : undefined;
+          if (op.k === 'transfer' && dest) sent = { to: dest.id, amount: op.amount };
+          this.pushBank(dest?.ownerId ?? undefined);
+        }
       }
-      // 端末で営業中なら、お金の預かり・返金の届け物をすぐ渡す（端末がすぐ入れて返事をする。60 秒の見回りを待たない）
-      const me = playerCompany(m, playerId);
-      return json(me?.openDay ? { ...res, inbox: marketCreditInbox(m, playerId) } : res);
+      // 端末は 1 回の通信で追いつける: 営業中なら届け物、そうでなければ会社の状態の差分と、新しい様子
+      const since = typeof body.since === 'number' && Number.isInteger(body.since) ? body.since : null;
+      return json({
+        ...res,
+        view: this.bankFor(playerId, now),
+        ...(c.openDay ? { inbox: marketCreditInbox(m, playerId) } : since !== null ? { sync: marketCatchUp(m, playerId, since) } : {}),
+        ...(sent ? { sent } : {}),
+      });
     }
     // 月間ラーメン大賞（じろ8）: 出品（会社の今の値段で）・投票（プレイヤー1人1票）
     if (url.pathname === '/internal/contest' && req.method === 'POST') {
@@ -1054,11 +1159,21 @@ export class MarketRoom extends DurableObject<Env> {
       if (!isObj(body) || typeof body.ownerId !== 'string' || typeof body.delta !== 'number' || typeof body.key !== 'string' || typeof body.memo !== 'string') return json({ error: 'bad_request', message: '形式が不正です' }, 400);
       const r = casinoMoney(m, body.ownerId, body.delta, body.key, body.memo.slice(0, 80), now, typeof body.ifKey === 'string' ? body.ifKey : undefined, body.partial === true, body.tsuke === true);
       const c = playerCompany(m, body.ownerId);
-      if (r.ok && !r.duplicate && c) {
-        this.dirtyCompanies.add(c.id);
-        this.save();
-      }
-      return json(r);
+      // JIRO BANK: 相乗りしてきたカジノの決済（同じ保存に入れる）
+      const bank = body.bank !== undefined ? this.takeSettles(body.bank, now) : null;
+      const paid = r.ok && !r.duplicate && !!c;
+      if (paid) this.dirtyCompanies.add(c.id);
+      if (paid || bank?.changed) this.save();
+      if (bank) this.pushBank();
+      return json(bank ? { ...r, bank: bank.ack } : r);
+    }
+    // JIRO BANK: 相乗りできなかったカジノの決済のまとまり（地下の DO から。docs/BANK_PLAN.md 6 章）
+    if (url.pathname === '/internal/underground/bank' && req.method === 'POST') {
+      const bank = this.takeSettles(safeJsonParse(await req.text()), now);
+      if (!bank) return json({ error: 'bad_request', message: '形式が不正です' }, 400);
+      if (bank.changed) this.save();
+      this.pushBank();
+      return json({ ok: true, bank: bank.ack });
     }
     // SELECTION POKER（地下の DO から。2026-12-22）: 1 勝負に出せる上限を確かめる（読むだけ）・締めで全員の賭け金を一度に引く（key で二重にしない）
     if (url.pathname === '/internal/underground/selection' && req.method === 'POST') {
@@ -1332,6 +1447,7 @@ export class MarketRoom extends DurableObject<Env> {
       name: typeof body.name === 'string' ? body.name.slice(0, 30) : '市場',
       ownerId: body.ownerId,
       createdAt: now,
+      bank: 1,
     };
     const seed = typeof body.seed === 'number' ? body.seed >>> 0 : (crypto.getRandomValues(new Uint32Array(1))[0]! >>> 0);
     this.market = createMarket({

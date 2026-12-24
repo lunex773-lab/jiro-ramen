@@ -3,7 +3,7 @@
 // 端末で1日を営業すると、営業の終わり（閉店して精算したとき）にその日を送り、サーバーの確かめ方（verify）を通って受け取られることまで確かめる（じろ7 5）。
 // 営業の途中のセーブ（じろ7 4）も、core の決まり（checkpointProblem・validCheckpoint）で答える。
 import { gunzipSync } from 'node:zlib';
-import { expect, test, type Locator, type Page, type Request } from './fixtures';
+import { expect, test, type Locator, type Page, type Request, type WebSocketRoute } from './fixtures';
 import { flick, lift, mix, tilt } from './craft-hands';
 import {
   addDays,
@@ -226,21 +226,17 @@ import {
   type BigWin,
   ugEnter,
   validCheckpoint,
-  ensureStocks,
-  nextAuctionAt,
-  parseStockOp,
-  placeStockOrder,
-  issueTo,
-  controllerOf,
-  runAuction,
-  stockDetail,
-  stockOp,
-  stockView,
+  bankIngest,
+  bankOf,
+  bankOp,
+  bankRatePush,
+  bankView,
+  parseBankOp,
   marketCreditAck,
   marketCatchUp,
   marketCreditInbox,
-  type HolderId,
-  type StockOp,
+  type BankGame,
+  type BankOp,
   type Action,
   type GameState,
   type MarketState,
@@ -328,7 +324,6 @@ function rankRows(m: MarketState): RankAggRow[] {
       cur.quality_sum += r.qualitySum;
       cur.quality_days += r.qualityDays;
       cur.value_end = r.valueEnd;
-      cur.cap_end = r.cap;
       by.set(r.companyId, cur);
     }
   }
@@ -376,17 +371,20 @@ function mockMarket(page: Page) {
   const bodyTypes: string[] = [];
   /** 通信が切れたときの代わり（true の間、送信を届かなくする） */
   const net = { offline: false };
-  /** 株式: 受け取った操作と、証券の画面の読み込みの回数（通信を少なくしているかを確かめる） */
-  const stockOps: StockOp[] = [];
-  const stockGets: string[] = [];
+  /** JIRO BANK: 受け取った操作・画面の読み込み（'ws' = 知らせの接続のトークンも）・つないだ知らせの接続 */
+  const bankOps: (BankOp & { device?: number })[] = [];
+  const bankGets: string[] = [];
+  const bankWs = new Set<WebSocketRoute>();
+  /** 受け取った決済の番号 */
+  let bankN = 0;
   /** 差分の受け取り（credit/inbox?since=版）の since（since なしは -1） */
   const catchUps: number[] = [];
   /** 市場の様子の受け取り: 会社の状態を省けたら true（C1） */
   const views: boolean[] = [];
   /** 市場の様子の返事を遅らせる（ミリ秒。遅い回線の代わり） */
   const lag = { view: 0 };
-  /** true の間、株式の操作を受け付けたあと返事を届けない（通信が切れた代わり。1 回で戻る） */
-  const stockDrop = { next: false };
+  /** true の間、銀行の操作を受け付けたあと返事を届けない（通信が切れた代わり。1 回で戻る） */
+  const bankDrop = { next: false };
   let skew = 0;
   const now = () => Date.now() + skew;
   // 本物の地下のサーバーと同じく、地下にいる会社の「地下にいる」札（90 秒）を 30 秒ごとに延ばす（遅い環境で試験が 90 秒を超えても賭けられるように）
@@ -404,17 +402,22 @@ function mockMarket(page: Page) {
     checkpoints,
     bodyTypes,
     net,
-    stockOps,
-    stockGets,
+    bankOps,
+    bankGets,
+    bankWs,
     catchUps,
     views,
     lag,
-    stockDrop,
-    /** サーバーの時計を次の株の成立の時刻（9・12・15・18・21 時）の少しあとに進めて、売買を成立させる（アラームの代わり。AI の投資家は動かさない） */
-    auction() {
-      const t = nextAuctionAt(now()) + 1000;
-      skew = t - Date.now();
-      return runAuction(market!, now(), { investors: false });
+    bankDrop,
+    /** カジノの決済が確定した（地下のサーバーの代わり）。ago = 何ミリ秒前か。実際の金利が変わったら、開いている画面に知らせる */
+    casino(net: number, game: BankGame = 'roulette', ago = 0) {
+      const at = now() - ago;
+      const { b, log } = bankOf(market!, at);
+      const bet = Math.abs(net) * 2;
+      const n = ++bankN;
+      const r = bankIngest(b, log, 'e2e', [{ n, id: `t:${n}:${at}`, g: game, tb: 't', at, bet, pay: bet - net, ref: 0, net }], at);
+      if (r.changed) for (const ws of bankWs) ws.send(JSON.stringify(bankRatePush(market!)));
+      return r;
     },
     /** サーバーの時計を、次の JST の0時の31分後（営業中の日を待つ30分のあと）に進めて同期する（アラームの代わり） */
     midnight() {
@@ -428,6 +431,10 @@ function mockMarket(page: Page) {
       }
     },
     async install() {
+      await page.routeWebSocket(/\/market\/mk1\/bank\/ws/, (ws) => {
+        bankWs.add(ws);
+        ws.onClose(() => bankWs.delete(ws));
+      });
       await page.route(`${SERVER}/api/v1/**`, async (route) => {
         const req = route.request();
         const url = new URL(req.url());
@@ -523,36 +530,31 @@ function mockMarket(page: Page) {
               : { ok: false, reason: r.reason },
           );
         }
-        // 株式（docs/STOCK_PLAN.md）: 証券の画面（?c= は銘柄の詳しい様子）と操作（要求 ID で一度だけ）
-        if (p === '/api/v1/market/mk1/stocks') {
+        // JIRO BANK（docs/BANK_PLAN.md）: 銀行の様子と操作（要求 ID で一度だけ。サーバーと同じ core の決まり）
+        if (p === '/api/v1/market/mk1/bank') {
           const t = now();
-          ensureStocks(market!, t);
+          const c = playerCompany(market!, 'u1');
+          const view = () => ({ ...bankView(market!, c?.id ?? null, t), ...(c?.openDay ? { busy: true } : {}) });
           if (req.method() === 'GET') {
-            const c = url.searchParams.get('c');
-            stockGets.push(c ?? '');
-            if (c && url.searchParams.get('all') === '1') return send({ ...stockView(market!, 'u1', t), detail: stockDetail(market!, 'u1', c, t) });
-            if (c) {
-              const d = stockDetail(market!, 'u1', c, t);
-              return d ? send(d) : send({ error: 'not_found', message: 'その銘柄はありません' }, 404);
-            }
-            return send(stockView(market!, 'u1', t));
+            const ws = url.searchParams.get('ws') === '1';
+            bankGets.push(ws ? 'ws' : '');
+            return send({ ...view(), ...(ws ? { ws: 'bank-token' } : {}) });
           }
-          const b = JSON.parse(req.postData() ?? '{}') as { rid: string; op: unknown };
-          const op = parseStockOp(b.op);
+          const b = JSON.parse(req.postData() ?? '{}') as { rid: string; op: unknown; since?: number; device?: number };
+          const op = parseBankOp(b.op);
           if (!op || typeof b.rid !== 'string') return send({ error: 'bad_request', message: '形式が不正です' }, 400);
-          if (cids.has(`stk:${b.rid}`)) return send({ ok: true, data: { text: '受け付け済み' } });
-          const r = stockOp(market!, 'u1', op, t, syncPending(market!, t));
-          if (r.ok) {
-            cids.add(`stk:${b.rid}`);
-            stockOps.push(op);
+          const was = market!.bank?.bp;
+          const r = cids.has(`bnk:${b.rid}`) ? ({ ok: true, text: '受け付け済みです' } as const) : bankOp(market!, c!, op, t, b.device);
+          if (r.ok && !cids.has(`bnk:${b.rid}`)) {
+            cids.add(`bnk:${b.rid}`);
+            bankOps.push({ ...op, ...(b.device !== undefined ? { device: b.device } : {}) });
           }
-          if (stockDrop.next) {
-            stockDrop.next = false;
+          if (market!.bank?.bp !== was) for (const ws of bankWs) ws.send(JSON.stringify(bankRatePush(market!)));
+          if (bankDrop.next) {
+            bankDrop.next = false;
             return route.abort('internetdisconnected');
           }
-          const res = r.ok ? { ok: true, data: { text: r.text } } : { ok: false, reason: r.reason };
-          // 端末で営業中なら、お金の預かり・返金の届け物をすぐ渡す（サーバーと同じ）
-          return send(playerCompany(market!, 'u1')?.openDay ? { ...res, inbox: marketCreditInbox(market!, 'u1') } : res);
+          return send({ ...r, view: view(), ...(c?.openDay ? { inbox: marketCreditInbox(market!, 'u1') } : typeof b.since === 'number' ? { sync: marketCatchUp(market!, 'u1', b.since) } : {}) });
         }
         // 届け物（営業中の会社のお金の出し入れ）: 受け取る・入れたか断ったかの返事
         if (p === '/api/v1/market/mk1/credit/inbox') {
@@ -1108,219 +1110,228 @@ test('共通市場: 月間ラーメン大賞に出品する（じろ8。AI 企�
   }
 });
 
-test('株式（docs/STOCK_PLAN.md）: 証券タブで売買 → 株式会社化 → 配当 → 新株 → 子会社 → 自社株買いで取り戻す。返事の届かなかった注文を押し直しても 1 つだけ', async ({ page }) => {
+/** 銀行の画面写真（切り替えの動きが終わった形で撮る） */
+const bankShot = async (page: Page, name: string) => {
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${test.info().project.name}-${name}.png`, animations: 'disabled' });
+};
+
+/** 市場を作って、市場の画面を開く */
+async function openMarket(page: Page, name: string): Promise<Locator> {
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill(name);
+  await lobby.locator('[data-create-market]').click();
+  await expect(page.locator('.screen.market [data-market-tab="bank"]')).toBeVisible();
+  return page.locator('.screen.market');
+}
+
+test('JIRO BANK（docs/BANK_PLAN.md）: 市場の画面のタブで口座を開き、預金・引き出し・送金をする。返事の届かなかった送金を押し直しても 1 回だけ。金利が変わるとその場で変わる', async ({ page }) => {
   test.setTimeout(90_000);
   const mock = mockMarket(page);
   await mock.install();
-  await page.goto('/');
-  await page.evaluate(() => localStorage.clear());
-  await page.reload();
-  const ok = page.getByRole('button', { name: 'わかった' });
-  if (await ok.isVisible()) await ok.click();
-  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
-  await page.getByRole('button', { name: /オンライン市場/ }).click();
-  const lobby = page.locator('.market-lobby');
-  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('株亭');
-  await lobby.locator('[data-create-market]').click();
-  const screen = page.locator('.screen.market');
-  await expect(screen.locator('[data-market-tab="stocks"]')).toBeVisible();
-  // 証券の画面を開くまでは、株式を読みに行かない（無料枠）
-  expect(mock.stockGets).toEqual([]);
-  await screen.locator('[data-market-tab="stocks"]').click();
-  const stk = screen.locator('[data-stocks]');
-  await expect(stk).toContainText('まんぷく証券');
-  // AI 企業はみな上場している（創業家 35%・投資家 65%）
-  const ais = mock.market!.companies.filter((c) => c.kind === 'ai' && c.status === 'active');
-  await expect(stk.locator('[data-stk-row]')).toHaveCount(ais.length);
-  await expect(stk.locator('[data-stk-countdown]')).toHaveText(/\d+:\d\d/);
-  // 時価総額ランキング（この市場）: 上場している AI 企業だけ。株式会社でない自社は載らない
-  const capRank = stk.locator('[data-stk-caprank]');
-  await expect(capRank.locator('li')).toHaveCount(ais.length);
-  await expect(capRank).toContainText('株式会社になると、このランキングに載ります');
-  await shot(page, '70-stocks-market');
-  // 開いたときの 1 回だけ読む（市場の画面の読み直しでは読まない）
-  expect(mock.stockGets).toEqual(['']);
-  // 銘柄を開く（詳しい様子は開いたときだけ）: 日足・板・株主・理論株価の内訳
-  const target = ais[0]!;
-  await stk.locator(`[data-stk-row="${target.id}"]`).click();
-  await expect(stk.locator('[data-stk-sub="stock"]')).toBeVisible();
-  await expect(stk.locator('canvas.stk-chart')).toBeVisible();
-  await expect(stk.locator('[data-stk-book]')).toBeVisible();
-  await expect(stk.locator('.stk-holders')).toContainText('創業家');
-  expect(mock.stockGets).toEqual(['', target.id]);
-  // 投資家の売りを出しておく（サーバーの代わりに core で）
-  const l = mock.market!.stocks!.listings[target.id]!;
-  const seller = (Object.keys(l.holdings) as HolderId[]).find((x) => x.startsWith('i:') && l.holdings[x]! >= 100)!;
-  expect(placeStockOrder(mock.market!, seller, { companyId: target.id, side: 'sell', limit: l.lastPrice, qty: 100, days: 1 }, mock.now()).ok).toBe(true);
-  // 買い注文（指値・今の値段・100株）。預けるお金（代金 ＋ 手数料）を出す
-  const order = stk.locator('[data-stk-order]');
-  await order.locator('[data-stk-side="buy"]').click();
-  await expect(order.locator('[data-stk-qty]')).toHaveValue('100');
-  await expect(order.locator('[data-stk-price-input]')).toHaveValue(String(l.lastPrice));
-  await expect(order).toContainText('預けるお金');
-  await shot(page, '71-stocks-stock');
+  const screen = await openMarket(page, '銀行亭');
+  await expect(screen.locator('[data-market-tab="bank"]')).toContainText('JIRO BANK');
+  await expect(screen.locator('[data-market-tab="stocks"]')).toHaveCount(0);
+  const HOUR = 3_600_000;
+  const M = 1_000_000;
+  // 6 日前に開業 → 1 億（1%）→ 7 億（2%）→ 赤字で 4 億（1%）→ 12 億（3%）
+  mock.casino(120 * M, 'blackjack', 140 * HOUR);
+  mock.casino(580 * M, 'baccarat', 101 * HOUR);
+  mock.casino(-300 * M, 'roulette', 60 * HOUR);
+  mock.casino(800 * M, 'roulette', 20 * HOUR);
+  expect(joinMarket(mock.market!, 'u2', '受取軒').ok).toBe(true);
+  playerCompany(mock.market!, 'u1')!.state.money += 500 * M;
+  // 銀行の画面を開くまでは、銀行を読みに行かない（無料枠）
+  expect(mock.bankGets).toEqual([]);
+  await screen.locator('[data-market-tab="bank"]').click();
+  const jb = screen.locator('[data-bank]');
+  await expect(jb.locator('[data-jb-welcome]')).toContainText('ようこそ、JIRO BANK へ');
+  await expect(jb.locator('[data-jb-rate]')).toContainText('3.00%');
+  await bankShot(page, '70-bank-welcome');
+  await jb.locator('[data-jb-open]').click();
+  await expect(jb.locator('[data-jb-balance]')).toHaveText('0');
+  expect(mock.bankOps).toMatchObject([{ k: 'open' }]);
+  // 預け入れ: 「3 億」と押す → 利息の目安が出る → 残高に入る
   const money0 = playerCompany(mock.market!, 'u1')!.state.money;
-  // 1 回目は受け付けられたが返事が届かない → もう一度押すと同じ要求 ID で送り、注文は 1 つだけ
-  mock.stockDrop.next = true;
-  await order.locator('[data-stk-submit]').click();
-  await page.locator('.modal').getByRole('button', { name: '注文する' }).click();
+  await jb.locator('[data-jb-act="deposit"]').click();
+  const sheet = page.locator('[data-jb-sheet]');
+  await expect(sheet.locator('[data-jb-ok]')).toBeDisabled();
+  await sheet.locator('[data-jb-key="3"]').click();
+  await sheet.locator('[data-jb-key="億"]').click();
+  await sheet.locator('[data-jb-key="5"]').click();
+  await sheet.locator('[data-jb-key="0"]').click();
+  await sheet.locator('[data-jb-key="万"]').click();
+  await expect(sheet.locator('.jb-amount')).toContainText('¥300,500,000');
+  await expect(sheet.locator('.jb-amount')).toContainText('3億50万円');
+  await expect(sheet).toContainText('預けたあとの年利');
+  await bankShot(page, '71-bank-deposit');
+  await sheet.locator('[data-jb-ok]').click();
+  await expect(sheet).toHaveCount(0);
+  await expect(jb.locator('[data-jb-balance]')).toHaveText('300,500,000');
+  expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(money0 - 300_500_000);
+  // 持っているお金より多くは預けられない
+  await jb.locator('[data-jb-act="deposit"]').click();
+  for (const k of ['9', '億']) await sheet.locator(`[data-jb-key="${k}"]`).click();
+  await expect(sheet.locator('[data-jb-problem="1"]')).toContainText('今預けられるのは');
+  await expect(sheet.locator('[data-jb-ok]')).toBeDisabled();
+  await sheet.locator('[data-jb-cancel]').click();
+  // 未払い利息は、開いている間も増えていく（3 億 50 万 × 3% × 10 倍 ≒ 毎秒 2.9 円）
+  const due = () => jb.locator('[data-jb-due]').innerText().then((x) => Number(x.replace(/[¥,\s]/g, '')));
+  const due0 = await due();
+  await expect.poll(due).toBeGreaterThan(due0 + 1);
+  // 引き出し: パソコンのキーでも打てる
+  await jb.locator('[data-jb-act="withdraw"]').click();
+  await page.keyboard.type('500000');
+  await expect(sheet.locator('[data-jb-amount]')).toHaveAttribute('data-jb-amount', '500000');
+  await page.keyboard.press('Enter');
+  await expect(sheet).toHaveCount(0);
+  await expect.poll(() => jb.locator('[data-jb-balance]').innerText().then((x) => Number(x.replace(/,/g, '')))).toBeGreaterThanOrEqual(300_000_000);
+  expect(mock.bankOps.at(-1)).toMatchObject({ k: 'withdraw', amount: 500_000 });
+  // 送金: 相手と額 → 確かめる画面 → 1 回目は返事が届かない → 押し直しても 1 回だけ
+  await jb.locator('[data-jb-act="transfer"]').click();
+  await expect(sheet.locator('.jb-to.on')).toHaveText('受取軒');
+  for (const k of ['1', '億']) await sheet.locator(`[data-jb-key="${k}"]`).click();
+  await bankShot(page, '72-bank-transfer');
+  await sheet.locator('[data-jb-ok]').click();
+  await expect(sheet).toContainText('送金の内容の確認');
+  await expect(sheet).toContainText('受取軒');
+  mock.bankDrop.next = true;
+  await sheet.locator('[data-jb-ok]').click();
   await expect(page.locator('.toast').filter({ hasText: '送れませんでした' })).toBeVisible();
-  await order.locator('[data-stk-submit]').click();
-  await page.locator('.modal').getByRole('button', { name: '注文する' }).click();
-  await expect(page.locator('.toast').filter({ hasText: '受け付け済み' })).toBeVisible();
-  expect(mock.stockOps.length).toBe(1);
-  expect(mock.market!.stocks!.orders.filter((o) => o.holder === `c:${playerCompany(mock.market!, 'u1')!.id}`)).toHaveLength(1);
-  expect(mock.stockOps[0]).toMatchObject({ kind: 'order', companyId: target.id, side: 'buy', limit: l.lastPrice, qty: 100, days: 1 });
-  const fee = Math.max(100, Math.ceil(l.lastPrice * 100 * 0.005));
-  expect(playerCompany(mock.market!, 'u1')!.state.money).toBe(money0 - l.lastPrice * 100 - fee);
-  // 板に自分の買いが出る（だれの注文かは出さない）
-  await expect(stk.locator('[data-stk-book] .stk-book-row.bid')).toHaveCount(1);
-  // 成立の時刻が来る → 持ち株になる
-  const rep = mock.auction();
-  expect(rep?.prints.find((x) => x.companyId === target.id)?.qty).toBe(100);
-  await stk.locator('[data-stk-refresh]').click();
-  await stk.locator('[data-stk-tab="portfolio"]').click();
-  const holdings = stk.locator('[data-stk-holdings]');
-  await expect(holdings).toContainText(target.name);
-  await expect(holdings).toContainText('100株');
-  await expect(stk.locator('[data-stk-orders]')).toContainText('出している注文はありません');
-  await shot(page, '72-stocks-portfolio');
-  // 自社株: 企業価値が 1,000 万円に届かないうちは株式会社にできない
-  await stk.locator('[data-stk-tab="own"]').click();
-  await expect(stk.locator('[data-stk-incorporate-btn]')).toBeDisabled();
-  await expect(stk.locator('[data-stk-incorporate]')).toContainText('企業価値が ¥10,000,000 に届いていません');
-  // 企業価値を 1,000 万円以上にする（サーバーの代わりに core で）→ 株式会社にする
-  playerCompany(mock.market!, 'u1')!.state.money += 20_000_000;
-  await stk.locator('[data-stk-refresh]').click();
-  await expect(stk.locator('[data-stk-incorporate-btn]')).toBeEnabled();
-  await stk.locator('[data-stk-incorporate-btn]').click();
-  await page.locator('.modal').getByRole('button', { name: '株式会社にする' }).click();
-  const myId = playerCompany(mock.market!, 'u1')!.id;
-  await expect(stk.locator(`[data-stk-dividend="${myId}"]`)).toBeVisible();
-  expect(mock.market!.stocks!.listings[myId]!.holdings[`f:${myId}`]).toBe(10_000);
-  // 新株の希薄化の見込み（創業者 100% → 新株を出したあと）
-  await expect(stk.locator('[data-stk-dilution]')).toContainText('100.0% → 90.9%');
-  // 配当の割合を決める
-  await stk.locator('[data-stk-div="0.3"]').click();
-  await expect.poll(() => mock.market!.stocks!.listings[myId]!.dividendRate).toBe(0.3);
-  await expect(stk.locator('[data-stk-div="0.3"]')).toHaveClass(/on/);
-  await shot(page, '73-stocks-own');
-  // 新株を出す（1,000株・最低価格は今の値段の 0.9 倍）→ AI の投資家が買う（サーバーの代わりに core で）→ 創業者の持ち分が薄まり、お金が入る
-  await stk.locator('[data-stk-issue-btn]').click();
-  await page.locator('.modal').getByRole('button', { name: '新株を出す' }).click();
-  await expect.poll(() => mock.stockOps.map((o) => o.kind)).toContain('issue');
-  const ml = mock.market!.stocks!.listings[myId]!;
-  const inv = [...mock.market!.stocks!.investors].sort((a, b) => b.cash - a.cash)[0]!;
-  const invH = `i:${inv.id}` as HolderId;
-  expect(placeStockOrder(mock.market!, invH, { companyId: myId, side: 'buy', limit: ml.lastPrice, qty: 1000, days: 1 }, mock.now()).ok).toBe(true);
-  const cash0 = playerCompany(mock.market!, 'u1')!.state.money;
-  expect(mock.auction()?.prints.find((x) => x.companyId === myId)?.qty).toBe(1000);
-  expect(ml.shares).toBe(11_000);
-  expect(playerCompany(mock.market!, 'u1')!.state.money).toBeGreaterThan(cash0);
-  await stk.locator('[data-stk-refresh]').click();
-  await expect(stk.locator('[data-stk-founder-kpi] .kpi-value')).toHaveText('90.9%');
-  // 経営権: 独立している
-  await stk.locator('[data-stk-tab="control"]').click();
-  await expect(stk.locator('[data-stk-status="ind"]')).toBeVisible();
-  await shot(page, '74-stocks-control');
-  // AI の投資家が過半を買い集めた（サーバーの代わりに core で）→ 子会社。配当の割合は親が決める
-  issueTo(ml, invH, 12_000);
-  ml.controller = controllerOf(ml);
-  await stk.locator('[data-stk-refresh]').click();
-  await expect(stk.locator('[data-stk-status="sub"]')).toContainText(inv.name);
-  await stk.locator('[data-stk-tab="own"]').click();
-  await expect(stk.locator('[data-stk-div="0.5"]')).toBeDisabled();
-  // 取り戻す: 親が売りに出した 3,100株を自社株買いで買う → 親の持ち分が 50% 以下になり、創業者が過半を持って独立に戻る
-  expect(placeStockOrder(mock.market!, invH, { companyId: myId, side: 'sell', limit: ml.lastPrice, qty: 3100, days: 1 }, mock.now()).ok).toBe(true);
-  const bb = stk.locator('[data-stk-buyback]');
-  await bb.locator('[data-stk-bb-qty]').fill('3100');
-  await bb.locator('[data-stk-bb-qty]').blur();
-  await expect(bb.locator('[data-stk-bb-qty]')).toHaveValue('3100');
-  await bb.locator('[data-stk-bb-btn]').click();
-  await page.locator('.modal').getByRole('button', { name: '自社株買いの注文を出す' }).click();
-  await expect.poll(() => mock.stockOps.map((o) => o.kind)).toContain('buyback');
-  expect(mock.auction()?.controlChanges.find((x) => x.companyId === myId)?.to).toBe(`f:${myId}`);
-  expect(ml.treasury).toBe(3100);
-  await stk.locator('[data-stk-refresh]').click();
-  await stk.locator('[data-stk-tab="control"]').click();
-  await expect(stk.locator('[data-stk-status="ind"]')).toBeVisible();
-  await expect(stk.locator('.stk-history')).toContainText(inv.name);
-  // 株式会社になったので、時価総額ランキングに載る（時価総額は AI 企業より大きい）
-  await stk.locator('[data-stk-tab="market"]').click();
-  await expect(stk.locator('[data-stk-cap-mine]')).toHaveAttribute('data-stk-cap-mine', '1');
-  await expect(capRank.locator('li')).toHaveCount(ais.length + 1);
-  // ほかの切り替えへ移ると、証券の画面は読み直しをやめる
-  const gets = mock.stockGets.length;
+  await sheet.locator('[data-jb-ok]').click();
+  await expect(sheet).toHaveCount(0);
+  expect(mock.bankOps.filter((o) => o.k === 'transfer')).toHaveLength(1);
+  const u2 = playerCompany(mock.market!, 'u2')!;
+  expect(mock.market!.bank!.accounts[u2.id]!.bal).toBe(100 * M);
+  // ホーム: 最近の取引に出る
+  await expect(jb.locator('.jb-recent')).toContainText('受取軒へ送金');
+  await page.locator('.toast').last().waitFor({ state: 'detached', timeout: 15_000 });
+  await bankShot(page, '73-bank-home');
+  // 取引: 種類で絞る
+  await jb.locator('[data-jb-all]').click();
+  await expect(jb.locator('[data-jb-tx="send"]')).toHaveCount(1);
+  await jb.locator('[data-jb-filter="deposit"]').click();
+  await expect(jb.locator('[data-jb-tx]')).toHaveCount(1);
+  await expect(jb.locator('[data-jb-tx="deposit"]')).toContainText('+¥300,500,000');
+  await bankShot(page, '74-bank-tx');
+  // 金利: 純利益 12 億 → 3%。推移のグラフ・変更の記録・原資
+  await jb.locator('[data-jb-tab="rate"]').click();
+  await expect(jb.locator('[data-jb-tier].on')).toHaveAttribute('data-jb-tier', '300');
+  await expect(jb.locator('.jb-ratehero')).toContainText('¥1,200,000,000');
+  await expect(jb.locator('[data-jb-why]')).toContainText('あと 38億円 の純利益で 4.00% に上がります');
+  await expect(jb.locator('.jb-c-rate svg .line')).toHaveCount(1);
+  await expect(jb.locator('.jb-c-profit svg .neg')).toHaveCount(1);
+  await expect(jb.locator('[data-jb-changes] li').first()).toContainText('1.00% → 3.00%');
+  await expect(jb.locator('[data-jb-changes] li').nth(1)).toContainText('▼ 下降');
+  await bankShot(page, '75-bank-rate');
+  await jb.locator('.jb-c-profit').scrollIntoViewIfNeeded();
+  await jb.locator('.jb-c-profit .jb-hit').hover();
+  await expect(jb.locator('.jb-c-profit .jb-tip')).toBeVisible();
+  await bankShot(page, '76-bank-profit');
+  // 開いている間に金利が変わると、読み直さずにその場で変わる（差分だけ届く）
+  const gets = mock.bankGets.length;
+  expect(mock.bankGets[0]).toBe('ws');
+  await expect.poll(() => mock.bankWs.size).toBe(1);
+  expect(mock.casino(3_900 * M, 'craps').changed).toBe(true);
+  await expect(jb.locator('[data-jb-rate]')).toContainText('4.00%');
+  await expect(page.locator('.toast').filter({ hasText: '3.00% → 4.00%' })).toBeVisible();
+  expect(mock.bankGets).toHaveLength(gets);
+  // 経済統計
+  await jb.locator('[data-jb-tab="stats"]').click();
+  await expect(jb.locator('[data-jb-game="baccarat"]')).toContainText('¥580,000,000');
+  // 知らせの差分に入っていない合計は、経済統計を開いたときに読み直す
+  await expect(jb.locator('[data-jb-game="craps"]')).toContainText('¥3,900,000,000');
+  expect(mock.bankGets).toHaveLength(gets + 1);
+  await expect(jb.locator('.jb-p-stats')).toContainText('2 口座');
+  await bankShot(page, '77-bank-stats');
+  // 全額を引き出すと、利息も一緒に会社のお金になる
+  await jb.locator('[data-jb-tab="home"]').click();
+  await jb.locator('[data-jb-act="withdraw"]').click();
+  await sheet.locator('[data-jb-key="all"]').click();
+  await sheet.locator('[data-jb-ok]').click();
+  await expect(jb.locator('[data-jb-balance]')).toHaveText('0');
+  expect(mock.bankOps.at(-1)).toMatchObject({ k: 'withdraw', amount: null });
+  expect(playerCompany(mock.market!, 'u1')!.state.money).toBeGreaterThan(money0 - 100 * M);
+  // ほかの切り替えへ移ると、知らせの接続も閉じる
+  const before = mock.bankGets.length;
   await screen.locator('[data-market-tab="rank"]').click();
-  await page.waitForTimeout(500);
-  expect(mock.stockGets.length).toBe(gets);
+  await expect.poll(() => mock.bankWs.size).toBe(0);
+  expect(mock.bankGets.length).toBe(before);
 });
 
-test('株式: 店の左隣の「まんぷく証券」に入ると証券の画面が開き、営業中でも注文の預かりが端末に入る。出ると店に戻る', async ({ page }) => {
+test('JIRO BANK: 店の左隣の建物に入ると銀行の画面が開き、営業中でも預け入れ・引き出しのお金がすぐ端末に入る。期限を過ぎた支払いは預金から自動で払う', async ({ page }) => {
+  test.setTimeout(90_000);
   const mock = mockMarket(page);
   await mock.install();
-  await page.goto('/');
-  await page.evaluate(() => localStorage.clear());
-  await page.reload();
-  const ok = page.getByRole('button', { name: 'わかった' });
-  if (await ok.isVisible()) await ok.click();
-  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
-  await page.getByRole('button', { name: /オンライン市場/ }).click();
-  const lobby = page.locator('.market-lobby');
-  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('証券通い亭');
-  await lobby.locator('[data-create-market]').click();
-  const screen = page.locator('.screen.market');
+  const screen = await openMarket(page, '銀行通い亭');
+  mock.casino(1_500_000_000);
   await screen.locator('[data-market-play]').click();
   await expect(page.locator('.hud-top')).toBeVisible();
   type App = { host: { state: GameState }; debugFace(id: string): boolean };
-  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('securities'))).toBe(true);
-  const enter = page.locator('.act[aria-label^="まんぷく証券に入る"]');
+  const device = () => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.host.state.money);
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('bank'))).toBe(true);
+  const enter = page.locator('.act[aria-label^="JIRO BANK に入る"]');
   await expect(enter).toBeVisible();
-  await shot(page, '75-securities-door');
+  await bankShot(page, '78-bank-door');
   await enter.click();
-  const sec = page.locator('[data-stocks-screen]');
-  await expect(sec).toBeVisible();
-  await expect(sec.locator('[data-stocks]')).toContainText('まんぷく証券');
-  // お店の画面（HUD）は隠れる
+  const bank = page.locator('[data-bank-screen]');
+  await expect(bank).toBeVisible();
+  await expect(bank.locator('[data-jb-welcome]')).toBeVisible();
   await expect(page.locator('.hud-top')).toBeHidden();
-  await expect(sec.locator('[data-stk-row]')).not.toHaveCount(0);
-  // 営業中の会社の買い注文: お金は届け物で預かり、すぐ端末の状態に入る（送り直しは一度だけ）
-  const ai = mock.market!.companies.find((c) => c.kind === 'ai' && c.status === 'active')!;
-  const money0 = await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.host.state.money);
-  await sec.locator(`[data-stk-row="${ai.id}"]`).click();
-  await expect(sec.locator('[data-stk-order]')).toBeVisible();
-  await sec.locator('[data-stk-submit]').click();
-  await page.locator('.modal').getByRole('button', { name: '注文する' }).click();
-  await expect.poll(() => mock.stockOps.length).toBe(1);
-  await shot(page, '76-securities-screen');
-  // 端末が届け物を入れて返事をする → 注文が成立に出る（端末のお金が代金 ＋ 手数料だけ減る）
-  const myId = playerCompany(mock.market!, 'u1')!.id;
-  const order = () => mock.market!.stocks!.orders.find((o) => o.holder === `c:${myId}`);
-  await expect.poll(() => order()?.state).toBe('open');
-  const o = order()!;
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.host.state.money)).toBe(money0 - o.escrow);
-  // 統合修正 v2.0 FIX-003: 買い注文には営業中の手元のお金を添える。足りなければ、その場で理由つきで断られる（前は受け付けてから黙って消えた）
-  expect(mock.stockOps[0]).toMatchObject({ kind: 'order', side: 'buy', deviceMoney: money0 });
-  await page.evaluate(() => {
-    (window as unknown as { __jiro: App }).__jiro.host.state.money = 100;
-  });
-  await sec.locator('[data-stk-submit]').click();
-  await page.locator('.modal').getByRole('button', { name: '注文する' }).click();
-  await expect(page.locator('.toast').filter({ hasText: 'お金が足りません' })).toContainText('営業中の手元のお金 ¥100');
-  expect(mock.stockOps).toHaveLength(1);
-  // あとで差し戻された注文（期限切れなど）は、読み直したときに知らせ、ポートフォリオに理由を出す
-  mock.market!.stocks!.rejected = [{ id: 'oX', holder: `c:${myId}`, companyId: ai.id, side: 'buy', limit: 1, qty: 100, filled: 0, at: mock.now(), reason: '期限までに成立しませんでした（値段の合う相手の注文がありませんでした）' }];
-  await sec.locator('[data-stk-refresh]').click();
-  await expect(page.locator('.toast').filter({ hasText: '期限までに成立しませんでした' })).toBeVisible();
-  await sec.locator('[data-stk-tab="portfolio"]').click();
-  await expect(sec.locator('[data-stk-rejected] [data-stk-reject]')).toHaveCount(1);
-  await expect(sec.locator('[data-stk-rejected]')).toContainText(ai.name);
-  await expect(sec.locator('.stk-kpis')).toContainText('営業中の手元のお金');
-  await shot(page, '77-securities-rejected');
-  // 出る → 店に戻る
-  await sec.locator('[data-stocks-close]').click();
-  await expect(sec).toHaveCount(0);
+  await bank.locator('[data-jb-open]').click();
+  // 預け入れ: 端末の手元のお金からすぐ引かれ、口座に入る
+  const money0 = await device();
+  await bank.locator('[data-jb-act="deposit"]').click();
+  const sheet = page.locator('[data-jb-sheet]');
+  for (const k of ['2', '0', '万']) await sheet.locator(`[data-jb-key="${k}"]`).click();
+  await sheet.locator('[data-jb-ok]').click();
+  await expect(sheet).toHaveCount(0);
+  await expect(bank.locator('[data-jb-balance]')).toHaveText('200,000');
+  expect(await device()).toBe(money0 - 200_000);
+  expect(mock.bankOps.at(-1)).toMatchObject({ k: 'deposit', amount: 200_000, device: money0 });
+  await bankShot(page, '79-bank-screen');
+  // 引き出し: 端末の手元のお金にすぐ入る
+  await bank.locator('[data-jb-act="withdraw"]').click();
+  for (const k of ['1', '万']) await sheet.locator(`[data-jb-key="${k}"]`).click();
+  await sheet.locator('[data-jb-ok]').click();
+  await expect(sheet).toHaveCount(0);
+  await expect.poll(device).toBe(money0 - 190_000);
+  // 出る → 店に戻る（知らせの接続も閉じる）
+  await bank.locator('[data-bank-close]').click();
+  await expect(bank).toHaveCount(0);
   await expect(page.locator('.hud-top')).toBeVisible();
+  await expect.poll(() => mock.bankWs.size).toBe(0);
+  // 1 日目を早送りして閉店 → 結果が確定し、2 日目の条件をもらう（端末の会社の状態にも、預金の額が写っている）
+  await page.evaluate(async () => {
+    const h = (window as unknown as { __jiro: { host: { state: GameState; speed: number; act(a: Action): Promise<unknown>; tick(dt: number): void } } }).__jiro.host;
+    await h.act({ type: 'openShop' });
+    h.speed = 3;
+    for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
+  });
+  await expect.poll(() => mock.commits.length).toBe(1);
+  expect(mock.commits[0]).toMatchObject({ ok: true });
+  expect(mock.commits[0]!.reject ?? []).toEqual([]);
+  await expect.poll(() => playerCompany(mock.market!, 'u1')!.openDay?.gameDate ?? null).toBe(2);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.host.state.bank?.dep ?? 0)).toBe(190_000);
+  // 期限を過ぎた支払い 5 万円・手元のお金 2 万円 → 「翌日の仕込みへ」で、足りない 3 万円だけを預金から引き出して払い、2 日目へ進む
+  await page.locator('[data-open-results]').click();
+  await page.evaluate(() => {
+    const s = (window as unknown as { __jiro: App }).__jiro.host.state;
+    s.money = 20_000;
+    s.arrears = [{ id: 'ar-e2e', amount: 50_000, reason: '光熱費', sinceDay: 0, dueDay: 0 }];
+  });
+  await page.getByRole('button', { name: '翌日の仕込みへ →' }).click();
+  await expect(page.locator('.toast').filter({ hasText: '預金から ¥30,000 を引き出しました' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.host.state.day)).toBe(2);
+  expect(mock.bankOps.at(-1)).toMatchObject({ k: 'withdraw', amount: 30_000, auto: true });
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.host.state.arrears.length)).toBe(0);
+  expect(await device()).toBeLessThan(20_000);
 });
 
 test('共通市場: ミサイルの知らせ（地下の計画 2026-12-01・統合修正 v2.0）: 「☢ 核」欄はなく、誰かが撃つと市場の画面の上に兵器・撃った会社・地域・日時が出る。ほかの会社の出店場所は出さない', async ({ page }) => {

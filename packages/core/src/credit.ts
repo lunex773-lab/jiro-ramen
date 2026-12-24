@@ -193,7 +193,7 @@ function busy(c: MarketCompany): boolean {
 }
 
 /**
- * 届け物の続きの受け手（貸し借り以外。株式の注文の預かり など）。then の「:」の前の名前で呼ぶ。
+ * 届け物の続きの受け手（貸し借り以外。JIRO BANK の預け入れ など）。then の「:」の前の名前で呼ぶ。
  * 届け物の仕組み（営業中の端末へ届ける・返事・日の確定のときにサーバーの状態に入れる）を、ほかの機能でも使えるようにする
  */
 const THEN_HANDLERS = new Map<string, (m: MarketState, d: CreditDelivery, now: number) => void>();
