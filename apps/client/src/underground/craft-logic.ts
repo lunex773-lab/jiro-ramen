@@ -112,6 +112,9 @@ export class TiltRec {
 /** 指を引いた長さ（px。左と下を足す）→ 傾き（0〜1）。range = 傾けきるまでの長さ */
 export const dragTilt = (dx: number, dy: number, range: number, from = 0): number => Math.min(1, Math.max(0, from + (dy - dx) / range));
 
+/** スペースを押した長さ（ms）→ 傾き（0〜1）。傾けきるまで 1.5 秒 */
+export const keyTiltAt = (from: number, ms: number): number => Math.min(1, from + Math.max(0, ms) / 1500);
+
 /** 混ぜる手の記録: 折り返し・4 分の 1 周ごとの時刻と、そのときの大きさ（100 = ちょうどよい）。近すぎる手は 1 回に数える */
 export class BeatRec {
   readonly b: number[] = [];

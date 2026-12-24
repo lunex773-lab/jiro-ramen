@@ -53,7 +53,7 @@ import {
 import type { SfxId } from '../audio/casino-synth';
 import { toView, viewRect } from '../game/orientation';
 import { confirmDialog, h, replace } from '../ui/dom';
-import { BeatRec, countUp, dragTilt, firstMl, FlickRec, gridFor, HoldRec, MIX_NAME, mixFeel, nudgeMl, SHELF_CATS, shelfOf, STAGE_NAME, stageList, suggestTech, SwingReader, TiltRec, TurnReader } from './craft-logic';
+import { BeatRec, countUp, dragTilt, keyTiltAt, firstMl, FlickRec, gridFor, HoldRec, MIX_NAME, mixFeel, nudgeMl, SHELF_CATS, shelfOf, STAGE_NAME, stageList, suggestTech, SwingReader, TiltRec, TurnReader } from './craft-logic';
 import type { CraftStage, Liquid, Rect } from './craft-stage';
 import { rankBadge, scoreBars, scoreText } from './work-view';
 
@@ -539,7 +539,7 @@ export class CraftUi {
     this.tickFn = (now, dt) => {
       if (dumping || i >= s.parts.length) return;
       const [, ml] = s.parts[i]!;
-      this.keyTilt(rec, dt);
+      this.keyTilt(rec, now);
       rec.tick(now, dt);
       const out = pouredMl(this.seed, i, ml, rec.h, rec.at(now));
       const flow = tiltFlow(rec.h[rec.h.length - 1] ?? 0);
@@ -567,12 +567,12 @@ export class CraftUi {
   /** 傾ける操作: 押した所から下（か左）へ引いた分だけ傾く。離すと起き上がる */
   private tiltAct(rec: () => TiltRec): void {
     let from: { x: number; y: number; k: number } | null = null;
-    this.keyDown = false;
+    this.key0 = null;
     this.setAct({
       down: (e) => {
         this.view.querySelector('.craft-guide')?.classList.add('off');
         if (!e) {
-          this.keyDown = true;
+          this.key0 = { at: performance.now(), k: rec().tilt / TILT_MAX };
           return;
         }
         from = { ...toView(e.clientX, e.clientY), k: rec().tilt / TILT_MAX };
@@ -586,15 +586,22 @@ export class CraftUi {
       },
       up: () => {
         from = null;
-        this.keyDown = false;
+        if (this.key0) {
+          // 描画が遅くて次のコマの前に離しても、押した長さの分は傾ける
+          const now = performance.now();
+          this.keyTilt(rec(), now);
+          rec().tick(now, 0);
+          this.key0 = null;
+        }
         rec().release();
       },
     });
   }
-  private keyDown = false;
-  /** スペースを押している間は、少しずつ深く傾く */
-  private keyTilt(rec: TiltRec, dt: number): void {
-    if (this.keyDown) rec.hold(rec.tilt / TILT_MAX + dt / 1500);
+  /** スペースを押し始めた時刻と、そのときの傾き（0〜1） */
+  private key0: { at: number; k: number } | null = null;
+  /** スペースを押している間は、少しずつ深く傾く（押した時間で決める。描画の遅い端末でも同じ速さ） */
+  private keyTilt(rec: TiltRec, now: number): void {
+    if (this.key0) rec.hold(keyTiltAt(this.key0.k, now - this.key0.at));
   }
   /** こぼした */
   private spilled(where: string): void {
@@ -874,7 +881,7 @@ export class CraftUi {
     this.tiltGuide();
     this.tiltAct(() => rec);
     this.tickFn = (now, dt) => {
-      this.keyTilt(rec, dt);
+      this.keyTilt(rec, now);
       rec.tick(now, dt);
       const v = rec.h[rec.h.length - 1] ?? 0;
       const r = strainAt(rec.h, total, room, rec.at(now));

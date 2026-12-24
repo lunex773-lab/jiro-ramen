@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { barLiquid, BAR_LIQUIDS, CRAFT, craftRecord, mixTarget, nextStage, parseCraftStep, perfectRecord, pouredMl, scoreCraft, SERVE, serveSlide, tiltFlow, tiltForMl, type CraftStep } from '@jiro/core';
-import { BeatRec, countUp, dragTilt, firstMl, FlickRec, gridFor, HoldRec, mixFeel, nudgeMl, SHELF_CATS, shelfOf, suggestTech, SwingReader, TiltRec, TurnReader } from '../src/underground/craft-logic';
+import { BeatRec, countUp, dragTilt, firstMl, FlickRec, gridFor, HoldRec, keyTiltAt, mixFeel, nudgeMl, SHELF_CATS, shelfOf, suggestTech, SwingReader, TiltRec, TurnReader } from '../src/underground/craft-logic';
 
 describe('押している長さ（冷やす・縁・ミキサー）', () => {
   it('押し直した分は足す', () => {
@@ -73,6 +73,25 @@ describe('手で傾ける記録', () => {
     expect(h.length / 2).toBeLessThanOrEqual(CRAFT.maxTilts);
     expect(h[h.length - 1]).toBe(0);
     expect(parseCraftStep({ s: 'strain', h })).not.toBeNull();
+  });
+
+  it('スペースで傾ける深さは、描画の速さ（1 秒に 60 コマでも、1 コマも出なくても）で変わらない', () => {
+    const peak = (frame: number) => {
+      const r = new TiltRec();
+      for (let t = 0; t < 1200; t += frame) {
+        r.hold(keyTiltAt(0, t));
+        r.tick(t, Math.min(100, frame));
+      }
+      // 離したとき
+      r.hold(keyTiltAt(0, 1200));
+      r.tick(1200, 0);
+      return Math.max(...r.h.filter((_, i) => i % 2 === 1));
+    };
+    for (const frame of [1000 / 60, 100, 333, 700, 2000]) {
+      expect(peak(frame)).toBeGreaterThanOrEqual(15);
+      expect(peak(frame)).toBeLessThanOrEqual(16);
+    }
+    expect(keyTiltAt(0.5, 5000)).toBe(1);
   });
 
   it('下か左へ引くと傾く。戻すと起き上がる', () => {
