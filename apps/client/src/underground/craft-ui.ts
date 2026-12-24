@@ -897,7 +897,8 @@ export class CraftUi {
       const t2 = `${Math.max(0, total - r.out).toFixed(0)}ml`;
       if (inPot.textContent !== t2) inPot.textContent = t2;
       bar.style.width = `${Math.min(100, (r.glass / room) * 100).toFixed(1)}%`;
-      go.disabled = this.busy || !rec.used || !rec.still || r.glass < 1;
+      // ほとんど何も入っていなくても、器が空なら先へ進める
+      go.disabled = this.busy || !rec.used || !rec.still || (r.glass < 1 && left > 0);
       // 空になって、器を立てたら、次へ
       idle = left <= 0 && rec.still ? idle + dt : 0;
       if (idle > 650 && !sent) go.click();
