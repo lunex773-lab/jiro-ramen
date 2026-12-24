@@ -206,6 +206,7 @@ import {
   joinMarket as joinMarketCore,
   tradeExecute,
   ugEnter as ugEnterCore,
+  INTEL,
   intelOp,
   hiddenStoreIds,
   type IntelOp,
@@ -344,6 +345,22 @@ function bodyText(req: Request): string {
   if (!buf) return '{}';
   const gz = (req.headers()['content-type'] ?? '').startsWith('application/x-jiro-json-gzip');
   return gz ? gunzipSync(buf).toString('utf8') : buf.toString('utf8');
+}
+
+/** 払う額のバー（探偵・緑色の魔人）を、その額の表示になる所まで動かす（'max' は右端） */
+async function payTo(box: Locator, want: string): Promise<void> {
+  const got = await box.locator('[data-pay-bar]').evaluate((bar, w) => {
+    const input = bar.querySelector<HTMLInputElement>('[data-pay-range]')!;
+    const out = bar.querySelector('[data-pay-out]')!;
+    const max = Number(input.max);
+    for (let i = w === 'max' ? max : 0; i <= max; i++) {
+      input.value = String(i);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      if (w === 'max' || out.textContent === w) return out.textContent;
+    }
+    return null;
+  }, want);
+  expect(got, `${want} の目盛りがない`).not.toBeNull();
 }
 
 function mockMarket(page: Page) {
@@ -5476,7 +5493,7 @@ test('VIP の客と探偵（統合修正 v2.0 VIP-001〜004）: VIP の部屋で
   await expect(page.locator('.toast').filter({ hasText: '壁ぎわの紳士' })).toBeVisible();
   await page.waitForTimeout(400);
   await shot(page, 'p5-2-socialite-talk');
-  // 紳士（探偵）に話しかける: 依頼の画面（調べる会社・精度 LEVEL 1〜4 と料金）
+  // 紳士（探偵）に話しかける: 依頼の画面（調べる会社と、払う額のバーだけ。どの額でどの LEVEL かは出さない。2026-12-25）
   const det = UG_MAP.npcs.find((n) => n.guest === 'detective')!;
   await goTo(det.pos.x, det.pos.z - 1.3, 0, -0.05, 300);
   await expect(label).toHaveText('紳士');
@@ -5484,20 +5501,25 @@ test('VIP の客と探偵（統合修正 v2.0 VIP-001〜004）: VIP の部屋で
   const intel = page.locator('[data-ug-intel]');
   await expect(intel).toBeVisible();
   await expect(intel).toContainText('探偵 霧島');
-  await expect(intel.locator('[data-intel-level]')).toHaveCount(4);
-  // レベルのカードには額を出さない（2026-12-16）。料金は頼むボタンと確認の画面で分かる
-  await expect(intel.locator('[data-intel-level="1"]')).not.toContainText('億');
-  await expect(intel.locator('[data-intel-level="4"]')).not.toContainText('億');
+  // LEVEL は選べない（案内だけ。額は書かない）
+  await expect(intel.locator('button[data-intel-level]')).toHaveCount(0);
+  await expect(intel.locator('[data-intel-guide]')).toContainText('LEVEL 4');
+  await expect(intel.locator('[data-intel-guide]')).not.toContainText('億');
   expect(ops).toEqual([{ k: 'view' }]);
-  // 歩けない（画面を閉じるまで）
-  await intel.locator('[data-intel-level="3"]').click();
-  await expect(intel.locator('[data-intel-level="3"]')).toHaveClass(/on/);
-  await expect(intel.locator('[data-intel-probe]')).toContainText('20億');
+  // 左端は 1 億円、右端は所持金（300 億円）。バーを動かすと頼むボタンの額も変わる
+  await expect(intel.locator('[data-pay-out]')).toHaveText('¥1億');
+  await expect(intel.locator('[data-pay-step="-1"]')).toBeDisabled();
+  await payTo(intel, 'max');
+  await expect(intel.locator('[data-pay-out]')).toHaveText('¥300億');
+  await expect(intel.locator('[data-pay-step="1"]')).toBeDisabled();
+  await payTo(intel, '¥20億');
+  await expect(intel.locator('[data-intel-probe]')).toHaveText('¥20億で頼む');
   const target = await intel.locator('[data-intel-target]').inputValue();
   await shot(page, 'p5-3-detective-ask');
-  // LEVEL 3（20 億円）を頼む: 確かめてから、調査中の演出のあと報告書が開く
+  // 20 億円で頼む: 確かめてから、調査中の演出のあと報告書が開く（LEVEL 3 だったことは報告書で分かる）
   await intel.locator('[data-intel-probe]').click();
   await expect(page.locator('.modal-overlay').last()).toContainText('2,000,000,000');
+  await expect(page.locator('.modal-overlay').last()).not.toContainText('LEVEL');
   await confirmOk().click();
   await expect(intel.locator('[data-intel-working]')).toBeVisible();
   await expect(intel.locator('[data-intel-detail]')).toBeVisible();
@@ -5505,7 +5527,8 @@ test('VIP の客と探偵（統合修正 v2.0 VIP-001〜004）: VIP の部屋で
   await expect(intel.locator('[data-intel-fact="stores"]')).toBeVisible();
   await expect(intel.locator('[data-intel-fact="netAssets"]')).toBeVisible();
   await expect(intel.locator('[data-intel-tab="reports"]')).toContainText('報告書（1）');
-  expect(ops[1]).toEqual({ k: 'probe', target, level: 3 });
+  expect(ops[1]).toEqual({ k: 'probe', target, fee: 2_000_000_000 });
+  await expect(intel.locator('[data-intel-detail]').locator('xpath=..')).toContainText('LEVEL 3');
   expect(company().state.transactions.filter((t) => t.type === 'intel').map((t) => t.amount)).toEqual([-2_000_000_000]);
   await expect(ug.locator('[data-ug-money]')).toHaveText('¥28,000,000,000');
   await page.waitForTimeout(300);
@@ -5633,9 +5656,10 @@ test('VIP の緑色の魔人（統合修正 v2.0 VIP-005・006）: VIP の部屋
   const sab = page.locator('[data-ug-sabotage]');
   await expect(sab).toBeVisible();
   await expect(sab).toContainText('緑色の魔人');
-  await expect(sab.locator('[data-sab-level]')).toHaveCount(3);
-  // レベルのカードには額を出さない（2026-12-16）。料金は「払う額」・頼むボタン・確認の画面で分かる
-  for (const lv of [1, 2, 3]) await expect(sab.locator(`[data-sab-level="${lv}"]`)).not.toContainText('億');
+  // 工作は選べない（案内だけ。額も成功率も書かない。2026-12-25）
+  await expect(sab.locator('button[data-sab-level]')).toHaveCount(0);
+  await expect(sab.locator('[data-sab-guide]')).toContainText('店舗破壊');
+  await expect(sab.locator('[data-sab-guide]')).not.toContainText(/億|成功率/);
   expect(ops).toEqual([{ k: 'view' }]);
   // 狙う会社（ほかの会社。自分は出ない）。探偵に調べてもらう前は、店を選べない（LEVEL 3・4 の報告に載った店だけ。2026-12-16）
   const target = await sab.locator('[data-sab-target]').inputValue();
@@ -5646,7 +5670,7 @@ test('VIP の緑色の魔人（統合修正 v2.0 VIP-005・006）: VIP の部屋
   // 探偵の LEVEL 3 で調べた（探偵の画面の流れは PHASE 5 の試験で見る）: 魔人の画面を開き直すと、その会社の店（場所つき）が選べる
   await sab.locator('[data-sab-close]').click();
   await expect(sab).toBeHidden();
-  const probed = intelOp(mock.market!, 'u1', { k: 'probe', target, level: 3 }, 'u1:scout', mock.now());
+  const probed = intelOp(mock.market!, 'u1', { k: 'probe', target, fee: INTEL.defaultFees[2]! }, 'u1:scout', mock.now());
   expect(probed.ok, JSON.stringify(probed.ok ? null : probed.reason)).toBe(true);
   company().state.money = 30_000_000_000;
   await act.click();
@@ -5657,20 +5681,14 @@ test('VIP の緑色の魔人（統合修正 v2.0 VIP-005・006）: VIP の部屋
   await expect(store.locator('.sab-place')).not.toBeEmpty();
   await store.click();
   await expect(store).toHaveClass(/on/);
-  // L2 強盗を最低料金の 3 倍（150 億円・成功率 42%）で
-  await sab.locator('[data-sab-level="2"]').click();
-  await expect(sab.locator('[data-sab-level="2"]')).toHaveClass(/on/);
-  await sab.locator('[data-sab-mult]').evaluate((el) => {
-    const i = el as HTMLInputElement;
-    i.value = '3';
-    i.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  await expect(sab.locator('[data-sab-fee]')).toContainText('150億');
-  await expect(sab.locator('[data-sab-rate]')).toHaveText('42%');
+  // 払う額だけを決める（150 億円 = 強盗になる額。画面には出ない）
+  await expect(sab.locator('[data-pay-out]')).toHaveText('¥10億');
+  await payTo(sab, '¥150億');
+  await expect(sab.locator('[data-sab-order]')).toHaveText('¥150億で頼む');
   await shot(page, 'p6-2-demon-ask');
   await sab.locator('[data-sab-order]').click();
   await expect(page.locator('.modal-overlay').last()).toContainText('15,000,000,000');
-  await expect(page.locator('.modal-overlay').last()).toContainText('42%');
+  await expect(page.locator('.modal-overlay').last()).not.toContainText(/強盗|%/);
   await confirmOk().click();
   await expect(sab.locator('[data-sab-working]')).toBeVisible();
   await shot(page, 'p6-3-demon-working');
@@ -5678,15 +5696,18 @@ test('VIP の緑色の魔人（統合修正 v2.0 VIP-005・006）: VIP の部屋
   await expect(page.locator('.toast').filter({ hasText: '緑色の魔人が引き受けました' })).toBeVisible();
   const placed = ops.find((o): o is Extract<SabotageOp, { k: 'order' }> => o.k === 'order')!;
   const token = placed.store;
-  expect(placed).toEqual({ k: 'order', target, store: token, level: 2, mult: 3 });
+  expect(placed).toEqual({ k: 'order', target, store: token, fee: 15_000_000_000 });
   expect(company().state.transactions.filter((t) => t.type === 'sabotage').map((t) => t.amount)).toEqual([-15_000_000_000]);
   await expect(ug.locator('[data-ug-money]')).toHaveText('¥15,000,000,000');
   const job = sab.locator('[data-sab-job]');
   await expect(job).toHaveCount(1);
   await expect(job.first()).toHaveAttribute('data-sab-status', 'pending');
   await expect(job.first()).toContainText('実行待ち');
+  // 何をするかは、実行のあとまで分からない
+  await expect(job.first()).toContainText('何をするかは魔人しだい');
+  await expect(job.first()).not.toContainText(/強盗|成功率/);
   const book = mock.market!.sabotage!.jobs;
-  expect(book.map((j) => [j.status, j.level, j.mult, j.fee, j.success, j.requesterId])).toEqual([['pending', 2, 3, 15_000_000_000, true, company().id]]);
+  expect(book.map((j) => [j.status, j.level, j.fee, j.success, j.requesterId])).toEqual([['pending', 2, 15_000_000_000, true, company().id]]);
   await shot(page, 'p6-4-demon-jobs');
   // 同じ店にもう 1 件は頼めない（店のボタンに「実行待ち」）
   await sab.locator('[data-sab-tab="ask"]').click();
@@ -5703,6 +5724,7 @@ test('VIP の緑色の魔人（統合修正 v2.0 VIP-005・006）: VIP の部屋
   await sab.locator('[data-sab-tab="jobs"]').click();
   await expect(sab.locator('[data-sab-job]').first()).toHaveAttribute('data-sab-status', 'done');
   await expect(sab.locator('[data-sab-job]').first()).toHaveAttribute('data-sab-success', '1');
+  await expect(sab.locator('[data-sab-job]').first()).toContainText('強盗');
   await expect(sab.locator('[data-sab-job]').first()).toContainText('¥3,200,000を奪って会社に入れた');
   await expect(sab.locator('[data-sab-job]').first()).toContainText('従業員 2人 がけが');
   await shot(page, 'p6-5-demon-done');

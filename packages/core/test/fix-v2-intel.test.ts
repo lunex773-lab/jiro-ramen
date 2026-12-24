@@ -61,14 +61,31 @@ function vipAt(m: MarketState, owner: string, t: number): void {
   expect(ugGateCheck(m, owner, 'vip', true, t).ok).toBe(true);
 }
 
+/** その LEVEL が始まる額（既定の境目） */
+const FEE = { 1: INTEL.defaultFees[0]!, 2: INTEL.defaultFees[1]!, 3: INTEL.defaultFees[2]!, 4: INTEL.defaultFees[3]! } as const;
+
 const ok = (r: IntelResult) => {
   if (!r.ok) throw new Error(r.reason);
   return r;
 };
 
 describe('VIP-002 料金と精度の決まり', () => {
-  it('料金は LEVEL 1 ¥1億・2 ¥5億・3 ¥20億・4 ¥100億、秘匿は 1 店 × 1 日 ¥5,000万（1〜90 日）', () => {
-    expect(INTEL.fees).toEqual([100_000_000, 500_000_000, 2_000_000_000, 10_000_000_000]);
+  it('精度は払った額で決まる（境目の額は外から渡せる）。秘匿は 1 店 × 1 日 ¥5,000万（1〜90 日）', () => {
+    const { m, b } = setup();
+    // 境目の手前・ちょうどで LEVEL が変わる。画面には左端と上限だけを渡し、境目は渡さない
+    const own = [100_000_000, 300_000_000, 700_000_000, 1_500_000_000];
+    const levels = [100_000_000, 299_999_999, 300_000_000, 699_999_999, 700_000_000, 1_499_999_999, 1_500_000_000, 1_600_000_000].map((fee, i) => {
+      const r = ok(intelOp(m, 'u1', { k: 'probe', target: b.id, fee }, `own${i}`, T0, own));
+      expect([r.view.minFee, r.view.maxFee]).toEqual([own[0], INTEL.maxFee]);
+      return r.view.reports[0]!.level;
+    });
+    expect(levels).toEqual([1, 1, 2, 2, 3, 3, 4, 4]);
+    const view = JSON.stringify(ok(intelOp(m, 'u1', { k: 'view' }, 'own', T0, [100_000_000, 311_000_000, 722_000_000, 1_533_000_000])));
+    for (const x of ['311000000', '722000000', '1533000000']) expect(view).not.toContain(x);
+    // 足りない額・上限より大きい額は引き受けない（お金も取らない）
+    const money = playerCompany(m, 'u1')!.state.money;
+    for (const fee of [99_999_999, INTEL.maxFee + 1]) expect(intelOp(m, 'u1', { k: 'probe', target: b.id, fee }, `bad${fee}`, T0, own)).toMatchObject({ ok: false, reason: 'その額では引き受けられません' });
+    expect(playerCompany(m, 'u1')!.state.money).toBe(money);
     expect(INTEL.hidePerDay).toBe(50_000_000);
     expect(INTEL.hideMaxDays).toBe(90);
   });
@@ -110,7 +127,7 @@ describe('VIP-001 探偵への依頼', () => {
     if (!noVip.ok) expect(noVip.reason).toContain('VIP HIGH ROLLER');
     expect(ugGateCheck(m, 'u1', 'vip', true, T0).ok).toBe(true);
     const v = ok(intelOp(m, 'u1', { k: 'view' }, 'r2', T0));
-    expect(v.view.fees).toEqual(INTEL.fees);
+    expect([v.view.minFee, v.view.maxFee]).toEqual([INTEL.defaultFees[0], INTEL.maxFee]);
     expect(v.view.targets.map((t) => t.id)).not.toContain(a.id);
     expect(v.view.targets.length).toBeGreaterThan(0);
     // 次の日（入場料を払っていない）は頼めない
@@ -119,10 +136,12 @@ describe('VIP-001 探偵への依頼', () => {
     expect(intelOp(m, 'u1', { k: 'view' }, 'r3', next).ok).toBe(false);
   });
 
-  it('依頼の形を確かめる（LEVEL は 1〜4・日数は 1〜90 の整数・id の形）', () => {
-    expect(parseIntelOp({ k: 'probe', target: 'c2', level: 3 })).toEqual({ k: 'probe', target: 'c2', level: 3 });
-    expect(parseIntelOp({ k: 'probe', target: 'c2', level: 5 })).toBeNull();
-    expect(parseIntelOp({ k: 'probe', target: '../x', level: 1 })).toBeNull();
+  it('依頼の形を確かめる（額は正の整数で上限まで・日数は 1〜90 の整数・id の形）', () => {
+    expect(parseIntelOp({ k: 'probe', target: 'c2', fee: 3 })).toEqual({ k: 'probe', target: 'c2', fee: 3 });
+    // LEVEL を選んで頼む古い形は受けない
+    expect(parseIntelOp({ k: 'probe', target: 'c2', level: 1 })).toBeNull();
+    for (const fee of [0, -1, 0.5, Number.NaN, '1', INTEL.maxFee + 1]) expect(parseIntelOp({ k: 'probe', target: 'c2', fee })).toBeNull();
+    expect(parseIntelOp({ k: 'probe', target: '../x', fee: 1 })).toBeNull();
     expect(parseIntelOp({ k: 'hide', store: 's1', days: 90 })).toEqual({ k: 'hide', store: 's1', days: 90 });
     expect(parseIntelOp({ k: 'hide', store: 's1', days: 91 })).toBeNull();
     expect(parseIntelOp({ k: 'hide', store: 's1', days: 1.5 })).toBeNull();
@@ -133,20 +152,20 @@ describe('VIP-001 探偵への依頼', () => {
   it('料金を払うと報告が届く。同じ鍵は二度払わない。お金が足りなければ頼めない。自分・いない会社は調べられない', () => {
     const { m, a, b } = setup();
     const before = a.state.money;
-    const r = ok(intelOp(m, 'u1', { k: 'probe', target: b.id, level: 2 }, 'k1', T0));
+    const r = ok(intelOp(m, 'u1', { k: 'probe', target: b.id, fee: FEE[2] }, 'k1', T0));
     expect(a.state.money).toBe(before - 500_000_000);
     expect(r.report).toBeDefined();
     expect(r.view.reports).toHaveLength(1);
     expect(a.state.transactions.filter((t) => t.key === 'intel:k1')).toHaveLength(1);
     expect(a.state.transactions.find((t) => t.key === 'intel:k1')?.type).toBe('intel');
-    const dup = ok(intelOp(m, 'u1', { k: 'probe', target: b.id, level: 2 }, 'k1', T0));
+    const dup = ok(intelOp(m, 'u1', { k: 'probe', target: b.id, fee: FEE[2] }, 'k1', T0));
     expect(dup.duplicate).toBe(true);
     expect(a.state.money).toBe(before - 500_000_000);
     expect(m.intel!.reports).toHaveLength(1);
-    expect(intelOp(m, 'u1', { k: 'probe', target: a.id, level: 1 }, 'k2', T0).ok).toBe(false);
-    expect(intelOp(m, 'u1', { k: 'probe', target: 'c99', level: 1 }, 'k3', T0).ok).toBe(false);
+    expect(intelOp(m, 'u1', { k: 'probe', target: a.id, fee: FEE[1] }, 'k2', T0).ok).toBe(false);
+    expect(intelOp(m, 'u1', { k: 'probe', target: 'c99', fee: FEE[1] }, 'k3', T0).ok).toBe(false);
     a.state.money = 9_999_999_999;
-    const poor = intelOp(m, 'u1', { k: 'probe', target: b.id, level: 4 }, 'k4', T0);
+    const poor = intelOp(m, 'u1', { k: 'probe', target: b.id, fee: FEE[4] }, 'k4', T0);
     expect(poor.ok).toBe(false);
     if (!poor.ok) expect(poor.reason).toContain('お金が足りません');
     expect(a.state.money).toBe(9_999_999_999);
@@ -168,7 +187,7 @@ describe('VIP-001 探偵への依頼', () => {
 describe('VIP-002 精度（LEVEL ごとの中身）', () => {
   it('LEVEL 1: 地方・店の数の目安・お金の規模（桁）・上場の有無だけ', () => {
     const { m, b } = setup();
-    const r = ok(intelOp(m, 'u1', { k: 'probe', target: b.id, level: 1 }, 'l1', T0));
+    const r = ok(intelOp(m, 'u1', { k: 'probe', target: b.id, fee: FEE[1] }, 'l1', T0));
     const f = r.view.reports[0]!.facts;
     expect(f.regions?.sort()).toEqual(['北海道', '関東', '近畿'].sort());
     expect(f.prefs).toBeUndefined();
@@ -182,7 +201,7 @@ describe('VIP-002 精度（LEVEL ごとの中身）', () => {
 
   it('LEVEL 2: 都道府県と店の数・お金は範囲（本当の値は幅の中）', () => {
     const { m, b } = setup();
-    const r = ok(intelOp(m, 'u1', { k: 'probe', target: b.id, level: 2 }, 'l2', T0));
+    const r = ok(intelOp(m, 'u1', { k: 'probe', target: b.id, fee: FEE[2] }, 'l2', T0));
     const f = r.view.reports[0]!.facts;
     expect(Object.fromEntries(f.prefs!)).toEqual({ 東京都: 1, 大阪府: 1, 北海道: 1 });
     expect(f.stores).toBeUndefined();
@@ -195,7 +214,7 @@ describe('VIP-002 精度（LEVEL ごとの中身）', () => {
 
   it('LEVEL 3: 店ごとの市区町村と場所・細かい範囲（±5%）・純資産。店名やシェルターは出ない', () => {
     const { m, b } = setup();
-    const r = ok(intelOp(m, 'u1', { k: 'probe', target: b.id, level: 3 }, 'l3', T0));
+    const r = ok(intelOp(m, 'u1', { k: 'probe', target: b.id, fee: FEE[3] }, 'l3', T0));
     const f = r.view.reports[0]!.facts;
     expect(f.stores).toHaveLength(3);
     expect(f.stores!.map((x) => x.city).sort()).toEqual(['千代田区', '大阪市', '札幌市'].sort());
@@ -211,7 +230,7 @@ describe('VIP-002 精度（LEVEL ごとの中身）', () => {
   it('LEVEL 4: 正確な値と店名・従業員・シェルター', () => {
     const { m, b } = setup();
     b.state.company.stores[1]!.shelter = { status: 'ready', boughtDay: 1 } as never;
-    const r = ok(intelOp(m, 'u1', { k: 'probe', target: b.id, level: 4 }, 'l4', T0));
+    const r = ok(intelOp(m, 'u1', { k: 'probe', target: b.id, fee: FEE[4] }, 'l4', T0));
     const f = r.view.reports[0]!.facts;
     expect(f.money).toEqual([b.state.money, b.state.money]);
     expect(f.storeCount).toEqual([3, 3]);
@@ -224,7 +243,7 @@ describe('VIP-002 精度（LEVEL ごとの中身）', () => {
 
   it('報告は調べた時点の情報のまま残り、鮮度（時刻・相手がその後に進んだ営業日）は別に見える。会社ごとに新しい 10 件まで', () => {
     const { m, b } = setup();
-    ok(intelOp(m, 'u1', { k: 'probe', target: b.id, level: 4 }, 'f1', T0));
+    ok(intelOp(m, 'u1', { k: 'probe', target: b.id, fee: FEE[4] }, 'f1', T0));
     const old = b.state.money;
     b.state.money += 5_000_000_000;
     b.progress.lastProcessedGameDate += 4;
@@ -237,7 +256,7 @@ describe('VIP-002 精度（LEVEL ごとの中身）', () => {
     expect(v.view.now - rep.at).toBeGreaterThan(2 * DAY);
     expect(v.view.staleMs).toBe(INTEL.staleMs);
     const t2 = T0 + 2 * DAY + 3_600_000;
-    for (let i = 0; i < 12; i++) ok(intelOp(m, 'u1', { k: 'probe', target: b.id, level: 1 }, `n${i}`, t2 + 1000 + i));
+    for (let i = 0; i < 12; i++) ok(intelOp(m, 'u1', { k: 'probe', target: b.id, fee: FEE[1] }, `n${i}`, t2 + 1000 + i));
     const all = ok(intelOp(m, 'u1', { k: 'view' }, 'f3', t2 + 2000)).view.reports;
     expect(all).toHaveLength(10);
     expect(all[0]!.at).toBeGreaterThan(all[9]!.at);
@@ -299,13 +318,13 @@ describe('VIP-003 店の秘匿', () => {
     expect(self.mine!.hides).toEqual({ 'b-osaka': T0 + 5 * DAY, [home]: T0 + 5 * DAY });
     expect(marketView(m, 'u1', T0 + 1000).mine!.hides).toBeUndefined();
     for (const level of [1, 2, 3] as const) {
-      const f = ok(intelOp(m, 'u1', { k: 'probe', target: b.id, level }, `q${level}`, T0 + 2000)).view.reports[0]!.facts;
+      const f = ok(intelOp(m, 'u1', { k: 'probe', target: b.id, fee: FEE[level] }, `q${level}`, T0 + 2000)).view.reports[0]!.facts;
       if (level === 1) expect(f.regions).toEqual(['北海道']);
       if (level === 2) expect(f.prefs).toEqual([['北海道', 1]]);
       if (level === 3) expect(f.stores!.map((x) => x.city)).toEqual(['札幌市']);
       expect(level === 1 ? f.storeCount : f.storeCount[0]).toEqual(level === 1 ? [1, 1] : 1);
     }
-    const f4 = ok(intelOp(m, 'u1', { k: 'probe', target: b.id, level: 4 }, 'q4', T0 + 3000)).view.reports[0]!.facts;
+    const f4 = ok(intelOp(m, 'u1', { k: 'probe', target: b.id, fee: FEE[4] }, 'q4', T0 + 3000)).view.reports[0]!.facts;
     expect(f4.storeCount).toEqual([3, 3]);
     expect(f4.hiddenCount).toBe(2);
     expect(f4.stores!.filter((x) => x.hidden).map((x) => x.name).sort()).toEqual(['大阪店', '標的亭'].sort());

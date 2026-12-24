@@ -49,7 +49,8 @@ import type { SabotageOp, SabotageView } from '../sabotage';
 // 22: 高級カジノの SELECTION POKER とポーカーの台の向き（席とディーラーの場所が変わる。古い端末は台と席の場所が食い違うので入れない。2026-12-23）
 // 23: バー（おまかせ注文・飲む・グラスを置くの操作 bar、人の様子の酔い dk・倒れている dn・持っているグラス gl。2026-12-24）
 // 24: バーの自作を全部手で動かす（瓶の傾き・混ぜる手・注ぎ移す・はじいて出すの記録。工程 strain。2026-12-24）
-export const UG_PROTOCOL = 24;
+// 25: 探偵・緑色の魔人への依頼は、払う額だけを決める形に（intel の probe・sabotage の order が LEVEL ではなく fee。境目の額は渡さない。2026-12-25）
+export const UG_PROTOCOL = 25;
 /** 地下に同時にいられる人数（オーナーの設計書 4-1） */
 export const UG_MAX_MEMBERS = 16;
 /** 位置を送る・配る間隔（秒） */

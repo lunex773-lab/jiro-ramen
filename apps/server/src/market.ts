@@ -100,6 +100,7 @@ import { RidCache, repairSplit, splitText } from './checkpoint';
 import { HttpError, STATE_BODY_LIMITS, unpackStateBody } from './http';
 import { grantCommunityRewards, grantFinalRewards, rankStatements } from './rank-store';
 import { ensureSchema } from './schema';
+import { NpcFeeReader, type NpcFees } from './secret-config';
 import { isObj, log, safeJsonParse } from './util';
 import { audit } from './audit';
 
@@ -203,6 +204,7 @@ export class MarketRoom extends DurableObject<Env> {
   private stale = false;
   /** 処理している最中の要求の数（途中の要求が持っている市場を、読み直しで差し替えない） */
   private inflight = 0;
+  private feeReader: NpcFeeReader | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -214,6 +216,16 @@ export class MarketRoom extends DurableObject<Env> {
 
   now(): number {
     return Date.now() + this.skewMs;
+  }
+
+  /** 探偵・魔人の仕事が変わる境目の額（公開しない設定。読めなければ null = 引き受けない） */
+  private async npcFees(now: number): Promise<NpcFees | null> {
+    try {
+      return await (this.feeReader ??= new NpcFeeReader(this.env.DB)).read(now);
+    } catch (e) {
+      log('error', 'npc_fees_failed', { marketId: this.meta?.marketId, error: String(e) });
+      return null;
+    }
   }
 
   // ───────────────────────── 保存（v2: store2 の表。1 行 = キー・見出し・断片） ─────────────────────────
@@ -1117,10 +1129,12 @@ export class MarketRoom extends DurableObject<Env> {
       const body = safeJsonParse(await req.text());
       const op = isObj(body) ? parseIntelOp(body.op) : null;
       if (!isObj(body) || typeof body.ownerId !== 'string' || typeof body.key !== 'string' || body.key.length > 120 || !op) return json({ error: 'bad_request', message: '形式が不正です' }, 400);
+      const fees = await this.npcFees(now);
+      if (!fees) return json({ ok: false, reason: '探偵は席を外しています。少しあとでもう一度お試しください' });
       if (op.k !== 'view' && this.syncBusy) return json({ ok: false, reason: '0時の計算中です。少しあとでもう一度お試しください' });
       // 期限の切れた秘匿・いなくなった会社の報告を片づける（変わったら保存する）
       const changed = refreshIntel(m, now);
-      const r = intelOp(m, body.ownerId, op, body.key, now);
+      const r = intelOp(m, body.ownerId, op, body.key, now, fees.intel);
       const c = playerCompany(m, body.ownerId);
       const paid = r.ok && op.k !== 'view' && !r.duplicate;
       if (paid && c) this.dirtyCompanies.add(c.id);
@@ -1133,12 +1147,14 @@ export class MarketRoom extends DurableObject<Env> {
       const body = safeJsonParse(await req.text());
       const op = isObj(body) ? parseSabotageOp(body.op) : null;
       if (!isObj(body) || typeof body.ownerId !== 'string' || typeof body.key !== 'string' || body.key.length > 120 || !op) return json({ error: 'bad_request', message: '形式が不正です' }, 400);
+      const fees = await this.npcFees(now);
+      if (!fees) return json({ ok: false, reason: '魔人は姿を消しています。少しあとでもう一度お試しください' });
       if (op.k !== 'view' && this.syncBusy) return json({ ok: false, reason: '0時の計算中です。少しあとでもう一度お試しください' });
       const before = this.versions();
       // 実行の前に店・会社がなくなった依頼を取り消す（料金を返す。変わったら保存する）
       const changed = refreshSabotage(m, now);
       const rand = crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32;
-      const r = sabotageOp(m, body.ownerId, op, body.key, now, rand);
+      const r = sabotageOp(m, body.ownerId, op, body.key, now, rand, fees.sabotage);
       const paid = r.ok && op.k !== 'view' && !r.duplicate;
       const me = playerCompany(m, body.ownerId);
       if (paid && me) this.dirtyCompanies.add(me.id);

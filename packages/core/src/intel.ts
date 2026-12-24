@@ -1,6 +1,7 @@
 // VIP の探偵と店の秘匿（統合修正 v2.0 PHASE 5: VIP-001〜003。docs/INTEGRATED_FIX_V2_PLAN.md。オーナーの判断 Q11・Q13・Q15）。
-//   ・探偵は VIP HIGH ROLLER の客に紛れている。話しかけると、ほかの会社の調査を引き受ける。料金で精度が変わる
-//     （LEVEL 1 ¥1億・2 ¥5億・3 ¥20億・4 ¥100億。Q13）。安いほど粗く（規模の目安・地方）、高いほど細かく正確（店ごとの場所・正確な額）
+//   ・探偵は VIP HIGH ROLLER の客に紛れている。話しかけると、ほかの会社の調査を引き受ける。頼む人が決めるのは額だけで、
+//     額に応じて精度（LEVEL 1〜4）が変わる（2026-12-25）。安いほど粗く（規模の目安・地方）、高いほど細かく正確（店ごとの場所・正確な額）。
+//     どの額でどの LEVEL になるかは、画面にもサーバーの返事にも出さない（本番の境目は D1 の secret_config に置く。ここの既定の額とは違う）
 //   ・結果は調べた時点の情報として残す（頼んだ会社ごとに新しい 10 件）。精度（LEVEL）と鮮度（調べてからの時間・相手がその後に進んだ営業日）は別に見せる
 //   ・自社の店の秘匿: 1 店 × 1 日 ¥5,000万（1〜90 日。Q13）。払うとすぐ始まり、期限で自動で外れる。払い足すと延ばせる（残りは 90 日まで）
 //   ・秘匿した店は、ほかの会社の画面（会社の店の数・本店の地域・市場の街の店の一覧・日ごとの店の数）と、探偵の LEVEL 1〜3 から消える。
@@ -10,6 +11,7 @@
 // 「日」は実際の時間の 24 時間（市場の 1 日は日本時間の 0 時ごとに進む）。
 
 import { PREFECTURES } from './data/municipalities';
+import { feeLevel } from './data/sabotage';
 import { areaName, playerCompany, storeArea, storeLocationIn, type MarketCompany, type MarketState } from './market';
 import { serverCash } from './company-money';
 import { jstDateKey } from './jst';
@@ -29,8 +31,10 @@ const DAY = 86_400_000;
 
 /** 探偵と秘匿の決まり（設定の値。あとで変えられる） */
 export const INTEL = {
-  /** 調査の料金（LEVEL 1〜4。オーナーの判断 Q13） */
-  fees: [100_000_000, 500_000_000, 2_000_000_000, 10_000_000_000] as readonly number[],
+  /** 精度が変わる境目の額（LEVEL 1〜4 が始まる額）の既定（開発・試験用。本番は D1 の値） */
+  defaultFees: [100_000_000, 500_000_000, 2_000_000_000, 10_000_000_000] as readonly number[],
+  /** 1 回の調査に払える額の上限 */
+  maxFee: 100_000_000_000,
   /** 秘匿の料金（1 店 × 1 日） */
   hidePerDay: 50_000_000,
   /** 秘匿の日数の上限（1 回の依頼・延ばしたあとの残り） */
@@ -389,7 +393,7 @@ export function intelFacts(m: MarketState, t: MarketCompany, level: IntelLevel, 
 
 // ───────────────────────── 依頼（サーバー） ─────────────────────────
 
-export type IntelOp = { k: 'view' } | { k: 'probe'; target: Id; level: IntelLevel } | { k: 'hide'; store: Id; days: number };
+export type IntelOp = { k: 'view' } | { k: 'probe'; target: Id; fee: number } | { k: 'hide'; store: Id; days: number };
 
 /** 端末からの依頼の形を確かめる（だめなら null） */
 export function parseIntelOp(v: unknown): IntelOp | null {
@@ -400,7 +404,7 @@ export function parseIntelOp(v: unknown): IntelOp | null {
     case 'view':
       return { k: 'view' };
     case 'probe':
-      return id(o.target) && (o.level === 1 || o.level === 2 || o.level === 3 || o.level === 4) ? { k: 'probe', target: o.target, level: o.level } : null;
+      return id(o.target) && typeof o.fee === 'number' && Number.isInteger(o.fee) && o.fee >= 1 && o.fee <= INTEL.maxFee ? { k: 'probe', target: o.target, fee: o.fee } : null;
     case 'hide':
       return id(o.store) && typeof o.days === 'number' && Number.isInteger(o.days) && o.days >= 1 && o.days <= INTEL.hideMaxDays ? { k: 'hide', store: o.store, days: o.days } : null;
     default:
@@ -416,7 +420,9 @@ export interface IntelView {
   now: number;
   /** 地下で使えるお金 */
   money: number;
-  fees: readonly number[];
+  /** 調査に払える額の下限と上限（どの額で精度が変わるかは渡さない） */
+  minFee: number;
+  maxFee: number;
   hidePerDay: number;
   hideMaxDays: number;
   staleMs: number;
@@ -430,13 +436,14 @@ export interface IntelView {
   hides: HideContract[];
 }
 
-export function intelView(m: MarketState, c: MarketCompany, now: number): IntelView {
+export function intelView(m: MarketState, c: MarketCompany, now: number, fees: readonly number[] = INTEL.defaultFees): IntelView {
   const b = m.intel;
   const ends = hideEnds(m, c.id, now);
   return {
     now,
     money: ugMoney(c),
-    fees: INTEL.fees,
+    minFee: fees[0]!,
+    maxFee: INTEL.maxFee,
     hidePerDay: INTEL.hidePerDay,
     hideMaxDays: INTEL.hideMaxDays,
     staleMs: INTEL.staleMs,
@@ -473,33 +480,36 @@ export function intelProblem(c: MarketCompany | null, now: number): string | nul
 }
 
 /**
- * 探偵への依頼（市場のサーバーが呼ぶ）。key は同じ依頼を二度払わないための鍵（同じ鍵は一度だけ。届き直しても二重に払わない）
+ * 探偵への依頼（市場のサーバーが呼ぶ）。key は同じ依頼を二度払わないための鍵（同じ鍵は一度だけ。届き直しても二重に払わない）。
+ * fees は精度が変わる境目の額（本番は D1 の値）
  */
-export function intelOp(m: MarketState, ownerId: string, op: IntelOp, key: string, now: number): IntelResult {
+export function intelOp(m: MarketState, ownerId: string, op: IntelOp, key: string, now: number, fees: readonly number[] = INTEL.defaultFees): IntelResult {
   const c = playerCompany(m, ownerId);
   refreshIntel(m, now);
   if (c && op.k !== 'view') {
     // 同じ鍵（届き直し）: もう払ってある
     const txKey = `${op.k === 'probe' ? 'intel' : 'hide'}:${key}`;
-    if (c.state.transactions.some((t) => t.key === txKey)) return { ok: true, view: intelView(m, c, now), money: ugMoney(c), duplicate: true };
+    if (c.state.transactions.some((t) => t.key === txKey)) return { ok: true, view: intelView(m, c, now, fees), money: ugMoney(c), duplicate: true };
   }
   const bad = intelProblem(c, now);
   if (bad || !c) return { ok: false, reason: bad ?? '頼めません' };
-  if (op.k === 'view') return { ok: true, view: intelView(m, c, now), money: ugMoney(c) };
-  if (op.k === 'probe') return probe(m, c, op.target, op.level, key, now);
-  return hide(m, c, op.store, op.days, key, now);
+  if (op.k === 'view') return { ok: true, view: intelView(m, c, now, fees), money: ugMoney(c) };
+  if (op.k === 'probe') return probe(m, c, op.target, op.fee, key, now, fees);
+  return hide(m, c, op.store, op.days, key, now, fees);
 }
 
-function probe(m: MarketState, c: MarketCompany, targetId: Id, level: IntelLevel, key: string, now: number): IntelResult {
+function probe(m: MarketState, c: MarketCompany, targetId: Id, fee: number, key: string, now: number, fees: readonly number[]): IntelResult {
   const t = m.companies.find((x) => x.id === targetId);
   if (!t || t.id === c.id || t.status !== 'active') return { ok: false, reason: '調べられる会社ではありません' };
-  const fee = INTEL.fees[level - 1]!;
+  const lv = feeLevel(fee, fees);
+  if (lv < 1 || fee > INTEL.maxFee) return { ok: false, reason: 'その額では引き受けられません' };
+  const level = lv as IntelLevel;
   if (ugSpendable(c) < fee) return { ok: false, reason: `お金が足りません（${yen(fee)}）` };
   const b = bookOf(m);
   const id = `i${b.seq + 1}`;
   // 調べた時点の値（払う前に作る。相手の値は払いで変わらない）
   const facts = intelFacts(m, t, level, `${m.id}:${id}:${key}`, now);
-  if (!serverCash(m, c, 'intel', -fee, `探偵への調査の依頼（${t.name}・LEVEL ${level}）`, `intel:${key}`)) return { ok: false, reason: '頼めませんでした' };
+  if (!serverCash(m, c, 'intel', -fee, `探偵への調査の依頼（${t.name}）`, `intel:${key}`)) return { ok: false, reason: '頼めませんでした' };
   b.seq++;
   const report: IntelReport = { id, by: c.id, target: t.id, targetName: t.name, level, paid: fee, at: now, day: t.progress.lastProcessedGameDate, facts };
   if (level >= 3) report.seen = intelShown(m, t, level, hiddenStoreIds(m, t.id, now)).map((e) => e.id);
@@ -510,10 +520,10 @@ function probe(m: MarketState, c: MarketCompany, targetId: Id, level: IntelLevel
     const drop = new Set(mine.slice(0, mine.length - INTEL.keepReports));
     b.reports = b.reports.filter((r) => !drop.has(r));
   }
-  return { ok: true, view: intelView(m, c, now), money: ugMoney(c), report: id, text: `${t.name}の調査の報告が届きました（LEVEL ${level}）` };
+  return { ok: true, view: intelView(m, c, now, fees), money: ugMoney(c), report: id, text: `${t.name}の調査の報告が届きました（LEVEL ${level}）` };
 }
 
-function hide(m: MarketState, c: MarketCompany, storeId: Id, days: number, key: string, now: number): IntelResult {
+function hide(m: MarketState, c: MarketCompany, storeId: Id, days: number, key: string, now: number, fees: readonly number[]): IntelResult {
   if (!Number.isInteger(days) || days < 1 || days > INTEL.hideMaxDays) return { ok: false, reason: `日数は1〜${INTEL.hideMaxDays}日で選んでください` };
   const entry = c.state.company.stores.find((x) => x.id === storeId);
   if (!entry) return { ok: false, reason: '店が見つかりません' };
@@ -537,5 +547,5 @@ function hide(m: MarketState, c: MarketCompany, storeId: Id, days: number, key: 
     b.seq++;
     b.hides.push({ id: `h${b.seq}`, company: c.id, store: storeId, storeName: name, startAt: now, endAt: end, days, paid: fee, status: 'active' });
   }
-  return { ok: true, view: intelView(m, c, now), money: ugMoney(c), text: cur ? `${name}の秘匿を${days}日延ばしました` : `${name}を${days}日 秘匿しました` };
+  return { ok: true, view: intelView(m, c, now, fees), money: ugMoney(c), text: cur ? `${name}の秘匿を${days}日延ばしました` : `${name}を${days}日 秘匿しました` };
 }

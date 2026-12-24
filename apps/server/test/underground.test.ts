@@ -472,9 +472,11 @@ describe('地下', () => {
     expect(v1.ok, JSON.stringify(v1)).toBe(true);
     const target = v1.intel!.targets.find((x) => x.name === '標的亭')!;
     expect(target).toBeTruthy();
-    expect(v1.intel!.fees).toEqual([100_000_000, 500_000_000, 2_000_000_000, 10_000_000_000]);
-    // LEVEL 2（5 億円）を頼む: 報告が届き、お金が減る
-    w.send({ t: 'intel', rid: 'p1', op: { k: 'probe', target: target.id, level: 2 } });
+    // 境目の額は渡らない（左端の額と上限だけ）
+    expect([v1.intel!.minFee, v1.intel!.maxFee]).toEqual([100_000_000, 100_000_000_000]);
+    expect(JSON.stringify(v1)).not.toContain('fees');
+    // 5 億円を払って頼む（LEVEL 2 になる）: 報告が届き、お金が減る
+    w.send({ t: 'intel', rid: 'p1', op: { k: 'probe', target: target.id, fee: 500_000_000 } });
     const p1 = await w.next('res', (x) => x.rid === 'p1');
     expect(p1.ok, JSON.stringify(p1)).toBe(true);
     expect(p1.money).toBe(500_000_000);
@@ -482,11 +484,11 @@ describe('地下', () => {
     expect(p1.text).toContain('標的亭');
     expect(p1.intel!.reports[0]).toMatchObject({ id: p1.report, level: 2, targetName: '標的亭' });
     // 同じ rid（届き直し）は二度払わない
-    w.send({ t: 'intel', rid: 'p1', op: { k: 'probe', target: target.id, level: 2 } });
+    w.send({ t: 'intel', rid: 'p1', op: { k: 'probe', target: target.id, fee: 500_000_000 } });
     const p1b = await w.next('res', (x) => x.rid === 'p1');
     expect([p1b.ok, p1b.money]).toEqual([true, 500_000_000]);
-    // 足りなければ頼めない（LEVEL 3 は 20 億円）
-    w.send({ t: 'intel', rid: 'p2', op: { k: 'probe', target: target.id, level: 3 } });
+    // 足りなければ頼めない
+    w.send({ t: 'intel', rid: 'p2', op: { k: 'probe', target: target.id, fee: 2_000_000_000 } });
     expect((await w.next('res', (x) => x.rid === 'p2')).reason).toContain('お金が足りません');
     // 本店を 3 日 秘匿する（1 日 5,000 万円）
     const home = v1.intel!.stores[0]!;
@@ -516,7 +518,7 @@ describe('地下', () => {
     expect(got.hides).toEqual([home.id]);
     expect([got.blob?.reports.length, got.blob?.hides.length]).toEqual([1, 1]);
     // 形の不正な依頼は無視する（答えない）
-    w.send({ t: 'intel', rid: 'x1', op: { k: 'probe', target: target.id, level: 5 } });
+    w.send({ t: 'intel', rid: 'x1', op: { k: 'probe', target: target.id, level: 1 } });
     w.send({ t: 'intel', rid: 'x2', op: { k: 'hide', store: home.id, days: 91 } });
     await sleep(200);
     expect(w.queue.some((x) => x.t === 'res' && (x.rid === 'x1' || x.rid === 'x2'))).toBe(false);
@@ -561,7 +563,7 @@ describe('地下', () => {
     // 探偵に調べてもらうまでは、店を選べない（LEVEL 3・4 の報告で店ごとに分かった店だけ）
     expect(v0.sabotage!.targets.find((x) => x.name === '狙われ亭')!.stores).toEqual([]);
     await place(det.pos.x, det.pos.z - 1.2);
-    w.send({ t: 'intel', rid: 'p3', op: { k: 'probe', target: v0.sabotage!.targets.find((x) => x.name === '狙われ亭')!.id, level: 3 } });
+    w.send({ t: 'intel', rid: 'p3', op: { k: 'probe', target: v0.sabotage!.targets.find((x) => x.name === '狙われ亭')!.id, fee: 2_000_000_000 } });
     const p3 = await w.next('res', (x) => x.rid === 'p3');
     expect(p3.ok, JSON.stringify(p3)).toBe(true);
     await place(demon.pos.x - 1.2, demon.pos.z - 0.6);
@@ -571,24 +573,24 @@ describe('地下', () => {
     const target = v1.sabotage!.targets.find((x) => x.name === '狙われ亭')!;
     expect(target.stores).toHaveLength(1);
     expect(target.stores[0]).toMatchObject({ label: '本店', busy: null });
-    expect(v1.sabotage!.minFee).toEqual({ 1: 1_000_000_000, 2: 5_000_000_000, 3: 30_000_000_000 });
+    expect([v1.sabotage!.minFee, v1.sabotage!.maxFee]).toEqual([1_000_000_000, 500_000_000_000]);
     // 店の id そのものは見せない（店の鍵の印だけ）
     const bStore = await runInDurableObject(mstub, (x: MarketRoom) => playerCompany((x as unknown as { market: MM }).market, b.playerId)!.state.company.activeStoreId);
     expect(target.stores[0]!.token).not.toBe(bStore);
-    // L1 営業妨害（10 億円・成功率 30%）を頼む: お金が減り、依頼が実行待ちになる
-    w.send({ t: 'sabotage', rid: 'o1', op: { k: 'order', target: target.id, store: target.stores[0]!.token, level: 1, mult: 1 } });
+    // 10 億円を払って頼む（営業妨害になる）: お金が減り、依頼が実行待ちになる。どの工作か・成功率は返さない
+    w.send({ t: 'sabotage', rid: 'o1', op: { k: 'order', target: target.id, store: target.stores[0]!.token, fee: 1_000_000_000 } });
     const o1 = await w.next('res', (x) => x.rid === 'o1');
     expect(o1.ok, JSON.stringify(o1)).toBe(true);
     expect(o1.money).toBe(1_000_000_000);
     expect(o1.text).toContain('緑色の魔人が引き受けました');
-    expect(o1.sabotage!.jobs[0]).toMatchObject({ targetName: '狙われ亭', storeLabel: '本店', level: 1, fee: 1_000_000_000, rate: 0.3, status: 'pending', daysLeft: 0 });
-    expect(o1.sabotage!.jobs[0]!.success).toBeUndefined();
+    expect(o1.sabotage!.jobs[0]).toMatchObject({ targetName: '狙われ亭', storeLabel: '本店', fee: 1_000_000_000, status: 'pending', daysLeft: 0 });
+    for (const k of ['success', 'level', 'rate']) expect(o1.sabotage!.jobs[0]).not.toHaveProperty(k);
     // 同じ rid（届き直し）は二度払わない
-    w.send({ t: 'sabotage', rid: 'o1', op: { k: 'order', target: target.id, store: target.stores[0]!.token, level: 1, mult: 1 } });
+    w.send({ t: 'sabotage', rid: 'o1', op: { k: 'order', target: target.id, store: target.stores[0]!.token, fee: 1_000_000_000 } });
     const o1b = await w.next('res', (x) => x.rid === 'o1');
     expect([o1b.ok, o1b.money, o1b.sabotage!.jobs.length]).toEqual([true, 1_000_000_000, 1]);
     // 同じ店に 2 件目は頼めない（実行待ちは 1 店 1 件）。足りないお金でも頼めない
-    w.send({ t: 'sabotage', rid: 'o2', op: { k: 'order', target: target.id, store: target.stores[0]!.token, level: 1, mult: 1 } });
+    w.send({ t: 'sabotage', rid: 'o2', op: { k: 'order', target: target.id, store: target.stores[0]!.token, fee: 1_000_000_000 } });
     expect((await w.next('res', (x) => x.rid === 'o2')).reason).toContain('1店につき1件まで');
     // 市場: 料金は会社の取引に残り（端末からはできない種類）、依頼は別の塊に保存してある。DO を読み直しても残る
     const got = await runInDurableObject(mstub, (x: MarketRoom) => {
@@ -614,8 +616,8 @@ describe('地下', () => {
     expect(st.body.ticket.sabotage![0]).toMatchObject({ storeId: bStore, level: 1, success: got.blob!.jobs[0]!.success });
     expect(st.body.ticket.sabotage![0]!.at).toBeGreaterThanOrEqual(0.2);
     // 形の不正な依頼は無視する（答えない）
-    w.send({ t: 'sabotage', rid: 'x1', op: { k: 'order', target: target.id, store: target.stores[0]!.token, level: 4, mult: 1 } });
-    w.send({ t: 'sabotage', rid: 'x2', op: { k: 'order', target: target.id, store: target.stores[0]!.token, level: 1, mult: 11 } });
+    w.send({ t: 'sabotage', rid: 'x1', op: { k: 'order', target: target.id, store: target.stores[0]!.token, level: 1, mult: 1 } });
+    w.send({ t: 'sabotage', rid: 'x2', op: { k: 'order', target: target.id, store: target.stores[0]!.token, fee: 500_000_000_001 } });
     await sleep(200);
     expect(w.queue.some((x) => x.t === 'res' && (x.rid === 'x1' || x.rid === 'x2'))).toBe(false);
   });

@@ -1,5 +1,6 @@
 // VIP の探偵の交渉画面（統合修正 v2.0 PHASE 5: VIP-001〜003）。VIP の客に紛れた探偵に話しかけると開く。
-//   依頼する: 調べる会社と精度（LEVEL 1〜4。料金と、わかることを並べる）を選び、確かめてから頼む → 調査中の演出 → 報告書
+//   依頼する: 調べる会社を選び、払う額だけをバーで決めて頼む（額に応じた精度で調べてくる。どの額でどの LEVEL かは出さない。
+//             オーナーの判断 2026-12-25）→ 調査中の演出 → 報告書（精度 LEVEL はここで分かる）
 //   報告書: 頼んだ報告（新しい 10 件）。精度（LEVEL）と鮮度（調べてからの時間・相手がその後に進んだ営業日）を別に出す
 //   店の秘匿: 自社の店ごとに日数（1〜90）を選んで払う。秘匿中は残りと期限を出し、払い足して延ばせる
 // お金・報告・秘匿はサーバー（市場）が決める。画面は頼むだけ（同じ依頼は rid で一度だけ）
@@ -7,7 +8,6 @@ import {
   INTEL_LEVEL_INFO,
   INTEL_LEVELS,
   type HideContract,
-  type IntelLevel,
   type IntelOp,
   type IntelRange,
   type IntelReportView,
@@ -16,6 +16,7 @@ import {
 } from '@jiro/core';
 import { confirmDialog, h, replace, toast, yenStr } from '../ui/dom';
 import { yenShort } from './casino-ui';
+import { payBar } from './pay-bar';
 
 type Res = Extract<UgServerMsg, { t: 'res' }>;
 
@@ -83,7 +84,7 @@ export class IntelUi {
   /** 画面を受け取った端末の時刻（サーバーの now との差で経過を出す） */
   private gotAt = 0;
   private target = '';
-  private level: IntelLevel = 1;
+  private fee: number | null = null;
   private openReport: string | null = null;
   private busy = false;
   private hideDays: Record<string, number> = {};
@@ -180,59 +181,42 @@ export class IntelUi {
       { class: 'intel-target', 'data-intel-target': '', onchange: (ev: Event) => (this.target = (ev.target as HTMLSelectElement).value) },
       v.targets.map((t) => h('option', { value: t.id, selected: t.id === this.target }, `${t.name}${t.ai ? '（AI）' : ''}`)),
     );
-    // レベルのカードには額を出さない（オーナーの判断 2026-12-16。料金は頼むボタンと確認の画面で分かる）
-    const cards = INTEL_LEVELS.map((lv) => {
-      const info = INTEL_LEVEL_INFO[lv];
-      const fee = v.fees[lv - 1] ?? 0;
-      const short = v.money < fee;
-      return h(
-        'button',
-        {
-          class: `intel-level${this.level === lv ? ' on' : ''}`,
-          'data-intel-level': String(lv),
-          'data-grade': String(lv),
-          disabled: short,
-          title: short ? 'お金が足りません' : '',
-          onclick: () => {
-            this.level = lv;
-            this.render();
-          },
-        },
-        h('span', { class: 'intel-level-head' }, h('b', null, `LEVEL ${lv}`), h('span', { class: 'intel-grade' }, `精度 ${info.grade}・${info.name}`)),
-        h('small', null, info.brief),
-      );
-    });
-    const fee = v.fees[this.level - 1] ?? 0;
+    const go = h('button', { class: 'btn primary intel-go', 'data-intel-probe': '', onclick: () => void this.probe() }) as HTMLButtonElement;
+    const label = (fee: number | null): void => {
+      go.disabled = fee === null || this.busy;
+      go.textContent = fee === null ? 'お金が足りません' : `${yenShort(fee)}で頼む`;
+    };
+    const bar = payBar({ min: v.minFee, max: v.maxFee, money: v.money, value: this.fee, tone: 'gold', onChange: (x) => ((this.fee = x), label(x)) });
+    this.fee = bar.value();
+    label(this.fee);
     return [
       h('label', { class: 'intel-field' }, h('span', null, '調べる会社'), sel),
-      h('div', { class: 'intel-levels' }, cards),
+      bar.el,
+      h('div', { class: 'intel-actions' }, h('small', { class: 'note' }, '霧島「いくら積むかは、あなたしだい。額に見合うところまで、調べてきますよ」'), go),
       h(
-        'div',
-        { class: 'intel-actions' },
-        h('small', { class: 'note' }, '結果は調べた時点の情報です。時間がたつと古くなります。秘匿中の店は LEVEL 4 でだけ「秘匿中」と分かります。LEVEL 3・4 で店ごとに分かった店は、緑色の魔人に工作を頼めます（報告が残っている間）。'),
-        h('button', { class: 'btn primary', 'data-intel-probe': '', disabled: v.money < fee || this.busy, onclick: () => void this.probe() }, `${yenShort(fee)}で頼む`),
+        'section',
+        { class: 'pay-guide', 'data-intel-guide': '' },
+        h('h4', null, '額が大きいほど、細かく正確になります'),
+        INTEL_LEVELS.map((lv) => {
+          const info = INTEL_LEVEL_INFO[lv];
+          return h('div', { class: 'pay-guide-row', 'data-intel-level': String(lv) }, h('span', { class: 'intel-badge', 'data-grade': String(lv) }, `LEVEL ${lv}`), h('small', null, h('b', null, info.name), `　${info.brief}`));
+        }),
+        h('small', { class: 'note' }, 'どこまで調べてくるかは、報告書を開くまで分かりません。結果は調べた時点の情報で、時間がたつと古くなります。LEVEL 3・4 で店ごとに分かった店は、緑色の魔人に頼めるようになります。'),
       ),
     ];
   }
 
   private async probe(): Promise<void> {
     const v = this.view;
-    if (!v || this.busy) return;
+    const fee = this.fee;
+    if (!v || this.busy || fee === null) return;
     const t = v.targets.find((x) => x.id === this.target);
     if (!t) return;
-    const lv = this.level;
-    const fee = v.fees[lv - 1] ?? 0;
-    const ok = await confirmDialog(
-      this.root,
-      '探偵に調査を頼む',
-      `${t.name}を LEVEL ${lv}（精度 ${INTEL_LEVEL_INFO[lv].grade}・${INTEL_LEVEL_INFO[lv].name}）で調べます。料金は ${yenStr(fee)} です（返金はありません）。`,
-      '頼む',
-      true,
-    );
+    const ok = await confirmDialog(this.root, '探偵に調査を頼む', `${t.name}の調査に ${yenStr(fee)} を払います（返金はありません）。どこまで調べてくるかは、額しだいです。`, '頼む', true);
     if (!ok) return;
     this.busy = true;
     const wait = this.working(`霧島「${t.name}ですね。少々お待ちを……」`);
-    const [r] = await Promise.all([this.ops.send({ k: 'probe', target: t.id, level: lv }), new Promise((res) => setTimeout(res, 1400))]);
+    const [r] = await Promise.all([this.ops.send({ k: 'probe', target: t.id, fee }), new Promise((res) => setTimeout(res, 1400))]);
     wait.remove();
     this.busy = false;
     if (!r.ok || !r.intel) {

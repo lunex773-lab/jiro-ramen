@@ -2074,7 +2074,14 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .ug-down { position: absolute; left: 50%; bottom: 16%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 20px; border-radius: 14px; background: rgba(6, 4, 8, 0.62); color: #dfe6ff; text-align: center; white-space: nowrap; }
 .ug-down b { font-size: 17px; }
 /* VIP の探偵（統合修正 v2.0 VIP-001〜003） */
-.ug-shop.intel { max-width: min(620px, 96cqw); max-height: 90cqh; gap: 8px; }
+.ug-shop.intel { width: min(620px, 96cqw); max-width: min(620px, 96cqw); max-height: 94cqh; gap: 8px; }
+/* 横向きの低い画面: 払う額のバーが最初の画面に入るように詰める */
+@container app (max-height: 500px) {
+  .ug-shop.intel { padding: 8px 14px 10px; gap: 6px; }
+  .ug-shop.intel .intel-portrait { width: 34px; height: 34px; font-size: 22px; }
+  .ug-shop.intel .intel-who small { display: none; }
+  .ug-shop.intel .intel-greet { font-size: 12px; line-height: 1.35; }
+}
 .intel-head { flex-wrap: wrap; }
 .intel-portrait { font-size: 30px; width: 46px; height: 46px; display: grid; place-items: center; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #5a4630, #1c140c); border: 1px solid rgba(201, 162, 74, 0.7); flex: 0 0 auto; }
 .intel-who { display: flex; flex-direction: column; min-width: 0; }
@@ -2086,16 +2093,35 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .intel-tab.on { background: rgba(201, 162, 74, 0.18); color: #ffe6a8; box-shadow: inset 0 -2px 0 #c9a24a; }
 .intel-body { position: relative; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; min-height: 160px; padding-right: 2px; }
 .intel-field { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #e0cfae; }
+.intel-field > span { white-space: nowrap; }
 .intel-target { flex: 1 1 auto; min-width: 0; padding: 6px; border-radius: 8px; background: #1e1610; color: #fff2d6; border: 1px solid rgba(176, 141, 87, 0.5); }
-.intel-levels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-.intel-level { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px; text-align: left; border-radius: 10px; border: 1px solid rgba(176, 141, 87, 0.3); background: rgba(40, 28, 20, 0.7); color: #e9dcc2; cursor: pointer; }
-.intel-level.on { border-color: #e8c46c; background: rgba(110, 80, 28, 0.45); box-shadow: 0 0 0 1px rgba(232, 196, 108, 0.5) inset; }
-.intel-level:disabled { opacity: 0.45; cursor: not-allowed; }
-.intel-level-head { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
-.intel-level-head b { color: #ffe08a; }
-.intel-grade { font-size: 11px; color: #c9b59a; }
-.intel-fee { font-weight: 800; color: #fff; font-size: 15px; }
-.intel-level small { font-size: 11px; line-height: 1.35; color: #bfae90; }
+/* 払う額だけを決めるバー（探偵・緑色の魔人。2026-12-25）。どの額でも同じ見た目にする（境目の手がかりを出さない） */
+.pay-bar { display: flex; flex-direction: column; gap: 4px; padding: 9px 12px 7px; border-radius: 12px; border: 1px solid rgba(201, 162, 74, 0.45); background: linear-gradient(180deg, rgba(60, 42, 20, 0.75), rgba(24, 16, 10, 0.85)); }
+.pay-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 13px; color: #e0cfae; }
+.pay-out { font-size: 24px; line-height: 1.1; font-weight: 800; color: #ffe6a8; font-variant-numeric: tabular-nums; }
+.pay-row { display: flex; align-items: center; gap: 8px; }
+.pay-row input { flex: 1 1 auto; min-width: 0; height: 32px; margin: 0; accent-color: #d9b25a; cursor: pointer; }
+.pay-row input:disabled { opacity: 0.4; cursor: not-allowed; }
+.pay-step { flex: 0 0 auto; min-width: 40px; font-size: 16px; line-height: 1; }
+.pay-ends { display: flex; justify-content: space-between; padding: 0 48px; }
+.pay-ends small { font-size: 11px; color: #bfae90; }
+.pay-bar.green { border-color: rgba(140, 200, 100, 0.45); background: linear-gradient(180deg, rgba(30, 48, 20, 0.8), rgba(10, 16, 8, 0.85)); }
+.pay-bar.green .pay-head { color: #d8ecc4; }
+.pay-bar.green .pay-out { color: #e2ffb0; }
+.pay-bar.green input { accent-color: #8fd04a; }
+.pay-bar.green .pay-ends small { color: #a9c48e; }
+.pay-guide { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 10px; background: rgba(30, 22, 16, 0.6); border: 1px solid rgba(176, 141, 87, 0.22); }
+.pay-guide h4 { margin: 0; font-size: 12px; color: #ffe08a; }
+.pay-guide-row { display: flex; gap: 8px; align-items: flex-start; }
+.pay-guide-row > :first-child { flex: 0 0 auto; }
+.pay-guide-row small { font-size: 11px; line-height: 1.4; color: #cfbf9f; }
+.pay-guide-row small b { color: #f3e4c4; }
+.pay-guide .note { margin: 2px 0 0; font-size: 11px; line-height: 1.4; }
+.pay-guide.green { background: rgba(14, 22, 10, 0.6); border-color: rgba(140, 200, 100, 0.2); }
+.pay-guide.green h4 { color: #c9f27a; }
+.pay-guide.green .pay-guide-row small { color: #b9cfa4; }
+.pay-guide.green .pay-guide-row small b { color: #e6f2d6; }
+.pay-guide-icon { font-size: 16px; line-height: 1.2; }
 .intel-actions { display: flex; align-items: center; gap: 8px; }
 .intel-actions .note { flex: 1 1 auto; font-size: 11px; margin: 0; }
 .intel-actions .btn { flex: 0 0 auto; white-space: nowrap; }
@@ -2142,9 +2168,6 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .intel-hist-state { font-size: 11px; font-weight: 800; color: #a8977a; }
 .intel-hist-state.on { color: #c8b6ff; }
 @container (max-width: 520px) {
-  .intel-levels { grid-template-columns: minmax(0, 1fr); }
-  .intel-level { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 6px 8px; }
-  .intel-level small { flex: 1 1 100%; }
   .intel-actions { flex-direction: column; align-items: stretch; }
   .intel-hide-row { flex-wrap: wrap; }
   .intel-hide-buy { flex: 1 1 100%; flex-direction: row; align-items: center; justify-content: flex-end; }
@@ -2167,17 +2190,6 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .sab-store.busy { opacity: 0.55; cursor: not-allowed; }
 .sab-busy { color: #ffb27a !important; font-weight: 700; }
 .sab-nostore { margin: 0; }
-.sab-level { border-color: rgba(140, 200, 100, 0.28); background: rgba(22, 32, 16, 0.75); }
-.sab-level.on { border-color: #b6f06a; background: rgba(60, 96, 26, 0.5); box-shadow: 0 0 0 1px rgba(182, 240, 106, 0.45) inset; }
-.sab-level .intel-level-head b { color: #e2ffb0; }
-.sab-levels { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.sab-pay { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 10px; background: rgba(10, 16, 8, 0.6); border: 1px solid rgba(140, 200, 100, 0.25); }
-.sab-pay-row { display: flex; align-items: center; gap: 10px; font-size: 13px; color: #d8ecc4; }
-.sab-pay-row > span:first-child { flex: 0 0 auto; width: 48px; }
-.sab-pay-row input { flex: 1 1 auto; min-width: 0; accent-color: #8fd04a; }
-.sab-fee, .sab-rate { flex: 0 0 auto; min-width: 74px; text-align: right; color: #fff; font-size: 15px; }
-.sab-meter { flex: 1 1 auto; height: 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
-.sab-meter i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #4f8a2a, #c9f27a); transition: width 0.15s; }
 .sab-go { background: linear-gradient(180deg, #5e9a2c, #2f5a14); border-color: #a8e060; }
 .sab-working { background: rgba(6, 12, 4, 0.94); color: #e2f6c8; }
 .sab-laugh { animation: sab-laugh 0.32s ease-in-out infinite alternate; filter: drop-shadow(0 0 12px rgba(190, 255, 80, 0.55)); }
@@ -2193,7 +2205,6 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .sab-job-state.ng { color: #ff9a8a !important; }
 .sab-job-state.void { color: #b8b8b8 !important; }
 @container (max-width: 520px) {
-  .sab-levels { grid-template-columns: minmax(0, 1fr); }
   .sab-store { flex: 1 1 calc(50% - 6px); }
 }
 /* 緑色の魔人による工作の知らせのカード（統合修正 v2.0 VIP-006） */

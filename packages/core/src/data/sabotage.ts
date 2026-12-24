@@ -1,8 +1,9 @@
 // 緑色の魔人の工作（統合修正 v2.0 VIP-005・VIP-006）の設定値。市場の側（../sabotage.ts）と店の側（../sim/sabotage.ts）の両方が使う。
 // オーナーの判断（2026-12-16）:
 //   Q12 依頼者は伏せる（被害を受けた会社には「緑色の魔人による工作」と被害だけ。失敗しても伏せる）
-//   Q13 料金 L1 営業妨害 ¥10億〜・L2 強盗 ¥50億〜・L3 破壊 ¥300億〜（最低料金の 10 倍まで上乗せ可）
-//   Q14 成功率は最低料金で 30%、上乗せで上がり最大 85%
+//   Q14 成功率は 30%〜85%
+//   頼む人が決めるのは額だけ（2026-12-25）。額に応じて L1 営業妨害 → L2 強盗 → L3 破壊 になり、同じ工作の中では額が大きいほど成功しやすい。
+//   境目の額・成功率は、画面にもサーバーの返事にも出さない（本番の境目は D1 の secret_config に置く。ここの既定の額とは違う）
 //   Q16 強盗で奪うのは直近に確定した営業日の売上（同じ日は二度奪えない）
 //   Q17 奪った売上は依頼者の会社に入る
 //   Q18 営業妨害: 来客 −30%・7 営業日・評判 −0.3
@@ -17,11 +18,13 @@ export type SabotageLevel = 1 | 2 | 3;
 export const SABOTAGE_LEVELS: readonly SabotageLevel[] = [1, 2, 3];
 
 export const SABOTAGE = {
-  /** 内容ごとの最低料金 */
-  minFee: { 1: 1_000_000_000, 2: 5_000_000_000, 3: 30_000_000_000 } as Readonly<Record<SabotageLevel, number>>,
-  /** 料金は最低料金の 1〜maxMult 倍（整数倍） */
-  maxMult: 10,
-  /** 成功率: 最低料金で minRate、最高料金で maxRate（その間は倍率に比例） */
+  /** 工作が変わる境目の額（L1・L2・L3 が始まる額）の既定（開発・試験用。本番は D1 の値） */
+  defaultFees: [1_000_000_000, 5_000_000_000, 30_000_000_000] as readonly number[],
+  /** 1 回に払える額の上限 */
+  maxFee: 500_000_000_000,
+  /** L3 は、始まる額のこの倍で成功率がいちばん高くなる（L1・L2 は次の工作の始まる額で） */
+  topMult: 10,
+  /** 成功率: その工作の始まる額で minRate、次の工作の手前で maxRate（その間は額に比例） */
   minRate: 0.3,
   maxRate: 0.85,
   /** 実行されたあと、その店への依頼を受けない営業日の数 */
@@ -77,14 +80,19 @@ export const SABOTAGE_INFO: Readonly<Record<SabotageLevel, { name: string; icon:
   3: { name: '店舗破壊', icon: '💥', brief: `建物を壊す。再建費を払うまで営業できず、払うと${SABOTAGE.wreck.rebuildDays}営業日の工事。設備は壊れ、在庫は燃える` },
 };
 
-/** 料金の倍率（1〜maxMult の整数）の成功率 */
-export function sabotageRate(mult: number): number {
-  const k = Math.max(1, Math.min(SABOTAGE.maxMult, Math.round(mult)));
-  return SABOTAGE.minRate + ((SABOTAGE.maxRate - SABOTAGE.minRate) * (k - 1)) / (SABOTAGE.maxMult - 1);
+/** 額に応じた段（境目の額は小さい順。1 つ目に足りなければ 0） */
+export function feeLevel(fee: number, fees: readonly number[]): number {
+  let lv = 0;
+  for (const x of fees) if (fee >= x) lv++;
+  return lv;
 }
 
-/** 料金 */
-export function sabotageFee(level: SabotageLevel, mult: number): number {
-  const k = Math.max(1, Math.min(SABOTAGE.maxMult, Math.round(mult)));
-  return SABOTAGE.minFee[level] * k;
+/** 払った額の成功率（足りない額は 0） */
+export function sabotageRate(fee: number, fees: readonly number[] = SABOTAGE.defaultFees): number {
+  const lv = feeLevel(fee, fees);
+  if (lv === 0) return 0;
+  const lo = fees[lv - 1]!;
+  const hi = fees[lv] ?? lo * SABOTAGE.topMult;
+  const k = Math.max(0, Math.min(1, (fee - lo) / (hi - lo)));
+  return SABOTAGE.minRate + (SABOTAGE.maxRate - SABOTAGE.minRate) * k;
 }

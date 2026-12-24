@@ -1,12 +1,14 @@
 // VIP の緑色の魔人の依頼画面（統合修正 v2.0 PHASE 6: VIP-005・006）。VIP の部屋の北東の角に立つローブ姿の客に話しかけると開く。
-//   依頼する: 標的の会社 → 店（秘匿中の店は出ない）→ 工作（営業妨害・強盗・店舗破壊）→ 料金（最低額の 1〜10 倍。成功率 30〜85%）→ 確かめて頼む
+//   依頼する: 標的の会社 → 店（秘匿中の店は出ない）→ 払う額だけをバーで決めて頼む。額に応じた工作（営業妨害・強盗・店舗破壊）をする。
+//             どの額でどの工作になるか・成功率は出さない（オーナーの判断 2026-12-25）。どの工作だったかは、実行のあとに分かる
 //   依頼の記録: 実行待ち（相手の次の営業日）・成功（奪った額・けが人など）・失敗・取り消し（店や会社がなくなった。料金は返す）
 // お金・成功・実行はサーバー（市場）が決める。画面は頼むだけ（同じ依頼は rid で一度だけ払う）。相手には依頼者は伝わらない
-import { SABOTAGE, SABOTAGE_INFO, SABOTAGE_LEVELS, sabotageFee, sabotageRate, type SabotageJobView, type SabotageLevel, type SabotageOp, type SabotageView, type UgServerMsg } from '@jiro/core';
+import { SABOTAGE, SABOTAGE_INFO, SABOTAGE_LEVELS, type SabotageJobView, type SabotageOp, type SabotageView, type UgServerMsg } from '@jiro/core';
 import { confirmDialog, h, replace, toast, yenStr } from '../ui/dom';
 import { demonPortrait } from '../ui/demon-portrait';
 import { yenShort } from './casino-ui';
 import { ageStr } from './intel-ui';
+import { payBar } from './pay-bar';
 
 type Res = Extract<UgServerMsg, { t: 'res' }>;
 
@@ -41,8 +43,7 @@ export class SabotageUi {
   private gotAt = 0;
   private target = '';
   private store = '';
-  private level: SabotageLevel = 1;
-  private mult = 1;
+  private fee: number | null = null;
   private busy = false;
 
   constructor(
@@ -168,86 +169,47 @@ export class SabotageUi {
               ),
             ),
           );
-    // レベルのカードには額を出さない（オーナーの判断 2026-12-16。料金は下の「払う額」・頼むボタン・確認の画面で分かる）
-    const cards = SABOTAGE_LEVELS.map((lv) => {
-      const info = SABOTAGE_INFO[lv];
-      return h(
-        'button',
-        {
-          class: `intel-level sab-level${this.level === lv ? ' on' : ''}`,
-          'data-sab-level': String(lv),
-          'data-grade': String(lv),
-          onclick: () => ((this.level = lv), this.render()),
-        },
-        h('span', { class: 'intel-level-head' }, h('b', null, `${info.icon} ${info.name}`), h('span', { class: 'intel-grade' }, `LEVEL ${lv}`)),
-        h('small', null, info.brief),
-      );
-    });
-    const fee = sabotageFee(this.level, this.mult);
-    const rate = sabotageRate(this.mult);
-    const feeOut = h('b', { class: 'sab-fee', 'data-sab-fee': '' }, yenShort(fee));
-    const rateOut = h('b', { class: 'sab-rate', 'data-sab-rate': '' }, `${Math.round(rate * 100)}%`);
-    const meter = h('span', { class: 'sab-meter' }, h('i', { style: `width:${Math.round(rate * 100)}%` }));
-    const go = h(
-      'button',
-      { class: 'btn primary sab-go', 'data-sab-order': '', disabled: !this.store || v.money < fee || this.busy, onclick: () => void this.order() },
-      v.money < fee ? 'お金が足りません' : `${yenShort(fee)}で頼む`,
-    ) as HTMLButtonElement;
-    const slider = h('input', {
-      type: 'range',
-      min: '1',
-      max: String(v.maxMult),
-      step: '1',
-      value: String(this.mult),
-      'data-sab-mult': '',
-      oninput: (ev: Event) => {
-        this.mult = Math.max(1, Math.min(v.maxMult, Number((ev.target as HTMLInputElement).value) || 1));
-        const f = sabotageFee(this.level, this.mult);
-        const r = sabotageRate(this.mult);
-        feeOut.textContent = yenShort(f);
-        rateOut.textContent = `${Math.round(r * 100)}%`;
-        (meter.firstChild as HTMLElement).style.width = `${Math.round(r * 100)}%`;
-        go.disabled = !this.store || v.money < f || this.busy;
-        go.textContent = v.money < f ? 'お金が足りません' : `${yenShort(f)}で頼む`;
-      },
-    });
+    const go = h('button', { class: 'btn primary sab-go', 'data-sab-order': '', onclick: () => void this.order() }) as HTMLButtonElement;
+    const label = (fee: number | null): void => {
+      go.disabled = !this.store || fee === null || this.busy;
+      go.textContent = fee === null ? 'お金が足りません' : `${yenShort(fee)}で頼む`;
+    };
+    const bar = payBar({ min: v.minFee, max: v.maxFee, money: v.money, value: this.fee, tone: 'green', onChange: (x) => ((this.fee = x), label(x)) });
+    this.fee = bar.value();
+    label(this.fee);
     return [
       h('label', { class: 'intel-field' }, h('span', null, '標的の会社'), sel),
       stores,
-      h('div', { class: 'intel-levels sab-levels' }, cards),
+      bar.el,
+      h('div', { class: 'intel-actions' }, h('small', { class: 'note' }, '魔人「いくら出す？ 何をしてやるかは、金の重みで決めてやる」'), go),
       h(
-        'div',
-        { class: 'sab-pay' },
-        h('div', { class: 'sab-pay-row' }, h('span', null, '払う額'), slider, feeOut),
-        h('div', { class: 'sab-pay-row' }, h('span', null, '成功率'), meter, rateOut),
-      ),
-      h(
-        'div',
-        { class: 'intel-actions' },
+        'section',
+        { class: 'pay-guide green', 'data-sab-guide': '' },
+        h('h4', null, '額が大きいほど、荒っぽい仕事になります'),
+        SABOTAGE_LEVELS.map((lv) => {
+          const info = SABOTAGE_INFO[lv];
+          return h('div', { class: 'pay-guide-row', 'data-sab-level': String(lv) }, h('span', { class: 'pay-guide-icon' }, info.icon), h('small', null, h('b', null, info.name), `　${info.brief}`));
+        }),
         h(
           'small',
           { class: 'note' },
-          `相手の次の営業日に実行します。成功しても失敗しても料金は返りません。相手には「緑色の魔人による工作」とだけ伝わり、あなたの名前は出ません。1店に実行待ちは1件まで、実行のあと${v.cooldownDays}営業日は警戒されて頼めません。`,
+          `同じ仕事なら、額が大きいほど成功しやすくなります。相手の次の営業日に実行し、何をしたかはそのあとに分かります。成功しても失敗しても料金は返りません。相手には「緑色の魔人による工作」とだけ伝わり、あなたの名前は出ません。1店に実行待ちは1件まで、実行のあと${v.cooldownDays}営業日はその店に頼めません。`,
         ),
-        go,
       ),
     ];
   }
 
   private async order(): Promise<void> {
     const v = this.view;
-    if (!v || this.busy) return;
+    const fee = this.fee;
+    if (!v || this.busy || fee === null) return;
     const t = v.targets.find((x) => x.id === this.target);
     const st = t?.stores.find((s) => s.token === this.store);
     if (!t || !st) return;
-    const lv = this.level;
-    const info = SABOTAGE_INFO[lv];
-    const fee = sabotageFee(lv, this.mult);
-    const rate = sabotageRate(this.mult);
     const ok = await confirmDialog(
       this.root,
       '緑色の魔人に工作を頼む',
-      `${t.name}の${st.label}に「${info.icon}${info.name}」を頼みます。料金は ${yenStr(fee)}・成功率 ${Math.round(rate * 100)}% です（成功しても失敗しても返金はありません）。`,
+      `${t.name}の${st.label}への工作に ${yenStr(fee)} を払います（成功しても失敗しても返金はありません）。何をするかは、額を見た魔人が決めます。`,
       '頼む',
       true,
     );
@@ -255,7 +217,7 @@ export class SabotageUi {
     this.busy = true;
     const wait = this.working(`魔人「${t.name}の${st.label}か……ククク、引き受けた」`);
     this.ops.sfx('laugh');
-    const [r] = await Promise.all([this.ops.send({ k: 'order', target: t.id, store: st.token, level: lv, mult: this.mult }), new Promise((res) => setTimeout(res, 1500))]);
+    const [r] = await Promise.all([this.ops.send({ k: 'order', target: t.id, store: st.token, fee }), new Promise((res) => setTimeout(res, 1500))]);
     wait.remove();
     this.busy = false;
     if (!r.ok || !r.sabotage) {
@@ -286,7 +248,7 @@ export class SabotageUi {
   }
 
   private jobRow(j: SabotageJobView, now: number): HTMLElement {
-    const info = SABOTAGE_INFO[j.level];
+    const info = j.level ? SABOTAGE_INFO[j.level] : null;
     let state: string;
     let cls: string;
     if (j.status === 'pending') {
@@ -310,12 +272,12 @@ export class SabotageUi {
     return h(
       'div',
       { class: `sab-job ${cls}`, 'data-sab-job': j.id, 'data-sab-status': j.status, ...(j.status === 'done' ? { 'data-sab-success': j.success ? '1' : '0' } : {}) },
-      h('span', { class: 'sab-job-icon' }, info.icon),
+      h('span', { class: 'sab-job-icon' }, info?.icon ?? '😈'),
       h(
         'div',
         { class: 'sab-job-main' },
-        h('b', null, `${j.targetName}の${j.storeLabel}・${info.name}`),
-        h('small', null, `${ageStr(Math.max(0, now - j.orderedAt))}・${yenShort(j.fee)}・成功率 ${Math.round(j.rate * 100)}%`),
+        h('b', null, `${j.targetName}の${j.storeLabel}・${info?.name ?? (j.status === 'pending' ? '何をするかは魔人しだい' : '工作')}`),
+        h('small', null, `${ageStr(Math.max(0, now - j.orderedAt))}・${yenShort(j.fee)}`),
         h('small', { class: `sab-job-state ${cls}` }, state),
       ),
     );

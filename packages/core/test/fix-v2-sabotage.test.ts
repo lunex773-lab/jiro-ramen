@@ -15,6 +15,7 @@ import {
   applyPatch,
   syncView,
   hideEnds,
+  INTEL,
   intelOp,
   intelView,
   joinMarket,
@@ -27,7 +28,7 @@ import {
   rebuildStore,
   robInjuredCount,
   SABOTAGE,
-  sabotageFee,
+  feeLevel,
   sabotageOp,
   sabotageRate,
   sabotageStoreToken,
@@ -72,7 +73,7 @@ function setup(opts: { scout?: boolean } = {}) {
 let scoutN = 0;
 /** u1 が探偵に u2 を調べてもらう（LEVEL 3・4 なら店ごとに分かり、魔人に頼めるようになる） */
 function scout(m: MarketState, b: MarketCompany, level: 1 | 2 | 3 | 4 = 3, now = T0): void {
-  const r = intelOp(m, 'u1', { k: 'probe', target: b.id, level }, `scout${++scoutN}`, now);
+  const r = intelOp(m, 'u1', { k: 'probe', target: b.id, fee: INTEL.defaultFees[level - 1]! }, `scout${++scoutN}`, now);
   if (!r.ok) throw new Error(r.reason);
 }
 
@@ -86,6 +87,9 @@ const ok = (r: SabotageResult) => {
   return r;
 };
 
+/** その工作が始まる額の mult 倍（境目の額は既定のもの） */
+const feeOf = (level: 1 | 2 | 3, mult = 1) => SABOTAGE.defaultFees[level - 1]! * mult;
+
 let keyN = 0;
 /** 頼む（rand で成功を決める。0 なら必ず成功、0.99 なら必ず失敗） */
 function order(m: MarketState, b: MarketCompany, level: 1 | 2 | 3, rand: number, opts: { mult?: number; store?: string; now?: number } = {}): SabotageResult {
@@ -96,7 +100,7 @@ function order(m: MarketState, b: MarketCompany, level: 1 | 2 | 3, rand: number,
   const t = view.targets.find((x) => x.id === b.id)!;
   const store = opts.store ?? t.stores[0]!.token;
   void a;
-  return sabotageOp(m, 'u1', { k: 'order', target: b.id, store, level, mult: opts.mult ?? 1 }, `k${++keyN}`, now, rand);
+  return sabotageOp(m, 'u1', { k: 'order', target: b.id, store, fee: feeOf(level, opts.mult) }, `k${++keyN}`, now, rand);
 }
 
 let tok = 0;
@@ -127,16 +131,20 @@ function deviceDay(m: MarketState, owner: string, now: number, opts: { drop?: bo
 }
 
 describe('VIP-005 料金・成功率・再建費の決まり', () => {
-  it('料金は最低料金（¥10億・¥50億・¥300億）の 1〜10 倍、成功率は 30%〜85%', () => {
-    expect(sabotageFee(1, 1)).toBe(1_000_000_000);
-    expect(sabotageFee(2, 1)).toBe(5_000_000_000);
-    expect(sabotageFee(3, 1)).toBe(30_000_000_000);
-    expect(sabotageFee(3, 10)).toBe(300_000_000_000);
-    expect(sabotageFee(1, 99)).toBe(10_000_000_000);
-    expect(sabotageRate(1)).toBeCloseTo(0.3, 10);
-    expect(sabotageRate(10)).toBeCloseTo(0.85, 10);
-    expect(sabotageRate(5)).toBeGreaterThan(0.3);
-    expect(sabotageRate(5)).toBeLessThan(0.85);
+  it('工作は払った額で決まり、同じ工作の中では額が大きいほど成功しやすい（30%〜85%）。境目の額は外から渡せる', () => {
+    const [l1, l2, l3] = SABOTAGE.defaultFees as [number, number, number];
+    expect([l1 - 1, l1, l2 - 1, l2, l3 - 1, l3, SABOTAGE.maxFee].map((x) => feeLevel(x, SABOTAGE.defaultFees))).toEqual([0, 1, 1, 2, 2, 3, 3]);
+    expect(sabotageRate(l1 - 1)).toBe(0);
+    for (const x of [l1, l2, l3]) expect(sabotageRate(x)).toBeCloseTo(0.3, 10);
+    // 次の工作の手前・L3 は始まる額の 10 倍で、いちばん高い
+    expect(sabotageRate(l2 - 1)).toBeCloseTo(0.85, 6);
+    expect(sabotageRate(l3 - 1)).toBeCloseTo(0.85, 6);
+    expect(sabotageRate(l3 * SABOTAGE.topMult)).toBeCloseTo(0.85, 10);
+    expect(sabotageRate(SABOTAGE.maxFee)).toBeCloseTo(0.85, 10);
+    expect(sabotageRate((l1 + l2) / 2)).toBeCloseTo(0.575, 10);
+    const own = [100, 200, 300];
+    expect([99, 100, 199, 200, 300].map((x) => feeLevel(x, own))).toEqual([0, 1, 1, 2, 3]);
+    expect(sabotageRate(150, own)).toBeCloseTo(0.575, 10);
   });
 
   it('再建費 = 物件の初期費用＋その広さまでの改装費の合計（小さな店は下限 ¥50万）', () => {
@@ -158,10 +166,11 @@ describe('VIP-005 料金・成功率・再建費の決まり', () => {
 
   it('依頼の形を確かめる', () => {
     expect(parseSabotageOp({ k: 'view' })).toEqual({ k: 'view' });
-    expect(parseSabotageOp({ k: 'order', target: 'c1', store: 'abc', level: 2, mult: 3 })).toEqual({ k: 'order', target: 'c1', store: 'abc', level: 2, mult: 3 });
-    expect(parseSabotageOp({ k: 'order', target: 'c1', store: 'abc', level: 4, mult: 1 })).toBeNull();
-    expect(parseSabotageOp({ k: 'order', target: 'c1', store: 'abc', level: 1, mult: 11 })).toBeNull();
-    expect(parseSabotageOp({ k: 'order', target: 'c1', store: 'a b', level: 1, mult: 1 })).toBeNull();
+    expect(parseSabotageOp({ k: 'order', target: 'c1', store: 'abc', fee: 5 })).toEqual({ k: 'order', target: 'c1', store: 'abc', fee: 5 });
+    // LEVEL を選んで頼む古い形・小数・負・上限より大きい額は受けない
+    expect(parseSabotageOp({ k: 'order', target: 'c1', store: 'abc', level: 1, mult: 1 })).toBeNull();
+    for (const fee of [0, -1, 1.5, Number.NaN, '5', SABOTAGE.maxFee + 1]) expect(parseSabotageOp({ k: 'order', target: 'c1', store: 'abc', fee })).toBeNull();
+    expect(parseSabotageOp({ k: 'order', target: 'c1', store: 'a b', fee: 5 })).toBeNull();
   });
 });
 
@@ -169,20 +178,26 @@ describe('VIP-005 依頼', () => {
   it('VIP の中でだけ頼める。料金はサーバーが引き（種類 sabotage）、同じ鍵は一度だけ。相手の次の営業日に実行する', () => {
     const { m, a, b } = setup();
     const money = a.state.money;
-    const r = ok(sabotageOp(m, 'u1', { k: 'order', target: b.id, store: ok(sabotageOp(m, 'u1', { k: 'view' }, 'v', T0, 0)).view.targets[0]!.stores[0]!.token, level: 1, mult: 2 }, 'same', T0, 0.1));
+    const own = [feeOf(1), 5_371_000_000, 31_719_000_000];
+    const r = ok(sabotageOp(m, 'u1', { k: 'order', target: b.id, store: ok(sabotageOp(m, 'u1', { k: 'view' }, 'v', T0, 0)).view.targets[0]!.stores[0]!.token, fee: feeOf(1, 2) }, 'same', T0, 0.1, own));
     expect(r.text).toContain('引き受けました');
-    expect(a.state.money).toBe(money - sabotageFee(1, 2));
-    expect(a.state.transactions.at(-1)).toMatchObject({ type: 'sabotage', amount: -sabotageFee(1, 2) });
-    const again = ok(sabotageOp(m, 'u1', { k: 'order', target: b.id, store: r.view.targets[0]!.stores[0]!.token, level: 1, mult: 2 }, 'same', T0, 0.1));
+    expect(a.state.money).toBe(money - feeOf(1, 2));
+    expect(a.state.transactions.at(-1)).toMatchObject({ type: 'sabotage', amount: -feeOf(1, 2) });
+    const again = ok(sabotageOp(m, 'u1', { k: 'order', target: b.id, store: r.view.targets[0]!.stores[0]!.token, fee: feeOf(1, 2) }, 'same', T0, 0.1, own));
     expect(again.duplicate).toBe(true);
-    expect(a.state.money).toBe(money - sabotageFee(1, 2));
+    expect(a.state.money).toBe(money - feeOf(1, 2));
     const job = m.sabotage!.jobs[0]!;
-    expect(job).toMatchObject({ level: 1, mult: 2, status: 'pending', day: b.progress.lastProcessedGameDate + 1, success: true });
+    expect(job).toMatchObject({ level: 1, fee: feeOf(1, 2), status: 'pending', day: b.progress.lastProcessedGameDate + 1, success: true });
     expect(job.at).toBeGreaterThanOrEqual(SABOTAGE.atFrom);
     expect(job.at).toBeLessThanOrEqual(SABOTAGE.atTo);
     // 自分の依頼の画面: 成功するかは実行のあとまで見せない
     expect(r.view.jobs[0]).toMatchObject({ status: 'pending', daysLeft: 0 });
     expect(r.view.jobs[0]!.success).toBeUndefined();
+    // どの工作か・成功率・境目の額は、実行の前の画面・知らせ・取引のどこにも出ない（左端の額だけ）
+    expect(r.view.jobs[0]!.level).toBeUndefined();
+    expect([r.view.minFee, r.view.maxFee]).toEqual([feeOf(1), SABOTAGE.maxFee]);
+    const seen = JSON.stringify([r, a.state.transactions.at(-1)]);
+    for (const word of ['rate', 'level', 'success', '営業妨害', '成功率', '5371000000', '31719000000']) expect(seen).not.toContain(word);
     // VIP の外では頼めない
     const out = sabotageOp(m, 'u2', { k: 'view' }, 'v', T0, 0);
     expect(out.ok).toBe(false);
@@ -196,7 +211,7 @@ describe('VIP-005 依頼', () => {
     ok(order(m, b, 1, 0.31));
     expect(m.sabotage!.jobs[0]!.success).toBe(false);
     m.sabotage!.jobs = [];
-    ok(order(m, b, 1, 0.84, { mult: 10 }));
+    ok(order(m, b, 1, 0.84, { mult: 4.99 }));
     expect(m.sabotage!.jobs[0]!.success).toBe(true);
   });
 
@@ -206,7 +221,7 @@ describe('VIP-005 依頼', () => {
     const home = sabotageStoreToken(m, b.id, b.state.company.stores[0]!.id);
     // 調べていない: 会社は出るが、店は出ない。印を知っていても頼めない
     expect(storesOf()).toEqual([]);
-    const blind = sabotageOp(m, 'u1', { k: 'order', target: b.id, store: home, level: 1, mult: 1 }, 'blind', T0, 0);
+    const blind = sabotageOp(m, 'u1', { k: 'order', target: b.id, store: home, fee: feeOf(1) }, 'blind', T0, 0);
     expect(blind.ok).toBe(false);
     if (!blind.ok) expect(blind.reason).toContain('探偵の LEVEL 3・4');
     // LEVEL 1・2（地方・都道府県まで）では店は分からない
@@ -223,7 +238,7 @@ describe('VIP-005 依頼', () => {
     // 報告のあとに出した店は、調べ直すまで選べない
     addStore(b, 'b2', '13101');
     expect(storesOf().map((x) => x.label)).toEqual(['本店']);
-    const fresh = sabotageOp(m, 'u1', { k: 'order', target: b.id, store: sabotageStoreToken(m, b.id, 'b2'), level: 1, mult: 1 }, 'fresh', T0, 0);
+    const fresh = sabotageOp(m, 'u1', { k: 'order', target: b.id, store: sabotageStoreToken(m, b.id, 'b2'), fee: feeOf(1) }, 'fresh', T0, 0);
     expect(fresh.ok).toBe(false);
     scout(m, b, 3);
     expect(storesOf().map((x) => x.label)).toEqual(['本店', '2号店']);
@@ -250,7 +265,7 @@ describe('VIP-005 依頼', () => {
     scout(m, b, 4);
     expect(m.intel!.reports.at(-1)!.facts.stores!.some((x) => x.hidden)).toBe(true);
     expect(ok(sabotageOp(m, 'u1', { k: 'view' }, 'v', T0, 0)).view.targets.find((x) => x.id === b.id)!.stores.map((x) => x.label)).toEqual(['本店']);
-    const hiddenTry = sabotageOp(m, 'u1', { k: 'order', target: b.id, store: sabotageStoreToken(m, b.id, 'b2'), level: 1, mult: 1 }, 'hid', T0, 0);
+    const hiddenTry = sabotageOp(m, 'u1', { k: 'order', target: b.id, store: sabotageStoreToken(m, b.id, 'b2'), fee: feeOf(1) }, 'hid', T0, 0);
     expect(hiddenTry.ok).toBe(false);
     ok(order(m, b, 1, 0));
     const second = order(m, b, 2, 0);
@@ -424,7 +439,7 @@ describe('VIP-005・006 被害（端末の営業日）', () => {
     expect(m.sabotage!.jobs[0]).toMatchObject({ status: 'done', result: { rebuild: entry.wreck!.cost } });
     vipAt(m, 'u1', T0 + 7_200_000);
     const mine = ok(sabotageOp(m, 'u1', { k: 'view' }, 'v2', T0 + 7_200_000, 0)).view;
-    expect(mine.jobs[0]).toMatchObject({ status: 'done', success: true, rebuild: entry.wreck!.cost, storeLabel: '2号店' });
+    expect(mine.jobs[0]).toMatchObject({ status: 'done', level: 3, success: true, rebuild: entry.wreck!.cost, storeLabel: '2号店' });
   });
 
   it('失敗: 魔人は追い返され、被害はないが狙われた会社には知らせる（料金は戻らない）', () => {

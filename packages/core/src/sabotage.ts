@@ -1,6 +1,7 @@
 // 緑色の魔人の工作: 共通市場の側（統合修正 v2.0 VIP-005・VIP-006。店の側は sim/sabotage.ts、設定は data/sabotage.ts）。
 //   ・VIP HIGH ROLLER の隅に立つローブ姿の魔人に話しかけると、ほかの会社の店への工作を引き受ける（地下のサーバーが魔人のそばか確かめる）
-//   ・内容は L1 営業妨害（¥10億〜）・L2 強盗（¥50億〜）・L3 店舗破壊（¥300億〜）。料金は最低料金の 1〜10 倍で、成功率は 30%〜85%（Q13・Q14）
+//   ・頼む人が決めるのは額だけ（2026-12-25）。額に応じて L1 営業妨害・L2 強盗・L3 店舗破壊 のどれかになり、同じ工作の中では額が大きいほど成功しやすい（30%〜85%）。
+//     境目の額と成功率は、端末に渡さない（fees は本番では D1 の値。サーバーが渡す）。どの工作だったかは、実行のあとに分かる
 //   ・成功するかは依頼のときにサーバーが決める（端末には言わない）。実行は狙われた会社の次の営業日の、営業中のランダムな時刻（Q15）
 //   ・依頼者は伏せる。狙われた会社には「緑色の魔人による工作」と被害だけを知らせる（失敗も知らせる。料金は戻らない。Q12・Q23）
 //   ・秘匿中の店は選べない（Q21）。1 店につき実行待ちは 1 件まで、実行されたら 3 営業日はその店への依頼を受けない（Q22）
@@ -10,7 +11,7 @@
 //   ・お金は company-money.ts の serverCash（種類 'sabotage'。端末の 1 日には入らない）と credit.ts の payInCompany（奪った売上の入金）。
 //     同じ鍵の依頼は一度だけ払う。工作のことは市場の記録（ほかの会社にも見える）には書かない
 
-import { SABOTAGE, SABOTAGE_INFO, SABOTAGE_LEVELS, sabotageFee, sabotageRate, type SabotageLevel } from './data/sabotage';
+import { feeLevel, SABOTAGE, sabotageRate, type SabotageLevel } from './data/sabotage';
 import { areaName, playerCompany, storeArea, storeLocationIn, syncPending, type MarketCompany, type MarketState } from './market';
 import { serverCash } from './company-money';
 import { payInCompany } from './credit';
@@ -39,7 +40,8 @@ export interface SabotageJob {
   /** 依頼したときの店の呼び名（本店・2号店…） */
   storeLabel: string;
   level: SabotageLevel;
-  mult: number;
+  /** 倍率で払っていたころ（2026-12-25 より前）の依頼だけにある */
+  mult?: number;
   fee: number;
   rate: number;
   success: boolean;
@@ -253,7 +255,7 @@ function aiRebuild(s: GameState): void {
 
 // ───────────────────────── 依頼（サーバー） ─────────────────────────
 
-export type SabotageOp = { k: 'view' } | { k: 'order'; target: Id; store: string; level: SabotageLevel; mult: number };
+export type SabotageOp = { k: 'view' } | { k: 'order'; target: Id; store: string; fee: number };
 
 /** 端末からの依頼の形を確かめる（だめなら null） */
 export function parseSabotageOp(v: unknown): SabotageOp | null {
@@ -263,20 +265,18 @@ export function parseSabotageOp(v: unknown): SabotageOp | null {
   if (o.k === 'view') return { k: 'view' };
   if (o.k !== 'order') return null;
   if (!id(o.target) || !id(o.store)) return null;
-  if (o.level !== 1 && o.level !== 2 && o.level !== 3) return null;
-  if (typeof o.mult !== 'number' || !Number.isInteger(o.mult) || o.mult < 1 || o.mult > SABOTAGE.maxMult) return null;
-  return { k: 'order', target: o.target, store: o.store, level: o.level, mult: o.mult };
+  if (typeof o.fee !== 'number' || !Number.isInteger(o.fee) || o.fee < 1 || o.fee > SABOTAGE.maxFee) return null;
+  return { k: 'order', target: o.target, store: o.store, fee: o.fee };
 }
 
-/** 自分の依頼（画面に出す形。成功するかは実行のあとだけ） */
+/** 自分の依頼（画面に出す形。どの工作か・成功したかは実行のあとだけ。成功率は出さない） */
 export interface SabotageJobView {
   id: Id;
   targetName: string;
   storeLabel: string;
-  level: SabotageLevel;
-  mult: number;
+  /** 実行のあとだけ */
+  level?: SabotageLevel;
   fee: number;
-  rate: number;
   orderedAt: number;
   status: 'pending' | 'done' | 'void';
   /** 実行待ち: あと何営業日か（相手の営業日で数える） */
@@ -293,10 +293,9 @@ export interface SabotageJobView {
 export interface SabotageView {
   now: number;
   money: number;
-  minFee: Readonly<Record<SabotageLevel, number>>;
-  maxMult: number;
-  minRate: number;
-  maxRate: number;
+  /** 払える額の下限と上限（どの額で工作が変わるかは渡さない） */
+  minFee: number;
+  maxFee: number;
   cooldownDays: number;
   /** 依頼できる会社と店（探偵の LEVEL 3・4 の報告で知った店だけ。秘匿中の店は出さない。place は店の場所） */
   targets: { id: Id; name: string; ai: boolean; stores: { token: string; label: string; place: string; busy: 'pending' | 'cool' | 'wreck' | null; days?: number }[] }[];
@@ -304,15 +303,16 @@ export interface SabotageView {
   jobs: SabotageJobView[];
 }
 
-export function sabotageView(m: MarketState, c: MarketCompany, now: number): SabotageView {
+export function sabotageView(m: MarketState, c: MarketCompany, now: number, fees: readonly number[] = SABOTAGE.defaultFees): SabotageView {
   const jobs: SabotageJobView[] = [];
   for (let i = (m.sabotage?.jobs.length ?? 0) - 1; i >= 0; i--) {
     const j = m.sabotage!.jobs[i]!;
     if (j.requesterId !== c.id) continue;
     const t = m.companies.find((x) => x.id === j.targetId);
-    const v: SabotageJobView = { id: j.id, targetName: j.targetName, storeLabel: j.storeLabel, level: j.level, mult: j.mult, fee: j.fee, rate: j.rate, orderedAt: j.orderedAt, status: j.status };
+    const v: SabotageJobView = { id: j.id, targetName: j.targetName, storeLabel: j.storeLabel, fee: j.fee, orderedAt: j.orderedAt, status: j.status };
     if (j.status === 'pending' && t) v.daysLeft = Math.max(0, j.day - sabotageDayOf(t));
     if (j.status === 'done') {
+      v.level = j.level;
       v.success = j.success;
       if (j.result?.paid !== undefined) v.robbed = j.result.paid;
       else if (j.result?.robbed !== undefined) v.robbed = j.result.robbed;
@@ -325,10 +325,8 @@ export function sabotageView(m: MarketState, c: MarketCompany, now: number): Sab
   return {
     now,
     money: ugMoney(c),
-    minFee: SABOTAGE.minFee,
-    maxMult: SABOTAGE.maxMult,
-    minRate: SABOTAGE.minRate,
-    maxRate: SABOTAGE.maxRate,
+    minFee: fees[0]!,
+    maxFee: SABOTAGE.maxFee,
     cooldownDays: SABOTAGE.cooldownDays,
     targets: m.companies
       .filter((x) => x.id !== c.id && x.status === 'active')
@@ -358,22 +356,25 @@ export function sabotageProblem(c: MarketCompany | null, now: number): string | 
 }
 
 /**
- * 魔人への依頼（市場のサーバーが呼ぶ）。key は同じ依頼を二度払わないための鍵。rand は成功を決める乱数（0〜1。サーバーの暗号の乱数）
+ * 魔人への依頼（市場のサーバーが呼ぶ）。key は同じ依頼を二度払わないための鍵。rand は成功を決める乱数（0〜1。サーバーの暗号の乱数）。
+ * fees は工作が変わる境目の額（本番は D1 の値）
  */
-export function sabotageOp(m: MarketState, ownerId: string, op: SabotageOp, key: string, now: number, rand: number): SabotageResult {
+export function sabotageOp(m: MarketState, ownerId: string, op: SabotageOp, key: string, now: number, rand: number, fees: readonly number[] = SABOTAGE.defaultFees): SabotageResult {
   const c = playerCompany(m, ownerId);
   refreshSabotage(m, now);
-  if (c && op.k === 'order' && c.state.transactions.some((t) => t.key === `sabotage:${key}`)) return { ok: true, view: sabotageView(m, c, now), money: ugMoney(c), duplicate: true };
+  if (c && op.k === 'order' && c.state.transactions.some((t) => t.key === `sabotage:${key}`)) return { ok: true, view: sabotageView(m, c, now, fees), money: ugMoney(c), duplicate: true };
   const bad = sabotageProblem(c, now);
   if (bad || !c) return { ok: false, reason: bad ?? '頼めません' };
-  if (op.k === 'view') return { ok: true, view: sabotageView(m, c, now), money: ugMoney(c) };
-  return order(m, c, op, key, now, rand);
+  if (op.k === 'view') return { ok: true, view: sabotageView(m, c, now, fees), money: ugMoney(c) };
+  return order(m, c, op, key, now, rand, fees);
 }
 
-function order(m: MarketState, c: MarketCompany, op: Extract<SabotageOp, { k: 'order' }>, key: string, now: number, rand: number): SabotageResult {
-  const fail = (reason: string): SabotageResult => ({ ok: false, reason, view: sabotageView(m, c, now) });
+function order(m: MarketState, c: MarketCompany, op: Extract<SabotageOp, { k: 'order' }>, key: string, now: number, rand: number, fees: readonly number[]): SabotageResult {
+  const fail = (reason: string): SabotageResult => ({ ok: false, reason, view: sabotageView(m, c, now, fees) });
   if (syncPending(m, now)) return fail('0時の計算中です。終わってから頼めます');
-  if (!SABOTAGE_LEVELS.includes(op.level)) return fail('工作の内容を選んでください');
+  const fee = Math.round(op.fee);
+  const level = feeLevel(fee, fees);
+  if (level < 1 || fee > SABOTAGE.maxFee) return fail('その額では引き受けられません');
   const t = m.companies.find((x) => x.id === op.target);
   if (!t || t.id === c.id || t.status !== 'active') return fail('工作を頼める会社ではありません');
   const st = targetStores(m, c, t, now).find((x) => x.token === op.store);
@@ -384,12 +385,9 @@ function order(m: MarketState, c: MarketCompany, op: Extract<SabotageOp, { k: 'o
   if (busy?.code === 'wreck') return fail('その店は壊れていて営業していません');
   const b = bookOf(m);
   if (b.jobs.filter((j) => j.status === 'pending').length >= SABOTAGE.maxPending) return fail('魔人は今、手が空いていません。少し待ってから頼んでください');
-  const mult = Math.max(1, Math.min(SABOTAGE.maxMult, Math.round(op.mult)));
-  const fee = sabotageFee(op.level, mult);
-  const rate = sabotageRate(mult);
+  const rate = sabotageRate(fee, fees);
   if (ugSpendable(c) < fee) return fail(`お金が足りません（${yen(fee)}）`);
-  const info = SABOTAGE_INFO[op.level];
-  if (!serverCash(m, c, 'sabotage', -fee, `緑色の魔人への工作の依頼（${t.name}の${st.label}・${info.name}）`, `sabotage:${key}`)) return fail('頼めませんでした');
+  if (!serverCash(m, c, 'sabotage', -fee, `緑色の魔人への工作の依頼（${t.name}の${st.label}）`, `sabotage:${key}`)) return fail('頼めませんでした');
   b.seq++;
   const id = `sb${b.seq}`;
   const h = (hashString(`${m.seed}:${id}:${key}`) % 10_000) / 10_000;
@@ -401,8 +399,7 @@ function order(m: MarketState, c: MarketCompany, op: Extract<SabotageOp, { k: 'o
     targetName: t.name,
     storeId: st.id,
     storeLabel: st.label,
-    level: op.level,
-    mult,
+    level: level as SabotageLevel,
     fee,
     rate,
     success: Number.isFinite(rand) && rand >= 0 && rand < rate,
@@ -414,8 +411,8 @@ function order(m: MarketState, c: MarketCompany, op: Extract<SabotageOp, { k: 'o
   b.jobs.push(job);
   return {
     ok: true,
-    view: sabotageView(m, c, now),
+    view: sabotageView(m, c, now, fees),
     money: ugMoney(c),
-    text: `緑色の魔人が引き受けました（${t.name}の${st.label}に${info.icon}${info.name}・成功率${Math.round(rate * 100)}%）。相手の次の営業日に実行します`,
+    text: `緑色の魔人が引き受けました（${t.name}の${st.label}）。相手の次の営業日に実行します`,
   };
 }
