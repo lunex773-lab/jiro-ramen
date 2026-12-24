@@ -26,7 +26,7 @@ describe('手で傾ける記録', () => {
       const v = f(t);
       if (v === null) r.release();
       else r.hold(v);
-      r.tick(from + t, 1000 / 60);
+      r.tick(from + t);
     }
     return from + ms + 1000 / 60;
   };
@@ -80,11 +80,11 @@ describe('手で傾ける記録', () => {
       const r = new TiltRec();
       for (let t = 0; t < 1200; t += frame) {
         r.hold(keyTiltAt(0, t));
-        r.tick(t, Math.min(100, frame));
+        r.tick(t);
       }
       // 離したとき
       r.hold(keyTiltAt(0, 1200));
-      r.tick(1200, 0);
+      r.tick(1200);
       return Math.max(...r.h.filter((_, i) => i % 2 === 1));
     };
     for (const frame of [1000 / 60, 100, 333, 700, 2000]) {
@@ -92,6 +92,32 @@ describe('手で傾ける記録', () => {
       expect(peak(frame)).toBeLessThanOrEqual(16);
     }
     expect(keyTiltAt(0.5, 5000)).toBe(1);
+  });
+
+  it('離したあとの起き上がりも、描画の速さによらない。1 コマも描かれなくても、記録は同じ', () => {
+    const go = (frame: number) => {
+      const r = new TiltRec();
+      let f = frame;
+      const frames = (to: number) => {
+        for (; f <= to; f += frame) r.tick(f);
+      };
+      // 指: 0.3 秒で 0.85 まで引き、0.8 秒で離す
+      for (let t = 8; t <= 304; t += 8) {
+        frames(1000 + t);
+        r.hold((0.85 * t) / 304);
+        r.tick(1000 + t);
+      }
+      frames(1800);
+      r.tick(1800);
+      r.release();
+      for (; f <= 5000; f += frame) r.tick(f);
+      expect(r.still).toBe(true);
+      expect(parseCraftStep({ s: 'strain', h: r.done(5000) })).not.toBeNull();
+      return pouredMl(1, 0, 45, r.h, r.at(5000));
+    };
+    const smooth = go(1000 / 60);
+    expect(smooth).toBeGreaterThan(5);
+    for (const frame of [50, 333, 1000, 2400]) expect(Math.abs(go(frame) - smooth) / smooth).toBeLessThan(0.03);
   });
 
   it('下か左へ引くと傾く。戻すと起き上がる', () => {

@@ -490,6 +490,7 @@ export class CraftUi {
     this.stage.go('pour', instant);
 
     const next = this.go('次の材料へ', () => commit());
+    next.disabled = true;
     const now1 = h('div', { class: 'craft-now', 'data-craft-now': '' });
     const rows = h('div', { class: 'craft-rows pour' });
     const paintRows = () => {
@@ -536,11 +537,11 @@ export class CraftUi {
         paint();
       });
     };
-    this.tickFn = (now, dt) => {
+    this.tickFn = (now) => {
       if (dumping || i >= s.parts.length) return;
       const [, ml] = s.parts[i]!;
       this.keyTilt(rec, now);
-      rec.tick(now, dt);
+      rec.tick(now);
       const out = pouredMl(this.seed, i, ml, rec.h, rec.at(now));
       const flow = tiltFlow(rec.h[rec.h.length - 1] ?? 0);
       const over = Math.max(0, out - ml * MEASURE_ROOM);
@@ -583,16 +584,15 @@ export class CraftUi {
         const p = toView(e.clientX, e.clientY);
         const r = viewRect(this.view);
         rec().hold(dragTilt(p.x - from.x, p.y - from.y, Math.min(230, Math.max(120, Math.min(r.width, r.height) * 0.55)), from.k));
+        rec().tick(e.timeStamp);
       },
-      up: () => {
+      up: (e) => {
         from = null;
-        if (this.key0) {
-          // 描画が遅くて次のコマの前に離しても、押した長さの分は傾ける
-          const now = performance.now();
-          this.keyTilt(rec(), now);
-          rec().tick(now, 0);
-          this.key0 = null;
-        }
+        // 描画が遅くて次のコマの前に離しても、離した時刻まで傾けていたことにする
+        const now = e?.timeStamp ?? performance.now();
+        this.keyTilt(rec(), now);
+        this.key0 = null;
+        rec().tick(now);
         rec().release();
       },
     });
@@ -878,11 +878,12 @@ export class CraftUi {
       sent = true;
       void this.finish({ s: 'strain', h: rec.done(performance.now()) });
     });
+    go.disabled = true;
     this.tiltGuide();
     this.tiltAct(() => rec);
     this.tickFn = (now, dt) => {
       this.keyTilt(rec, now);
-      rec.tick(now, dt);
+      rec.tick(now);
       const v = rec.h[rec.h.length - 1] ?? 0;
       const r = strainAt(rec.h, total, room, rec.at(now));
       const left = total > 0 ? 1 - r.out / total : 0;

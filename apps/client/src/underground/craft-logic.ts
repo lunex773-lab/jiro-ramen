@@ -75,11 +75,28 @@ export class TiltRec {
     return this.h.length === 0 ? 0 : Math.max(0, now - this.base);
   }
 
-  /** 毎フレーム: 手の傾きを写し、変わっていれば記録する */
-  tick(now: number, dtMs: number): void {
+  /** 最後に見た時刻 */
+  private seen = 0;
+  /**
+   * 手の傾きを写し、変わっていれば記録する。毎フレームと、指が動いた・離れた時刻に呼ぶ
+   * （描画が遅れても、動かしたとおりに記録する。離した後の起き上がりも、コマの数によらず実際の時間で進める）
+   */
+  tick(now: number): void {
     const end = this.full(now);
+    let t = this.seen > 0 ? Math.min(this.seen, now) : now;
+    this.seen = Math.max(this.seen, now);
     if (this.hand !== null && !end) this.tilt = this.hand;
-    else this.tilt = Math.max(0, this.tilt - TILT_BACK * dtMs);
+    else
+      while (t < now && this.tilt > 0) {
+        const d = Math.min(16, now - t);
+        t += d;
+        this.tilt = Math.max(0, this.tilt - TILT_BACK * d);
+        this.put(t, end);
+      }
+    this.put(now, end);
+  }
+
+  private put(now: number, end: boolean): void {
     const n = this.h.length;
     const last = n === 0 ? 0 : this.h[n - 1]!;
     // 出ない所の細かな動きは数えない（立てている・構えている、の 2 つだけ）。目もりの境目のふるえも数えない
