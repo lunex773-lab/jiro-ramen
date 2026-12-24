@@ -10,7 +10,7 @@ export type WorksView = 'inv' | 'rec' | 'show' | 'board';
 export interface WorksOps {
   root: HTMLElement;
   ask(v: BarAsk): Promise<BarAnswer | null>;
-  photo(look: string, w: number): HTMLCanvasElement | null;
+  photo(look: string, w: number, ml?: number): HTMLCanvasElement | null;
   tick(): void;
   /** 作品を捨てる */
   drop(id: string): Promise<{ ok: boolean; reason?: string }>;
@@ -59,7 +59,7 @@ export class WorksPane {
     readonly kind: WorksView,
     private o: WorksOps,
   ) {
-    this.photos = new PhotoQueue((look, w) => o.photo(look, w));
+    this.photos = new PhotoQueue((look, w, ml) => o.photo(look, w, ml));
     this.el = h('div', { class: 'works', 'data-works': kind });
     void this.load();
   }
@@ -147,7 +147,7 @@ export class WorksPane {
     replace(this.el, [
       h('div', { class: 'wk-recs' }, l.map((x) =>
         h('button', { class: `wk-rec r-${workRank(x.w).toLowerCase()}`, type: 'button', 'data-work': x.w.id, onclick: () => this.detail(x.w, () => this.rec(items)) },
-          this.photos.frame(x.w.look, 220),
+          this.photos.frame(x.w.look, 220, undefined, x.w.ml),
           h('span', { class: 'wk-tile-text' }, h('em', { class: 'wk-note' }, showNote(x)), h('b', { class: 'wk-tile-name' }, x.w.name), h('small', { class: 'wk-tile-by' }, x.w.by), h('span', { class: 'wk-rec-say' }, `「${why(x)}」`), h('span', { class: 'wk-tile-score' }, h('i', null, workRank(x.w)), h('b', null, x.w.s.toFixed(2))))))),
     ]);
   }
@@ -193,7 +193,7 @@ export class WorksPane {
     const drink = bar ? (h('button', { class: 'btn primary', type: 'button', disabled: !!why, 'data-work-drink': '', onclick: () => bar.drink(w) }, w.me ? '飲む（無料）' : `この一杯を頼む ${yenStr(BAR.price)}`) as HTMLButtonElement) : null;
     const drop = w.me ? h('button', { class: 'btn ghost', type: 'button', 'data-work-drop': '', onclick: () => void this.drop(w) }, '捨てる') : null;
     replace(this.el, [
-      workDetail(w, this.photos.frame(w.look, 320), [
+      workDetail(w, this.photos.frame(w.look, 320, undefined, w.ml), [
         drink,
         drop,
         h('button', { class: 'btn ghost', type: 'button', 'data-work-back': '', onclick: () => this.goBack() }, '戻る'),

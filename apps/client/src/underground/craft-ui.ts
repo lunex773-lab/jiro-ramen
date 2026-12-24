@@ -1,7 +1,8 @@
 // 自分で作るカクテルの画面（docs/BAR_PLAN.md 2 回目 2026-12-24）: バーテンダーの一人称で、材料 → 注ぐ → 混ぜる → グラス → 氷 → 飾り → 提供。
 // 3D は craft-stage、記録の計算は craft-logic と core の bar-craft。ここは工程の進行・操作・説明を受け持つ。
-// 端末が送るのは「いつ押して、いつ離したか」だけ。点と作品はサーバーが決める（工程が済むたびに 1 回送る）。
-// 操作は指・マウス・キーボード（スペースで押す）。スマホは横でも縦でも遊べる
+// 端末が送るのは手の動きの記録だけ。点と作品はサーバーが決める（工程が済むたびに 1 回送る）。
+// 瓶を傾ける・振る・回す・注ぎ移す・はじいて出す、のどれも、絵の上の指（マウス）の動きのとおりに動く（オーナーの決定 2026-12-24）。
+// キーボードはスペースだけで遊べる（押している間だけ傾く・1 回押すごとに 1 手）。スマホは横でも縦でも遊べる
 
 import {
   BAR_CAT_NAME,
@@ -16,22 +17,35 @@ import {
   barMix,
   chillTarget,
   CRAFT,
+  craftResult,
   decoAngle,
+  draftRecord,
   encodeLook,
+  glassLevel,
+  glassRoom,
+  MEASURE_ROOM,
   mixTarget,
   nextStage,
+  potRoom,
   pouredMl,
-  pouredParts,
-  pourRate,
+  pourResult,
   rimTarget,
-  servePower,
+  SERVE,
+  serveSlide,
   serveTarget,
+  STRAIN,
+  strainAt,
+  TILT_MAX,
+  tiltFlow,
+  VESSEL_ML,
+  VESSEL_NAME,
   workRank,
   type BarLiquidCat,
   type BarLook,
   type BarRes,
   type BarTech,
   type BarWork,
+  type CraftRecord,
   type CraftStage as StageId,
   type CraftStep,
   type CraftView,
@@ -39,8 +53,8 @@ import {
 import type { SfxId } from '../audio/casino-synth';
 import { toView, viewRect } from '../game/orientation';
 import { confirmDialog, h, replace } from '../ui/dom';
-import { beatFeel, BeatRec, countUp, firstMl, gridFor, HoldRec, MIX_NAME, nudgeMl, SHELF_CATS, shelfOf, soFar, STAGE_NAME, stageList, suggestTech, SwingReader, TurnReader } from './craft-logic';
-import type { CraftStage, Rect } from './craft-stage';
+import { BeatRec, countUp, dragTilt, firstMl, FlickRec, gridFor, HoldRec, MIX_NAME, mixFeel, nudgeMl, SHELF_CATS, shelfOf, STAGE_NAME, stageList, suggestTech, SwingReader, TiltRec, TurnReader } from './craft-logic';
+import type { CraftStage, Liquid, Rect } from './craft-stage';
 import { rankBadge, scoreBars, scoreText } from './work-view';
 
 export interface CraftAnswer {
@@ -54,7 +68,7 @@ export interface CraftOps {
   quit(): Promise<CraftAnswer>;
   /** 出来た作品を飲む（無料） */
   taste(id: string): Promise<CraftAnswer>;
-  photo(look: string, w: number): HTMLCanvasElement | null;
+  photo(look: string, w: number, ml?: number): HTMLCanvasElement | null;
   garnish(id: string, w: number): HTMLCanvasElement | null;
   sfx(id: SfxId, gain?: number): void;
   root: HTMLElement;
@@ -88,7 +102,7 @@ export class CraftUi {
   private act: Act | null = null;
   private pressed = false;
   private pointer: number | null = null;
-  private tickFn: ((now: number) => void) | null = null;
+  private tickFn: ((now: number, dt: number) => void) | null = null;
   private busy = false;
   private closed = false;
   private over = false;
@@ -120,7 +134,11 @@ export class CraftUi {
     this.quitBtn = h('button', { class: 'craft-quit', type: 'button', 'data-craft-quit': '', onclick: () => void this.askQuit() }, 'やめる') as HTMLButtonElement;
     this.el = h('div', { class: 'craft', 'data-craft': '' }, h('div', { class: 'craft-head' }, this.title, this.dots, this.clock, this.quitBtn), this.view, this.panel);
     this.view.addEventListener('pointerdown', (e) => this.onDown(e));
-    this.view.addEventListener('pointermove', (e) => this.act?.move?.(e));
+    this.view.addEventListener('pointermove', (e) => {
+      // 1 コマの間にまとめられた動きも、1 つずつ読む（速く振っても、折り返しを取りこぼさない）
+      const all = e.getCoalescedEvents?.() ?? [];
+      for (const p of all.length > 1 ? all : [e]) this.act?.move?.(p);
+    });
     for (const ev of ['pointerup', 'pointercancel'] as const) this.view.addEventListener(ev, (e) => this.onUp(e));
     // 長押しの文字の選択・メニューを出さない
     this.el.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -227,43 +245,41 @@ export class CraftUi {
 
   /** 済んだ工程から、続きを始める（はじめは材料から） */
   private resume(): void {
-    const s = soFar(this.steps);
+    const r = this.rec;
     this.stageId = nextStage(this.steps);
     if (this.steps.length > 0) {
-      this.parts = s.parts.map(([id, ml]) => [id, ml]);
-      this.tech = s.tech;
-      this.stage.setPot(s.tech);
-      if (s.glass) this.stage.setGlass(s.glass);
-      if (s.holds.length > 0) {
-        const poured = this.poured();
-        if (s.tech === 'build') this.stage.setDrink(this.lookOf(poured), this.fillOf(poured));
-        else this.stage.setLayers(poured.map(([id, ml]) => ({ color: barLiquid(id)?.color ?? '#fff', share: this.share(ml) })), this.mixColor());
+      this.parts = r.parts.map(([id, ml]) => [id, ml]);
+      this.tech = r.tech;
+      this.stage.setPot(r.tech);
+      if (this.steps.some((x) => x.s === 'glass')) this.stage.setGlass(r.glass);
+      if (r.tilts.length > 0) {
+        if (r.tech === 'build') this.showDrink();
+        else this.stage.setLayers(this.poured().map(([id, ml]) => ({ color: barLiquid(id)?.color ?? '#fff', cloud: barLiquid(id)?.cloud ?? 0, share: this.share(ml) })), this.mixed());
       }
     }
     this.enter(true);
   }
 
-  private get so() {
-    return soFar(this.steps);
+  /** 今までの工程の記録（まだの工程は空） */
+  private get rec(): CraftRecord {
+    return draftRecord({ seed: this.seed, steps: this.steps });
   }
   private poured(): [string, number][] {
-    const s = this.so;
-    return pouredParts({ seed: this.seed, parts: s.parts, holds: s.holds }).filter(([, ml]) => ml > 0);
+    return pourResult(this.rec).parts.filter(([, ml]) => ml > 0);
   }
-  /** 材料 1 つの、器の中での厚み */
+  /** 材料 1 つの、器の中での厚み（器の容量を 1 とする） */
   private share(ml: number): number {
-    return (ml / Math.max(170, this.so.parts.reduce((s, [, v]) => s + v, 0) * 1.2)) * 0.8;
+    const t = this.rec.tech;
+    return ml / (t === 'build' ? 300 : VESSEL_ML[t]);
   }
-  private mixColor(): string {
-    const s = this.so;
-    return barMix(this.poured(), s.tech, 'none').color;
+  /** 混ざったあとの色と濁り */
+  private mixed(): Liquid {
+    return barMix(this.poured(), this.rec.tech, 'none');
   }
-  private lookOf(parts: readonly (readonly [string, number])[], glass = this.so.glass ?? 'rocks', ice = this.so.ice): BarLook {
-    const m = barMix(parts, this.so.tech, ice);
-    return { glass, color: m.color, cloud: m.cloud, ice, garnish: [], fizz: m.fizz };
-  }
-  private fillOf(parts: readonly (readonly [string, number])[], glass = this.so.glass ?? 'rocks', ice = this.so.ice): number {
-    return barMix(parts, this.so.tech, ice).ml / (barGlass(glass)?.ml ?? 200);
+  /** 今のグラスの中身を見せる（色は混ざったあとの色） */
+  private showDrink(r: CraftRecord = this.rec): void {
+    const res = craftResult(r);
+    this.stage.setDrink({ glass: r.glass, color: res.color, cloud: res.cloud, ice: r.ice, garnish: [], fizz: res.fizz }, res.fill);
   }
 
   /** 工程が済んだ: サーバーへ送り、受け取られたら次へ */
@@ -311,13 +327,14 @@ export class CraftUi {
     else if (st === 'mix') this.mix(instant);
     else if (st === 'glass') this.glass(instant);
     else if (st === 'ice') this.ice(instant);
+    else if (st === 'strain') this.strain(instant);
     else if (st === 'deco') this.deco(instant);
     else this.serve(instant);
     this.layout(true);
   }
 
   private header(): void {
-    const s = this.so;
+    const s = this.rec;
     const list = this.steps.length > 0 ? stageList(s.tech, s.parts) : stageList(this.tech ?? 'shake', this.parts);
     const at = this.stageId ? list.indexOf(this.stageId) : list.length;
     const name = (x: StageId) => (x === 'mix' ? MIX_NAME[this.steps.length > 0 ? s.tech : (this.tech ?? 'shake')] : STAGE_NAME[x]);
@@ -401,6 +418,8 @@ export class CraftUi {
       const tech = this.tech ?? suggestTech(this.parts);
       const m = this.parts.length > 0 ? barMix(this.parts, tech, 'none') : null;
       const top = Math.max(1, ...(m?.flavor ?? [1]));
+      const big = Math.max(...BAR_GLASSES.map((g) => g.ml));
+      const over = tech === 'build' ? (total() > big ? 'いちばん大きなグラスからも、あふれます' : null) : total() > VESSEL_ML[tech] ? `${VESSEL_NAME[tech]}に入りきらず、あふれます` : null;
       const go = this.go('この材料で作る', () => {
         const t = this.tech ?? suggestTech(this.parts);
         this.tech = t;
@@ -425,7 +444,8 @@ export class CraftUi {
             h('button', { type: 'button', 'aria-label': `${barLiquid(id)!.name}を増やす`, 'data-craft-plus': id, onclick: () => nudge(id, 1) }, '＋'),
             h('button', { class: 'x', type: 'button', 'aria-label': `${barLiquid(id)!.name}を外す`, onclick: () => pick(id) }, '✕')))),
         m ? h('p', { class: 'craft-say' }, this.advice()) : null,
-        m ? h('div', { class: 'craft-sum' }, h('span', null, `合計 ${total()}ml`), h('span', null, `${(m.abv * 100).toFixed(0)}度`)) : null,
+        m ? h('div', { class: `craft-sum${over ? ' over' : ''}`, 'data-craft-sum': '' }, h('span', null, `合計 ${total()}ml${tech === 'build' ? '' : ` / ${VESSEL_ML[tech]}ml`}`), h('span', null, `${(m.abv * 100).toFixed(0)}度`)) : null,
+        over ? h('p', { class: 'craft-warn' }, over) : null,
         m ? h('div', { class: 'craft-flavor' }, m.flavor.map((v, i) => h('span', { title: FLAVOR_NAME[i]! }, h('i', { style: `height:${Math.round((v / top) * 100)}%` }), h('small', null, FLAVOR_NAME[i]!)))) : null,
       ], [techs, go]);
       const body = this.panel.querySelector('.craft-body');
@@ -458,93 +478,138 @@ export class CraftUi {
   // ───────────────────────── 2 注ぐ ─────────────────────────
 
   private pour(instant: boolean): void {
-    const s = this.so;
-    const holds: number[][] = [];
+    const s = this.rec;
+    const tilts: number[][] = [];
     let i = 0;
-    let rec = new HoldRec();
+    let rec = new TiltRec();
     let dumping = false;
+    let spilt = false;
     this.stage.setRow(s.parts.map(([id]) => id));
-    if (s.tech === 'build') this.stage.setDrink({ ...this.lookOf([['soda', 1]]), color: '#e8f2f4', fizz: false }, 0);
+    if (s.tech === 'build') this.stage.setDrink({ glass: s.glass, color: '#e8f2f4', cloud: 0, ice: s.ice, garnish: [], fizz: false }, 0);
     this.stage.takeBottle(s.parts[0]![0]);
     this.stage.go('pour', instant);
 
-    const hold = this.holdBtn('押している間 注ぐ', 'pour');
     const next = this.go('次の材料へ', () => commit());
-    const left = h('small', { class: 'craft-left' });
+    const now1 = h('div', { class: 'craft-now', 'data-craft-now': '' });
     const rows = h('div', { class: 'craft-rows pour' });
-    const paintRows = () =>
+    const paintRows = () => {
+      const done = pourResult({ ...s, tilts });
       replace(rows, s.parts.map(([id, ml], k) => {
-        const got = holds[k] ? pouredMl(this.seed, k, ml, holds[k]!) : null;
+        const got = tilts[k] ? done.parts[k]![1] : null;
+        const lost = tilts[k] ? done.over[k]! + done.spill[k]! : 0;
         const off = got === null ? 0 : Math.abs(got - ml) / ml;
-        return h('div', { class: `craft-row${k === i ? ' now' : ''}${got !== null ? ' done' : ''}`, 'data-craft-part': id }, h('i', { style: `background:${barLiquid(id)!.color}` }), h('span', null, barLiquid(id)!.name), h('b', null, got === null ? `${ml}` : got.toFixed(1), h('small', null, 'ml')), got === null ? null : h('em', { class: off <= 0.03 ? 'a' : off <= 0.1 ? 'b' : 'c' }, off <= 0.03 ? '◎' : off <= 0.1 ? '○' : '△'));
+        return h('div', { class: `craft-row${k === i ? ' now' : ''}${got !== null ? ' done' : ''}`, 'data-craft-part': id }, h('i', { style: `background:${barLiquid(id)!.color}` }), h('span', null, barLiquid(id)!.name, lost > 0.5 ? h('small', { class: 'spilt' }, `${lost.toFixed(0)}ml こぼれた`) : null), h('b', null, got === null ? `${ml}` : got.toFixed(1), h('small', null, 'ml')), got === null ? null : h('em', { class: off <= 0.015 ? 'a' : off <= 0.05 ? 'b' : 'c' }, off <= 0.015 ? '◎' : off <= 0.05 ? '○' : '△'));
       }));
+    };
     const paint = () => {
       paintRows();
       const [id, ml] = s.parts[i]!;
-      this.paint(`${barLiquid(id)!.name} を ${ml}ml`, '金の線で止めます。離しても、少し垂れます。', [rows, left], [hold, next]);
+      this.paint(`${barLiquid(id)!.name} ${ml}ml`, i === 0 ? '絵の上で指を下（か左）へ引くと、瓶が傾きます。深いほど太く出ます。金の線で起こしましょう。' : '金の線まで。深く傾けるほど、太く出ます。', [rows, now1], [next]);
       // 材料が多いときも、いま注ぐ行が見えるように
       const body = this.panel.querySelector<HTMLElement>('.craft-body');
       const row = rows.children[i] as HTMLElement | undefined;
       if (body && row && i > 0) body.scrollTop = Math.max(0, row.offsetTop + row.offsetHeight - body.offsetTop - body.clientHeight + 8);
     };
     const commit = () => {
-      if (rec.down || rec.count === 0 || dumping) return;
+      if (!rec.used || !rec.still || dumping) return;
       dumping = true;
       this.setAct(null);
-      const [id, ml] = s.parts[i]!;
-      holds.push([...rec.t]);
-      const got = pouredMl(this.seed, i, ml, rec.t);
+      tilts.push(rec.done(performance.now()));
       paintRows();
-      next.disabled = hold.disabled = true;
-      const so = s.parts.slice(0, i + 1).map(([p, q], k) => [p, pouredMl(this.seed, k, q, holds[k]!)] as [string, number]);
-      const l = barLiquid(id)!;
+      next.disabled = true;
+      const so = { ...s, tilts };
+      const got = pourResult(so);
+      const l = barLiquid(s.parts[i]![0])!;
+      const res = s.tech === 'build' ? craftResult(so) : null;
       this.o.sfx('pour', 0.9);
-      this.stage.dump({ color: l.color, share: this.share(got) }, s.tech === 'build' ? { look: this.lookOf(so), fill: this.fillOf(so) } : null, () => {
+      if (got.spill[i]! > 0.5) this.spilled(s.tech === 'build' ? 'グラス' : VESSEL_NAME[s.tech]);
+      this.stage.dump({ color: l.color, cloud: l.cloud, share: this.share(got.parts[i]![1]) }, res ? { look: { glass: s.glass, color: res.color, cloud: res.cloud, ice: s.ice, garnish: [], fizz: res.fizz }, fill: res.fill } : null, got.spill[i]!, () => {
         if (this.closed) return;
         dumping = false;
         i++;
-        rec = new HoldRec();
-        if (i >= s.parts.length) return void this.finish({ s: 'pour', h: holds }, () => s.tech !== 'build' && this.stage.setMixColor(this.mixColor()));
+        rec = new TiltRec();
+        spilt = false;
+        if (i >= s.parts.length) return void this.finish({ s: 'pour', h: tilts }, () => s.tech !== 'build' && this.stage.setMixColor(this.mixed()));
         this.stage.takeBottle(s.parts[i]![0]);
         this.o.sfx('brCork', 0.8);
-        arm();
+        this.tiltAct(() => rec);
         paint();
       });
     };
-    const arm = () =>
-      this.setAct({
-        down: () => {
-          if (!rec.press(performance.now())) this.hint('注ぎ足しは 4 回までです');
-        },
-        up: () => void rec.release(performance.now()),
-      });
-    this.tickFn = (now) => {
+    this.tickFn = (now, dt) => {
       if (dumping || i >= s.parts.length) return;
       const [, ml] = s.parts[i]!;
-      const p = rec.pour(now);
-      this.stage.setPour(p.tilt, (p.amount * pourRate(this.seed, i, ml)) / ml);
-      this.loop(p.tilt > 0.1, 'pour', 820, now);
-      const still = !rec.down && p.tilt === 0;
-      next.disabled = this.busy || rec.count === 0 || !still;
-      hold.disabled = !rec.open;
-      hold.classList.toggle('on', rec.down);
-      const t = rec.count === 0 ? '' : `注ぎ足し あと ${CRAFT.maxHolds - rec.count} 回`;
-      if (left.textContent !== t) left.textContent = t;
+      this.keyTilt(rec, dt);
+      rec.tick(now, dt);
+      const out = pouredMl(this.seed, i, ml, rec.h, rec.at(now));
+      const flow = tiltFlow(rec.h[rec.h.length - 1] ?? 0);
+      const over = Math.max(0, out - ml * MEASURE_ROOM);
+      this.stage.setPour(rec.tilt / TILT_MAX, flow, out / ml, over);
+      this.loop(flow > 0, 'pour', 820, now, 0.35 + 0.75 * Math.sqrt(flow));
+      if (over > 0.3 && !spilt) {
+        spilt = true;
+        this.spilled('計量グラス');
+      }
+      next.disabled = this.busy || !rec.used || !rec.still || out < 0.1;
+      const t = rec.full(now) ? 'もう注ぎ足せません' : over > 0.3 ? `${over.toFixed(0)}ml こぼれました` : rec.used && rec.still ? '足りなければ、もう一度傾けて足せます' : '';
+      if (now1.textContent !== t) now1.textContent = t;
     };
     this.o.sfx('brCork', 0.8);
-    arm();
+    this.tiltGuide();
+    this.tiltAct(() => rec);
     paint();
+  }
+  /** 傾ける動きの手本（触ったら消える） */
+  private tiltGuide(): void {
+    replace(this.view, [h('div', { class: 'craft-guide tilt', 'aria-hidden': 'true' }, h('i'))]);
+  }
+
+  /** 傾ける操作: 押した所から下（か左）へ引いた分だけ傾く。離すと起き上がる */
+  private tiltAct(rec: () => TiltRec): void {
+    let from: { x: number; y: number; k: number } | null = null;
+    this.keyDown = false;
+    this.setAct({
+      down: (e) => {
+        this.view.querySelector('.craft-guide')?.classList.add('off');
+        if (!e) {
+          this.keyDown = true;
+          return;
+        }
+        from = { ...toView(e.clientX, e.clientY), k: rec().tilt / TILT_MAX };
+        rec().hold(from.k);
+      },
+      move: (e) => {
+        if (!from || !this.pressed) return;
+        const p = toView(e.clientX, e.clientY);
+        const r = viewRect(this.view);
+        rec().hold(dragTilt(p.x - from.x, p.y - from.y, Math.min(230, Math.max(120, Math.min(r.width, r.height) * 0.55)), from.k));
+      },
+      up: () => {
+        from = null;
+        this.keyDown = false;
+        rec().release();
+      },
+    });
+  }
+  private keyDown = false;
+  /** スペースを押している間は、少しずつ深く傾く */
+  private keyTilt(rec: TiltRec, dt: number): void {
+    if (this.keyDown) rec.hold(rec.tilt / TILT_MAX + dt / 1500);
+  }
+  /** こぼした */
+  private spilled(where: string): void {
+    this.o.sfx('brSpill');
+    this.hint(`${where}からあふれて、こぼれています`);
   }
 
   // ───────────────────────── 3 混ぜる ─────────────────────────
 
   private mix(instant: boolean): void {
-    const s = this.so;
-    const parts = s.parts;
-    const want = mixTarget(this.seed, s.tech, parts);
+    const s = this.rec;
+    const want = mixTarget(this.seed, s.tech, s.parts);
     this.stage.go(s.tech, instant);
     const bar = h('i');
-    const gauge = h('div', { class: 'craft-gauge', 'data-craft-gauge': '' }, h('u', { style: 'left:72.5%;width:10%' }), bar);
+    const gauge = h('div', { class: 'craft-gauge', 'data-craft-gauge': '' }, h('u', { style: 'left:73.5%;width:7%' }), bar);
     // 目盛りの右の端は、ちょうどよい長さの 1.3 倍
     const at = (sec: number) => Math.min(1, sec / (want.sec * 1.3));
     const show = (sec: number) => {
@@ -553,69 +618,98 @@ export class CraftUi {
     };
     if (s.tech === 'blend') return this.blend(want.sec, gauge, show);
 
-    const rec = new BeatRec();
+    const shake = s.tech === 'shake';
+    let rec = new BeatRec();
     const swing = new SwingReader();
     const turn = new TurnReader();
-    const feel = h('b', { class: 'craft-feel', 'data-craft-feel': '' });
-    const ring = h('div', { class: 'craft-ring', 'data-beat': String(Math.round(want.beat)), 'aria-hidden': 'true' }, h('i'), h('b'));
-    replace(this.view, [ring]);
-    const inner = ring.firstElementChild as HTMLElement;
-    const verb = s.tech === 'shake' ? '振る' : s.tech === 'stir' ? '回す' : '持ち上げる';
-    const btn = h('button', { class: 'craft-hold', type: 'button', 'data-craft-hold': 'beat' }, `${verb}（タップで 1 回）`) as HTMLButtonElement;
-    btn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      beat();
-    });
-    // キーボードで選んで押したとき（マウス・指は上の pointerdown で数えた）
-    btn.addEventListener('click', (e) => e.detail === 0 && beat());
+    const feel = h('b', { class: 'craft-feel', 'data-craft-feel': '', role: 'status' });
+    // 指の動きの手本（振る = 上下、回す = 円）。ちょうどよい速さで動き、始めたら消える
+    const guide = h('div', { class: `craft-guide ${shake ? 'swing' : 'turn'}`, 'aria-hidden': 'true', 'data-beat': String(Math.round(want.beat)) }, h('i', { style: `animation-duration:${Math.round(want.beat * (shake ? 1 : 4))}ms` }));
+    replace(this.view, [guide]);
     const stop = this.go('ここで止める', () => end());
     let ended = false;
+    let from = { x: 0, y: 0 };
+    let slow = 0;
     const end = () => {
-      if (ended || rec.b.length < 2) return;
+      if (ended || rec.b.length < 4) return;
       ended = true;
-      void this.finish({ s: 'mix', b: [...rec.b] });
+      void this.finish({ s: 'mix', b: [...rec.b], a: [...rec.a] });
     };
-    const beat = () => {
-      if (ended || this.busy) return;
-      const now = performance.now();
-      const gap = rec.since(now);
-      if (!rec.beat(now)) return;
-      this.stage.beat();
-      this.o.sfx(s.tech === 'shake' ? 'brJolt' : 'brStir', s.tech === 'build' ? 0.8 : 1);
-      if (rec.b.length > 1) {
-        const f = beatFeel(gap, want.beat);
-        feel.dataset.feel = f;
-        feel.textContent = f === 'good' ? 'ぴったり' : f === 'ok' ? 'よい調子' : f === 'early' ? '少し早い' : '少し遅い';
-      }
-      show(rec.sec);
+    /** 1 手（折り返し・4 分の 1 周） */
+    const beat = (t: number, size: number) => {
+      if (ended || this.busy || !rec.beat(t, size)) return;
+      guide.classList.add('off');
+      if (shake) this.o.sfx('brJolt', Math.min(1.1, 0.45 + size / 180));
+      else if (rec.b.length % 3 === 1) this.o.sfx('brStir', s.tech === 'build' ? 0.6 : 0.8);
+      const f = mixFeel(rec.pace(), want.beat);
+      const small = size < 55;
+      feel.dataset.feel = small && f ? 'small' : f;
+      feel.textContent = !f ? '' : small ? 'もっと大きく' : f === 'good' ? 'よい調子' : f === 'fast' ? '速すぎます' : 'もう少し速く';
     };
+    /** 絵の大きさから、ちょうどよい振り幅・回す大きさ（px） */
+    const ideal = () => {
+      const r = viewRect(this.view);
+      return Math.min(150, Math.max(56, Math.min(r.width, r.height) * (shake ? 0.32 : 0.2)));
+    };
+    const center = () => {
+      const c = this.stage.potScreen();
+      const r = viewRect(this.el);
+      return { x: r.left + (c.x / Math.max(1, this.el.clientWidth)) * r.width, y: r.top + (c.y / Math.max(1, this.el.clientHeight)) * r.height };
+    };
+    let side = 1;
     this.setAct({
       down: (e) => {
-        if (e) swing.start(toView(e.clientX, e.clientY).y), turn.start();
-        beat();
+        if (!e) {
+          // キーボード: 1 回押すごとに 1 手
+          side = -side;
+          if (shake) this.stage.setShake(0, side);
+          else {
+            const a = (rec.b.length * Math.PI) / 2;
+            this.stage.setStir(Math.cos(a) * 0.9, Math.sin(a) * 0.9);
+          }
+          return beat(performance.now(), 100);
+        }
+        const p = toView(e.clientX, e.clientY);
+        from = p;
+        swing.start(p.x, p.y, e.timeStamp);
+        turn.start();
+        if (rec.b.length === 0) beat(e.timeStamp, 100);
       },
-      up: () => undefined,
+      up: () => shake && this.stage.setShake(0, 0),
       move: (e) => {
         if (!this.pressed) return;
         const p = toView(e.clientX, e.clientY);
-        const r = viewRect(this.view);
-        if (s.tech === 'stir') {
-          if (turn.move(p.x - r.left - r.width / 2, p.y - r.top - r.height / 2)) beat();
-        } else if (swing.move(p.y)) beat();
+        const w = ideal();
+        if (shake) {
+          this.stage.setShake((p.x - from.x) / w, (p.y - from.y) / w);
+          const k = swing.move(p.x, p.y, e.timeStamp);
+          if (k) beat(k.t, (k.len / w) * 100);
+          return;
+        }
+        const c = center();
+        this.stage.setStir((p.x - c.x) / w, (p.y - c.y) / w);
+        const k = turn.move(p.x - c.x, p.y - c.y);
+        if (k) beat(e.timeStamp, (k.r / w) * 100);
       },
     });
-    const idle = Math.max(1600, want.beat * 1.9);
     this.tickFn = (now) => {
       const since = rec.since(now);
-      // 縮む輪が金の輪に重なったときに、次の 1 回
-      const k = rec.b.length === 0 ? 1 : Math.min(1.25, since / want.beat);
-      inner.style.transform = `scale(${(1.9 - 0.9 * k).toFixed(3)})`;
-      ring.classList.toggle('hit', rec.b.length > 0 && Math.abs(k - 1) < 0.1);
-      stop.disabled = this.busy || rec.b.length < 2;
-      if (!ended && rec.sec >= 2.5 && since > idle) end();
+      // 帯は、手が動いている間だけなめらかに伸びる
+      const sec = rec.sec + (rec.b.length > 1 ? Math.min(since, want.beat * 1.2) / 1000 : 0);
+      slow += (sec - slow) * 0.3;
+      show(slow);
+      stop.disabled = this.busy || rec.b.length < 4;
+      if (ended) return;
+      if (rec.sec >= 2 && since > 1500) end();
+      // 触っただけ・試しに動かしただけなら、始めからやり直せる
+      else if (rec.b.length > 0 && rec.sec < 2 && since > 1200 && !this.pressed) {
+        rec = new BeatRec();
+        feel.textContent = '';
+        guide.classList.remove('off');
+      }
     };
-    const how = s.tech === 'shake' ? '指を上下に振るか、タップ。' : s.tech === 'stir' ? '指で円を描くか、タップ。' : '指を上下に動かすか、タップ。';
-    this.paint(s.tech === 'build' ? '軽く混ぜる' : `${MIX_NAME[s.tech]}する`, `${how}縮む輪が金の輪に重なる間合いで。帯が金の所に来たら止めます。`, [feel, gauge], [btn, stop]);
+    const how = shake ? '絵の上で指を往復させると、そのとおりに振れます。' : '絵の上で円を描くと、スプーンが付いてきます。';
+    this.paint(s.tech === 'build' ? '軽く混ぜる' : `${MIX_NAME[s.tech]}する`, `${how}同じ速さで、なめらかに。帯が金の所に来たら手を止めます。`, [feel, gauge], [stop]);
     show(0);
   }
 
@@ -641,7 +735,7 @@ export class CraftUi {
           return;
         }
         done = true;
-        void this.finish({ s: 'mix', b: [0, len] });
+        void this.finish({ s: 'mix', b: [0, len], a: [] });
       },
     });
     this.tickFn = (now) => {
@@ -658,10 +752,10 @@ export class CraftUi {
   // ───────────────────────── 4 グラス ─────────────────────────
 
   private glass(instant: boolean): void {
-    const s = this.so;
+    const s = this.rec;
     const ids = BAR_GLASSES.map((g) => g.id);
     const build = s.tech === 'build';
-    const ml = build ? s.parts.reduce((a, [, v]) => a + v, 0) : barMix(this.poured(), s.tech, 'none').ml;
+    const ml = barMix(build ? s.parts : this.poured(), s.tech, 'none').ml;
     let sel: string | null = null;
     const grid = h('div', { class: 'craft-shelf', 'data-craft-shelf': '' });
     replace(this.view, [grid]);
@@ -689,7 +783,7 @@ export class CraftUi {
       this.paint(g ? g.name : 'グラスを選ぶ', g ? null : '一杯の量と、作りに似合う形を。', [
         h('div', { class: 'craft-sum' }, h('span', null, `中身 ${Math.round(ml)}ml`), g ? h('span', null, `容量 ${g.ml}ml`) : null),
         g ? h('div', { class: 'craft-gauge fill' }, h('i', { style: `width:${Math.min(100, k * 100).toFixed(0)}%` })) : null,
-        g ? h('p', { class: 'craft-say' }, k > 1 ? 'このままでは、あふれてしまいます' : k > 0.92 ? '氷を入れると、あふれそうです' : k < 0.3 ? '少し、さびしい量に見えそうです' : 'ちょうどよく収まります') : null,
+        g ? h('p', { class: 'craft-say' }, k > 1 ? '全部入れると、あふれてしまいます' : k > 0.72 ? '氷を入れると、あふれるかもしれません' : k < 0.3 ? '少し、さびしい量に見えそうです' : 'ちょうどよく収まります') : null,
       ], [go]);
     };
     this.relayout = cells;
@@ -699,13 +793,15 @@ export class CraftUi {
   // ───────────────────────── 5 氷と冷やし ─────────────────────────
 
   private ice(instant: boolean): void {
-    const s = this.so;
+    const s = this.rec;
+    const ml = barMix(s.tech === 'build' ? s.parts : this.poured(), s.tech, 'none').ml;
     const want = chillTarget(this.seed);
-    const rec = new HoldRec(99);
+    const rec = new HoldRec();
     let sel = 'none';
     let shown = false;
-    const empty = (ice: string): BarLook => ({ glass: s.glass ?? 'rocks', color: '#e8f2f4', cloud: 0, ice, garnish: [], fizz: false });
-    this.stage.setGlass(s.glass ?? 'rocks');
+    const empty = (ice: string): BarLook => ({ glass: s.glass, color: '#e8f2f4', cloud: 0, ice, garnish: [], fizz: false });
+    this.stage.setGlass(s.glass);
+    const room = h('p', { class: 'craft-say', 'data-craft-room': '' });
     this.stage.setDrink(empty('none'), 0);
     this.stage.go('ice', instant);
     const hold = this.holdBtn('押している間 冷気を当てる', 'chill');
@@ -728,6 +824,9 @@ export class CraftUi {
         b.classList.toggle('on', on);
         b.setAttribute('aria-checked', on ? 'true' : 'false');
       }
+      const left = s.tech === 'build' ? potRoom('build', s.glass, sel) * 1.02 : glassRoom(s.glass, sel);
+      room.textContent = `中身 ${Math.round(ml)}ml ／ 入るのは ${Math.round(left)}ml${ml > left ? '。あふれます' : ' まで'}`;
+      room.classList.toggle('bad', ml > left);
     };
     this.setAct({ down: () => void rec.press(performance.now()), up: () => void rec.release(performance.now()) });
     this.tickFn = (now) => {
@@ -742,14 +841,76 @@ export class CraftUi {
       }
     };
     mark();
-    this.paint('氷とグラスの冷やし', '氷を選び、霜が縁の金の輪に届くまで冷気を当てます。', [pics], [hold, go]);
+    this.paint('氷とグラスの冷やし', '霜が金の輪に届くまで、冷気を当てます。', [room, pics], [hold, go]);
+  }
+
+  // ───────────────────────── グラスへ注ぎ移す ─────────────────────────
+
+  private strain(instant: boolean): void {
+    const s = this.rec;
+    const poured = this.poured();
+    const total = barMix(poured, s.tech, 'none').ml;
+    const room = glassRoom(s.glass, s.ice);
+    const m = barMix(poured, s.tech, s.ice);
+    const look: BarLook = { glass: s.glass, color: m.color, cloud: m.cloud, ice: s.ice, garnish: [], fizz: m.fizz };
+    const rec = new TiltRec();
+    let spilt = false;
+    let wildAt = 0;
+    let idle = 0;
+    let sent = false;
+    this.stage.setMixColor(m);
+    this.stage.setMixed(1);
+    this.stage.setDrink(look, 0);
+    this.stage.startStrain(m, total / VESSEL_ML[s.tech as 'shake']);
+    this.stage.go('strain', instant);
+    const inGlass = h('b', { 'data-craft-in': '' });
+    const inPot = h('b', { 'data-craft-pot': '' });
+    const bar = h('i');
+    const go = this.go('これでよし', () => {
+      if (sent || !rec.used || !rec.still) return;
+      sent = true;
+      void this.finish({ s: 'strain', h: rec.done(performance.now()) });
+    });
+    this.tiltGuide();
+    this.tiltAct(() => rec);
+    this.tickFn = (now, dt) => {
+      this.keyTilt(rec, dt);
+      rec.tick(now, dt);
+      const v = rec.h[rec.h.length - 1] ?? 0;
+      const r = strainAt(rec.h, total, room, rec.at(now));
+      const left = total > 0 ? 1 - r.out / total : 0;
+      const over = r.glass >= room - 0.01;
+      const flow = left > 0 ? tiltFlow(v) : 0;
+      const wild = flow > 0 && v >= STRAIN.wild;
+      this.stage.setStrain({ tilt: rec.tilt / TILT_MAX, flow, left, look, level: glassLevel(s.glass, s.ice, r.glass), spill: r.spill, over, wild });
+      this.loop(flow > 0, 'pour', 820, now, 0.35 + 0.75 * Math.sqrt(flow));
+      if (over && flow > 0 && !spilt) {
+        spilt = true;
+        this.spilled('グラス');
+      } else if (wild && now > wildAt) {
+        wildAt = now + 2400;
+        this.o.sfx('brSpill', 0.8);
+        this.hint('勢いがよすぎて、はねています');
+      }
+      const t1 = `${r.glass.toFixed(0)}ml${r.spill > 0.5 ? `（${r.spill.toFixed(0)}ml こぼれた）` : ''}`;
+      if (inGlass.textContent !== t1) inGlass.textContent = t1;
+      const t2 = `${Math.max(0, total - r.out).toFixed(0)}ml`;
+      if (inPot.textContent !== t2) inPot.textContent = t2;
+      bar.style.width = `${Math.min(100, (r.glass / room) * 100).toFixed(1)}%`;
+      go.disabled = this.busy || !rec.used || !rec.still || r.glass < 1;
+      // 空になって、器を立てたら、次へ
+      idle = left <= 0 && rec.still ? idle + dt : 0;
+      if (idle > 650 && !sent) go.click();
+    };
+    this.paint('グラスへ注ぐ', `絵の上で指を下（か左）へ引くと、${VESSEL_NAME[s.tech as 'shake']}が傾きます。縁を超えるとあふれ、傾けすぎるとはねます。`, [
+      h('div', { class: 'craft-sum' }, h('span', null, 'グラス ', inGlass), h('span', null, '残り ', inPot)),
+      h('div', { class: 'craft-gauge fill' }, bar),
+    ], [go]);
   }
 
   // ───────────────────────── 6 飾り ─────────────────────────
 
   private deco(instant: boolean): void {
-    const s = this.so;
-    const poured = this.poured();
     const done: [string, number, number][] = [];
     let cur: string | null = null;
     let rim: HoldRec | null = null;
@@ -758,9 +919,8 @@ export class CraftUi {
     // カメラが動いている間に選んだもの（止まったら手に取る。早いタップを捨てない）
     let queued: string | null = null;
     const want = rimTarget(this.seed);
-    const look = this.lookOf(poured);
-    const fill = this.fillOf(poured);
     this.stage.clearDeco();
+    this.pool();
 
     const pics = h('div', { class: 'craft-garns' }, BAR_GARNISHES.map((g) => h('button', { type: 'button', 'data-craft-garnish': g.id, onclick: () => take(g.id) }, this.o.garnish(g.id, 88), h('span', null, g.name))));
     const paint = () => {
@@ -796,7 +956,7 @@ export class CraftUi {
       rim = null;
       this.o.sfx('uiTick');
       if (barGarnish(id)?.rim) {
-        rim = new HoldRec(99);
+        rim = new HoldRec();
         this.stage.carryDeco(null);
         this.stage.setMark(null);
         this.setAct({ down: () => void rim?.press(performance.now()), up: () => void rim?.release(performance.now()) });
@@ -858,27 +1018,17 @@ export class CraftUi {
       this.panel.querySelector('[data-craft-hold]')?.classList.toggle('on', rim.down);
     };
 
-    // シェイカーなどから、グラスへ移す
-    if (s.tech === 'build') {
-      this.stage.setDrink(look, fill);
-      this.stage.go('deco', instant);
-      paint();
-      return;
-    }
-    if (instant) {
-      this.stage.setDrink(look, fill);
-      this.stage.go('deco', true);
-      paint();
-      return;
-    }
-    this.stage.go('strain');
-    this.paint('グラスに注ぐ', fill > 1 ? 'あふれた分はこぼれてしまいます。' : null, []);
-    this.o.sfx('pour');
-    this.stage.strain(look, fill, () => {
-      if (this.closed) return;
-      this.stage.go('deco');
-      paint();
-    });
+    this.showDrink();
+    this.stage.go('deco', instant);
+    paint();
+  }
+  /** グラスのまわりにこぼした分（続きからでも同じに見せる） */
+  private pool(): void {
+    const r = this.rec;
+    const p = pourResult(r);
+    const pot = barMix(p.parts, r.tech, 'none').ml;
+    const ml = r.tech === 'build' ? p.spill.reduce((a, v) => a + v, 0) : strainAt(r.strain, pot, glassRoom(r.glass, r.ice)).spill;
+    this.stage.setPool(ml, craftResult(r));
   }
 
   /** 画面の点を、3D の画面の画素へ（縦持ちのスマホでは、表示ごと 90° 回っている） */
@@ -891,48 +1041,83 @@ export class CraftUi {
   // ───────────────────────── 7 提供 ─────────────────────────
 
   private serve(instant: boolean): void {
-    const poured = this.poured();
     const target = serveTarget(this.seed);
-    this.stage.setDrink(this.lookOf(poured), this.fillOf(poured));
+    this.showDrink();
+    this.pool();
     this.stage.setCoaster(target);
     this.stage.go('serve', instant);
-    this.stage.setPull(0);
-    let from = 0;
+    this.stage.setPush(0);
+    const rec = new FlickRec();
+    let from: number | null = null;
     let done = false;
+    let keyAt = 0;
+    const guide = h('div', { class: 'craft-guide flick', 'aria-hidden': 'true', 'data-target': target.toFixed(3) }, h('i'));
+    replace(this.view, [guide]);
+    /** 指をこれだけ（px）動かすと、手の届く所まで進む */
+    const range = () => Math.min(210, Math.max(104, viewRect(this.view).height * 0.36));
     const power = h('i');
-    const gauge = h('div', { class: 'craft-gauge power', 'data-craft-gauge': '', 'data-target': target.toFixed(3) }, h('u', { style: `left:${(target * 100 - 3).toFixed(1)}%;width:6%` }), power);
-    const hold = this.holdBtn('押してため、離して出す', 'serve');
+    const gauge = h('div', { class: 'craft-gauge power', 'data-craft-gauge': '', hidden: true }, power);
+    const fire = (t: number) => {
+      if (done || from === null) return;
+      from = null;
+      const p = rec.done(t);
+      if (!FlickRec.flicked(p)) {
+        this.stage.setPush(0);
+        guide.classList.remove('off');
+        return void this.hint('奥へ向かって、すばやくはじいてください');
+      }
+      done = true;
+      this.o.sfx('brSlide');
+      this.slid = false;
+      this.stage.slide(serveSlide(p).stop, () => {
+        this.slid = true;
+        this.reveal?.();
+      });
+      void this.finish({ s: 'serve', p });
+    };
     this.setAct({
-      down: () => {
-        if (!done) from = performance.now();
+      down: (e) => {
+        if (done) return;
+        if (!e) {
+          // キーボード: 押している間に強さをため、離すとはじく
+          keyAt = performance.now();
+          gauge.hidden = false;
+          return;
+        }
+        from = toView(e.clientX, e.clientY).y;
+        guide.classList.add('off');
+        rec.start(e.timeStamp);
       },
-      up: () => {
-        if (done || from === 0) return;
-        const ms = Math.min(30_000, Math.round(performance.now() - from));
-        from = 0;
-        if (ms < 60) return;
-        done = true;
-        hold.disabled = true;
-        const p = servePower(ms);
-        power.style.width = `${(p * 100).toFixed(1)}%`;
-        this.o.sfx('brSlide');
-        this.slid = false;
-        this.stage.slide(p, () => {
-          this.slid = true;
-          this.reveal?.();
-        });
-        void this.finish({ s: 'serve', hold: ms });
+      move: (e) => {
+        if (done || from === null || !this.pressed) return;
+        const m = ((from - toView(e.clientX, e.clientY).y) / range()) * SERVE.reach;
+        const out = rec.move(e.timeStamp, m);
+        this.stage.setPush(rec.at);
+        if (out) fire(e.timeStamp);
+      },
+      up: (e) => {
+        if (keyAt > 0) {
+          const v = this.keyPower(performance.now() - keyAt) * 3;
+          keyAt = 0;
+          from = 0;
+          rec.start(0);
+          for (let t = 20; t <= 80; t += 20) rec.move(t, (v * t) / 1000);
+          return fire(80);
+        }
+        if (e) return fire(e.timeStamp);
+        from = null;
+        this.stage.setPush(0);
       },
     });
     this.tickFn = (now) => {
-      hold.classList.toggle('on', from > 0);
-      if (from === 0 || done) return;
-      const p = servePower(now - from);
-      power.style.width = `${(p * 100).toFixed(1)}%`;
-      this.stage.setPull(p);
-      if (now - from > 28_000) this.release();
+      if (keyAt > 0) power.style.width = `${(this.keyPower(now - keyAt) * 100).toFixed(1)}%`;
     };
-    this.paint('お客様へ', '力の帯は行ったり来たりします。金の印で離すと、コースターの上に止まります。', [gauge], [hold]);
+    this.paint('お客様へ', 'グラスを指で奥へはじき、コースターの上に止めます。離すときの速さで、すべる長さが決まります。', [gauge], []);
+  }
+  /** キーボードではじく強さ（1.6 秒で行ったり来たり） */
+  private keyPower(ms: number): number {
+    const k = (ms / 1600) % 2;
+    return k <= 1 ? k : 2 - k;
   }
 
   private slid = true;
@@ -960,7 +1145,7 @@ export class CraftUi {
     const rank = workRank(w);
     const num = h('b', { class: 'craft-score', 'data-craft-score': scoreText(w.s) }, '0.00');
     const badge = rankBadge(w.s);
-    const pic = this.o.photo(w.look, 360);
+    const pic = this.o.photo(w.look, 360, w.ml);
     if (pic) pic.className = 'wk-pic';
     const best = (r.best ?? []).filter((b) => b === 'all' || b === 'week' || b === 'month').map((b) => BOARD_NAME[b]);
     const again = (label: string, id: string, act: () => void, cls = '') => h('button', { class: `craft-go ${cls}`, type: 'button', 'data-craft-end': id, onclick: act }, label);
@@ -1020,14 +1205,14 @@ export class CraftUi {
   }
 
   /** 押している間くり返す音 */
-  private loop(on: boolean, id: SfxId, ms: number, now: number): void {
+  private loop(on: boolean, id: SfxId, ms: number, now: number, gain = 1): void {
     if (!on) {
       this.loopAt = 0;
       return;
     }
     if (now < this.loopAt) return;
     this.loopAt = now + ms;
-    this.o.sfx(id);
+    this.o.sfx(id, gain);
   }
 
   private rectOf(el: HTMLElement): Rect {
@@ -1071,11 +1256,11 @@ export class CraftUi {
         this.over = true;
         this.setAct(null);
         this.tickFn = null;
-        this.failed({ s: 'serve', hold: 0 }, '10 分を過ぎたので、制作は終わりになりました');
+        this.failed({ s: 'serve', p: [] }, '10 分を過ぎたので、制作は終わりになりました');
         void this.o.quit();
       }
     }
-    this.tickFn?.(now);
+    this.tickFn?.(now, Math.min(120, dt * 1000));
     this.stage.update(Math.min(0.05, dt));
     render(this.stage);
   }

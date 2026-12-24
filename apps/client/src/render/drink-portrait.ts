@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import { barGarnish, decodeLook } from '@jiro/core';
-import { createDrink, createGarnish, glassLip, glassRim } from './models/drink';
+import { createDrink, createGarnish, glassLip, glassRim, mlFill } from './models/drink';
 import { canvasTexture } from './models/textures';
 
 interface Stage {
@@ -93,12 +93,13 @@ function makeStage(): Stage {
   return { scene, cam, slot, glow: glow.material };
 }
 
-/** 写真（幅 w × 高さ w×1.25 の画素。同じ見た目なら作り置きを返す）。読めない見た目なら null */
-export function drinkPortrait(renderer: THREE.WebGLRenderer, look: string, w = 320): HTMLCanvasElement | null {
+/** 写真（幅 w × 高さ w×1.25 の画素。同じ見た目なら作り置きを返す）。ml = 入っている量（自分で作った物）。読めない見た目なら null */
+export function drinkPortrait(renderer: THREE.WebGLRenderer, look: string, w = 320, ml?: number): HTMLCanvasElement | null {
   const l = decodeLook(look);
   if (!l) return null;
-  return shoot(renderer, `${look}@${w}`, w, Math.round(w * 1.25), l.color, () => {
-    const d = createDrink(l, 1);
+  const fill = Math.round(mlFill(l, ml) * 20) / 20;
+  return shoot(renderer, `${look}@${w}@${fill}`, w, Math.round(w * 1.25), l.color, () => {
+    const d = createDrink(l, fill);
     d.rotation.y = 0.35;
     return d;
   }, (cam, box) => {

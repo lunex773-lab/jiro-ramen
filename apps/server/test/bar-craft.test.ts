@@ -15,12 +15,13 @@ const classic = (id: string) => BAR_CLASSICS.find((c) => c.id === id)!;
 const stepsOf = (r: CraftRecord): CraftStep[] =>
   craftOrder(r.tech, r.parts).map((s): CraftStep => {
     if (s === 'mat') return { s, tech: r.tech, parts: r.parts };
-    if (s === 'pour') return { s, h: r.holds };
-    if (s === 'mix') return { s, b: r.beats };
+    if (s === 'pour') return { s, h: r.tilts };
+    if (s === 'mix') return { s, b: r.beats, a: r.sizes };
+    if (s === 'strain') return { s, h: r.strain };
     if (s === 'glass') return { s, glass: r.glass };
     if (s === 'ice') return { s, ice: r.ice, chill: r.chill };
     if (s === 'deco') return { s, g: r.deco };
-    return { s: 'serve', hold: r.serve };
+    return { s: 'serve', p: r.serve };
   });
 type S = Awaited<ReturnType<typeof setup>>;
 type Live = { live: Map<string, { at: number; start: number; mixed: number; steps: CraftStep[]; lost?: number }> };
@@ -62,7 +63,7 @@ describe('自分で作る', () => {
     const A = await enter(s.a, s.id);
     const B = await enter(s.b, s.id);
     expect((await A.w.bar({ k: 'craft' })).reason).toContain('カウンターのそば');
-    expect((await A.w.bar({ k: 'step', st: { s: 'serve', hold: 5 } })).ok).toBe(false);
+    expect((await A.w.bar({ k: 'step', st: { s: 'serve', p: [0, 0, 40, 60] } })).ok).toBe(false);
     await s.place(A.you, COUNTER.x, COUNTER.z);
     const [x, y] = await Promise.all([A.w.bar({ k: 'craft' }), A.w.bar({ k: 'craft' })]);
     expect([x, y].filter((r) => r.ok).length).toBeGreaterThanOrEqual(1);
@@ -203,22 +204,35 @@ describe('自分で作る', () => {
     const A4 = await enter(s.a, s.id);
     expect(A4.note).toBeUndefined();
     expect(await s.company((c) => c.state.money)).toBe(940_000);
+    // 作っている途中に、作り方の新しい版が公開された（前の形の記録は続けられない）: 切れた印があっても全額返す
+    await s.place(A.you, COUNTER.x, COUNTER.z);
+    expect((await A4.w.bar({ k: 'craft' })).ok).toBe(true);
+    const old = await s.raw((st) => st.get<{ v?: number; start: number }>(`craft:${A.you}`));
+    A4.w.send({ t: 'leave' });
+    await A4.w.next('bye');
+    const { v: _v, ...first } = old!;
+    await s.raw((st) => st.put(`craft:${A.you}`, { ...first, steps: [{ s: 'mat', tech: 'build', parts: [['gin', 40]] }], lost: Date.now() }));
+    expect(await s.company((c) => c.state.money)).toBe(910_000);
+    const A5 = await enter(s.a, s.id);
+    expect(A5.craft).toBeUndefined();
+    expect(A5.note).toContain('新しくなった');
+    expect((await A5.w.next('money')).money).toBe(940_000);
     // 最後の工程で D1 に残せない
     await s.place(A.you, COUNTER.x, COUNTER.z);
-    const seed = (await A4.w.bar({ k: 'craft' })).bar!.craft!.seed;
+    const seed = (await A5.w.bar({ k: 'craft' })).bar!.craft!.seed;
     const steps = stepsOf(perfectRecord(classic('kirroyale'), seed));
     for (const st of steps.slice(0, -1)) {
       await pass(s, A.you, 14);
-      expect((await A4.w.bar({ k: 'step', st })).ok).toBe(true);
+      expect((await A5.w.bar({ k: 'step', st })).ok).toBe(true);
     }
     await s.room((o) => void ((o.craft as unknown as { hooks: { db: () => Promise<null> } }).hooks.db = async () => Promise.reject(new Error('D1 is down'))));
     await pass(s, A.you, 5);
-    const r = await A4.w.bar({ k: 'step', st: steps.at(-1)! });
+    const r = await A5.w.bar({ k: 'step', st: steps.at(-1)! });
     expect(r.ok).toBe(false);
     expect(r.reason).toContain('お返しします');
     expect(await s.company((c) => c.state.money)).toBe(940_000);
     // 棚を開けられない間は、始められない（引かれない）
-    expect((await A4.w.bar({ k: 'craft' })).ok).toBe(false);
+    expect((await A5.w.bar({ k: 'craft' })).ok).toBe(false);
     expect(await s.company((c) => c.state.money)).toBe(940_000);
   });
 

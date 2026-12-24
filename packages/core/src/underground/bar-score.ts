@@ -1,10 +1,11 @@
 // 自作カクテルの採点（docs/BAR_PLAN.md。2026-12-24 の 2 回目）。100 点満点:
 // 材料の組み合わせ 25・分量の正確さ 20・制作技術 20・氷と温度 10・見た目と装飾 15・提供 10。
 // 入力は制作の記録（CraftRecord）だけ。時刻も乱数も使わないので、同じ記録からはいつも同じ点になる。
-// 端末が送る点は使わない: サーバーがこの計算をする
+// 端末が送る点は使わない: サーバーがこの計算をする。
+// 2026-12-24 の改良（オーナーの決定）: ふつうに作って 50 点前後、慣れて 75 点前後、90 点台はめったに出ない
 
 import { BAR_CLASSICS, barGarnish, barGlass, barIce, barLiquid, type BarClassic, type BarFlavor, type BarStyle, type BarTech } from './bar-data';
-import { chillTarget, craftResult, holdForMl, mixSec, mixTarget, needsMix, rimTarget, servePower, serveTarget, type CraftRecord, type CraftResult } from './bar-craft';
+import { chillTarget, craftResult, mixSec, mixTarget, needsMix, pouredMl, rimTarget, serveFor, serveSlide, serveTarget, STRAIN, strainAt, tiltFor, tiltForMl, TILT_LIP, type CraftRecord, type CraftResult } from './bar-craft';
 import { barMix } from './bar';
 
 export type BarRank = 'LEGENDARY' | 'MASTERPIECE' | 'EXCELLENT' | 'GREAT' | 'GOOD' | 'NORMAL' | 'POOR';
@@ -21,6 +22,8 @@ export interface BarScore {
   total: number;
   rank: BarRank;
   parts: Record<BarScorePart, number>;
+  /** 味の減点: 組み合わせが悪い・酒が薄い 1 杯は、ほかが上手でも全体が下がる（0 か負の数。内訳の合計に足すと総合点） */
+  taste: number;
   /** いちばん惜しかった所への助言（日本語 1 行） */
   tip: string;
   /** 手本にした定番（似ていれば。0〜1 の近さ） */
@@ -201,19 +204,43 @@ export function techFit(tech: BarTech, parts: readonly (readonly [string, number
   return tech === 'stir' ? 1 : tech === 'build' ? 0.85 : tech === 'shake' ? 0.72 : 0.3;
 }
 
-/** 混ぜる手の点（0〜1）: 間隔のそろい方と、ちょうどよい長さ */
-export function mixQuality(r: Pick<CraftRecord, 'seed' | 'tech' | 'parts' | 'beats'>): { rhythm: number; length: number } {
+/** 混ぜる手の点（0〜1）: 速さ（目当てとの近さと、そろい方）・なめらかさ（となり合う手の差と、大きさのそろい方）・ちょうどよい長さ */
+export function mixQuality(r: Pick<CraftRecord, 'seed' | 'tech' | 'parts' | 'beats' | 'sizes'>): { pace: number; smooth: number; length: number; mean: number } {
   const t = mixTarget(r.seed, r.tech, r.parts);
   const sec = mixSec(r.beats);
-  const length = closeness(Math.abs(sec - t.sec) / t.sec, 0.03, 0.36);
-  if (t.beat === 0) return { rhythm: length, length };
+  const length = closeness(Math.abs(sec - t.sec) / t.sec, 0.02, 0.24);
+  if (t.beat === 0) return { pace: length, smooth: length, length, mean: 0 };
   const gaps = r.beats.slice(1).map((b, i) => b - r.beats[i]!);
-  if (gaps.length === 0) return { rhythm: 0, length: 0 };
-  // 目当ての間隔からのずれ（全体の速さ）と、手のばらつき
-  const mean = gaps.reduce((s, g) => s + g, 0) / gaps.length;
-  const jitter = gaps.reduce((s, g) => s + Math.abs(g - mean), 0) / gaps.length / mean;
-  const pace = Math.abs(mean - t.beat) / t.beat;
-  return { rhythm: closeness(jitter, 0.04, 0.26) * 0.55 + closeness(pace, 0.03, 0.26) * 0.45, length };
+  if (gaps.length < 3) return { pace: 0, smooth: 0, length: 0, mean: 0 };
+  const avg = (v: readonly number[]) => v.reduce((a, b) => a + b, 0) / v.length;
+  const mean = avg(gaps);
+  // 全体の速さと、ばらつき
+  const spread = avg(gaps.map((g) => Math.abs(g - mean))) / mean;
+  const pace = closeness(Math.abs(mean - t.beat) / t.beat, 0.08, 0.5) * 0.5 + closeness(spread, 0.05, 0.3) * 0.5;
+  // となりの手との差（つっかえ）と、振り幅・回す大きさ（小さすぎず、そろっているか）
+  const jerk = avg(gaps.slice(1).map((g, i) => Math.abs(g - gaps[i]!))) / mean;
+  const size = r.sizes.length > 0 ? avg(r.sizes) : 100;
+  const wobble = r.sizes.length > 0 && size > 0 ? avg(r.sizes.map((x) => Math.abs(x - size))) / size : 0;
+  const smooth = (closeness(jerk, 0.07, 0.45) * 0.6 + closeness(wobble, 0.08, 0.6) * 0.4) * inside(size, 55, 400, 45);
+  return { pace, smooth, length, mean };
+}
+
+/** 注ぐ手のなめらかさ（0〜1）: 出したり止めたりした回数と、傾きの行き来 */
+export function pourSmooth(h: readonly number[]): number {
+  let starts = 0;
+  let turns = 0;
+  let dir = 0;
+  for (let i = 1; i < h.length; i += 2) {
+    const v = h[i]!;
+    const was = h[i - 2] ?? 0;
+    if (v > TILT_LIP && was <= TILT_LIP) starts++;
+    if (v === was) continue;
+    const d = Math.sign(v - was);
+    if (dir !== 0 && d !== dir) turns++;
+    dir = d;
+  }
+  // 1 度傾けて、1 度戻す（行き来 1 回）が、いちばんなめらか。加減のための 2 往復までは許す
+  return starts === 0 ? 0 : clamp01(1 - (starts - 1) * 0.3 - Math.max(0, turns - 4) * 0.06);
 }
 
 const TEMP_RANGE: Record<BarStyle, readonly [number, number]> = { short: [-6, -1], rocks: [-4, 2.5], long: [-1.5, 4], sparkle: [3, 8], tropical: [-7, 1] };
@@ -264,84 +291,116 @@ function garnishFit(ids: readonly string[], res: CraftResult, like: { id: string
 function placeQuality(r: CraftRecord): number {
   if (r.deco.length === 0) return 1;
   const want = rimTarget(r.seed);
-  return r.deco.reduce((s, [id, x, y]) => s + (barGarnish(id)?.rim ? closeness(Math.abs(x - want) / want, 0.02, 0.32) : closeness(Math.hypot(x, y) / 1000, 0.05, 0.5)), 0) / r.deco.length;
+  return r.deco.reduce((s, [id, x, y]) => s + (barGarnish(id)?.rim ? closeness(Math.abs(x - want) / want, 0.02, 0.22) : closeness(Math.hypot(x, y) / 1000, 0.04, 0.36)), 0) / r.deco.length;
 }
+
+/** 厳しさ: 内訳の点は、できばえの割合（0〜1）をこの回数かけた物。少しのずれでも点が伸びにくく、完ぺきなら満点のまま */
+export const STRICT = { combo: 2.6, hands: 2.4 } as const;
+/** 味の減点の始まる、組み合わせの点（0〜1）と、いちばん悪いときに残る割合 */
+const TASTE = { from: 0.62, floor: 0.55 } as const;
 
 /** 採点（同じ記録からは、いつも同じ点） */
 export function scoreCraft(r: CraftRecord): BarScore {
   const res = craftResult(r);
   const made = res.ml > 0;
   const combo = comboScore(res.parts, r.tech, r.ice, res.style);
+  const waste = res.waste;
 
-  // 分量: 狙った量にどれだけ近く注げたか（16）＋ グラスにちょうどよい量か（4）
+  // 分量: 狙った量にどれだけ近く注げたか（15）＋ グラスにちょうどよい高さか（5）。こぼした分だけ下がる
   const errs = r.parts.map(([, plan], i) => {
-    const got = res.parts.find(([id]) => id === r.parts[i]![0])?.[1] ?? 0;
-    // 少ない量は 0.4ml までのずれを数えない
-    return closeness(Math.max(0, Math.abs(got - plan) - 0.4) / plan, 0.01, 0.19);
+    const got = pouredMl(r.seed, i, plan, r.tilts[i] ?? []);
+    // 少ない量は 0.25ml までのずれを数えない
+    return closeness(Math.max(0, Math.abs(got - plan) - 0.25) / plan, 0.008, 0.12);
   });
   const pour = errs.length > 0 ? errs.reduce((s, v) => s + v, 0) / errs.length : 0;
-  // 氷入りの短い酒は、氷のぶん液が少なくてよい
-  const fillOk = inside(res.fill, r.ice === 'none' ? 0.42 : res.style === 'rocks' ? 0.23 : 0.36, r.ice === 'none' ? 0.95 : 0.82, 0.25);
-  const amount = made ? pour * 16 + fillOk * 4 : 0;
+  const fillOk = inside(res.fill, res.style === 'rocks' ? 0.38 : r.ice === 'none' ? 0.45 : 0.55, 0.96, 0.22);
+  const clean = clamp01(1 - Math.max(0, waste - 0.004) * 3.2);
+  const amount = made ? (pour * 15 + fillOk * 5) * clean : 0;
 
-  // 技術: 技法の選び方（5）・手の間隔（6）・長さ（6）・一息で注げたか（3）。混ぜない作りは、注ぎ方が 15
+  // 技術: 技法の選び方（4）・速さ（5）・なめらかさ（4）・長さ（4）・注ぐ手のなめらかさ（3）。混ぜない作りは、注ぎ方が 16
   const classic = combo.like.sim > 0.8 ? BAR_CLASSICS.find((c) => c.id === combo.like.id) : undefined;
   const fit = classic?.tech === r.tech ? 1 : techFit(r.tech, res.parts, res.ml);
-  const smooth = r.holds.length > 0 ? r.holds.reduce((s, h) => s + clamp01(1 - (h.length / 2 - 1) * 0.3), 0) / r.holds.length : 0;
+  const pours = [...r.tilts, ...(r.strain.length > 0 ? [r.strain] : [])];
+  const smooth = pours.length > 0 ? pours.reduce((s, h) => s + pourSmooth(h), 0) / pours.length : 0;
   let skill = 0;
-  let mix = { rhythm: 1, length: 1 };
+  let mix = { pace: 1, smooth: 1, length: 1, mean: 0 };
   if (needsMix(r.tech, r.parts)) {
     mix = mixQuality(r);
-    skill = fit * 5 + (mix.rhythm * 6 + mix.length * 6) * (0.4 + 0.6 * fit) + smooth * 3;
-  } else skill = fit * 5 + smooth * 5 + pour * 10;
+    skill = fit * 4 + (mix.pace * 5 + mix.smooth * 4 + mix.length * 4) * (0.35 + 0.65 * fit) + smooth * 3;
+  } else skill = fit * 4 + smooth * 6 + pour * 10;
   if (!made) skill = 0;
 
   // 氷と温度: 作りに合う氷（3）・グラスの冷やし方（3）・出したときの温度（4）
   const want = chillTarget(r.seed);
-  const chill = closeness(Math.abs(r.chill - want) / want, 0.02, 0.32);
+  const chill = closeness(Math.abs(r.chill - want) / want, 0.02, 0.22);
   const [lo, hi] = TEMP_RANGE[res.style];
-  const tempOk = inside(res.temp, lo, hi, 7);
-  const iceFit = classic?.ice === r.ice ? 1 : (ICE_FIT[res.style][r.ice] ?? 0);
+  const tempOk = inside(res.temp, lo, hi, 4);
+  const iceFit = classic?.ice === r.ice ? 1 : (ICE_FIT[res.style][r.ice] ?? 0) ** 1.6;
   const ice = made ? iceFit * 3 + chill * 3 + tempOk * 4 : 0;
 
-  // 見た目: グラスの形（4）・飾りの選び方（4）・飾りの置き方（4）・色（3）
+  // 見た目: グラスの形（4）・飾りの選び方（4）・飾りの置き方（4）・色（3）。こぼれた跡で下がる
   const glass = barGlass(r.glass);
-  const glassOk = classic?.glass === r.glass ? 1 : glass?.styles.includes(res.style) ? 1 : (res.style === 'rocks' && r.glass === 'coupe') || (res.style === 'long' && r.glass === 'rocks') ? 0.6 : 0.25;
-  const garn = garnishFit(r.deco.map(([id]) => id), res, combo.like);
+  const glassOk = classic?.glass === r.glass ? 1 : glass?.styles.includes(res.style) ? 1 : (res.style === 'rocks' && r.glass === 'coupe') || (res.style === 'long' && r.glass === 'rocks') ? 0.5 : 0.1;
+  const garn = garnishFit(r.deco.map(([id]) => id), res, combo.like) ** 1.5;
   const place = placeQuality(r);
-  const color = colorBeauty(res.color, res.cloud);
-  const spill = res.fill > 1 ? 0.5 : 1;
-  const look = made ? (glassOk * 4 + garn * 4 + place * (0.35 + 0.65 * garn) * 4 + color * 3) * spill : 0;
+  // 定番の作り方どおりの色は、その酒の本来の色
+  const color = classic ? 1 : colorBeauty(res.color, res.cloud);
+  const look = made ? (glassOk * 4 + garn * 4 + place * (0.25 + 0.75 * garn) * 4 + color * 3) * clamp01(1 - Math.max(0, waste - 0.004) * 4) : 0;
 
   // 提供: コースターに止まったか（7）・手早さ（3）
-  const off = Math.abs(servePower(r.serve) - serveTarget(r.seed));
-  const slide = r.serve > 0 ? closeness(off, 0.01, 0.19) : 0;
-  const quick = inside(r.wait, 0, 45, 75);
+  const off = Math.abs(serveSlide(r.serve).stop - serveTarget(r.seed));
+  const slide = r.serve.length > 0 ? closeness(off, 0.012, 0.15) : 0;
+  const quick = inside(r.wait, 0, 50, 60);
   const serve = made ? slide * 7 + quick * 3 : 0;
 
   const raw: Record<BarScorePart, number> = { combo: combo.v * 25, amount, skill, ice, look, serve };
-  const parts = Object.fromEntries((Object.keys(BAR_SCORE_MAX) as BarScorePart[]).map((k) => [k, Math.round(Math.min(BAR_SCORE_MAX[k], Math.max(0, raw[k])) * 100) / 100])) as Record<BarScorePart, number>;
-  const total = Math.round((Object.keys(parts) as BarScorePart[]).reduce((s, k) => s + parts[k], 0) * 100) / 100;
+  const parts = Object.fromEntries((Object.keys(BAR_SCORE_MAX) as BarScorePart[]).map((k) => [k, Math.round(BAR_SCORE_MAX[k] * clamp01(raw[k] / BAR_SCORE_MAX[k]) ** (k === 'combo' ? STRICT.combo : STRICT.hands) * 100) / 100])) as Record<BarScorePart, number>;
+  const sum = (Object.keys(parts) as BarScorePart[]).reduce((s, k) => s + parts[k], 0);
+  const total = Math.round(sum * tasteFactor(combo.v) * 100) / 100;
+  const taste = Math.round((total - sum) * 100) / 100;
 
   // 助言: 失った点がいちばん多い所
+  const comboLost = (1 - combo.v ** STRICT.combo) * 25 - taste;
+  const left = r.tech === 'build' ? 0 : leftIn(r, res);
   const lost: [number, () => string][] = [
-    [Math.min((1 - combo.harmony) * 10.5, (1 - combo.v) * 25), () => clashTip(res.parts)],
-    [Math.min((1 - combo.balance) * 11, (1 - combo.v) * 25), () => balanceTip(res)],
-    [(1 - pour) * 16, () => '注ぐ量が線からずれました。離しても少し垂れるので、早めに止めましょう'],
-    [(1 - fillOk) * 4, () => res.fill > 0.9 ? 'グラスに対して量が多すぎます' : 'グラスに対して量が少なめです'],
+    [Math.min((1 - combo.harmony) * 16, comboLost), () => clashTip(res.parts)],
+    [Math.min((1 - combo.balance) * 17, comboLost), () => balanceTip(res)],
+    [waste > 0.004 ? (pour * 15 + fillOk * 5) * (1 - clean) + 15 * Math.min(1, waste * 4) : 0, () => 'こぼれてしまいました。器の縁まで入れず、ゆっくり傾けましょう'],
+    [(1 - pour) * 15, () => '注ぐ量が線からずれました。線の手前で、瓶を少しずつ起こしましょう'],
+    [(1 - fillOk) * 5, () => (left > 0.1 ? '器にまだ残っています。最後まで注ぎましょう' : res.fill > 0.9 ? 'グラスに対して量が多すぎます' : 'グラスに対して量が少なめです')],
     [(1 - fit) * 12, () => techTip(res.parts)],
-    [(1 - mix.rhythm) * 6, () => '混ぜる手の間隔をそろえましょう'],
-    [(1 - mix.length) * 6, () => mixSec(r.beats) < mixTarget(r.seed, r.tech, r.parts).sec ? 'もう少し長く混ぜましょう' : '混ぜすぎて、水っぽくなりました'],
-    [(1 - chill) * 3, () => r.chill < want ? 'グラスをもう少し冷やしましょう' : 'グラスを冷やしすぎて、水滴が付きました'],
+    [(1 - mix.pace) * 5, () => paceTip(r, mix.mean)],
+    [(1 - mix.smooth) * 4, () => '混ぜる手がつっかえています。同じ大きさで、なめらかに動かしましょう'],
+    [(1 - mix.length) * 4, () => (mixSec(r.beats) < mixTarget(r.seed, r.tech, r.parts).sec ? 'もう少し長く混ぜましょう' : '混ぜすぎて、水っぽくなりました')],
+    [(1 - smooth) * 3, () => '注ぐ手を、出したり止めたりしないようにしましょう'],
+    [(1 - chill) * 3, () => (r.chill < want ? 'グラスをもう少し冷やしましょう' : 'グラスを冷やしすぎて、水滴が付きました')],
     [(1 - iceFit) * 3 + (1 - tempOk) * 4, () => '氷の種類と温度が、この酒に合っていません'],
     [(1 - glassOk) * 4, () => 'この酒には、別の形のグラスが似合います'],
-    [(1 - garn) * 4, () => r.deco.length === 0 ? '飾りを添えると、もっと映えます' : '飾りが味に合っていません'],
+    [(1 - garn) * 4, () => (r.deco.length === 0 ? '飾りを添えると、もっと映えます' : '飾りが味に合っていません')],
     [(1 - place) * 4, () => '飾りは、光っている所へ丁寧に置きましょう'],
-    [(1 - slide) * 7, () => 'グラスがコースターの真ん中に止まるように、離す間を計りましょう'],
+    [(1 - slide) * 7, () => (serveSlide(r.serve).stop < serveTarget(r.seed) ? 'グラスがコースターに届いていません。もう少し強くはじきましょう' : 'グラスが行きすぎました。もう少しやさしくはじきましょう')],
     [(1 - quick) * 3, () => '作り終えたら、冷たいうちにお出ししましょう'],
   ];
   const [most, tip] = lost.reduce((a, b) => (b[0] > a[0] ? b : a));
-  return { total, rank: barRank(total), parts, tip: !made ? '何も注がれていません' : most < 0.4 ? '言うことはありません。お見事です' : tip(), like: combo.like.sim > 0.8 ? combo.like : null };
+  return { total, rank: barRank(total), parts, taste, tip: !made ? '何も注がれていません' : most < 0.4 ? '言うことはありません。お見事です' : tip(), like: combo.like.sim > 0.8 ? combo.like : null };
+}
+
+/** 味の減点の割合（1 = 減点なし）。v = 組み合わせの点（0〜1） */
+export function tasteFactor(v: number): number {
+  return TASTE.floor + (1 - TASTE.floor) * clamp01(v / TASTE.from);
+}
+
+/** 器に残した割合（0〜1） */
+function leftIn(r: CraftRecord, res: CraftResult): number {
+  const total = barMix(res.parts, r.tech, 'none').ml;
+  return total > 0 ? 1 - strainAt(r.strain, total, Infinity).out / total : 0;
+}
+function paceTip(r: CraftRecord, mean: number): string {
+  const { beat } = mixTarget(r.seed, r.tech, r.parts);
+  const verb = r.tech === 'shake' ? '振る' : '回す';
+  if (mean > beat * 1.15) return `${verb}手が、少しゆっくりでした。もう少し速く動かしましょう`;
+  if (mean < beat * 0.85) return `${verb}手が速すぎました。落ち着いて動かしましょう`;
+  return `${verb}速さを、最後まで一定に保ちましょう`;
 }
 
 function clashTip(parts: readonly (readonly [string, number])[]): string {
@@ -375,18 +434,21 @@ export function perfectRecord(c: Pick<BarClassic, 'parts' | 'tech' | 'ice' | 'gl
   const t = mixTarget(seed, c.tech, parts);
   const n = t.beat > 0 ? Math.round((t.sec * 1000) / t.beat) : 1;
   const step = t.beat > 0 ? Math.round(t.beat) : Math.round(t.sec * 1000);
-  const p = serveTarget(seed);
+  const mixed = needsMix(c.tech, parts);
+  const beats = mixed ? Array.from({ length: n + 1 }, (_, i) => i * step) : [];
   return {
     seed,
     tech: c.tech,
     parts,
-    holds: parts.map(([, ml], i) => [0, holdForMl(seed, i, ml)]),
-    beats: needsMix(c.tech, parts) ? Array.from({ length: n + 1 }, (_, i) => i * step) : [],
+    tilts: parts.map(([, ml], i) => tiltForMl(seed, i, ml)),
+    beats,
+    sizes: mixed && c.tech !== 'blend' ? beats.map(() => 100) : [],
     glass: c.glass,
     ice: c.ice,
     chill: Math.round(chillTarget(seed)),
+    strain: c.tech === 'build' ? [] : tiltFor((barMix(parts, c.tech, 'none').ml * 1.02) / STRAIN.rate),
     deco: c.garnish.map((id) => [id, barGarnish(id)!.rim ? Math.round(rimTarget(seed)) : 0, 0]),
-    serve: Math.round(p * 1100),
+    serve: serveFor(serveTarget(seed)),
     wait: 20,
   };
 }

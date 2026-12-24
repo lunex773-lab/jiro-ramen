@@ -46,15 +46,6 @@ export function bottleNeck(b: BarBottle): { y: number; r: number } {
   const [r, y] = p[p.length - 1]!;
   return { y, r };
 }
-/** 握る所の高さと半径 */
-export function bottleGrip(b: BarBottle): { y: number; r: number } {
-  const s = SHAPE[b];
-  const y = b === 'can' || b === 'egg' || b === 'dasher' ? s.shoulder * 0.45 : s.shoulder * 0.62;
-  let r = s.pts[0]![0];
-  for (const [pr, py] of s.pts) if (py <= y) r = pr;
-  return { y, r: r * (s.flat ? 0.8 : 1) };
-}
-
 /** 肩より下を四角くした回転体 */
 function body(s: BottleShape, pts: readonly P[], seg = 28): THREE.BufferGeometry {
   // 四角い瓶は、肩の角の陰影が出るように間の点を足す
@@ -348,69 +339,5 @@ export function createSpoon(): THREE.Group {
   });
   const g = new THREE.Group();
   for (const { geo, mat } of parts) g.add(new THREE.Mesh(geo, mat));
-  return g;
-}
-
-/**
- * 握った手（白いシャツの袖口と黒い袖）。原点を通る縦の棒（半径 r）を握る形。side = 1 で右手。
- * 腕は手首から手前へ伸びる別の部品（userData.arm）。out = 外へ、down = 下へ開く量。瓶を傾けるときは、腕だけ逆に回して向きを保つ
- */
-export function createHand(r: number, side: 1 | -1, out = 0.3, down = 0.35): THREE.Group {
-  const t = 0.0088;
-  const R = r + t * 0.82;
-  const px = side * (R + 0.007);
-  const skin = () => std('hand-skin', { color: '#e2b08c', roughness: 0.62, envMapIntensity: 0.25 });
-  const hand = cached(`bar:hand:${r.toFixed(3)}:${side}`, () => {
-    const b = new GeoBuilder();
-    const nail = std('hand-nail', { color: '#f0cdb6', roughness: 0.4, envMapIntensity: 0.3 });
-    // 手のひらは外側（side の向き）、指は手前を通って反対側へ回り込む
-    const from = side > 0 ? 0.35 : Math.PI - 0.35;
-    for (let k = 0; k < 4; k++) {
-      const y = (1.5 - k) * 0.0182;
-      const rr = R + (k === 3 ? -0.0008 : 0);
-      const th = k === 3 ? t * 0.86 : t;
-      const arc = Math.min(2.7, 0.062 / Math.max(0.012, rr));
-      // 円の一部を、手前（+z）まわりに置く
-      const seg = new THREE.TorusGeometry(rr, th, 10, 22, arc);
-      seg.rotateX(Math.PI / 2);
-      if (side < 0) seg.rotateY(Math.PI + arc);
-      seg.rotateY(-0.35 * side);
-      b.add(skin(), seg, { y });
-      const a = side > 0 ? from + arc : from - arc;
-      b.add(skin(), new THREE.SphereGeometry(th, 10, 8), { x: Math.cos(a) * rr, y, z: Math.sin(a) * rr });
-      b.add(nail, new THREE.SphereGeometry(th * 0.62, 8, 6), { x: Math.cos(a) * (rr + th * 0.55), y, z: Math.sin(a) * (rr + th * 0.55), sy: 0.8 });
-      b.add(skin(), new THREE.SphereGeometry(th * 1.12, 10, 8), { x: Math.cos(from) * rr, y, z: Math.sin(from) * rr });
-    }
-    // 親指（奥を回る）
-    const thumb = new THREE.TorusGeometry(R + 0.001, t * 1.12, 10, 16, Math.min(1.9, 0.05 / Math.max(0.012, R)));
-    thumb.rotateX(-Math.PI / 2);
-    if (side < 0) thumb.scale(-1, 1, 1);
-    b.add(skin(), thumb, { y: 0.021, rz: 0.12 * side });
-    // 手のひら
-    b.add(skin(), new THREE.SphereGeometry(0.036, 18, 14), { x: px, y: -0.004, z: 0.012, sx: 0.5, sy: 1.1, sz: 0.92 });
-    return b.merged();
-  });
-  // 腕: −y の向きへ伸びる形で作り、手前・外・下へ向ける
-  const arm = cached('bar:arm', () => {
-    const b = new GeoBuilder();
-    const cuff = std('hand-cuff', { color: '#f6f3ec', roughness: 0.75, envMapIntensity: 0.3 });
-    const sleeve = std('hand-sleeve', { color: '#120d0b', roughness: 0.95, envMapIntensity: 0.08 });
-    b.add(skin(), new THREE.SphereGeometry(0.0225, 14, 10));
-    b.add(skin(), new THREE.CylinderGeometry(0.0215, 0.0235, 0.05, 16), { y: -0.025 });
-    b.add(cuff, new THREE.CylinderGeometry(0.0275, 0.0285, 0.028, 20), { y: -0.052 });
-    b.add(std('bar-brass', { color: '#c9a24a', metalness: 0.7, roughness: 0.3 }), new THREE.SphereGeometry(0.0042, 10, 8), { x: 0, y: -0.052, z: -0.0285 });
-    b.add(sleeve, new THREE.CylinderGeometry(0.0315, 0.044, 0.4, 20), { y: -0.262 });
-    return b.merged();
-  });
-  const g = new THREE.Group();
-  for (const { geo, mat } of hand) g.add(new THREE.Mesh(geo, mat));
-  const ag = new THREE.Group();
-  const aim = new THREE.Group();
-  for (const { geo, mat } of arm) aim.add(new THREE.Mesh(geo, mat));
-  aim.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), new THREE.Vector3(side * out, -down, 1).normalize());
-  ag.add(aim);
-  ag.position.set(px + side * 0.002, -0.006, 0.036);
-  g.add(ag);
-  g.userData.arm = ag;
   return g;
 }

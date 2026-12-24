@@ -3,7 +3,7 @@
 // 原点はグラスの底の中心。大きさは本物の寸法（m）
 
 import * as THREE from 'three';
-import { barGarnish, decodeLook, type BarLook } from '@jiro/core';
+import { barGarnish, decodeLook, glassLevel, type BarLook } from '@jiro/core';
 import { cached, GeoBuilder } from './common';
 import { texEnv } from './textures';
 
@@ -130,7 +130,7 @@ function liquidMat(l: BarLook, top: boolean): THREE.Material {
   col.getHSL(hsl);
   // ほとんど色のない酒は、水のように透きとおらせる（色の濃さ = いちばん強い色と弱い色の差）
   const chroma = Math.max(col.r, col.g, col.b) - Math.min(col.r, col.g, col.b);
-  if (chroma < 0.2 && hsl.l > 0.6 && cloud < 0.3) return clearish(`liq-clear:${c}:${top ? 1 : 0}`, top ? 0.2 : 0.09, 0.42, { color: c, roughness: 0.06 });
+  if (chroma < 0.2 && hsl.l > 0.6 && cloud < 0.3) return clearish(`liq-clear:${c}:${top ? 1 : 0}`, top ? 0.32 : 0.1, 0.42, { color: c, roughness: 0.06 });
   col.setHSL(hsl.h, Math.min(1, hsl.s * 1.18 + 0.04), hsl.l * (1 - 0.12 * (1 - cloud)));
   const see = Math.min(0.86, 0.42 + Math.max(chroma * 0.75, (0.75 - hsl.l) * 0.75));
   const opacity = see + (1 - see) * Math.min(1, cloud * 1.6);
@@ -159,20 +159,24 @@ function deepen(g: THREE.BufferGeometry, y0: number, y1: number): THREE.BufferGe
   return g;
 }
 
-/** 液の面の高さ。液の量はほぼ容積なので、すぼまった形のグラスでは高さを少し高めに見せる */
+/** 液の量の目もりの細かさ（1 杯分を 40 段。手で注ぐと、少しずつ上がって見える） */
+export const DRINK_LEVELS = 40;
+/** 液の面の高さ。液の量はほぼ容積なので、すぼまった形のグラスでは高さを少し高めに見せる。1〜1.1 は、ふつうの 1 杯の線から縁いっぱいまで */
 export function liquidY(glass: string, fill: number): number {
   const s = shapeOf(glass);
+  if (fill > 1) return s.full + (glassLip(glass).y - 0.0008 - s.full) * Math.min(1, (fill - 1) / 0.1);
   const y0 = s.cup[0]![1];
   return y0 + (s.full - y0) * Math.min(1, Math.max(0, fill)) ** (s.cup[0]![0] < 0.012 ? 0.6 : 1);
 }
 
 /** 液（口から下 fill の所まで） */
-function liquid(l: BarLook, fill: number): THREE.Object3D | null {
+function liquid(l: BarLook, amount: number): THREE.Object3D | null {
   const s = shapeOf(l.glass);
+  const fill = Math.max(1, Math.round(amount * DRINK_LEVELS)) / DRINK_LEVELS;
   const y0 = s.cup[0]![1];
   const y = liquidY(l.glass, fill);
-  if (fill <= 0.01) return null;
-  const key = `${l.glass}:${Math.round(fill * 12)}`;
+  if (amount <= 0.01) return null;
+  const key = `${l.glass}:${Math.round(fill * DRINK_LEVELS)}`;
   const inner = 0.965;
   const body = cached(`drink:liq:${key}`, () => {
     const pts: P[] = [[0, y0 + 0.0005]];
@@ -385,6 +389,11 @@ export function frostGeometry(glass: string): THREE.BufferGeometry {
 }
 
 /** カクテル 1 杯。fill = 残り（0〜1） */
+/** 液の量（0 = 空、1 = 縁）→ グラスの絵の量（1 = ふつうの 1 杯の線、1.1 = 縁いっぱい） */
+export const shownFill = (level: number): number => (level <= 0.9 ? level / 0.9 : 1 + Math.min(1, (level - 0.9) / 0.1) * 0.1);
+/** 作品の絵の量: 入っている ml のとおりに（分からなければ、ふつうの 1 杯） */
+export const mlFill = (l: BarLook, ml?: number): number => (ml === undefined ? 1 : shownFill(glassLevel(l.glass, l.ice, ml)));
+
 export function createDrink(l: BarLook, fill: number): THREE.Group {
   const g = new THREE.Group();
   for (const { geo, mat } of glassMeshes(l.glass)) g.add(new THREE.Mesh(geo, mat));

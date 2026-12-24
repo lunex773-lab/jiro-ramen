@@ -1,12 +1,13 @@
 // 自分で作るカクテルの 3D の場面（docs/BAR_PLAN.md 2 回目 2026-12-24）: バーテンダーの目から見たカウンターの内側。
 // 後ろを向くと酒とグラスの棚、前を向くと黒い石のカウンター、左を向くと客席のコースター。
 // 地下の部屋とは別の場面を、同じ WebGL の画面に描く（pitfall-stage.ts と同じやり方）。
-// 量・拍子・点の計算は知らない。画面（craft-ui.ts）が言うとおりに見せるだけ
+// 量・点の計算は知らない。画面（craft-ui.ts）が言うとおりに見せるだけ。
+// 瓶もシェイカーも、指の動きのとおりに動く（手は描かない。オーナーの決定 2026-12-24）
 
 import * as THREE from 'three';
-import { barLiquid, type BarLook, type BarTech } from '@jiro/core';
-import { bottleGrip, bottleNeck, BLENDER_H, createBlender, createBottle, createHand, createMeasure, createSpoon, createVessel, JIG, VESSEL, type VesselKind } from '../render/models/barware';
-import { createDrink, createGarnish, createShaker, frostGeometry, FROST_ROWS, FROST_SEG, glassLip, glassRim, liquidY, std } from '../render/models/drink';
+import { barLiquid, SERVE, TILT_LIP, TILT_MAX, type BarLook, type BarTech } from '@jiro/core';
+import { bottleNeck, BLENDER_H, createBlender, createBottle, createMeasure, createSpoon, createVessel, JIG, VESSEL, type VesselKind } from '../render/models/barware';
+import { createDrink, createGarnish, createShaker, DRINK_LEVELS, frostGeometry, FROST_ROWS, FROST_SEG, glassLip, glassRim, liquidY, shownFill, std } from '../render/models/drink';
 import { canvasTexture } from '../render/models/textures';
 import type { Grid } from './craft-logic';
 
@@ -39,13 +40,29 @@ export const CELL = { bottle: { h: 0.42, base: 0.092 }, glass: { h: 0.315, base:
 /** 計量グラスと、混ぜる器の置き場所 */
 const JIG_AT = new THREE.Vector3(0.015, 0, 0.02);
 const POT_AT = new THREE.Vector3(-0.115, 0, -0.035);
-/** すべらせる長さ: 力 0〜1 → 手もとからの距離（m） */
-const SLIDE = { from: -0.02, min: 0.18, span: 1.05 } as const;
-export const slideX = (power: number): number => SLIDE.from - SLIDE.min - SLIDE.span * power;
+/** はじく前のグラスの所と、手もとからの距離（m）→ 場面の x */
+const SLIDE_FROM = -0.02;
+export const slideX = (m: number): number => SLIDE_FROM - m;
+/** 傾きの記録の「ここから出る」を 0〜1 で */
+const LIP_K = TILT_LIP / TILT_MAX;
 
+/** こぼれた量（ml）→ たまりの半径（m。厚み 1.5mm） */
+const poolR = (ml: number) => (ml > 0.2 ? Math.min(0.17, 0.0146 * Math.sqrt(ml)) : 0);
 const ease = (k: number) => (k < 0.5 ? 4 * k * k * k : 1 - (-2 * k + 2) ** 3 / 2);
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 const V = new THREE.Vector3();
+
+/** 液の色と濁り（0 = 透きとおる、1 = 牛乳のよう） */
+export interface Liquid {
+  color: string;
+  cloud: number;
+}
+/** ほとんど色のない、澄んだ酒か（グラスの中の液 drink.ts と同じ見分け方） */
+const isClear = (c: THREE.Color, cloud: number): boolean => {
+  const hi = Math.max(c.r, c.g, c.b);
+  const lo = Math.min(c.r, c.g, c.b);
+  return hi - lo < 0.2 && (hi + lo) / 2 > 0.6 && cloud < 0.3;
+};
 
 interface Tween {
   t: number;
@@ -80,7 +97,6 @@ export class CraftStage {
   private jigLevel = 0;
   private bottle: THREE.Group | null = null;
   private bottleId = '';
-  private hand: THREE.Group | null = null;
   private stream: THREE.Mesh;
   private streamOn = 0;
   private splash: THREE.Mesh;
@@ -91,17 +107,18 @@ export class CraftStage {
   // 混ぜる器
   private pot = new THREE.Group();
   private potKind: VesselKind | 'glass' = 'shake';
-  private layers: { mesh: THREE.Mesh; color: THREE.Color; h: number }[] = [];
+  private layers: { mesh: THREE.Mesh; color: THREE.Color; h: number; thin: number }[] = [];
   private potTop: THREE.Mesh;
   private layerK = 0;
   private mixColor = new THREE.Color('#ffffff');
+  private mixThin = 0;
   private shaker = new THREE.Group();
   private frostShaker: THREE.Mesh;
-  private shakeAt = 0;
-  private shakeTo = 0;
+  private shakeAt = new THREE.Vector2();
+  private shakeTo = new THREE.Vector2();
   private spoon = new THREE.Group();
-  private turn = 0;
-  private turnTo = 0;
+  private stirAt = new THREE.Vector2(0.4, 0.3);
+  private stirTo = new THREE.Vector2(0.4, 0.3);
   private blender = createBlender();
   private spin = 0;
   // グラス
@@ -121,6 +138,20 @@ export class CraftStage {
   private carry: THREE.Group | null = null;
   private mark: THREE.Group;
   private markAt = new THREE.Vector3();
+  // 傾けたガラスの器の中の液（水平な面で切って見せる）
+  private potLiq: THREE.Mesh | null = null;
+  private potCut = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
+  private potTilt = 0;
+  private potTiltShown = 0;
+  private potLeft = 1;
+  private potFlow = 0;
+  private lipAngles: number[] = [];
+  // こぼれた酒: 器の外を伝う膜・カウンターのたまり・はねる粒
+  private sheets: Record<'jig' | 'pot' | 'glass', { m: THREE.Mesh; on: number; want: number }>;
+  private pools: Record<'jig' | 'pot', { m: THREE.Mesh; r: number; want: number }>;
+  private sheetTex: THREE.Texture;
+  private beads: { m: THREE.Mesh; v: THREE.Vector3; life: number }[] = [];
+  private beadAt = 0;
   // 提供
   private coaster: THREE.Group;
 
@@ -178,20 +209,11 @@ export class CraftStage {
     this.potTop = new THREE.Mesh(own(new THREE.CircleGeometry(1, 30).rotateX(-Math.PI / 2)), own(new THREE.MeshStandardMaterial({ roughness: 0.14, toneMapped: false })));
     this.potTop.renderOrder = 3;
     this.shaker.add(createShaker());
-    const hr = createHand(0.041, 1, 0.55, 0.75);
-    hr.position.y = 0.022;
-    const hl = createHand(0.038, -1, 0.55, 0.75);
-    hl.position.y = -0.058;
-    this.shaker.add(hr, hl);
     this.frostShaker = new THREE.Mesh(own(new THREE.CylinderGeometry(0.0445, 0.0375, 0.108, 30, 1, true).translate(0, -0.034, 0)), own(new THREE.MeshStandardMaterial({ color: '#eef6fa', roughness: 0.95, transparent: true, opacity: 0, alphaMap: this.frostTex(own), depthWrite: false })));
     this.frostShaker.renderOrder = 5;
     this.shaker.add(this.frostShaker);
     this.scene.add(this.shaker);
-    // バースプーンと、つまむ手
     this.spoon.add(createSpoon());
-    const sh = createHand(0.004, 1, 0.9, 0.3);
-    sh.position.y = -0.012;
-    this.spoon.add(sh);
     this.scene.add(this.spoon, this.blender.base);
 
     // グラスの霜・水滴・冷気
@@ -244,6 +266,74 @@ export class CraftStage {
     );
     this.coaster.visible = false;
     this.scene.add(this.coaster);
+
+    // 器の外を伝う酒と、こぼれたたまり
+    renderer.localClippingEnabled = true;
+    this.sheetTex = own(
+      canvasTexture(128, 128, (c, w, h) => {
+        c.fillStyle = '#000';
+        c.fillRect(0, 0, w, h);
+        let s = 23;
+        const r = () => ((s = (s * 48271) % 2147483647) % 10000) / 10000;
+        for (let i = 0; i < 26; i++) {
+          const x = r() * w;
+          const ww = 3 + r() * 9;
+          const v = Math.round(110 + r() * 145);
+          for (const o of [-w, 0, w]) {
+            const g = c.createLinearGradient(x + o - ww, 0, x + o + ww, 0);
+            g.addColorStop(0, 'rgba(0,0,0,0)');
+            g.addColorStop(0.5, `rgb(${v},${v},${v})`);
+            g.addColorStop(1, 'rgba(0,0,0,0)');
+            c.fillStyle = g;
+            c.fillRect(x + o - ww, 0, ww * 2, h);
+          }
+        }
+        // 流れて見えるように、ところどころ濃さを変える
+        for (let i = 0; i < 40; i++) {
+          c.fillStyle = `rgba(0,0,0,${0.1 + r() * 0.3})`;
+          c.fillRect(r() * w, r() * h, 4 + r() * 16, 3 + r() * 10);
+        }
+      }, { repeat: true, srgb: false }),
+    );
+    const wet = () => own(new THREE.MeshStandardMaterial({ roughness: 0.05, transparent: true, opacity: 0, side: THREE.DoubleSide, alphaMap: this.sheetTex, depthWrite: false, toneMapped: false }));
+    const sheet = (geo: THREE.BufferGeometry) => {
+      const m = new THREE.Mesh(geo, wet());
+      m.renderOrder = 6;
+      m.visible = false;
+      return { m, on: 0, want: 0 };
+    };
+    this.sheets = {
+      jig: sheet(own(new THREE.CylinderGeometry(JIG.r + 0.0034, JIG.r + 0.0052, JIG.top, 28, 1, true).translate(0, JIG.top / 2, 0))),
+      pot: sheet(own(new THREE.BufferGeometry())),
+      glass: sheet(frostGeometry('rocks')),
+    };
+    this.measure.add(this.sheets.jig.m);
+    this.pot.add(this.sheets.pot.m);
+    this.glassAt.add(this.sheets.glass.m);
+    const blob = own(new THREE.CircleGeometry(1, 56).rotateX(-Math.PI / 2));
+    const bp = blob.getAttribute('position');
+    for (let i = 1; i < bp.count; i++) {
+      const a = ((i - 1) / 56) * Math.PI * 2;
+      const k = 1 + 0.12 * Math.sin(a * 3 + 0.6) + 0.07 * Math.sin(a * 5 + 2) + 0.04 * Math.sin(a * 9);
+      bp.setXYZ(i, bp.getX(i) * k, 0, bp.getZ(i) * k * 0.9);
+    }
+    const pool = (y: number) => {
+      const m = new THREE.Mesh(blob, own(new THREE.MeshStandardMaterial({ roughness: 0.04, metalness: 0.05, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false })));
+      m.position.y = y;
+      m.renderOrder = 0;
+      m.visible = false;
+      this.scene.add(m);
+      return { m, r: 0, want: 0 };
+    };
+    this.pools = { jig: pool(0.001), pot: pool(0.0014) };
+    const beadG = own(new THREE.SphereGeometry(0.0026, 8, 6));
+    for (let i = 0; i < 36; i++) {
+      const m = new THREE.Mesh(beadG, this.stream.material);
+      m.visible = false;
+      m.renderOrder = 5;
+      this.scene.add(m);
+      this.beads.push({ m, v: new THREE.Vector3(), life: 0 });
+    }
 
     this.to = this.viewOf('shelf');
     this.show();
@@ -414,11 +504,11 @@ export class CraftStage {
       case 'ice':
         return { yaw: 0, pitch: -0.26, dist: 0.66, cx: 0, cy: lip.y * 0.5, cz: 0, w: 0.26, h: Math.max(0.17, lip.y * 1.45) };
       case 'strain':
-        return { yaw: 0, pitch: -0.24, dist: 0.8, cx: 0.06, cy: (lip.y + 0.2) / 2, cz: 0, w: 0.42, h: lip.y + 0.26 };
+        return { yaw: 0, pitch: -0.24, dist: 0.8, cx: 0.05, cy: (lip.y + 0.17) / 2, cz: 0, w: 0.4, h: lip.y + 0.22 };
       case 'deco':
         return { yaw: 0, pitch: -0.82, dist: 0.5, cx: 0, cy: lip.y, cz: 0, w: lip.r * 5.2, h: lip.r * 3.9 };
       case 'serve':
-        return { yaw: -Math.PI / 2, pitch: -0.36, dist: 1.2, cx: -0.5, cy: 0.04, cz: 0, w: 0.62, h: 0.72 };
+        return { yaw: -Math.PI / 2, pitch: -0.42, dist: 1.25, cx: -0.5, cy: 0.05, cz: 0, w: 0.6, h: 0.72 };
     }
   }
 
@@ -475,6 +565,12 @@ export class CraftStage {
       if (!this.blender.lid.parent) this.pot.add(this.blender.lid);
       this.blender.lid.visible = true;
     } else this.blender.lid.visible = false;
+    // こぼれたたまりは、こぼした所に残る
+    this.pools.jig.m.visible = p === 'pour';
+    this.pools.jig.m.position.set(JIG_AT.x, 0.001, JIG_AT.z);
+    this.pools.pot.m.visible = p !== 'shelf' && p !== 'shake' && p !== 'ice';
+    this.pools.pot.m.position.set(p === 'pour' ? POT_AT.x : 0, 0.0014, p === 'pour' ? POT_AT.z : 0);
+    this.potLiquid(p === 'strain');
   }
 
   // ───────────────────────── 棚 ─────────────────────────
@@ -576,15 +672,29 @@ export class CraftStage {
       this.pot.add(this.potTop);
     }
     this.potTop.visible = false;
+    this.pools.pot.r = this.pools.pot.want = 0;
+    if (this.potKind !== 'glass') {
+      const v = VESSEL[this.potKind];
+      const out = this.potKind === 'blend' ? 0.0565 : this.potKind === 'stir' ? 0.0492 : 0.0452;
+      const low = this.potKind === 'blend' ? 0.046 : this.potKind === 'stir' ? 0.0492 : 0.036;
+      this.sheets.pot.m.geometry.dispose();
+      this.sheets.pot.m.geometry = new THREE.CylinderGeometry(out, low, v.top, 30, 1, true).translate(0, v.top / 2, 0);
+      this.owned.push(this.sheets.pot.m.geometry);
+      this.pot.add(this.sheets.pot.m);
+    }
+    this.potLiq = null;
+    this.lipAngles = [];
     this.show();
   }
 
   /** 使う瓶を奥に並べておく */
   setRow(ids: readonly string[]): void {
     this.row.clear();
+    // 計量グラスの後ろと、傾けた瓶の後ろは空ける（中身・目印の線・出ている口が、ほかの瓶と重ならないように）
+    const at = [-0.12, -0.21, -0.3, -0.39, 0.32, 0.41, 0.5].slice(0, ids.length).sort((a, b) => a - b);
     ids.forEach((id, i) => {
       const b = createBottle(id);
-      b.position.set(-0.24 + i * 0.09 + (ids.length < 5 ? 0.045 * (5 - ids.length) : 0), 0, -0.38);
+      b.position.set(at[i] ?? 0.48, 0, -0.38);
       b.rotation.y = 0.12 * Math.sin(i * 2.1);
       b.name = id;
       this.row.add(b);
@@ -599,16 +709,16 @@ export class CraftStage {
     this.bottleId = id;
     const b = new THREE.Group();
     b.add(createBottle(id, true));
-    const gr = bottleGrip(l.bottle);
-    this.hand = createHand(Math.max(0.02, gr.r), 1, 0.7, 0.55);
-    this.hand.position.y = gr.y;
-    b.add(this.hand);
     this.bottle = b;
     this.scene.add(b);
     this.tilt = this.tiltShown = 0;
     this.bottleIn = 0;
     for (const o of this.row.children) o.visible = o.name !== id;
     const c = new THREE.Color(l.color);
+    this.tint(this.sheets.jig.m, c, l.cloud, 1);
+    this.pools.jig.r = this.pools.jig.want = this.jigOver = 0;
+    this.sheets.jig.want = 0;
+    this.tint(this.pools.jig.m, c, l.cloud);
     for (const m of [this.jigLiquid.material, this.jigTop.material, this.stream.material] as THREE.MeshStandardMaterial[]) {
       m.color.copy(c);
       m.emissive.copy(c);
@@ -619,10 +729,28 @@ export class CraftStage {
     this.show();
   }
 
-  /** 傾き（0〜1）と、入った量（狙いの線を 1 とする） */
-  setPour(tilt: number, level: number): void {
+  /** 傾き（0〜1）と、出る勢い（0〜1）と、入った量（狙いの線を 1 とする）。over = あふれてこぼれた量（ml） */
+  setPour(tilt: number, flow: number, level: number, over: number): void {
     this.tilt = tilt;
+    this.streamOn = flow > 0 ? 0.25 + 0.75 * Math.sqrt(flow) : 0;
     this.setJig(level);
+    const more = over > this.jigOver + 0.05;
+    this.jigOver = over;
+    this.sheets.jig.want = more ? 0.45 + 0.55 * flow : 0;
+    this.pools.jig.want = poolR(over);
+    if (more && flow > 0) this.scatter(0.35 + flow * 0.6, JIG_AT.x, JIG.top, JIG_AT.z, JIG.r, 0.16);
+  }
+  private jigOver = 0;
+
+  /** こぼれた液の色。ほとんど色のない酒は、水のように透きとおらせる */
+  private tint(m: THREE.Mesh, c: THREE.Color, cloud: number, glow = 0.34): void {
+    const x = m.material as THREE.MeshStandardMaterial;
+    const thin = isClear(c, cloud);
+    x.color.copy(c);
+    x.emissive.copy(c);
+    x.emissiveIntensity = glow * (thin ? 0.12 : 0.5);
+    x.opacity = thin ? 0.3 : 0.82;
+    m.userData.thick = thin ? 0.55 : 0.9;
   }
 
   private setJig(level: number): void {
@@ -635,16 +763,23 @@ export class CraftStage {
     this.jigTop.position.y = JIG.y0 + h;
   }
 
-  /** 計量グラスから器へ移す（sec 秒）。layer = 積もる 1 層、after = グラスで作るときの見た目 */
-  dump(layer: { color: string; share: number }, after: { look: BarLook; fill: number } | null, done: () => void): void {
+  /** 計量グラスから器へ移す。layer = 積もる 1 層、after = グラスで作るときの見た目、spill = 器からあふれた量（ml） */
+  dump(layer: Liquid & { share: number }, after: { look: BarLook; fill: number } | null, spill: number, done: () => void): void {
     const from = this.jigLevel;
     const topY = this.potKind === 'glass' ? glassLip(this.glass).y : VESSEL[this.potKind].top;
     const to = V.set(POT_AT.x + 0.062, topY + 0.02, POT_AT.z).clone();
     const fill0 = this.fill;
     let poured = false;
+    const pool0 = this.pools.pot.want;
+    const wet = spill > 0.3 ? (this.potKind === 'glass' ? this.sheets.glass : this.sheets.pot) : null;
+    if (wet) {
+      const c = new THREE.Color(layer.color);
+      this.tint(wet.m, c, layer.cloud, 1);
+      this.tint(this.pools.pot.m, c, layer.cloud);
+    }
     this.tweens.push({
       t: 0,
-      d: 0.95,
+      d: wet ? 1.25 : 0.95,
       f: (k) => {
         const a = ease(clamp01(k / 0.36));
         const z = ease(clamp01((k - 0.74) / 0.26));
@@ -658,11 +793,19 @@ export class CraftStage {
         if (after) this.setDrink(after.look, fill0 + (after.fill - fill0) * p);
         else if (p > 0 && !poured) {
           poured = true;
-          this.addLayer(layer.color, layer.share);
+          this.addLayer(layer);
         }
         if (!after) this.growLayer(p);
+        if (wet) {
+          // 入りきらない分は、縁を越えて外へ
+          const q = clamp01((p - 0.35) / 0.65);
+          wet.want = q > 0 && q < 1 ? 1 : 0;
+          this.pools.pot.want = Math.max(pool0, Math.hypot(pool0, poolR(spill)) * Math.sqrt(q));
+          if (q > 0 && q < 1) this.scatter(0.7, POT_AT.x, topY, POT_AT.z, 0.04, 0.2);
+        }
       },
       done: () => {
+        if (wet) wet.want = 0;
         this.measure.position.copy(JIG_AT);
         this.measure.rotation.z = 0;
         this.setJig(0);
@@ -671,11 +814,11 @@ export class CraftStage {
     });
   }
 
-  private addLayer(color: string, share: number): void {
-    const c = new THREE.Color(color);
-    const m = new THREE.Mesh(this.cylGeo(), new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.3, roughness: 0.25, toneMapped: false, transparent: true, opacity: 0.93 }));
+  private addLayer(l: Liquid & { share: number }): void {
+    const c = new THREE.Color(l.color);
+    const m = new THREE.Mesh(this.cylGeo(), new THREE.MeshStandardMaterial({ color: c, emissive: c, roughness: 0.25, toneMapped: false, transparent: true }));
     m.renderOrder = 2;
-    this.layers.push({ mesh: m, color: c.clone(), h: share });
+    this.layers.push({ mesh: m, color: c.clone(), h: l.share, thin: isClear(c, l.cloud) ? 1 : 0 });
     this.layerK = 0;
     if (this.potKind !== 'shake') this.pot.add(m);
     this.layoutLayers();
@@ -703,6 +846,9 @@ export class CraftStage {
       const m = l.mesh.material as THREE.MeshStandardMaterial;
       m.color.copy(l.color).lerp(this.mixColor, mixed);
       m.emissive.copy(m.color);
+      const thin = l.thin + (this.mixThin - l.thin) * mixed;
+      m.opacity = 0.93 - 0.48 * thin;
+      m.emissiveIntensity = 0.3 - 0.18 * thin;
       y += h;
     });
     const last = this.layers[this.layers.length - 1];
@@ -713,38 +859,95 @@ export class CraftStage {
     const tm = this.potTop.material as THREE.MeshStandardMaterial;
     tm.color.copy((last.mesh.material as THREE.MeshStandardMaterial).color);
     tm.emissive.copy(tm.color);
-    tm.emissiveIntensity = 0.4;
+    tm.emissiveIntensity = 0.1 + (last.mesh.material as THREE.MeshStandardMaterial).emissiveIntensity;
   }
 
-  /** 器の中が減る（1 = 今の量、0 = 空） */
-  private drainPot(k: number): void {
-    for (const l of this.layers) l.mesh.scale.y = Math.max(0.0005, l.mesh.scale.y * (k > 0 ? 1 : 0));
-    this.pot.children.forEach((o) => {
-      if (this.layers.some((l) => l.mesh === o) || o === this.potTop) o.visible = k > 0.35;
-    });
+  /** 傾けるときは、材料の層のかわりに「水平な面で切った液」を見せる */
+  private potLiquid(on: boolean): void {
+    if (this.potKind === 'glass') return;
+    for (const l of this.layers) l.mesh.visible = !on;
+    if (on) this.potTop.visible = false;
+    if (!on) {
+      if (this.potLiq) this.potLiq.visible = false;
+      return;
+    }
+    const v = VESSEL[this.potKind];
+    const topR = v.r + (this.potKind === 'blend' ? (v.top - v.y0) * 0.05 : 0);
+    if (!this.potLiq) {
+      const g = new THREE.LatheGeometry([[0, v.y0], [v.r - 0.002, v.y0], [topR - 0.002, v.top]].map(([r, y]) => new THREE.Vector2(r, y)), 30);
+      const m = new THREE.MeshStandardMaterial({ roughness: 0.2, side: THREE.DoubleSide, toneMapped: false, transparent: true, clippingPlanes: [this.potCut] });
+      this.owned.push(g, m);
+      this.potLiq = new THREE.Mesh(g, m);
+      this.potLiq.renderOrder = 2;
+      this.pot.add(this.potLiq);
+    }
+    const c = (this.potLiq.material as THREE.MeshStandardMaterial).color.copy(this.mixColor);
+    const m = this.potLiq.material as THREE.MeshStandardMaterial;
+    m.emissive.copy(c);
+    m.emissiveIntensity = 0.32 - 0.18 * this.mixThin;
+    m.opacity = 0.96 - 0.42 * this.mixThin;
+    // 残りの量ごとに、縁から出はじめる角度（中の点を傾けて、面の高さを調べる）
+    if (this.lipAngles.length === 0) {
+      const pts: [number, number][] = [];
+      for (let i = 0; i < 260; i++) {
+        const y = v.y0 + ((v.top - v.y0) * (i + 0.5)) / 260;
+        const r = (v.r + ((topR - v.r) * (y - v.y0)) / (v.top - v.y0)) * Math.sqrt((i * 0.754877) % 1);
+        pts.push([Math.cos(i * 2.39996) * r, y]);
+      }
+      this.potPts = pts;
+      for (let f = 0; f <= 20; f++) {
+        let a = 0;
+        while (a < 2.2 && this.surface(a, f / 20) < Math.cos(a) * v.top - Math.sin(a) * topR) a += 0.04;
+        this.lipAngles.push(a);
+      }
+    }
+  }
+  private potPts: [number, number][] = [];
+  /** 器を a だけ傾けたときの、液の面の高さ（器の原点から。f = 縁までいっぱいを 1 とした量） */
+  private surface(a: number, f: number): number {
+    if (this.potPts.length === 0) return 0;
+    const s = Math.sin(a);
+    const c = Math.cos(a);
+    const ys = this.potPts.map(([x, y]) => x * s + y * c).sort((p, q) => p - q);
+    return ys[Math.min(ys.length - 1, Math.floor(f * ys.length))]!;
   }
 
   /** 続きから: もう入っている材料を、動きなしで入れる */
-  setLayers(list: readonly { color: string; share: number }[], mix: string): void {
+  setLayers(list: readonly (Liquid & { share: number })[], mix: Liquid): void {
     for (const l of this.layers) this.pot.remove(l.mesh), (l.mesh.material as THREE.Material).dispose();
     this.layers = [];
     for (const l of list) {
-      this.addLayer(l.color, l.share);
+      this.addLayer(l);
       this.layerK = 1;
     }
     this.setMixColor(mix);
     this.layoutLayers();
   }
-  setMixColor(c: string): void {
-    this.mixColor.set(c);
+  setMixColor(l: Liquid): void {
+    this.mixColor.set(l.color);
+    this.mixThin = isClear(this.mixColor, l.cloud) ? 1 : 0;
   }
 
   // ───────────────────────── 混ぜる ─────────────────────────
 
-  /** 1 回振る・回す。指の動きに合わせて見せるときは drag で位置を渡す */
-  beat(): void {
-    this.shakeTo = this.shakeTo > 0 ? -1 : 1;
-    this.turnTo = Math.max(this.turnTo, Math.round(this.turn / (Math.PI * 2)) * Math.PI * 2) + Math.PI * 2;
+  /** 振る: 指の動いた分（-1〜1）だけ、シェイカーが動く */
+  setShake(x: number, y: number): void {
+    this.shakeTo.set(Math.max(-1, Math.min(1, x)), Math.max(-1, Math.min(1, y)));
+  }
+  /** 回す: 器のまん中から見た指の所（1 = 内側の壁）。スプーンの先がそこへ行く */
+  setStir(x: number, y: number): void {
+    const d = Math.max(1, Math.hypot(x, y));
+    this.stirTo.set(x / d, y / d);
+  }
+  /** 混ぜる器のまん中の、画面の上の位置（CSS の画素） */
+  potScreen(): { x: number; y: number } {
+    const top = this.pose === 'build' ? glassLip(this.glass).y * 0.75 : VESSEL.stir.top * 0.62;
+    return this.project(V.set(0, top, 0));
+  }
+  private project(p: THREE.Vector3): { x: number; y: number } {
+    const el = this.renderer.domElement;
+    const q = p.clone().project(this.camera);
+    return { x: ((q.x + 1) / 2) * el.clientWidth, y: ((1 - q.y) / 2) * el.clientHeight };
   }
   /** 進み具合（0〜1 でちょうどよい）: 霜・色の混ざり方 */
   setMixed(k: number): void {
@@ -762,17 +965,20 @@ export class CraftStage {
   setGlass(id: string): void {
     this.glass = id;
     this.frost.geometry = frostGeometry(id);
+    this.sheets.glass.m.geometry = frostGeometry(id);
     this.drinkKey = '';
   }
-  setDrink(l: BarLook, fill: number): void {
+  /** 中身。level = 液の面の高さ（0 = 空、1 = 縁） */
+  setDrink(l: BarLook, level: number): void {
     this.look = l;
-    this.fill = fill;
+    this.fill = level;
+    const fill = shownFill(level);
     if (l.glass !== this.glass) this.setGlass(l.glass);
-    const key = `${l.glass}|${l.color}|${l.cloud.toFixed(1)}|${l.ice}|${l.fizz ? 1 : 0}|${Math.round(fill * 12)}`;
+    const key = `${l.glass}|${l.color}|${l.cloud.toFixed(1)}|${l.ice}|${l.fizz ? 1 : 0}|${Math.round(fill * DRINK_LEVELS)}`;
     if (key === this.drinkKey) return;
     this.drinkKey = key;
     if (this.drink) this.glassAt.remove(this.drink);
-    this.drink = createDrink({ ...l, garnish: [] }, Math.min(1, fill));
+    this.drink = createDrink({ ...l, garnish: [] }, fill);
     this.glassAt.add(this.drink);
   }
   get glassFill(): number {
@@ -805,50 +1011,74 @@ export class CraftStage {
     this.drops.children.forEach((o, i) => (o.visible = i / 34 < over));
   }
 
-  private straining = false;
-  /** 混ぜた酒をグラスへ注ぐ */
-  strain(l: BarLook, fill: number, done: () => void): void {
-    if (this.potKind === 'glass') {
-      this.setDrink(l, fill);
-      done();
-      return;
-    }
-    this.straining = true;
-    const lip = glassLip(this.glass);
-    const h = VESSEL[this.potKind].top;
+  /** グラスへ注ぎ移す用意（色と、器の中の量） */
+  startStrain(l: Liquid, share: number): void {
     const c = new THREE.Color(l.color);
     const sm = this.stream.material as THREE.MeshStandardMaterial;
     sm.color.copy(c);
     sm.emissive.copy(c);
+    sm.emissiveIntensity = 0.3;
     sm.opacity = 0.92;
-    this.tweens.push({
-      t: 0,
-      d: 1.7,
-      f: (k) => {
-        const a = ease(clamp01(k / 0.3));
-        const z = ease(clamp01((k - 0.82) / 0.18));
-        const ang = 1.85 * ease(clamp01((k - 0.14) / 0.24)) * (1 - z);
-        // 器の口の左の縁を、グラスのまん中の上に
-        const r = 0.043;
-        const tx = 0.004;
-        const ty = lip.y + 0.05;
-        this.pot.position.set(tx + Math.cos(ang) * r + Math.sin(ang) * h + (1 - a + z) * 0.24, ty + Math.sin(ang) * r - Math.cos(ang) * h + 0.02 * (1 - a), 0);
-        this.pot.rotation.z = ang;
-        const p = clamp01((k - 0.36) / 0.44);
-        this.setDrink(l, fill * p);
-        this.drainPot(1 - p);
-        this.streamOn = p > 0 && p < 1 ? 0.9 : 0;
-        this.streamFrom.set(tx, ty, 0);
-        this.streamTo = liquidY(this.glass, fill * p);
-      },
-      done: () => {
-        this.straining = false;
-        this.streamOn = 0;
-        this.pot.rotation.z = 0;
-        this.pot.visible = false;
-        done();
-      },
-    });
+    this.tint(this.sheets.glass.m, c, l.cloud, 1);
+    this.tint(this.pools.pot.m, c, l.cloud);
+    this.pools.pot.r = this.pools.pot.want = 0;
+    this.potShare = share;
+    this.potLeft = 1;
+    this.potTilt = this.potTiltShown = this.potFlow = this.strainOver = 0;
+  }
+  private potShare = 0.3;
+  private strainOver = 0;
+  /** 注ぎ移す: 傾き（0〜1）・出る勢い（0〜1）・器に残った割合・グラスの中身・こぼれた量（ml）・あふれているか・勢いで飛んでいるか */
+  setStrain(s: { tilt: number; flow: number; left: number; look: BarLook; level: number; spill: number; over: boolean; wild: boolean }): void {
+    this.potTilt = s.tilt;
+    this.potLeft = s.left;
+    this.potFlow = s.left > 0 ? s.flow : 0;
+    this.setDrink(s.look, s.level);
+    const lip = glassLip(this.glass);
+    const more = s.spill > this.strainOver + 0.02;
+    this.strainOver = s.spill;
+    this.sheets.glass.want = more && s.over ? 0.5 + 0.5 * s.flow : 0;
+    this.pools.pot.want = poolR(s.spill);
+    if (more) this.scatter(s.wild ? 1.3 : 0.6, 0, lip.y, 0, lip.r, s.wild ? 0.5 : 0.2);
+  }
+  /** こぼしたたまりを、そのまま見せる（続きから） */
+  setPool(ml: number, l: Liquid): void {
+    this.tint(this.pools.pot.m, new THREE.Color(l.color), l.cloud);
+    this.pools.pot.r = this.pools.pot.want = poolR(ml);
+  }
+
+  /** 縁からはねる粒 */
+  private scatter(rate: number, x: number, y: number, z: number, r: number, speed: number): void {
+    if (Math.random() > rate * 0.5) return;
+    const b = this.beads[this.beadAt++ % this.beads.length]!;
+    const a = Math.random() * Math.PI * 2;
+    b.m.position.set(x + Math.cos(a) * r, y + 0.002, z + Math.sin(a) * r);
+    b.v.set(Math.cos(a) * speed * (0.4 + Math.random()), speed * (0.5 + Math.random() * 1.4), Math.sin(a) * speed * (0.4 + Math.random()));
+    b.life = 1.2;
+    b.m.scale.setScalar(0.5 + Math.random() * 0.9);
+    b.m.visible = true;
+  }
+  private updateSpill(dt: number): void {
+    this.sheetTex.offset.y = (this.sheetTex.offset.y + dt * 1.4) % 1;
+    for (const s of Object.values(this.sheets)) {
+      s.on += (s.want - s.on) * Math.min(1, dt * (s.want > s.on ? 14 : 3));
+      s.m.visible = s.on > 0.02;
+      (s.m.material as THREE.MeshStandardMaterial).opacity = Math.min(1, s.on) * ((s.m.userData.thick as number | undefined) ?? 0.9);
+    }
+    for (const p of Object.values(this.pools)) {
+      p.r += (p.want - p.r) * Math.min(1, dt * 3);
+      p.m.scale.setScalar(Math.max(0.0001, p.r));
+    }
+    for (const b of this.beads) {
+      if (b.life <= 0) continue;
+      b.life -= dt;
+      b.v.y -= 9.8 * dt * 0.6;
+      b.m.position.addScaledVector(b.v, dt);
+      if (b.m.position.y < 0.002 || b.life <= 0) {
+        b.life = 0;
+        b.m.visible = false;
+      }
+    }
   }
 
   // ───────────────────────── 飾り ─────────────────────────
@@ -887,9 +1117,7 @@ export class CraftStage {
   }
   /** 目印の、画面の上の位置（CSS の画素）。試験と、指の案内に使う */
   markScreen(): { x: number; y: number } {
-    const el = this.renderer.domElement;
-    const p = this.markAt.clone().add(this.glassAt.position).project(this.camera);
-    return { x: ((p.x + 1) / 2) * el.clientWidth, y: ((1 - p.y) / 2) * el.clientHeight };
+    return this.project(this.markAt.clone().add(this.glassAt.position));
   }
   /** 今の所に置く */
   dropCarry(): void {
@@ -925,18 +1153,19 @@ export class CraftStage {
   setCoaster(target: number): void {
     this.coaster.position.set(slideX(target), 0, 0);
   }
-  /** 押している間、グラスを少し引く */
-  setPull(power: number): void {
-    if (this.pose === 'serve') this.glassAt.position.x = SLIDE.from + 0.09 * power;
+  /** 指で押している間のグラスの所（手もとからの m） */
+  setPush(m: number): void {
+    if (this.pose === 'serve') this.glassAt.position.x = slideX(m);
   }
-  slide(power: number, done: () => void): void {
+  /** はじいた: 初めの速さから、だんだん遅くなって stop（m）で止まる */
+  slide(stop: number, done: () => void): void {
     const from = this.glassAt.position.x;
-    const to = slideX(power);
+    const to = slideX(stop);
     this.tweens.push({
       t: 0,
-      d: 0.75 + power * 0.65,
+      d: SERVE.glide * 2,
       f: (k) => {
-        this.glassAt.position.x = from + (to - from) * (1 - (1 - k) ** 2.6);
+        this.glassAt.position.x = from + (to - from) * (1 - (1 - k) ** 2);
         this.glassAt.rotation.z = Math.sin(k * 24) * 0.035 * (1 - k);
         this.glassAt.rotation.y = k * 0.5;
       },
@@ -974,8 +1203,10 @@ export class CraftStage {
       o.scale.setScalar(1 + k * 0.07);
     }
     if (this.pose === 'pour') this.updateBottle(dt);
-    else if (!this.straining) this.streamOn = 0;
+    else if (this.pose === 'strain') this.updatePot(dt);
+    else this.streamOn = 0;
     this.updateStream();
+    this.updateSpill(dt);
     this.updateMix(dt);
     this.updateMist(dt);
     if (this.mark.visible) {
@@ -988,25 +1219,61 @@ export class CraftStage {
     const l = barLiquid(this.bottleId);
     if (!this.bottle || !l) return;
     this.bottleIn = Math.min(1, this.bottleIn + dt / 0.45);
-    this.tiltShown += (this.tilt - this.tiltShown) * Math.min(1, dt * 22);
+    this.tiltShown += (this.tilt - this.tiltShown) * Math.min(1, dt * 26);
     const neck = bottleNeck(l.bottle);
     // 口の広い物（缶・ピッチャー）は、浅い傾きで出る
     const wide = l.bottle === 'can' || l.bottle === 'jug' || l.bottle === 'egg' || l.bottle === 'carton';
-    const a = (wide ? 0.62 : 0.95) + (wide ? 0.95 : 0.86) * this.tiltShown;
+    const t = this.tiltShown;
+    const a0 = wide ? 0.72 : 1.02;
+    const near = clamp01(t / LIP_K);
+    const a = t < LIP_K ? 0.06 + (a0 - 0.06) * near : a0 + (wide ? 0.9 : 0.85) * ((t - LIP_K) / (1 - LIP_K));
     const inK = ease(this.bottleIn);
-    // 口（傾けた側の縁）が、計量グラスのまん中の上に来るように
+    // 口（傾けた側の縁）が、計量グラスのまん中の上に来るように。立てている間は、右に立てて持っている
     const tipX = JIG_AT.x + 0.004;
-    const tipY = JIG.top + 0.034 + (1 - this.tiltShown) * 0.012;
+    const tipY = JIG.top + 0.03 + (1 - t) * 0.012;
     const lx = -neck.r;
     const x = tipX - (Math.cos(a) * lx - Math.sin(a) * neck.y);
     const y = tipY - (Math.sin(a) * lx + Math.cos(a) * neck.y);
+    const k = ease(near);
+    const px = 0.135 + (x - 0.135) * k;
+    // 底の角がカウンターにめり込まない高さ
+    const py = Math.max(0.012 + (y - 0.012) * k, Math.sin(a) * 0.036 + 0.002);
     this.bottle.rotation.z = a;
-    // 腕は、瓶を傾けても手前の右下から伸びたまま
-    if (this.hand) (this.hand.userData.arm as THREE.Group).rotation.z = -a;
-    this.bottle.position.set(x + (1 - inK) * 0.3, y + (1 - inK) * 0.02 + Math.sin(this.t * 1.7) * 0.0008, JIG_AT.z);
-    this.streamOn = this.tiltShown > 0.04 ? Math.sqrt(this.tiltShown) : 0;
-    this.streamFrom.set(tipX, tipY, JIG_AT.z);
+    this.bottle.position.set(px + (1 - inK) * 0.3, py + (1 - inK) * 0.02 + Math.sin(this.t * 1.7) * 0.0006, JIG_AT.z);
+    this.streamFrom.set(px + Math.cos(a) * lx - Math.sin(a) * neck.y, py + Math.sin(a) * lx + Math.cos(a) * neck.y, JIG_AT.z);
     this.streamTo = JIG.y0 + Math.min(JIG.top - JIG.y0, (JIG.line - JIG.y0) * this.jigLevel);
+  }
+
+  /** 注ぎ移す: 器の口の縁を、グラスのまん中の上に保ったまま傾ける */
+  private updatePot(dt: number): void {
+    if (this.potKind === 'glass') return;
+    this.potTiltShown += (this.potTilt - this.potTiltShown) * Math.min(1, dt * 26);
+    const v = VESSEL[this.potKind];
+    const lip = glassLip(this.glass);
+    const r = v.r + (this.potKind === 'blend' ? 0.0075 : 0.004);
+    const t = this.potTiltShown;
+    const f = clamp01(this.potShare * this.potLeft);
+    const q = f * 20;
+    const i = Math.min(19, Math.floor(q));
+    // ここまで傾けると、縁から出る（残りが少ないほど、深く傾ける）
+    const a0 = this.lipAngles.length > 0 ? this.lipAngles[i]! + (this.lipAngles[i + 1]! - this.lipAngles[i]!) * (q - i) : 1.2;
+    const near = clamp01(t / LIP_K);
+    const a = t < LIP_K ? a0 * near : a0 + Math.max(0.1, 2.35 - a0) * 0.62 * ((t - LIP_K) / (1 - LIP_K));
+    const k = ease(near);
+    const tx = 0.004 + (lip.r + 0.016 - 0.004) * (1 - k);
+    const ty = Math.max(lip.y + 0.045, v.top + 0.004);
+    const x = tx + Math.cos(a) * r + Math.sin(a) * v.top;
+    const y = ty + Math.sin(a) * r - Math.cos(a) * v.top;
+    this.pot.position.set(x, y, 0);
+    this.pot.rotation.z = a;
+    const lipY = y - Math.sin(a) * r + Math.cos(a) * v.top;
+    const flowing = this.potFlow > 0;
+    const top = flowing ? lipY - 0.0005 : Math.min(lipY - 0.001, y + this.surface(a, f));
+    this.potCut.constant = top;
+    if (this.potLiq) this.potLiq.visible = this.potLeft > 0.004;
+    this.streamOn = flowing ? 0.3 + 0.8 * Math.sqrt(this.potFlow) : 0;
+    this.streamFrom.set(tx, lipY, 0);
+    this.streamTo = Math.max(liquidY(this.glass, shownFill(this.fill)), 0.001);
   }
 
   private updateStream(): void {
@@ -1038,20 +1305,21 @@ export class CraftStage {
 
   private updateMix(dt: number): void {
     if (this.pose === 'shake') {
-      this.shakeAt += (this.shakeTo - this.shakeAt) * Math.min(1, dt * 17);
-      const k = this.shakeAt;
-      this.shaker.position.set(0.012 * k, 0.175 + 0.052 * k, 0.03 * k);
-      this.shaker.rotation.set(0.24 * k + 0.12, 0, -0.38 - 0.16 * k);
+      this.shakeAt.lerp(this.shakeTo, Math.min(1, dt * 30));
+      const { x, y } = this.shakeAt;
+      this.shaker.position.set(0.085 * x, 0.17 - 0.085 * y, 0.02 - 0.02 * y);
+      this.shaker.rotation.set(0.12 - 0.3 * y, 0, -0.36 - 0.3 * x);
     } else if (this.pose === 'stir' || this.pose === 'build') {
-      this.turn += (this.turnTo - this.turn) * Math.min(1, dt * 7);
-      const inner = this.pose === 'stir' ? VESSEL.stir.r - 0.014 : glassLip(this.glass).r * 0.42;
-      const topY = this.pose === 'stir' ? VESSEL.stir.top : glassLip(this.glass).y;
-      const bottom = this.pose === 'stir' ? VESSEL.stir.y0 + 0.012 : Math.max(0.03, glassLip(this.glass).y * 0.32);
-      const a = this.turn;
-      // 柄の上は手もとに置き、先だけが底で円を描く（ビルドは、そっと持ち上げる）
-      const lift = this.pose === 'build' ? (0.5 - 0.5 * Math.cos(a)) * topY * 0.32 : 0;
-      const tip = V.set(Math.cos(a) * inner, bottom + lift, Math.sin(a) * inner * 0.9);
-      const dir = new THREE.Vector3(0.03 + Math.cos(a) * 0.006, topY + 0.12, 0.012).sub(tip).normalize();
+      this.stirAt.lerp(this.stirTo, Math.min(1, dt * 26));
+      const stir = this.pose === 'stir';
+      const lip = glassLip(this.glass);
+      const inner = stir ? VESSEL.stir.r - 0.013 : lip.r * 0.5;
+      const topY = stir ? VESSEL.stir.top : lip.y;
+      const bottom = stir ? VESSEL.stir.y0 + 0.012 : Math.max(0.03, lip.y * 0.36);
+      const { x, y } = this.stirAt;
+      // 柄の上は少しだけ動き、先が器の中で円を描く
+      const tip = V.set(x * inner, bottom, y * inner * 0.92);
+      const dir = new THREE.Vector3(0.028 + x * 0.012, topY + 0.13, 0.014 + y * 0.012).sub(tip).normalize();
       this.spoon.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
       this.spoon.position.copy(tip).addScaledVector(dir, 0.252);
     } else if (this.pose === 'blend') {

@@ -4,8 +4,9 @@
 //   3. インベントリ・おすすめ・展示・順位・くわしい画面も同じく崩れない
 // 市場につないで通す試験は market.spec.ts「地下のバー（2回目）」と、サーバーの bar-craft.test.ts
 import type { Page } from '@playwright/test';
-import { arrangeShow, BAR_CLASSICS, BAR_LIQUIDS, craftOrder, craftRecord, makeWork, nextStage, perfectRecord, workFor, type BarAnswer, type BarTech, type BarWork, type CraftStep } from '@jiro/core';
+import { arrangeShow, BAR_CLASSICS, BAR_LIQUIDS, craftOrder, craftRecord, makeWork, nextStage, perfectRecord, serveFor, tiltForMl, workFor, type BarAnswer, type BarTech, type BarWork, type CraftStep } from '@jiro/core';
 import { expect, test } from './fixtures';
+import { flick, lift, mix, pour, tilt } from './craft-hands';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const LONG = 'とても長い名前のラーメン株式会社大宮店';
@@ -20,12 +21,13 @@ function steps(tech: BarTech): CraftStep[] {
   const r = perfectRecord({ parts: long.map((l, i) => [l.id, 10 + i]), tech, ice: 'crushed', glass: 'hurricane', garnish: ['orangeslice', 'cinnamon', 'saltrim'] }, 4242);
   const all: Record<string, CraftStep> = {
     mat: { s: 'mat', tech, parts: r.parts },
-    pour: { s: 'pour', h: r.holds },
-    mix: { s: 'mix', b: r.beats },
+    pour: { s: 'pour', h: r.tilts },
+    mix: { s: 'mix', b: r.beats, a: r.sizes },
     glass: { s: 'glass', glass: r.glass },
     ice: { s: 'ice', ice: r.ice, chill: r.chill },
     deco: { s: 'deco', g: r.deco },
-    serve: { s: 'serve', hold: r.serve },
+    strain: { s: 'strain', h: r.strain },
+    serve: { s: 'serve', p: r.serve },
   };
   return craftOrder(tech, r.parts).map((s) => all[s]!);
 }
@@ -63,10 +65,10 @@ async function craft(page: Page, done: CraftStep[], work?: { work: BarWork; tip:
         new CraftStage(w.__r),
         { seed: 4242, steps: done, left: 45_000 },
         {
-          send: async () => ({ ok: true, ...(work ? { bar: { ...work, best: ['week', 'month', 'all'] } } : {}) }),
+          send: async (st: any) => ((w.__sent ??= []).push(st), { ok: true, ...(work ? { bar: { ...work, best: ['week', 'month', 'all'] } } : {}) }),
           quit: async () => ({ ok: true }),
           taste: async () => ({ ok: true }),
-          photo: (l: string, n: number) => P.drinkPortrait(w.__r, l, n),
+          photo: (l: string, n: number, ml?: number) => P.drinkPortrait(w.__r, l, n, ml),
           garnish: (id: string, n: number) => P.garnishPortrait(w.__r, id, n),
           sfx() {},
           root: document.querySelector('.app'),
@@ -103,7 +105,7 @@ async function works(page: Page, kind: string, ans: Record<string, BarAnswer>, f
       const pane = new WorksPane(kind, {
         root: document.querySelector('.app'),
         ask: async (v: string) => (ans as any)[v],
-        photo: (l: string, n: number) => P.drinkPortrait(w.__r, l, n),
+        photo: (l: string, n: number, ml?: number) => P.drinkPortrait(w.__r, l, n, ml),
         tick() {},
         drop: async () => ({ ok: true }),
         ...(first ? { first } : {}),
@@ -146,7 +148,7 @@ function problems(page: Page, root: string): Promise<string[]> {
     const own = (e: Element) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim() !== '');
     const sticky = root.querySelector('.wk-acts');
     const els = [...root.querySelectorAll<HTMLElement>('*')]
-      .filter((e) => (own(e) || e.matches('button, .craft-gauge, .craft-ring')) && getComputedStyle(e).visibility !== 'hidden')
+      .filter((e) => (own(e) || e.matches('button, .craft-gauge')) && getComputedStyle(e).visibility !== 'hidden')
       .map((e) => ({ e, r: seen(e) }))
       .filter(({ r }) => r.r - r.l > 1 && r.b - r.t > 1);
     const name = (e: Element) => `${e.className || e.tagName}:${(e.textContent ?? '').slice(0, 14)}`;
@@ -189,7 +191,7 @@ test('自分で作る: 全工程の画面（材料 7 つ・長い名前）と出
       const at = nextStage(done)!;
       await craft(page, done);
       await expect(el).toHaveAttribute('data-craft', at);
-      await expect(el.locator('[data-craft-panel] button').first()).toBeVisible();
+      await expect(el.locator('[data-craft-panel] .craft-h')).toBeVisible();
       await check(`${tech}-${at}`);
     }
   }
@@ -198,13 +200,7 @@ test('自分で作る: 全工程の画面（材料 7 つ・長い名前）と出
   const rec = craftRecord({ seed: 4242, steps: all }, 30)!;
   const made = makeWork('w1', LONG, rec, Date.now());
   await craft(page, all.slice(0, -1), { work: workFor(made.work, true), tip: made.tip });
-  const push = el.locator('[data-craft-hold="serve"]');
-  await expect(push).toBeEnabled();
-  const b = (await push.boundingBox())!;
-  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
-  await page.mouse.down();
-  await page.waitForTimeout(500);
-  await page.mouse.up();
+  await flick(el);
   await expect(el.locator('[data-craft-result]')).toBeVisible();
   await expect(el.locator('[data-craft-score]')).toHaveText(made.work.s.toFixed(2));
   await expect(el.locator('[data-craft-end="taste"]')).toBeVisible();
@@ -212,10 +208,93 @@ test('自分で作る: 全工程の画面（材料 7 つ・長い名前）と出
   await check('result');
 });
 
+test('自分の手で作る: 傾けて注ぐ・振る・回す・注ぎ移すのどれも指のとおりに動き、入りきらない分はあふれる', async ({ page }) => {
+  test.setTimeout(240_000);
+  await open(page);
+  const el = page.locator('[data-craft]');
+  const sent = () => page.evaluate(() => (window as any).__sent as CraftStep[]);
+  const next = el.locator('[data-craft-go="next"]');
+  const mat = (tech: BarTech, parts: [string, number][]): CraftStep => ({ s: 'mat', tech, parts });
+  // 1. 注ぐ: 傾けたまま待つと計量グラスからあふれ、こぼれた分は入らない
+  await craft(page, [mat('shake', [['gin', 45], ['lime', 15]])]);
+  await page.waitForTimeout(400);
+  await shot(page, 'hand-1-pour-before');
+  await pour(el, 0.2, 450);
+  await expect(el.locator('[data-craft-now]')).toContainText('もう一度傾けて');
+  await tilt(el, 0.36);
+  await page.waitForTimeout(350);
+  await shot(page, 'hand-2-pour');
+  await expect(el.locator('[data-craft-now]')).toContainText('こぼれました', { timeout: 20_000 });
+  await page.waitForTimeout(500);
+  await shot(page, 'hand-3-pour-over');
+  await expect(next).toBeDisabled();
+  await lift(el);
+  await expect(next).toBeEnabled();
+  await next.click();
+  await expect(el.locator('.craft-row.now')).toHaveAttribute('data-craft-part', 'lime', { timeout: 20_000 });
+  await expect(el.locator('[data-craft-part="gin"]')).toContainText('こぼれた');
+  // 計量グラスに入るのは、決めた量の 1.55 倍まで
+  expect(parseFloat((await el.locator('[data-craft-part="gin"] > b').textContent())!)).toBeCloseTo(45 * 1.55, 0);
+  await pour(el, 0.3, 500);
+  await next.click();
+  // 2. 振る
+  await expect(el).toHaveAttribute('data-craft', 'mix', { timeout: 20_000 });
+  await page.waitForTimeout(900);
+  await shot(page, 'hand-4-shake-before');
+  await mix(el, 'swing', 2.2);
+  await shot(page, 'hand-5-shake');
+  await expect(el.locator('[data-craft-feel]')).toHaveText(/./);
+  await mix(el, 'swing');
+  await expect(el).toHaveAttribute('data-craft', 'glass', { timeout: 20_000 });
+  const m = (await sent()).find((x) => x.s === 'mix')!;
+  expect(m.s === 'mix' && m.b.length).toBeGreaterThan(15);
+  expect(m.s === 'mix' && m.a.length).toBe(m.s === 'mix' && m.b.length);
+  // 3. 小さなグラスに、入りきらない量を注ぎ移す: あふれる
+  await craft(page, [mat('stir', [['gin', 120], ['dryverm', 60]]), { s: 'pour', h: [tiltForMl(4242, 0, 120), tiltForMl(4242, 1, 60)] }]);
+  await page.waitForTimeout(600);
+  await mix(el, 'turn', 2.4);
+  await shot(page, 'hand-6-stir');
+  await mix(el, 'turn');
+  await expect(el).toHaveAttribute('data-craft', 'glass', { timeout: 20_000 });
+  await el.locator('[data-craft-glass="martini"]').click();
+  await expect(el.locator('[data-craft-panel]')).toContainText('あふれてしまいます');
+  await next.click();
+  await expect(el).toHaveAttribute('data-craft', 'ice', { timeout: 20_000 });
+  await el.locator('[data-craft-ice="cube"]').click();
+  await expect(el.locator('[data-craft-room]')).toContainText('あふれます');
+  await page.waitForTimeout(500);
+  await shot(page, 'hand-7-ice');
+  await next.click();
+  await expect(el).toHaveAttribute('data-craft', 'strain', { timeout: 20_000 });
+  await page.waitForTimeout(900);
+  await shot(page, 'hand-8-strain-before');
+  await tilt(el, 0.36, 500);
+  await page.waitForTimeout(500);
+  await shot(page, 'hand-9-strain');
+  await expect(el.locator('[data-craft-in]')).toContainText('こぼれた', { timeout: 20_000 });
+  await page.waitForTimeout(700);
+  await shot(page, 'hand-10-strain-over');
+  await expect(el.locator('[data-craft-pot]')).toHaveText('0ml', { timeout: 30_000 });
+  await lift(el);
+  // 空になって立てたら、ひとりでに次へ
+  await expect(el).toHaveAttribute('data-craft', 'deco', { timeout: 20_000 });
+  await page.waitForTimeout(1200);
+  await shot(page, 'hand-11-deco');
+  // 4. はじいて出す: 速さのとおりにすべる
+  await craft(page, steps('build').slice(0, -1));
+  await expect(el).toHaveAttribute('data-craft', 'serve');
+  await page.waitForTimeout(900);
+  await shot(page, 'hand-12-serve-before');
+  await flick(el);
+  await page.waitForTimeout(500);
+  await shot(page, 'hand-13-serve');
+  await expect.poll(async () => (await sent()).some((x) => x.s === 'serve' && x.p.length >= 4)).toBe(true);
+});
+
 test('作品の画面: インベントリ・おすすめ・展示・順位・くわしい画面で、文字・ボタンが重ならない', async ({ page }) => {
   test.setTimeout(150_000);
   await open(page);
-  const list = BAR_CLASSICS.slice(0, 14).map((c, i) => ({ ...makeWork(`w${i}`, i % 2 ? LONG : 'ライバル亭', { ...perfectRecord(c, 50 + i), serve: 150 + i * 70 }, Date.now() - i * 40 * 86_400_000).work, st: [4 * (99_000 + i), 99_000 + i] as [number, number], or: 12_345 }));
+  const list = BAR_CLASSICS.slice(0, 14).map((c, i) => ({ ...makeWork(`w${i}`, i % 2 ? LONG : 'ライバル亭', { ...perfectRecord(c, 50 + i), serve: serveFor(0.4 + i * 0.06) }, Date.now() - i * 40 * 86_400_000).work, st: [4 * (99_000 + i), 99_000 + i] as [number, number], or: 12_345 }));
   const other = list.map((w) => workFor(w, false));
   const row = (rank: number, by: string, me = false) => ({ rank, by, ...(me ? { me: true as const } : {}), v: 123_456, made: 98_765, top: 99.87 });
   const board = (v: 'all' | 'week' | 'month'): BarAnswer => ({ v, rows: other.map((w, i) => ({ rank: i + 1, w })), mine: { rank: 123_456, w: workFor(list[1]!, true) } });

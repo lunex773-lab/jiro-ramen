@@ -18,11 +18,8 @@ export const BAR = {
   limit: 90,
   /** 体に残る量の上限（g。30 分） */
   maxLevel: 240,
-  /** 倒れる時間（秒）。限界を超えた量で 30〜90 秒（オーナーの決定） */
-  downMinSec: 30,
-  downMaxSec: 90,
-  /** 限界をこれだけ超えると、いちばん長く倒れる（g） */
-  downSpan: 40,
+  /** 倒れる時間（秒）。飲んだ量にかかわらず 30 秒（オーナーの決定。2026-12-24 の改良。前は 30〜90 秒） */
+  downSec: 30,
   /** VIP のラウンジのシャンパン: 1 口の量（g）と、飲み終えてから次のグラスが来るまで（ms） */
   champSip: 3,
   champRefillMs: 90_000,
@@ -215,19 +212,13 @@ export function drunkStage(level: number): DrunkStage {
 
 export const isDown = (s: DrunkState | null | undefined, now: number): boolean => !!s && s.downUntil > now;
 
-/** 倒れる時間（ms）。限界を超えた量で 30〜90 秒 */
-export function downMs(level: number): number {
-  const over = Math.min(1, Math.max(0, level - BAR.limit) / BAR.downSpan);
-  return Math.round((BAR.downMinSec + (BAR.downMaxSec - BAR.downMinSec) * over) * 1000);
-}
-
 /** 飲む: 残っている量に足す。限界を超えたら倒れる（fell = この口で倒れた） */
 export function drink(s: DrunkState | null | undefined, grams: number, now: number): DrunkState & { fell: boolean } {
   const level = Math.min(BAR.maxLevel, drunkLevel(s, now) + Math.max(0, grams));
   const fell = grams > 0 && level > BAR.limit && !isDown(s, now);
   return {
     soberAt: level > 0 ? now + Math.round((level / BAR.gramsPerMin) * 60_000) : 0,
-    downUntil: fell ? now + downMs(level) : isDown(s, now) ? s!.downUntil : 0,
+    downUntil: fell ? now + BAR.downSec * 1000 : isDown(s, now) ? s!.downUntil : 0,
     fell,
   };
 }

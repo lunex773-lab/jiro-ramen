@@ -14,15 +14,15 @@ type Res = Extract<UgServerMsg, { t: 'res' }>;
 export interface BarUiOps {
   send(op: BarOp): Promise<Res>;
   money(): number;
-  /** 体に残っている量（g）と、しらふに戻るまでの秒数 */
-  drunk(): { level: number; soberSec: number };
+  /** 体に残っている量（g） */
+  drunk(): number;
   /** 手に持っているグラスの残りの口数（持っていなければ 0） */
   holding(): number;
   /** バーテンダーが作り始めた（sec 秒かけて）・グラスを出した */
   onMix(sec: number): void;
   onServe(d: BarDrink): void;
   /** 写真（作れなければ null） */
-  photo(look: string, w: number): HTMLCanvasElement | null;
+  photo(look: string, w: number, ml?: number): HTMLCanvasElement | null;
   root: HTMLElement;
   ask(v: BarAsk): Promise<BarAnswer | null>;
   /** 制作が始まった（画面を閉じて、制作の画面を開く） */
@@ -43,13 +43,6 @@ const GREET: Record<'sober' | 'tipsy' | 'drunk' | 'wasted', readonly string[]> =
   drunk: ['少し、頬が赤くなっていらっしゃいますね。ゆっくりまいりましょう。', '足もとにお気をつけて。……まだお飲みになりますか。'],
   wasted: ['お客様、そろそろお休みになったほうが……。それでも、とおっしゃるなら。', 'これ以上は、床でお休みいただくことになりますが……よろしいのですね。'],
 };
-
-/** 「2分05秒」 */
-export function minSec(sec: number): string {
-  const s = Math.max(0, Math.ceil(sec));
-  const m = Math.floor(s / 60);
-  return m > 0 ? `${m}分${String(s % 60).padStart(2, '0')}秒` : `${s}秒`;
-}
 
 export class BarUi {
   readonly el: HTMLElement;
@@ -97,17 +90,17 @@ export class BarUi {
     this.onClose();
   }
 
-  /** 酔い具合（限界までの目もり） */
+  /** 酔い具合（限界までの目もり。しらふに戻るまでの時間は出さない。オーナーの決定 2026-12-24） */
   private renderGauge(): void {
     this.moneyEl.textContent = `所持金 ${yenStr(this.o.money())}`;
-    const { level, soberSec } = this.o.drunk();
+    const level = this.o.drunk();
     const st = drunkStage(level);
     this.gauge.dataset.stage = st;
     const pct = Math.min(100, (level / BAR.limit) * 100);
     replace(this.gauge, [
       h('span', { class: 'bar-gauge-name' }, `${DRUNK_STAGE[st].icon} ${DRUNK_STAGE[st].name}`),
       h('span', { class: 'bar-gauge-bar', role: 'img', 'aria-label': `酔い ${Math.round(pct)}%` }, h('i', { style: `width:${pct.toFixed(1)}%` })),
-      h('small', null, soberSec > 0 ? `しらふまで ${minSec(soberSec)}` : '右の端を超えると倒れます'),
+      h('small', null, '右の端を超えると倒れます'),
     ]);
   }
 
@@ -137,7 +130,7 @@ export class BarUi {
 
   /** 話しかけたとき: 6 つの用件 */
   private home(): void {
-    const lines = GREET[drunkStage(this.o.drunk().level)];
+    const lines = GREET[drunkStage(this.o.drunk())];
     const left = this.o.holding();
     const item = (id: string, icon: string, name: string, note: string, act: () => void) =>
       h('button', { class: 'bar-item', type: 'button', 'data-bar-item': id, onclick: () => {
@@ -169,7 +162,7 @@ export class BarUi {
     this.pane = new WorksPane(kind, {
       root: this.o.root,
       ask: (v) => this.o.ask(v),
-      photo: (look, w) => this.o.photo(look, w),
+      photo: (look, w, ml) => this.o.photo(look, w, ml),
       tick: () => this.o.sfx('tick'),
       drop: (id) => this.o.send({ k: 'drop', id }),
       bar: { why: (w) => this.why(w.me ? 0 : BAR.price), drink: (w) => void this.drinkWork(w) },

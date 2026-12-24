@@ -99,7 +99,7 @@ describe('地下のバー', () => {
     expect(r.bar).toEqual({ left: 0, fell: true });
     const down = await B.w.member(A.you, (v) => (v.dn ?? 0) > 0);
     expect(down.dn!).toBeGreaterThan(29);
-    expect(down.dn!).toBeLessThanOrEqual(90);
+    expect(down.dn!).toBeLessThanOrEqual(30);
     expect(down.dk!).toBeGreaterThan(600);
     // 何もできない
     A.w.send({ t: 'pos', x: COUNTER.x, z: COUNTER.z - 0.4, yaw: 0, mv: true });

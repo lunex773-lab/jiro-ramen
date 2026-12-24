@@ -48,7 +48,8 @@ import type { SabotageOp, SabotageView } from '../sabotage';
 // 21: 高級カジノのニム零式（台 gnz1・賭ける／札を出す／もう一度／観戦の操作 nim・台の画面・対戦履歴 nzhist・シャッフルの検証 nzproof。2026-12-23）
 // 22: 高級カジノの SELECTION POKER とポーカーの台の向き（席とディーラーの場所が変わる。古い端末は台と席の場所が食い違うので入れない。2026-12-23）
 // 23: バー（おまかせ注文・飲む・グラスを置くの操作 bar、人の様子の酔い dk・倒れている dn・持っているグラス gl。2026-12-24）
-export const UG_PROTOCOL = 23;
+// 24: バーの自作を全部手で動かす（瓶の傾き・混ぜる手・注ぎ移す・はじいて出すの記録。工程 strain。2026-12-24）
+export const UG_PROTOCOL = 24;
 /** 地下に同時にいられる人数（オーナーの設計書 4-1） */
 export const UG_MAX_MEMBERS = 16;
 /** 位置を送る・配る間隔（秒） */

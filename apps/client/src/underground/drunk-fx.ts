@@ -200,9 +200,6 @@ export class DrunkClock {
   level(now: number): number {
     return (Math.max(0, this.soberAt - now) / 60) * BAR.gramsPerMin;
   }
-  soberSec(now: number): number {
-    return Math.max(0, this.soberAt - now);
-  }
   downSec(now: number): number {
     return Math.max(0, this.downAt - now);
   }

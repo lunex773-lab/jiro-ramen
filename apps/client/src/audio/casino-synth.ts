@@ -123,6 +123,7 @@ export type SfxId =
   | 'brRim'
   | 'brPlace'
   | 'brSlide'
+  | 'brSpill'
   | 'brRank1'
   | 'brRank2'
   | 'brRank3';
@@ -145,11 +146,11 @@ export const SFX_IDS: readonly SfxId[] = [
   'spOpen', 'spTie', 'spRaise', 'spGong', 'spStrong', 'spWeak', 'spWin', 'spTick',
   'nzPlace', 'nzCount', 'nzZero', 'nzTense', 'nzFall', 'nzLock', 'nzTurn',
   'brShake', 'brServe', 'brSip', 'brThud', 'brHic',
-  'brCork', 'brJolt', 'brStir', 'brBlend', 'brFrost', 'brRim', 'brPlace', 'brSlide', 'brRank1', 'brRank2', 'brRank3',
+  'brCork', 'brJolt', 'brStir', 'brBlend', 'brFrost', 'brRim', 'brPlace', 'brSlide', 'brSpill', 'brRank1', 'brRank2', 'brRank3',
 ];
 
 /** よく続けて鳴る音は 3 通り作る */
-export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2, diceBowl: 3, diceTable: 2, rlClack: 3, bcPeel: 3, bcSlap: 2, sbGlass: 3, sbFloor: 2, crFelt: 3, crWall: 3, pfStep: 3, pfDrip: 3, pfPlace: 2, nzPlace: 3, brHic: 3, brSip: 2, brCork: 2, brJolt: 3, brStir: 3, brPlace: 2 };
+export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2, diceBowl: 3, diceTable: 2, rlClack: 3, bcPeel: 3, bcSlap: 2, sbGlass: 3, sbFloor: 2, crFelt: 3, crWall: 3, pfStep: 3, pfDrip: 3, pfPlace: 2, nzPlace: 3, brHic: 3, brSip: 2, brCork: 2, brJolt: 3, brStir: 3, brPlace: 2, brSpill: 3 };
 
 /** 作るときの標本化の周波数（鐘の倍音もこの半分より下に収まる） */
 export const SFX_SR = 24000;
@@ -1162,6 +1163,18 @@ export function renderSfx(id: SfxId, variant = 0, sr = SFX_SR): Float32Array {
       b.noise(0, 1.1, 3100, 2300, 2.4, 0.3, (x) => Math.min(1, x * 12) * (1 - x) ** 1.6, r);
       b.modes(1.16, [[1880, 0.1, 0.5], [3700, 0.05, 0.25], [420, 0.03, 0.6]], 0.55);
       return b.done(0.34);
+    case 'brSpill': {
+      // こぼれた酒が石の上にはねる: ばらばらの水の粒と、短い「ぱしゃ」
+      b = new Buf(sr, 0.6);
+      b.noise(0, 0.2, 1900, 900, 1.2, 0.7, decay(9), r);
+      for (let k = 0; k < 9; k++) {
+        const t = 0.02 + r() * 0.42;
+        const f = 900 + r() * 1700;
+        b.modes(t, [[f, 0.016, 1], [f * 1.7, 0.009, 0.4]], 0.5 * (1 - t) + r() * 0.2);
+        b.noise(t, 0.012, 3000 + r() * 2000, 2400, 1.2, 0.35, swell, r);
+      }
+      return b.done(0.3);
+    }
     case 'brRank1':
       // 出来上がり: 柔らかい鐘が 2 つ
       b = new Buf(sr, 1.3);
@@ -1202,5 +1215,5 @@ export const SFX_PRIORITY: Record<SfxId, 0 | 1 | 2 | 3 | 4> = {
   spOpen: 1, spTie: 1, spRaise: 1, spGong: 0, spStrong: 0, spWeak: 0, spWin: 0, spTick: 2,
   nzPlace: 2, nzCount: 2, nzZero: 1, nzTense: 1, nzFall: 0, nzLock: 1, nzTurn: 1,
   brShake: 2, brServe: 2, brSip: 2, brThud: 1, brHic: 3,
-  brCork: 2, brJolt: 2, brStir: 2, brBlend: 2, brFrost: 2, brRim: 2, brPlace: 2, brSlide: 2, brRank1: 1, brRank2: 0, brRank3: 0,
+  brCork: 2, brJolt: 2, brStir: 2, brBlend: 2, brFrost: 2, brRim: 2, brPlace: 2, brSlide: 2, brSpill: 2, brRank1: 1, brRank2: 0, brRank3: 0,
 };

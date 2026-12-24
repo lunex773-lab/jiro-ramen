@@ -364,7 +364,7 @@ function weights(t: BarTraits): [NameTemplate, number][] {
 
 /** 記録から決まる乱数の列 */
 function roller(r: CraftRecord, salt: number): () => number {
-  let a = hashString(`${JSON.stringify([r.seed, r.tech, r.parts, r.holds, r.beats, r.glass, r.ice, r.chill, r.deco, r.serve])}#${salt}`);
+  let a = hashString(`${JSON.stringify([r.seed, r.tech, r.parts, r.tilts, r.beats, r.glass, r.ice, r.chill, r.strain, r.deco, r.serve])}#${salt}`);
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
     let x = Math.imul(a ^ (a >>> 15), 1 | a);

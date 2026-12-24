@@ -29,15 +29,15 @@ export function starLine(w: Pick<BarWork, 'st'>): string {
 
 /** 写真を描く係。1 コマに 2 枚ずつ描く（50 作品を一度に描くと画面が止まるため） */
 export class PhotoQueue {
-  private q: { el: HTMLElement; look: string; w: number }[] = [];
+  private q: { el: HTMLElement; look: string; w: number; ml?: number }[] = [];
   private raf = 0;
 
-  constructor(private draw: (look: string, w: number) => HTMLCanvasElement | null) {}
+  constructor(private draw: (look: string, w: number, ml?: number) => HTMLCanvasElement | null) {}
 
   /** 写真の枠（描けるまでは空の枠） */
-  frame(look: string, w: number, cls = 'wk-photo'): HTMLElement {
+  frame(look: string, w: number, cls = 'wk-photo', ml?: number): HTMLElement {
     const el = h('span', { class: cls });
-    this.q.push({ el, look, w });
+    this.q.push({ el, look, w, ml });
     if (!this.raf) this.raf = requestAnimationFrame(() => this.run());
     return el;
   }
@@ -48,7 +48,7 @@ export class PhotoQueue {
       const x = this.q.shift()!;
       // 画面を閉じて外れた枠は描かない
       if (!x.el.isConnected) continue;
-      const c = this.draw(x.look, x.w);
+      const c = this.draw(x.look, x.w, x.ml);
       if (c) x.el.append(c);
       n++;
     }
@@ -66,7 +66,7 @@ export function workTile(w: BarWork, photos: PhotoQueue, onclick: () => void, no
   return h(
     'button',
     { class: `wk-tile r-${r.toLowerCase()}`, type: 'button', 'data-work': w.id, onclick },
-    photos.frame(w.look, 150),
+    photos.frame(w.look, 150, undefined, w.ml),
     h('span', { class: 'wk-tile-text' }, note ? h('em', { class: 'wk-note' }, note) : null, h('b', { class: 'wk-tile-name' }, w.name), h('small', { class: 'wk-tile-by' }, w.me ? 'あなたの作品' : w.by), h('span', { class: 'wk-tile-score' }, h('i', null, r), h('b', null, scoreText(w.s)))),
   );
 }
@@ -84,6 +84,7 @@ export function scoreBars(sp: readonly number[]): HTMLElement {
       const max = BAR_SCORE_MAX[k];
       return h('div', { class: 'wk-bar' }, h('span', null, BAR_SCORE_NAME[k]), h('i', null, h('u', { style: `width:${Math.min(100, (v / max) * 100).toFixed(1)}%` })), h('b', null, v.toFixed(1), h('small', null, `/${max}`)));
     }),
+    (sp[6] ?? 0) < 0 ? h('div', { class: 'wk-bar taste', 'data-work-taste': '' }, h('span', null, '味の減点'), h('small', null, '組み合わせが悪い・酒が薄い'), h('b', null, sp[6]!.toFixed(1))) : null,
   );
 }
 
@@ -135,7 +136,7 @@ export function boardRow(r: BarBoardRow, photos: PhotoQueue, onclick: () => void
     'button',
     { class: `wk-row${r.w.me ? ' me' : ''}`, type: 'button', 'data-work-row': String(r.rank), onclick },
     h('span', { class: 'wk-row-rank' }, r.rank <= 3 ? MEDAL[r.rank - 1]! : String(r.rank)),
-    photos.frame(r.w.look, 100, 'wk-photo small'),
+    photos.frame(r.w.look, 100, 'wk-photo small', r.w.ml),
     h('span', { class: 'wk-row-text' }, h('b', null, r.w.name), h('small', null, `${r.w.by}${r.w.me ? '（あなた）' : ''}`)),
     h('span', { class: `wk-row-score r-${workRank(r.w).toLowerCase()}` }, h('b', null, scoreText(r.w.s)), h('small', null, workRank(r.w))),
   );

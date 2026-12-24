@@ -4,6 +4,7 @@
 // 営業の途中のセーブ（じろ7 4）も、core の決まり（checkpointProblem・validCheckpoint）で答える。
 import { gunzipSync } from 'node:zlib';
 import { expect, test, type Locator, type Page, type Request } from './fixtures';
+import { flick, lift, mix, tilt } from './craft-hands';
 import {
   addDays,
   addStep,
@@ -18,6 +19,7 @@ import {
   makeWork,
   nextStage,
   perfectRecord,
+  serveFor,
   workDrink,
   workFor,
   classicDrink,
@@ -6368,9 +6370,11 @@ test('地下のバー（2026-12-24）: おまかせ注文（3万円）→ グラ
       if (await ug.locator('[data-ug-down]').waitFor({ state: 'visible', timeout: 6000 }).then(() => true, () => false)) break;
     }
   }
-  // 倒れる: 操作できず、起き上がるまでの秒数が出る
+  // 倒れる: 操作できない。残りの秒数は出さない（オーナーの決定）
   await expect(ug.locator('[data-ug-down]')).toBeVisible();
-  await expect(ug.locator('[data-ug-down]')).toContainText('起き上がるまで');
+  await expect(ug.locator('[data-ug-down]')).toContainText('酔いつぶれて');
+  await expect(ug.locator('[data-ug-down]')).not.toContainText(/[0-9０-９]/);
+  await expect(ug.locator('[data-ug-drunk]')).not.toContainText(/[0-9０-９]/);
   await expect(ug.locator('[data-ug-glass]')).toBeHidden();
   await expect(act).toBeHidden();
   const p0 = await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.pos);
@@ -6404,13 +6408,13 @@ test('地下のバー（2回目 2026-12-24）: 切れた制作の続き → や�
   // 展示・順位の作品（ほかの市場の人が作ったもの）は、本物の採点・命名で作る
   const makers = ['株式会社とんこつラーメン', 'ライバル亭', '麺屋こころ', 'らあめん花月園'];
   const others = ['mojito', 'chinablue', 'grasshopper', 'martini', 'pinacolada', 'kirroyale', 'moscowmule', 'margarita', 'alexander', 'negroni']
-    .map((id, i) => makeWork(`other${i}`, makers[i % 4]!, { ...perfectRecord(barClassic(id)!, 100 + i), serve: 200 + i * 60 }, Date.now() - i * 86_400_000).work);
+    .map((id, i) => makeWork(`other${i}`, makers[i % 4]!, { ...perfectRecord(barClassic(id)!, 100 + i), serve: serveFor(0.45 + i * 0.07) }, Date.now() - i * 86_400_000).work);
   const mine: BarWork[] = [];
   let glass: { look: string; sip: number; left: number } | null = null;
   const st: DrunkState = { soberAt: 0, downUntil: 0 };
   // 途中（注ぎ終わった所）で通信が切れた制作が残っている
   const neg = perfectRecord(barClassic('negroni')!, 77);
-  let craft: { seed: number; steps: CraftStep[]; at: number } | null = { seed: 77, steps: [{ s: 'mat', tech: neg.tech, parts: neg.parts }, { s: 'pour', h: neg.holds }], at: Date.now() };
+  let craft: { seed: number; steps: CraftStep[]; at: number } | null = { seed: 77, steps: [{ s: 'mat', tech: neg.tech, parts: neg.parts }, { s: 'pour', h: neg.tilts }], at: Date.now() };
   const view = () => {
     const dk = Math.max(0, (st.soberAt - Date.now()) / 1000);
     return { ...me, ...(dk > 0 ? { dk } : {}), ...(glass ? { gl: [glass.look, glass.left] } : {}), ...(craft ? { mk: 1 } : {}) };
@@ -6563,39 +6567,24 @@ test('地下のバー（2回目 2026-12-24）: 切れた制作の続き → や�
   await page.waitForTimeout(500);
   await shot(page, 'craft-2-mat');
   await next.click();
-  // 注ぐ: 押している間だけ入る
+  // 注ぐ: 絵の上で傾けた分だけ出る
   await expect(craftEl).toHaveAttribute('data-craft', 'pour', { timeout: 30_000 });
   for (let i = 0; i < 3; i++) {
     const id = ops.flatMap((o) => (o.k === 'step' && o.st.s === 'mat' ? [o.st.parts[i]![0]] : []))[0]!;
     await expect(craftEl.locator('.craft-row.now')).toHaveAttribute('data-craft-part', id, { timeout: 30_000 });
-    const hold = craftEl.locator('[data-craft-hold="pour"]');
-    await expect(hold).toBeEnabled();
-    const b = (await hold.boundingBox())!;
-    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
-    await page.mouse.down();
-    await page.waitForTimeout(1300);
+    await tilt(craftEl, 0.3);
+    await page.waitForTimeout(500);
     if (i === 1) await shot(page, 'craft-3-pour');
-    await page.mouse.up();
+    await lift(craftEl);
     await expect(next).toBeEnabled({ timeout: 30_000 });
     await next.click();
   }
-  // 混ぜる: 金の輪に重なる間合いで。止めるか、手が止まれば次へ
+  // 混ぜる: 絵の上で円を描く。手を止めれば次へ
   await expect(craftEl).toHaveAttribute('data-craft', 'mix', { timeout: 30_000 });
-  await craftEl.evaluate((el) => {
-    const beat = Number(el.querySelector<HTMLElement>('[data-beat]')!.dataset.beat);
-    const t = window.setInterval(() => {
-      const b = el.querySelector('[data-craft-hold="beat"]');
-      if (!b) return window.clearInterval(t);
-      b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
-      const g = el.querySelector<HTMLElement>('[data-craft-gauge] i')!;
-      if (parseFloat(g.style.width) > 74) {
-        window.clearInterval(t);
-        el.querySelector<HTMLButtonElement>('[data-craft-go="next"]')?.click();
-      }
-    }, beat);
-  });
-  await page.waitForTimeout(2200);
+  await page.waitForTimeout(900);
+  await mix(craftEl, 'turn', 2);
   await shot(page, 'craft-4-stir');
+  await mix(craftEl, 'turn');
   await expect(craftEl).toHaveAttribute('data-craft', 'glass', { timeout: 60_000 });
   await craftEl.locator('[data-craft-glass="rocks"]').click();
   await shot(page, 'craft-5-glass');
@@ -6609,6 +6598,14 @@ test('地下のバー（2回目 2026-12-24）: 切れた制作の続き → や�
   await page.mouse.up();
   await shot(page, 'craft-6-ice');
   await next.click();
+  // グラスへ注ぎ移す: 傾けたまま空になるまで。立てると、ひとりでに次へ
+  await expect(craftEl).toHaveAttribute('data-craft', 'strain', { timeout: 30_000 });
+  await page.waitForTimeout(900);
+  await tilt(craftEl, 0.28);
+  await page.waitForTimeout(400);
+  await shot(page, 'craft-6b-strain');
+  await expect(craftEl.locator('[data-craft-pot]')).toHaveText('0ml', { timeout: 60_000 });
+  await lift(craftEl);
   // 飾り: 絵の上でつかんで動かし、光る輪で離す
   await expect(craftEl).toHaveAttribute('data-craft', 'deco', { timeout: 30_000 });
   const orange = craftEl.locator('[data-craft-garnish="orangeslice"]');
@@ -6624,14 +6621,10 @@ test('地下のバー（2回目 2026-12-24）: 切れた制作の続き → や�
   await shot(page, 'craft-7-deco');
   await page.mouse.up();
   await craftEl.locator('[data-craft-go="deco"]').click();
-  // 提供: ためて離す
+  // 提供: 奥へはじく
   await expect(craftEl).toHaveAttribute('data-craft', 'serve', { timeout: 30_000 });
   await page.waitForTimeout(900);
-  const push = (await craftEl.locator('[data-craft-hold="serve"]').boundingBox())!;
-  await page.mouse.move(push.x + push.width / 2, push.y + push.height / 2);
-  await page.mouse.down();
-  await page.waitForTimeout(600);
-  await page.mouse.up();
+  await flick(craftEl);
   // 3. 採点: サーバーの点と名前がそのまま出る
   await expect(craftEl.locator('[data-craft-result]')).toBeVisible({ timeout: 30_000 });
   const w = mine[0]!;
@@ -6640,7 +6633,7 @@ test('地下のバー（2回目 2026-12-24）: 切れた制作の続き → や�
   await page.waitForTimeout(800);
   await shot(page, 'craft-8-result');
   const steps = ops.flatMap((o) => (o.k === 'step' ? [o.st.s] : []));
-  expect(steps).toEqual(['mat', 'pour', 'mix', 'glass', 'ice', 'deco', 'serve']);
+  expect(steps).toEqual(['mat', 'pour', 'mix', 'glass', 'ice', 'strain', 'deco', 'serve']);
   expect(ops.flatMap((o) => (o.k === 'step' && o.st.s === 'deco' ? [o.st.g.map(([id]) => id)] : []))).toEqual([['orangeslice']]);
   // 無料で飲む → グラスを持って、いつもの画面へ
   await craftEl.locator('[data-craft-end="taste"]').click();

@@ -25,7 +25,7 @@ async function mount(page: Page, o: { money: number; level: number; holding?: nu
       {
         send: async (op: any) => (w.__ops.push(op), { t: 'res', rid: 'x', ...o.answer }),
         money: () => o.money,
-        drunk: () => ({ level: o.level, soberSec: (o.level / 8) * 60 }),
+        drunk: () => o.level,
         holding: () => o.holding ?? 0,
         onMix() {},
         onServe() {},

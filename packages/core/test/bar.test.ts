@@ -12,7 +12,6 @@ import {
   barStrength,
   classicDrink,
   decodeLook,
-  downMs,
   drink,
   drunkLevel,
   drunkPower,
@@ -115,20 +114,16 @@ describe('酔い', () => {
     expect(drink(three, 16, T + 10 * min).soberAt).toBe(T + 12 * min);
   });
 
-  it('限界を超えた口で倒れる。超えた量で 30〜90 秒。起きたあとも酔いが残る', () => {
+  it('限界を超えた口で倒れる。どれだけ飲んでも 30 秒で起き上がる（2026-12-24 の改良）。起きたあとも酔いが残る', () => {
     let s: DrunkState & { fell: boolean } = drink(null, 88, T);
     expect(s.fell).toBe(false);
     s = drink(s, 5, T);
     expect(s.fell).toBe(true);
-    expect(s.downUntil - T).toBe(downMs(93));
-    expect(s.downUntil - T).toBeGreaterThanOrEqual(30_000);
+    expect(s.downUntil - T).toBe(30_000);
     expect(isDown(s, T + 29_000)).toBe(true);
     expect(isDown(s, s.downUntil)).toBe(false);
     expect(drunkLevel(s, s.downUntil)).toBeGreaterThan(80);
-    expect(downMs(90)).toBe(30_000);
-    expect(downMs(110)).toBe(60_000);
-    expect(downMs(130)).toBe(90_000);
-    expect(downMs(900)).toBe(90_000);
+    expect(drink(null, 900, T).downUntil - T).toBe(30_000);
     // 濃い酒 3 杯: 倒れて、約 15 分酔う（オーナーに示した例）
     const strong = drink(drink(drink(null, 40, T), 40, T), 40, T);
     expect(strong.fell).toBe(true);

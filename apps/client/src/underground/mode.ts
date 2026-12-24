@@ -78,7 +78,7 @@ import { TradeUi } from './trade-ui';
 import { CasinoMenu } from './casino-menu';
 import { BigWinFx, bigWinPlace, bigWinStyleFor } from './bigwin-fx';
 import { SlotUi } from './slot-ui';
-import { BarUi, minSec } from './bar-ui';
+import { BarUi } from './bar-ui';
 import { partsLine, showBox } from './bar-show';
 import { CraftStage } from './craft-stage';
 import { CraftUi } from './craft-ui';
@@ -395,7 +395,7 @@ export class UndergroundMode {
     this.fade = h('div', { class: 'ug-fade' });
     this.glassBar = h('div', { class: 'ug-glass', hidden: true, 'data-ug-glass': '' });
     this.drunkEl = h('span', { class: 'ug-drunk', hidden: true, 'data-ug-drunk': '' });
-    this.downEl = h('div', { class: 'ug-down', hidden: true, 'data-ug-down': '' });
+    this.downEl = h('div', { class: 'ug-down', hidden: true, 'data-ug-down': '' }, h('b', null, '💤 酔いつぶれてしまった'));
     // 端末の「視差効果を減らす」: 目線のゆれと歪みを小さくする
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) this.scene.motion = 0.3;
     this.menu = new CasinoMenu({
@@ -411,7 +411,7 @@ export class UndergroundMode {
         new WorksPane('inv', {
           root: this.o.root,
           ask: (v) => this.askBar(v),
-          photo: (look, w) => drinkPortrait(this.o.renderer, look, w),
+          photo: (look, w, ml) => drinkPortrait(this.o.renderer, look, w, ml),
           tick: () => this.sfx.play('uiTick'),
           drop: (id) => this.requestBar({ k: 'drop', id }),
         }),
@@ -1941,10 +1941,7 @@ export class UndergroundMode {
       {
         send: (op) => this.requestBar(op),
         money: () => this.money,
-        drunk: () => {
-          const now = performance.now() / 1000;
-          return { level: this.drunk.level(now), soberSec: this.drunk.soberSec(now) };
-        },
+        drunk: () => this.drunk.level(performance.now() / 1000),
         holding: () => this.glass?.left ?? 0,
         onMix: (sec) => {
           this.mixing = true;
@@ -1956,7 +1953,7 @@ export class UndergroundMode {
           this.sfx.play('pour', { gain: 1.2 });
           this.sfx.play('brServe', { delay: 0.5 });
         },
-        photo: (look, w) => drinkPortrait(this.o.renderer, look, w),
+        photo: (look, w, ml) => drinkPortrait(this.o.renderer, look, w, ml),
         root: this.o.root,
         ask: (v) => this.askBar(v),
         onCraft: (v) => this.openCraft(v),
@@ -1995,7 +1992,7 @@ export class UndergroundMode {
           }
           return r;
         },
-        photo: (look, w) => drinkPortrait(this.o.renderer, look, w),
+        photo: (look, w, ml) => drinkPortrait(this.o.renderer, look, w, ml),
         garnish: (id, w) => garnishPortrait(this.o.renderer, id, w),
         sfx: (id, gain) => this.sfx.play(id, gain === undefined ? {} : { gain }),
         root: this.o.root,
@@ -2125,10 +2122,10 @@ export class UndergroundMode {
     this.renderGlassBar(g, fl && !this.glass, down > 0, now);
     this.updateRate(down > 0);
     this.updateShow();
-    // 上の帯: 酔い具合と、しらふに戻るまで
+    // 上の帯: 酔い具合（時間は出さない）
     const lv = d.level(now);
     const st = drunkStage(lv);
-    const text = st === 'sober' ? '' : `${DRUNK_STAGE[st].icon} ${DRUNK_STAGE[st].name} ${minSec(d.soberSec(now))}`;
+    const text = st === 'sober' ? '' : `${DRUNK_STAGE[st].icon} ${DRUNK_STAGE[st].name}`;
     if (text !== this.drunkText) {
       this.drunkText = text;
       this.drunkEl.hidden = text === '';
@@ -2137,13 +2134,6 @@ export class UndergroundMode {
     }
     // 倒れている間
     this.downEl.hidden = down <= 0;
-    if (down > 0) {
-      const left = `${Math.ceil(down)}`;
-      if (this.downEl.dataset.left !== left) {
-        this.downEl.dataset.left = left;
-        this.downEl.replaceChildren(h('b', null, '💤 酔いつぶれてしまった'), h('span', null, `起き上がるまで あと${left}秒`));
-      }
-    }
     // しゃっくり（酔いが回ってから、ときどき）
     if (d.power > 0.3 && down <= 0 && this.welcomed && !this.leaving) {
       if (this.hicAt === 0) this.hicAt = now + 6 + Math.random() * 10;

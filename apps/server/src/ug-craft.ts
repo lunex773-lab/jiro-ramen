@@ -8,6 +8,7 @@ import {
   BAR,
   BAR_WORK,
   CRAFT,
+  CRAFT_FORM,
   craftRecord,
   makeWork,
   nextStage,
@@ -28,6 +29,8 @@ import { log } from './util';
 
 /** 制作の回（DO の保存に 1 人 1 行） */
 interface CraftSession {
+  /** 手つきの記録の形（CRAFT_FORM。ない = 1 つ目の形） */
+  v?: number;
   seed: number;
   steps: CraftStep[];
   /** 払いの鍵（同じ鍵で返す） */
@@ -78,7 +81,8 @@ export class UgCraft {
   /** 休止から戻った: 添え書きに「作っている途中」とある人の分を読む */
   async restore(pid: string): Promise<void> {
     const s = await this.hooks.storage.get<CraftSession>(`craft:${pid}`);
-    if (s) this.live.set(pid, s);
+    // 前の形の回は続けられない（次に地下へ入ったときに全額返す）
+    if (s && s.v === CRAFT_FORM) this.live.set(pid, s);
   }
 
   private async end(pid: string): Promise<void> {
@@ -114,6 +118,7 @@ export class UgCraft {
       await this.end(pid);
       return { note: '前の制作は、10 分を過ぎたので終わりになりました' };
     }
+    if (s.v !== CRAFT_FORM) return { money: await this.refund(pid, s), note: '作り方が新しくなったので、作りかけの一杯の代金 3 万円をお返ししました' };
     // 切れていた間は、ぬるくならない・操作の時間にも数えない
     const off = Math.max(0, now - (s.lost ?? s.at));
     if (s.mixed > 0) s.mixed += off;
@@ -153,7 +158,7 @@ export class UgCraft {
       if (!inv) return { ok: false, reason: DB_DOWN };
       if (inv.works.length >= BAR_WORK.keep) return { ok: false, reason: `作品が ${BAR_WORK.keep} 個あります。☰ メニューのインベントリで 1 つ捨ててからどうぞ` };
       const t = now();
-      const s: CraftSession = { seed: crypto.getRandomValues(new Uint32Array(1))[0]!, steps: [], key, id: newWorkId(t), by, start: t, at: t, mixed: 0, pos };
+      const s: CraftSession = { v: CRAFT_FORM, seed: crypto.getRandomValues(new Uint32Array(1))[0]!, steps: [], key, id: newWorkId(t), by, start: t, at: t, mixed: 0, pos };
       // 先に残す（払ったあとに止まっても、次に来たときに返せるように）
       await this.hooks.storage.put(`craft:${pid}`, s);
       let r: Awaited<ReturnType<BarHooks['money']>>;

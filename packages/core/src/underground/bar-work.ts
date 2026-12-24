@@ -33,7 +33,7 @@ export interface BarWork {
   at: number;
   /** 得点（0〜100。小数 2 桁） */
   s: number;
-  /** 点の内訳（配点の順: 組み合わせ・分量・技術・氷と温度・見た目・提供）。自分の作品だけ */
+  /** 点の内訳（配点の順: 組み合わせ・分量・技術・氷と温度・見た目・提供。味の減点があれば 7 つ目に負の数）。自分の作品だけ */
   sp?: number[];
   en: string;
   name: string;
@@ -73,7 +73,7 @@ export function makeWork(id: string, by: string, r: CraftRecord, at: number, use
     by,
     at,
     s: sc.total,
-    sp: SCORE_PARTS.map((k) => sc.parts[k]),
+    sp: [...SCORE_PARTS.map((k) => sc.parts[k]), ...(sc.taste < 0 ? [sc.taste] : [])],
     en: n.en,
     name: n.name,
     say: n.say,

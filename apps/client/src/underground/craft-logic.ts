@@ -1,85 +1,136 @@
-// 自分で作るカクテルの、画面に依らない計算（docs/BAR_PLAN.md 2 回目 2026-12-24）: 押した・離したの記録、混ぜる手の読み取り、棚の並べ方、分量の初めの値。
+// 自分で作るカクテルの、画面に依らない計算（docs/BAR_PLAN.md 2 回目 2026-12-24）: 指で傾ける・振る・回す・はじくの読み取りと記録、棚の並べ方、分量の初めの値。
 // 記録の形と、そこから出来上がりを決める計算は core（bar-craft.ts）。ここは操作を記録に直すだけ
 
-import { BAR_LIQUIDS, barLiquid, CRAFT, craftOrder, POUR_DOWN_MS, pourAt, type BarLiquidCat, type BarTech, type CraftStage, type CraftStep } from '@jiro/core';
+import { BAR_LIQUIDS, barLiquid, CRAFT, craftOrder, SERVE, serveSlide, TILT_LIP, TILT_MAX, type BarLiquidCat, type BarTech, type CraftStage } from '@jiro/core';
 
-/**
- * 押している操作の記録（注ぐ・冷やす・縁を回す・すべらせる）。
- * 時刻は最初に押したときを 0 とする。注ぎ足すまでの間は、瓶が戻りきる長さまで縮める（結果は変わらず、記録が長くならない）
- */
+/** 押している長さの記録（グラスを冷やす・縁を回す・ミキサー）。押し直した分は足す */
 export class HoldRec {
-  readonly t: number[] = [];
-  private base = 0;
-
-  constructor(private maxHolds: number = CRAFT.maxHolds) {}
+  private sum = 0;
+  private from: number | null = null;
+  count = 0;
 
   get down(): boolean {
-    return this.t.length % 2 === 1;
+    return this.from !== null;
   }
-  get count(): number {
-    return Math.ceil(this.t.length / 2);
-  }
-  /** まだ押せるか */
-  get open(): boolean {
-    return this.down || this.count < this.maxHolds;
-  }
-
   press(now: number): boolean {
-    if (this.down || !this.open) return false;
-    if (this.t.length === 0) {
-      this.base = now;
-      this.t.push(0);
-      return true;
-    }
-    const last = this.t[this.t.length - 1]!;
-    const gap = Math.min(Math.max(1, Math.round(now - this.base) - last), POUR_DOWN_MS + 60);
-    this.t.push(last + gap);
-    this.base = now - (last + gap);
+    if (this.from !== null) return false;
+    this.from = now;
+    this.count++;
     return true;
   }
-
   release(now: number): boolean {
-    if (!this.down) return false;
-    this.t.push(Math.max(this.t[this.t.length - 1]! + 1, Math.round(now - this.base)));
+    if (this.from === null) return false;
+    this.sum += Math.max(0, now - this.from);
+    this.from = null;
     return true;
+  }
+  /** 押していた長さの合計（ms） */
+  total(now: number): number {
+    return Math.round(this.sum + (this.from === null ? 0 : Math.max(0, now - this.from)));
+  }
+}
+
+/** 離した瓶が起き上がる速さ（傾きの目もり / ms）。傾けたまま離すと、起き上がるまでの間も少し出る */
+const TILT_BACK = 0.075;
+/** 出ていない間（注ぎ足しを考えている間）は、記録の上ではこの長さまで縮める（ms） */
+const TILT_IDLE = 260;
+
+/**
+ * 手で傾ける記録（瓶・シェイカー）。指を下へ（または左へ）引いた分だけ傾き、離すと起き上がる。
+ * 記録は [時刻, 傾き 0〜20] の組。画面に見せる量も、この記録から core の計算で出す（サーバーの数える量と必ず同じになる）
+ */
+export class TiltRec {
+  readonly h: number[] = [];
+  /** 今の傾き（0〜20。なめらかな値。絵に使う） */
+  tilt = 0;
+  private hand: number | null = null;
+  private base = 0;
+
+  get held(): boolean {
+    return this.hand !== null;
+  }
+  /** 何か出したか */
+  get used(): boolean {
+    return this.h.length > 0;
+  }
+  /** 立てて止まっている */
+  get still(): boolean {
+    return this.hand === null && this.tilt === 0 && (this.h.length === 0 || this.h[this.h.length - 1] === 0);
+  }
+  /** もう記録できない（続けて細かく動かしすぎた・長すぎる） */
+  full(now: number): boolean {
+    return this.h.length >= (CRAFT.maxTilts - 1) * 2 || this.at(now) > CRAFT.maxStageMs - 4000;
+  }
+
+  /** 傾ける（v = 0〜1） */
+  hold(v: number): void {
+    this.hand = Math.min(1, Math.max(0, v)) * TILT_MAX;
+  }
+  release(): void {
+    this.hand = null;
   }
 
   /** 記録の上の今の時刻（ms） */
   at(now: number): number {
-    return this.t.length === 0 ? 0 : Math.max(0, now - this.base);
+    return this.h.length === 0 ? 0 : Math.max(0, now - this.base);
   }
 
-  /** 今の傾き（0〜1）と、出た量（傾き 1 で 1 秒 = 1） */
-  pour(now: number): { tilt: number; amount: number } {
-    if (this.t.length === 0) return { tilt: 0, amount: 0 };
-    const last = this.t[this.t.length - 1]!;
-    // 離してから瓶が戻りきったあとは、もう変わらない
-    return pourAt(this.t, this.down ? this.at(now) : Math.min(this.at(now), last + POUR_DOWN_MS + 10));
+  /** 毎フレーム: 手の傾きを写し、変わっていれば記録する */
+  tick(now: number, dtMs: number): void {
+    const end = this.full(now);
+    if (this.hand !== null && !end) this.tilt = this.hand;
+    else this.tilt = Math.max(0, this.tilt - TILT_BACK * dtMs);
+    const n = this.h.length;
+    const last = n === 0 ? 0 : this.h[n - 1]!;
+    // 出ない所の細かな動きは数えない（立てている・構えている、の 2 つだけ）。目もりの境目のふるえも数えない
+    let v = this.tilt <= TILT_LIP + 0.4 ? (this.tilt < 1.5 ? 0 : 3) : Math.round(this.tilt);
+    if (last > TILT_LIP && v > TILT_LIP && Math.abs(this.tilt - last) < 0.7) v = last;
+    if (v === last) return;
+    if (n === 0) {
+      this.base = now;
+      this.h.push(0, v);
+      return;
+    }
+    const t0 = this.h[n - 2]!;
+    // 出ていない間は、時計を縮める（結果は変わらず、記録が長くならない）
+    if (last <= TILT_LIP && this.at(now) - t0 > TILT_IDLE) this.base = now - t0 - TILT_IDLE;
+    const t = Math.round(this.at(now));
+    // 記録が増えるほど間をあける（長く細かく動かしても、上限の数に収まる）
+    const k = n / 2;
+    const gap = v <= TILT_LIP || end ? CRAFT.minTiltMs : k < 34 ? 45 : k < 60 ? 110 : k < 80 ? 260 : 700;
+    if (t - t0 < gap) return;
+    this.h.push(t, v);
   }
 
-  /** 押していた長さの合計（ms） */
-  total(now: number): number {
-    let s = 0;
-    for (let i = 0; i < this.t.length; i += 2) s += (this.t[i + 1] ?? this.at(now)) - this.t[i]!;
-    return Math.max(0, Math.round(s));
+  /** 送る形（最後は必ず立てて終わる） */
+  done(now: number): number[] {
+    if (this.h.length > 0 && this.h[this.h.length - 1] !== 0) this.h.push(Math.max(this.h[this.h.length - 2]! + CRAFT.minTiltMs, Math.round(this.at(now))), 0);
+    return [...this.h];
   }
 }
 
-/** 混ぜる手の記録（振る・回す・持ち上げる）。近すぎる手は 1 回に数える */
+/** 指を引いた長さ（px。左と下を足す）→ 傾き（0〜1）。range = 傾けきるまでの長さ */
+export const dragTilt = (dx: number, dy: number, range: number, from = 0): number => Math.min(1, Math.max(0, from + (dy - dx) / range));
+
+/** 混ぜる手の記録: 折り返し・4 分の 1 周ごとの時刻と、そのときの大きさ（100 = ちょうどよい）。近すぎる手は 1 回に数える */
 export class BeatRec {
   readonly b: number[] = [];
+  readonly a: number[] = [];
   private base = 0;
 
-  beat(now: number): boolean {
+  beat(now: number, size = 100): boolean {
     if (this.b.length >= CRAFT.maxBeats) return false;
+    const a = Math.min(400, Math.max(0, Math.round(size)));
     if (this.b.length === 0) {
       this.base = now;
       this.b.push(0);
+      this.a.push(a);
       return true;
     }
     const t = Math.round(now - this.base);
-    if (t - this.b[this.b.length - 1]! < CRAFT.minBeatMs + 20) return false;
+    if (t - this.b[this.b.length - 1]! < CRAFT.minBeatMs + 5) return false;
     this.b.push(t);
+    this.a.push(a);
     return true;
   }
   /** 最後の手からの長さ（ms） */
@@ -90,51 +141,66 @@ export class BeatRec {
   get sec(): number {
     return this.b.length < 2 ? 0 : this.b[this.b.length - 1]! / 1000;
   }
+  /** 今の間（ms。直近 n 回の平均）。まだなら 0 */
+  pace(n = 4): number {
+    const from = Math.max(0, this.b.length - 1 - n);
+    const k = this.b.length - 1 - from;
+    return k < 2 ? 0 : (this.b[this.b.length - 1]! - this.b[from]!) / k;
+  }
 }
 
-/** 指を往復させて振る: 向きが変わるたびに 1 回。押したときも 1 回 */
+/** 振る手の読み取り: どの向きに振っても、折り返した所（いちばん端）の時刻と、そこまでの長さを返す */
 export class SwingReader {
-  private dir = 0;
-  private edge = 0;
+  private from = { x: 0, y: 0 };
+  private edge = { x: 0, y: 0, t: 0 };
+  private dir: { x: number; y: number } | null = null;
 
-  start(y: number): void {
-    this.dir = 0;
-    this.edge = y;
+  start(x: number, y: number, t: number): void {
+    this.from = { x, y };
+    this.edge = { x, y, t };
+    this.dir = null;
   }
-  /** 折り返したら true。need = 折り返しと見なす動き（px） */
-  move(y: number, need = 16): boolean {
-    if (this.dir === 0) {
-      if (Math.abs(y - this.edge) >= need) {
-        this.dir = Math.sign(y - this.edge);
-        this.edge = y;
-      }
-      return false;
+  /** need = 折り返しと見なす戻り（px） */
+  move(x: number, y: number, t: number, need = 7): { t: number; len: number } | null {
+    const e = this.edge;
+    if (!this.dir) {
+      const d = Math.hypot(x - this.from.x, y - this.from.y);
+      if (d >= need) this.dir = { x: (x - this.from.x) / d, y: (y - this.from.y) / d };
+      if (d > Math.hypot(e.x - this.from.x, e.y - this.from.y)) this.edge = { x, y, t };
+      return null;
     }
-    if ((y - this.edge) * this.dir > 0) {
-      this.edge = y;
-      return false;
+    const go = (x - e.x) * this.dir.x + (y - e.y) * this.dir.y;
+    if (go >= 0) {
+      this.edge = { x, y, t };
+      const d = Math.hypot(x - this.from.x, y - this.from.y);
+      if (d > need) this.dir = { x: (x - this.from.x) / d, y: (y - this.from.y) / d };
+      return null;
     }
-    if ((this.edge - y) * this.dir >= need) {
-      this.dir = -this.dir;
-      this.edge = y;
-      return true;
-    }
-    return false;
+    if (-go < need) return null;
+    const len = Math.hypot(e.x - this.from.x, e.y - this.from.y);
+    this.from = { x: e.x, y: e.y };
+    const d = Math.max(1, Math.hypot(x - e.x, y - e.y));
+    this.dir = { x: (x - e.x) / d, y: (y - e.y) / d };
+    this.edge = { x, y, t };
+    return { t: e.t, len };
   }
 }
 
-/** 指を回して混ぜる: 1 周するたびに 1 回 */
+/** 回す手の読み取り: 4 分の 1 周するたびに、その間の平均の半径（px）を返す */
 export class TurnReader {
   private last: number | null = null;
   private sum = 0;
+  private r = 0;
+  private n = 0;
 
   start(): void {
     this.last = null;
-    this.sum = 0;
+    this.sum = this.r = this.n = 0;
   }
-  move(dx: number, dy: number): boolean {
+  move(dx: number, dy: number): { r: number; angle: number } | null {
+    const r = Math.hypot(dx, dy);
     // まん中に近すぎると向きが定まらない
-    if (Math.hypot(dx, dy) < 12) return false;
+    if (r < 10) return null;
     const a = Math.atan2(dy, dx);
     if (this.last !== null) {
       let d = a - this.last;
@@ -143,17 +209,65 @@ export class TurnReader {
       this.sum += d;
     }
     this.last = a;
-    if (Math.abs(this.sum) < Math.PI * 2) return false;
-    this.sum -= Math.sign(this.sum) * Math.PI * 2;
-    return true;
+    this.r += r;
+    this.n++;
+    if (Math.abs(this.sum) < Math.PI / 2) return null;
+    this.sum -= Math.sign(this.sum) * (Math.PI / 2);
+    const m = this.r / this.n;
+    this.r = this.n = 0;
+    return { r: m, angle: a };
   }
 }
 
-/** 手の早さの見立て（目当ての間隔とくらべて） */
-export type BeatFeel = 'good' | 'ok' | 'early' | 'late';
-export function beatFeel(gap: number, want: number): BeatFeel {
+/** 混ぜる速さの見立て（直近の間と、目当ての間） */
+export type MixFeel = 'good' | 'fast' | 'slow' | '';
+export function mixFeel(gap: number, want: number): MixFeel {
+  if (gap <= 0) return '';
   const d = (gap - want) / want;
-  return Math.abs(d) <= 0.08 ? 'good' : Math.abs(d) <= 0.17 ? 'ok' : d < 0 ? 'early' : 'late';
+  return Math.abs(d) <= 0.14 ? 'good' : d < 0 ? 'fast' : 'slow';
+}
+
+/** はじいて出す手の記録: 手を離すまでの、グラスの進んだ距離（mm） */
+export class FlickRec {
+  private t: number[] = [];
+  private x: number[] = [];
+
+  start(now: number): void {
+    this.t = [now];
+    this.x = [0];
+  }
+  /** 進んだ距離（m）。手の届く所まで来たら true（そこで離れる） */
+  move(now: number, m: number): boolean {
+    const x = Math.max(-0.08, Math.min(SERVE.reach, m));
+    const i = this.t.length - 1;
+    // 同じ時刻に 2 つ届いたら、新しいほう
+    if (now - this.t[i]! < 3) this.x[i] = x;
+    else this.t.push(now), this.x.push(x);
+    return m >= SERVE.reach;
+  }
+  get at(): number {
+    return this.x[this.x.length - 1] ?? 0;
+  }
+  /** 離した: 送る形。止めてから離したときは、止まっていた分も入れる */
+  done(now: number): number[] {
+    const i = this.t.length - 1;
+    if (now - this.t[i]! > 45) this.t.push(now), this.x.push(this.x[i]!);
+    const from = Math.max(0, this.t.length - SERVE.maxPts);
+    const end = this.t[this.t.length - 1]!;
+    const out: number[] = [];
+    const t0 = this.t.slice(from).find((t) => end - t <= 600) ?? end;
+    for (let k = from; k < this.t.length; k++) {
+      if (this.t[k]! < t0) continue;
+      const t = Math.round(this.t[k]! - t0);
+      if (out.length > 0 && t <= out[out.length - 2]!) out[out.length - 1] = Math.round(this.x[k]! * 1000);
+      else out.push(t, Math.round(this.x[k]! * 1000));
+    }
+    return out;
+  }
+  /** はじいたと言える動きか（置いただけ・引いただけは、やり直せる） */
+  static flicked(p: readonly number[]): boolean {
+    return p.length >= 4 && serveSlide(p).v > 0.3;
+  }
 }
 
 // ───────────────────────── 材料 ─────────────────────────
@@ -208,34 +322,12 @@ export function gridFor(n: number, w: number, h: number, aspect = 0.62): Grid {
 
 // ───────────────────────── 工程 ─────────────────────────
 
-export const STAGE_NAME: Record<CraftStage, string> = { mat: '材料と技法', glass: 'グラス', ice: '氷と冷やし', pour: '注ぐ', mix: '混ぜる', deco: '飾り', serve: '提供' };
+export const STAGE_NAME: Record<CraftStage, string> = { mat: '材料と技法', glass: 'グラス', ice: '氷と冷やし', pour: '注ぐ', mix: '混ぜる', strain: 'グラスへ注ぐ', deco: '飾り', serve: '提供' };
 export const MIX_NAME: Record<BarTech, string> = { shake: 'シェイク', stir: 'ステア', build: '混ぜる', blend: 'ブレンド' };
 
 /** 工程の並び（技法が決まる前は、いま選んでいる物から見込む） */
 export function stageList(tech: BarTech, parts: readonly (readonly [string, number])[]): CraftStage[] {
   return craftOrder(tech, parts);
-}
-
-/** 済んだ工程から読める、今までの中身 */
-export interface CraftSoFar {
-  tech: BarTech;
-  parts: [string, number][];
-  holds: number[][];
-  beats: number[];
-  glass: string | null;
-  ice: string;
-  chill: number;
-}
-export function soFar(steps: readonly CraftStep[]): CraftSoFar {
-  const s: CraftSoFar = { tech: 'shake', parts: [], holds: [], beats: [], glass: null, ice: 'none', chill: 0 };
-  for (const x of steps) {
-    if (x.s === 'mat') (s.tech = x.tech), (s.parts = x.parts);
-    else if (x.s === 'pour') s.holds = x.h;
-    else if (x.s === 'mix') s.beats = x.b;
-    else if (x.s === 'glass') s.glass = x.glass;
-    else if (x.s === 'ice') (s.ice = x.ice), (s.chill = x.chill);
-  }
-  return s;
 }
 
 /** 点の数え上げ（0 → score を sec 秒で。終わりほどゆっくり） */

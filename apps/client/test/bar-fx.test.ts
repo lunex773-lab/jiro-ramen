@@ -4,7 +4,6 @@ import * as THREE from 'three';
 import { BAR, BAR_CLASSICS, BAR_GLASSES, classicDrink, decodeLook, drink, drunkPower } from '@jiro/core';
 import { DrunkClock, drunkCamera, stagger, sway } from '../src/underground/drunk-fx';
 import { createDrink, createDrinkFrom, createShaker, glassLip } from '../src/render/models/drink';
-import { minSec } from '../src/underground/bar-ui';
 
 // 絵の素材（映り込み）は canvas に描く。試験では何も描かない canvas で代える
 (globalThis as { document?: unknown }).document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => null }) };
@@ -72,7 +71,6 @@ describe('酔いの時計', () => {
     const c = new DrunkClock();
     c.set(120, undefined, 1000);
     expect(c.level(1000)).toBeCloseTo(16);
-    expect(c.soberSec(1060)).toBe(60);
     expect(c.level(1060)).toBeCloseTo(8);
     expect(c.level(1200)).toBe(0);
     expect(c.downSec(1000)).toBe(0);
@@ -109,11 +107,6 @@ describe('酔いの時計', () => {
     expect(c.down).toBe(0);
     expect(c.lid).toBe(0);
     expect(c.power).toBeGreaterThan(0.8);
-  });
-  it('残り時間の文字', () => {
-    expect(minSec(0)).toBe('0秒');
-    expect(minSec(59.2)).toBe('1分00秒');
-    expect(minSec(125)).toBe('2分05秒');
   });
 });
 

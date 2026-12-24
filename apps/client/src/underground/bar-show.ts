@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import { BAR_SHOW_NAME, barLiquid, decodeLook, UG_MAP, workRank, type BarRank, type BarShowItem } from '@jiro/core';
-import { createDrink, std } from '../render/models/drink';
+import { createDrink, mlFill, std } from '../render/models/drink';
 import { canvasTexture } from '../render/models/textures';
 
 const TOP = 1.08;
@@ -81,7 +81,7 @@ export class BarShowcase {
       add(cap, glass, 0.05).renderOrder = 6;
       const look = decodeLook(it.w.look);
       if (look) {
-        const d = createDrink(look, 1);
+        const d = createDrink(look, mlFill(look, it.w.ml));
         const box = new THREE.Box3().setFromObject(d);
         // 背の高いグラスも、ドームの中に収める
         const k = Math.min(K, (DOME.h - 0.05) / Math.max(0.05, box.max.y), (DOME.r * 0.92) / Math.max(0.02, box.max.x, -box.min.x, box.max.z, -box.min.z));
