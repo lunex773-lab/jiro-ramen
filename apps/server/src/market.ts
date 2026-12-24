@@ -37,6 +37,7 @@ import {
   nextJstMidnight,
   nextSyncAt,
   periodSummary,
+  payInCompany,
   playerCompany,
   restoreCompany,
   retireCompany,
@@ -100,6 +101,7 @@ import { RidCache, repairSplit, splitText } from './checkpoint';
 import { HttpError, STATE_BODY_LIMITS, unpackStateBody } from './http';
 import { grantCommunityRewards, grantFinalRewards, rankStatements } from './rank-store';
 import { ensureSchema } from './schema';
+import { SPECIAL_GRANT, type SpecialGrant } from './special-grant';
 import { isObj, log, safeJsonParse } from './util';
 import { audit } from './audit';
 
@@ -210,7 +212,39 @@ export class MarketRoom extends DurableObject<Env> {
     void ctx.blockConcurrencyWhile(async () => {
       this.load();
       this.dropSkipBackup();
+      this.grantOnce();
     });
+  }
+
+  /**
+   * 特例の入金（special-grant.ts。オーナーの指示で 1 回だけ）。株の配当などと同じ入れ方（営業中の端末には届け物で届く）。
+   * 済んだ印はお金と同じ書き込みで残すので、何度起きても 1 回しか入らない。書けなかったら何も入れず、次に起きたときにもう一度
+   */
+  private grantOnce(g: SpecialGrant = SPECIAL_GRANT): void {
+    const m = this.market;
+    if (!m || m.id !== g.marketId) return;
+    if (this.tableExists('special_done') && this.sql.exec('SELECT 1 FROM special_done WHERE id = ?', g.id).toArray().length > 0) return;
+    const c = m.companies.find((x) => x.id === g.companyId);
+    if (!c || c.name !== g.companyName || c.status !== 'active') {
+      log('error', 'special_grant_no_company', { marketId: m.id, companyId: g.companyId });
+      return;
+    }
+    const before = c.state.money;
+    try {
+      payInCompany(m, c, g.amount, 'grant', g.memo, g.id, this.now());
+      this.dirtyCompanies.add(c.id);
+      this.save(() => {
+        this.exec('CREATE TABLE IF NOT EXISTS special_done (id TEXT NOT NULL PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID');
+        this.exec('INSERT INTO special_done (id, at) VALUES (?, ?)', g.id, this.now());
+      });
+    } catch (e) {
+      log('error', 'special_grant_failed', { marketId: m.id, error: String(e) });
+      this.load();
+      return;
+    }
+    const detail = { marketId: m.id, companyId: c.id, amount: g.amount, before, after: c.state.money, delivery: c.openDay !== null };
+    log('info', 'special_grant', detail);
+    this.ctx.waitUntil(audit(this.env.DB, { kind: 'special_grant', detail }));
   }
 
   /** 2026-12-24 の特例（無人で 1000 日）の控えを消す（オーナーが結果を確定した）。市場が読めたときだけ。2 つの市場で消えたら、この処理も外す */

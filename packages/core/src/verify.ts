@@ -97,7 +97,7 @@ const REFUND_TYPES: ReadonlySet<Txn['type']> = new Set<Txn['type']>(['purchase']
 /** サーバーが営業中の端末へ届ける入金の種類（企業間の貸し借り・株式）。届けた額までしか入らない */
 // カジノ: 地下の勝負が終わる前に地上で次の日を始めたときの配当（company-money.ts。ふだんは営業していない間にサーバーが入れる）
 // 緑色の魔人: 強盗で奪ってきた売上・取り消した依頼の返金（統合修正 v2.0 VIP-005・006。依頼者が営業中ならサーバーが届ける）
-const DELIVERED_TYPES: ReadonlySet<Txn['type']> = new Set<Txn['type']>(['companyLoan', 'companyCollect', 'stock', 'dividend', 'mgmtFee', 'shareIssue', 'casino', 'sabotage']);
+const DELIVERED_TYPES: ReadonlySet<Txn['type']> = new Set<Txn['type']>(['companyLoan', 'companyCollect', 'stock', 'dividend', 'mgmtFee', 'shareIssue', 'casino', 'sabotage', 'grant']);
 
 /** 前の状態から次の状態までのお金の動き（取引の種類ごと） */
 export interface MoneyFlows {
