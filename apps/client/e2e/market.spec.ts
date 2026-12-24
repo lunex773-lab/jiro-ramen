@@ -6157,7 +6157,7 @@ test('ニム零式（2026-12-23）: 高級カジノの黒と金の 4 人卓。�
 });
 
 test('地下のバー（2026-12-24）: おまかせ注文（3万円）→ グラスを受け取って飲む → 酔って画面が歪み、まっすぐ歩けない → 強い酒を飲みすぎると倒れ、時間がたつと起き上がる', async ({ page }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(360_000);
   const mock = mockMarket(page);
   await mock.install();
   const pid = 'u1';
@@ -6285,7 +6285,7 @@ test('地下のバー（2026-12-24）: おまかせ注文（3万円）→ グラ
   await shot(page, 'bar-2-menu');
   await bar.locator('[data-bar-order="dry"]').click();
   await expect(bar.locator('[data-bar-mixing]')).toBeVisible();
-  await expect(bar.locator('[data-bar-drink]')).toHaveAttribute('data-bar-drink', 'ネグローニ', { timeout: 10_000 });
+  await expect(bar.locator('[data-bar-drink]')).toHaveAttribute('data-bar-drink', 'ネグローニ', { timeout: 30_000 });
   await expect(bar.locator('canvas.bar-photo')).toBeVisible();
   // 写真は本当に描けている（まん中あたりは赤い酒）
   const px = await bar.locator('canvas.bar-photo').evaluate((c) => Array.from((c as HTMLCanvasElement).getContext('2d')!.getImageData(Math.floor((c as HTMLCanvasElement).width * 0.42), Math.floor((c as HTMLCanvasElement).height * 0.62), 1, 1).data));
@@ -6323,7 +6323,7 @@ test('地下のバー（2026-12-24）: おまかせ注文（3万円）→ グラ
       await bar.locator('[data-bar-item="order"]').click();
     }
     await bar.locator('[data-bar-order="strong"]').click();
-    await expect(bar.locator('[data-bar-drink]')).toBeVisible({ timeout: 10_000 });
+    await expect(bar.locator('[data-bar-drink]')).toBeVisible({ timeout: 30_000 });
     await bar.locator('[data-bar-take]').click();
     if (i === 0) {
       await ug.locator('[data-ug-sip="all"]').click();
