@@ -56,3 +56,30 @@
 - **表**: `bar_works`・`bar_best`（期間ごとの自己最高）・`bar_makers`・`bar_reviews`・`bar_royalty`（migrations/0012_bar.sql）。指示書の bar_cocktails / bar_cocktail_ingredients は `bar_works` の1行に、bar_rankings は `bar_best` に、bar_orders は `bar_royalty` の回数にまとめた（永久に残る操作の記録は作らない）。bar_exhibitions は表を作らず、順位と評価から選ぶ。
 - 他人の作品は、材料の名前だけ見えて分量は見えない（配合は作者の秘密）。
 - 作者の取り分は、作品を作った市場の会社に払う（市場をまたいでお金は動かない）。
+
+### 画面（`apps/client/src/underground/`）
+
+- `craft-ui.ts`（制作の画面）・`craft-stage.ts`（制作の 3D）・`craft-logic.ts`（押す・振る・回すの読み取り）・`bar-ui.ts`（バーテンダーの用件）・`works-ui.ts` と `work-view.ts`（作品・順位・くわしい画面）・`bar-show.ts`（カウンターの展示）・`mode.ts`（つなぎ・★・展示の案内）。
+- 端末は、順位・展示・作品の答えを 1 分だけ覚えておく（作る・捨てる・★・頼むで忘れる）。
+
+### 地下のサーバーとのやり取り（`/underground/ws`）
+
+| 送る | 中身 | 答え |
+|---|---|---|
+| `bar` / `order` | おまかせ注文（気分） | 出された 1 杯・残りのお金 |
+| `bar` / `sip`・`put` | 飲む（飲み干す）・グラスを返す | 残りの口数・倒れたか |
+| `bar` / `craft` | 自分で作り始める（3 万円） | 種・残り時間 |
+| `bar` / `step` | 工程を 1 つ済ませる | 最後の工程なら作品・ひとこと・更新した順位 |
+| `bar` / `quit` | 制作をやめる（返金なし） | — |
+| `bar` / `taste` | 自分の作品を飲む（無料） | 1 杯 |
+| `bar` / `buy` | 他人の作品を頼む（3 万円） | 1 杯・残りのお金 |
+| `bar` / `star` | 飲んだ作品に ★ | 新しい平均 |
+| `bar` / `drop` | 自分の作品を捨てる | — |
+| `menu` / `bar` | `inv`・`show`・`all`・`week`・`month`・`made`・`maker` を見る | 一覧 |
+
+### 今後の候補
+
+- オーナーの曲（音源が届いたら、バーの近くで流す）
+- 作品の名前を選び直す・メモを付ける、作品を友達に見せる
+- 季節の材料、作品の大会（週替わりのお題）
+- 地下 2 階のバーにも展示
