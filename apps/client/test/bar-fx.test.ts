@@ -82,11 +82,11 @@ describe('酔いの時計', () => {
   it('酔いは数秒かけて回り、時間がたてば完全に 0 に戻る（しらふのときは画面を描き直さない）', () => {
     const c = new DrunkClock();
     c.set((80 / BAR.gramsPerMin) * 60, undefined, 0);
-    c.update(0, 1 / 60);
+    c.update(0);
     expect(c.power).toBeLessThan(0.01);
-    for (let i = 1; i <= 60 * 8; i++) c.update(i / 60, 1 / 60);
+    for (let i = 1; i <= 60 * 8; i++) c.update(i / 60);
     expect(c.power).toBeCloseTo(drunkPower(c.level(8)), 1);
-    for (let t = 8; t < 640; t += 0.1) c.update(t, 0.1);
+    for (let t = 8; t < 640; t += 0.1) c.update(t);
     expect(c.power).toBe(0);
     expect(c.down).toBe(0);
     expect(c.lid).toBe(0);
@@ -94,19 +94,35 @@ describe('酔いの時計', () => {
   it('倒れると 1 秒あまりで床へ、時間が来ると起き上がる。まぶたは閉じきらず、起きたら開く', () => {
     const c = new DrunkClock();
     c.set(700, 30, 0);
-    for (let i = 1; i <= 90; i++) c.update(i / 60, 1 / 60);
+    for (let i = 1; i <= 90; i++) c.update(i / 60);
     expect(c.down).toBe(1);
     let open = 1;
     for (let i = 91; i < 30 * 60; i++) {
-      c.update(i / 60, 1 / 60);
+      c.update(i / 60);
       if (i > 240) open = Math.min(open, c.lid);
       expect(c.lid).toBeLessThan(0.95);
     }
     expect(open).toBeLessThan(0.3);
-    for (let i = 30 * 60; i <= 35 * 60; i++) c.update(i / 60, 1 / 60);
+    for (let i = 30 * 60; i <= 35 * 60; i++) c.update(i / 60);
     expect(c.down).toBe(0);
     expect(c.lid).toBe(0);
     expect(c.power).toBeGreaterThan(0.8);
+  });
+  it('描画の遅い端末（1 秒に 1〜2 コマ）でも、酔いの回り・倒れる・起き上がるは同じ時間で進む', () => {
+    const run = (step: number, sec: number) => {
+      const c = new DrunkClock();
+      c.update(0);
+      c.set((60 / BAR.gramsPerMin) * 60, 10, 0);
+      for (let t = step; t <= sec + 1e-9; t += step) c.update(t);
+      return c;
+    };
+    for (const step of [0.7, 1]) {
+      const at = Math.floor(5 / step) * step;
+      expect(run(step, at).power).toBeCloseTo(run(1 / 60, at).power, 1);
+      expect(run(step, at).power).toBeGreaterThan(0.6);
+      expect(run(step, 7 * step).down).toBe(1);
+      expect(run(step, 14).down).toBe(0);
+    }
   });
 });
 

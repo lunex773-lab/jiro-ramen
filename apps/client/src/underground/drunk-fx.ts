@@ -190,6 +190,7 @@ export class DrunkClock {
   down = 0;
   lid = 0;
   private wake = 0;
+  private last: number | null = null;
 
   /** サーバーの様子（残りの秒数）。now は秒 */
   set(dk: number | undefined, dn: number | undefined, now: number): void {
@@ -204,7 +205,13 @@ export class DrunkClock {
     return Math.max(0, this.downAt - now);
   }
 
-  update(now: number, dt: number): void {
+  /**
+   * now は画面の時計（秒）。進めるのは実際にたった時間（コマの時間は 0.1 秒で頭打ちなので、それで進めると、
+   * 描画の遅い端末では酔いが回る前に覚めてしまい、倒れる・起き上がるのも遅れる）
+   */
+  update(now: number): void {
+    const dt = Math.max(0, now - (this.last ?? now));
+    this.last = now;
     const goal = drunkPower(this.level(now));
     const step = dt * (goal > this.power ? 0.16 : 0.3);
     this.power += Math.sign(goal - this.power) * Math.min(Math.abs(goal - this.power), step);

@@ -48,26 +48,3 @@ it('その日の 0 時の集計に控えが書かれ、週の成長率はその�
   expect(Math.abs(a.value_end - a.value_start)).toBeLessThan(GAP / 10);
   expect(await inMarket(id, (x) => x.market.companies.some((k: any) => k.valueSkip))).toBe(false);
 });
-
-it('特例の控えの表だけを消す。市場の中身は変わらず、控えのない市場では何もしない', async () => {
-  const p = await newPlayer('控え');
-  const r = await callJson<{ marketId: string }>('/api/v1/market/create', { token: p.token, body: { name: '控えの市場', companyName: '控えの店', settings: { aiFill: false } } });
-  const out = await inMarket(r.body.marketId, (x) => {
-    const rows = () => JSON.stringify(x.sql.exec('SELECT k, h, d FROM store2 ORDER BY k').toArray());
-    const before = rows();
-    x.dropSkipBackup(); // 控えがない
-    x.sql.exec('CREATE TABLE store2_before_skip (k TEXT NOT NULL PRIMARY KEY, h TEXT NOT NULL, d TEXT NOT NULL) WITHOUT ROWID');
-    x.sql.exec('INSERT INTO store2_before_skip SELECT k, h, d FROM store2');
-    // 市場が読めていないときは、控えを消さない
-    const m = x.market;
-    x.market = null;
-    x.dropSkipBackup();
-    const kept = x.tableExists('store2_before_skip');
-    x.market = m;
-    x.dropSkipBackup();
-    const gone = !x.tableExists('store2_before_skip');
-    x.load();
-    return { kept, gone, same: rows() === before, corrupt: x.corrupt, name: x.market.name };
-  });
-  expect(out).toEqual({ kept: true, gone: true, same: true, corrupt: false, name: '控えの市場' });
-});

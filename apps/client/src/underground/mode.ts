@@ -1665,7 +1665,7 @@ export class UndergroundMode {
     const c = this.o.controls;
     c.enabled = this.welcomed && !this.leaving && !this.traveling && !this.shop && !this.intel && !this.sabotage && !this.bar && !this.craft && !this.trade?.ui && !this.isDown();
     c.update();
-    this.updateDrunk(dt);
+    this.updateDrunk();
     let moving = false;
     // 席を立った・台にめり込んだ: いちばん近い歩ける所へ出す（椅子にめり込んで動けなくなっていた。オーナーの指摘 2026-12-02）
     if (!this.atTable() && this.lounge === null && this.welcomed) {
@@ -2096,10 +2096,10 @@ export class UndergroundMode {
   }
 
   /** 毎フレーム: 酔いの強さ・手のグラス・飲むボタン・倒れている間の画面・しゃっくり・音のこもり */
-  private updateDrunk(dt: number): void {
+  private updateDrunk(): void {
     const now = performance.now() / 1000;
     const d = this.drunk;
-    d.update(now, dt);
+    d.update(now);
     const down = d.downSec(now);
     if (down > 0 && !this.wasDown) {
       this.wasDown = true;
