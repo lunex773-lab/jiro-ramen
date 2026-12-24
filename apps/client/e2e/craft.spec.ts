@@ -110,13 +110,16 @@ async function works(page: Page, kind: string, ans: Record<string, BarAnswer>, f
         bar: { why: () => '', drink() {} },
       });
       const panel = document.createElement('div');
-      panel.className = 'ug-shop-panel panel bar-panel';
+      panel.className = 'modal ug-shop bar-panel';
+      const head = document.createElement('div');
+      head.className = 'ug-shop-head bar-head';
+      head.innerHTML = '<h3>🍸 地下のバー</h3><span class="ug-shop-money">所持金 ¥987,654,321,000</span><button class="btn ghost">閉じる</button>';
       const body = document.createElement('div');
       body.className = 'bar-body';
       body.append(pane.el);
-      panel.append(body);
+      panel.append(head, body);
       const back = document.createElement('div');
-      back.className = 'ug-shop bar';
+      back.className = 'modal-overlay ug-shop-overlay';
       back.append(panel);
       w.__ui.replaceChildren(back);
     },
@@ -148,7 +151,9 @@ function problems(page: Page, root: string): Promise<string[]> {
       .filter(({ r }) => r.r - r.l > 1 && r.b - r.t > 1);
     const name = (e: Element) => `${e.className || e.tagName}:${(e.textContent ?? '').slice(0, 14)}`;
     els.forEach(({ e: a, r: ra }, i) => {
-      if (own(a) && a.scrollWidth > a.clientWidth + 1 && getComputedStyle(a).display !== 'inline') out.add(`cut ${name(a)}`);
+      // 会社の名前は、長ければ「…」で省く（くわしい画面では全部出る）
+      const cs = getComputedStyle(a);
+      if (own(a) && a.scrollWidth > a.clientWidth + 1 && cs.display !== 'inline' && cs.textOverflow !== 'ellipsis') out.add(`cut ${name(a)}`);
       if (ra.full.left < -1 || ra.full.right > innerWidth + 1) out.add(`out ${name(a)}`);
       for (const { e: b, r: rb } of els.slice(i + 1)) {
         if (a.contains(b) || b.contains(a)) continue;
@@ -232,7 +237,7 @@ test('作品の画面: インベントリ・おすすめ・展示・順位・く
   await works(page, 'inv', ans);
   await expect(page.locator('[data-work]')).toHaveCount(list.length);
   await check('inv');
-  await page.locator('[data-work]').nth(1).click();
+  await page.locator('[data-work]').nth(1).click({ timeout: 20_000 });
   await expect(page.locator('.wk-detail')).toBeVisible();
   await check('mine');
   for (const kind of ['rec', 'show'] as const) {

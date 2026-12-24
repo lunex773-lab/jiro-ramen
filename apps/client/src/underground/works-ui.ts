@@ -114,7 +114,7 @@ export class WorksPane {
         paint();
       } }, SORT_NAME[k])));
     replace(this.el, [
-      h('div', { class: 'wk-stat' }, h('span', { 'data-works-count': '' }, '作品 ', h('b', null, `${a.works.length}`), `/${BAR_WORK.keep}`), h('span', null, '作った数 ', h('b', null, `${a.made}`)), h('span', null, '頼まれた ', h('b', null, `${a.orders}`), '回')),
+      h('div', { class: 'wk-stat' }, h('span', { 'data-works-count': '' }, '作品 ', h('b', null, `${a.works.length}`), `/${BAR_WORK.keep}`), h('span', null, '作った数 ', h('b', null, a.made.toLocaleString('ja-JP'))), h('span', null, '頼まれた ', h('b', null, a.orders.toLocaleString('ja-JP')), '回')),
       a.paid ? h('p', { class: 'wk-paid', 'data-works-paid': '' }, `💴 作品が頼まれました。取り分 ${yenStr(a.paid)} を受け取りました`) : null,
       a.works.length > 1 ? seg : null,
       a.works.length > 0 ? grid : h('div', { class: 'cm-empty', 'data-works-state': 'empty' }, 'まだ作品がありません。地下 1 階のバーか、地下 2 階のバーで「自分で作る」を選ぶと、ここに残ります'),

@@ -7,6 +7,7 @@ import { h } from '../ui/dom';
 /** 評価の日本語（指示書の 7 段階の英語に添える） */
 export const RANK_JP: Record<BarRank, string> = { LEGENDARY: '伝説', MASTERPIECE: '傑作', EXCELLENT: '極上', GREAT: '秀逸', GOOD: '良作', NORMAL: '並', POOR: '不出来' };
 
+const num = (n: number): string => n.toLocaleString('ja-JP');
 export const scoreText = (s: number): string => s.toFixed(2);
 
 export function rankBadge(s: number): HTMLElement {
@@ -23,7 +24,7 @@ export function workDate(ms: number): string {
 
 export function starLine(w: Pick<BarWork, 'st'>): string {
   const v = workStars(w);
-  return v === null ? '★ 評価なし' : `★ ${v.toFixed(1)}（${w.st![1]}人）`;
+  return v === null ? '★ 評価なし' : `★ ${v.toFixed(1)}（${num(w.st![1])}人）`;
 }
 
 /** 写真を描く係。1 コマに 2 枚ずつ描く（50 作品を一度に描くと画面が止まるため） */
@@ -118,7 +119,7 @@ export function workDetail(w: BarWork, photo: HTMLElement | null, actions: (HTML
       h('b', { class: 'wk-name', 'data-work-name': '' }, w.name),
       h('span', { class: 'wk-en' }, w.en),
       h('p', { class: 'wk-say' }, w.say),
-      h('div', { class: 'wk-meta' }, h('span', null, `作 ${w.by}${w.me ? '（あなた）' : ''}`), h('span', null, workDate(w.at)), h('span', { 'data-work-stars': '' }, starLine(w)), (w.or ?? 0) > 0 ? h('span', null, `注文 ${w.or}回`) : null, h('span', { class: `bar-strong s${n}` }, '強さ ', h('i', null, '●'.repeat(n)), '○'.repeat(5 - n)), like ? h('span', null, `${like}の系譜`) : null),
+      h('div', { class: 'wk-meta' }, h('span', null, `作 ${w.by}${w.me ? '（あなた）' : ''}`), h('span', null, workDate(w.at)), h('span', { 'data-work-stars': '' }, starLine(w)), (w.or ?? 0) > 0 ? h('span', null, `注文 ${num(w.or ?? 0)}回`) : null, h('span', { class: `bar-strong s${n}` }, '強さ ', h('i', null, '●'.repeat(n)), '○'.repeat(5 - n)), like ? h('span', null, `${like}の系譜`) : null),
       workRecipe(w),
       w.sp ? scoreBars(w.sp) : null,
       h('div', { class: 'wk-acts' }, actions),
@@ -146,8 +147,8 @@ export function makerRow(r: BarMakerRow, kind: 'made' | 'maker'): HTMLElement {
     'div',
     { class: `wk-row${r.me ? ' me' : ''}`, 'data-work-row': String(r.rank) },
     h('span', { class: 'wk-row-rank' }, r.rank <= 3 ? MEDAL[r.rank - 1]! : String(r.rank)),
-    h('span', { class: 'wk-row-text' }, h('b', null, `${r.by}${r.me ? '（あなた）' : ''}`), h('small', null, kind === 'made' ? `最高 ${scoreText(r.top)}点` : `${r.made}作 ・ 最高 ${scoreText(r.top)}点`)),
-    h('span', { class: 'wk-row-score' }, h('b', null, kind === 'made' ? `${r.v}作` : scoreText(r.v)), h('small', null, kind === 'made' ? '' : `上位${BAR_WORK.best}作の合計`)),
+    h('span', { class: 'wk-row-text' }, h('b', null, `${r.by}${r.me ? '（あなた）' : ''}`), h('small', null, kind === 'made' ? `最高 ${scoreText(r.top)}点` : `${num(r.made)}作 ・ 最高 ${scoreText(r.top)}点`)),
+    h('span', { class: 'wk-row-score' }, h('b', null, kind === 'made' ? `${num(r.v)}作` : scoreText(r.v)), h('small', null, kind === 'made' ? '' : `上位${BAR_WORK.best}作の合計`)),
   );
 }
 

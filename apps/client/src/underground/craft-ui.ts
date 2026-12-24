@@ -482,6 +482,10 @@ export class CraftUi {
       paintRows();
       const [id, ml] = s.parts[i]!;
       this.paint(`${barLiquid(id)!.name} を ${ml}ml`, '金の線で止めます。離しても、少し垂れます。', [rows, left], [hold, next]);
+      // 材料が多いときも、いま注ぐ行が見えるように
+      const body = this.panel.querySelector<HTMLElement>('.craft-body');
+      const row = rows.children[i] as HTMLElement | undefined;
+      if (body && row && i > 0) body.scrollTop = Math.max(0, row.offsetTop + row.offsetHeight - body.offsetTop - body.clientHeight + 8);
     };
     const commit = () => {
       if (rec.down || rec.count === 0 || dumping) return;
@@ -611,7 +615,7 @@ export class CraftUi {
       if (!ended && rec.sec >= 2.5 && since > idle) end();
     };
     const how = s.tech === 'shake' ? '指を上下に振るか、タップ。' : s.tech === 'stir' ? '指で円を描くか、タップ。' : '指を上下に動かすか、タップ。';
-    this.paint(`${MIX_NAME[s.tech]}する`, `${how}縮む輪が金の輪に重なる間合いで。帯が金の所に来たら止めます。`, [feel, gauge], [btn, stop]);
+    this.paint(s.tech === 'build' ? '軽く混ぜる' : `${MIX_NAME[s.tech]}する`, `${how}縮む輪が金の輪に重なる間合いで。帯が金の所に来たら止めます。`, [feel, gauge], [btn, stop]);
     show(0);
   }
 
