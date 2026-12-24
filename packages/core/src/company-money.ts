@@ -3,10 +3,10 @@
 // 会社の状態（お金・取引・保管庫）を動かすのは、次の 2 つだけ:
 //   1. 端末: その日の営業（と閉店後の作業）。日の終わりにまとめて送り、サーバーが前の日の状態から確かめて受け取る（market.ts commitDay・verify.ts）
 //   2. サーバー: このファイルの commitServerOp（とその上の serverCash）を通るものだけ
-//        ・企業間の貸し借り・株式（credit.ts payInCompany / payOutCompany → 端末で営業中なら届け物、そうでなければここ）
+//        ・企業間の貸し借り・銀行（credit.ts payInCompany / payOutCompany → 端末で営業中なら届け物、そうでなければここ）
 //        ・地下カジノの賭け金・配当・チンチロのツケ（underground/market-link.ts casinoMoney）
 //        ・闇取引所（underground/blackmarket.ts）・プレイヤー間取引（underground/trade.ts）・核ミサイルを撃つ（market-missile.ts）
-//        ・株式の配当・経営指導料・精算（stock/corp.ts・stock/exit.ts）
+//        ・JIRO BANK の預金・引き出し（bank/ops.ts）
 //        ・SELECTION POKER の店舗の卓で動いた店（underground/selection-market.ts。店の中身の付け直しは store-move.ts）
 //
 // サーバーが動かすと会社の状態の版が 1 つ進み、同じ動き（差分）を記録に残す。
@@ -60,6 +60,8 @@ export interface ServerOp {
   ar?: Arrear[];
   /** 企業間の貸し借りの残り（credit.ts refreshCreditBook）。owed・lent が 0 で blocked が null なら消す */
   credit?: { owed: number; lent: number; blocked: string | null };
+  /** 預金の写し（JIRO BANK。dep = 預金残高・x = 送金の差し引きの累計。どちらも 0 なら消す） */
+  bank?: { dep: number; x: number };
   /** 動いた店 */
   st?: StoreMoveDelta;
 }
@@ -108,6 +110,10 @@ export function applyServerOp(s: GameState, op: ServerOpBody): void {
     else s.companyCredit = { owed, lent };
     if (blocked) s.creditBlocked = blocked;
     else delete s.creditBlocked;
+  }
+  if (op.bank) {
+    if (op.bank.dep === 0 && op.bank.x === 0) delete s.bank;
+    else s.bank = { ...op.bank };
   }
   if (op.st) {
     const out = new Set((op.st.out ?? []).map((x) => x.id));

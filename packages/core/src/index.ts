@@ -113,4 +113,5 @@ export * from './sha256';
 export * from './underground/grand';
 export * from './underground/casino-stats';
 export * from './underground/bigwin';
+export * from './bank';
 export * from './stock';

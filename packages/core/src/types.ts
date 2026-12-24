@@ -948,7 +948,10 @@ export type TxnType =
   | 'companyLend'
   | 'companyRepay'
   | 'companyCollect'
-  /** 株式（docs/STOCK_PLAN.md。市場のサーバーだけが動かす）: 売買（注文の預かり・返金・売却代金）・配当・経営指導料・新株の代金 */
+  /** JIRO BANK（docs/BANK_PLAN.md。市場のサーバーだけが動かす）: 預け入れ・引き出し */
+  | 'bankDeposit'
+  | 'bankWithdraw'
+  /** 株式（2026-12 に廃止。前の取引の記録と、廃止のときの精算だけ）: 売買・配当・経営指導料・新株の代金 */
   | 'stock'
   | 'dividend'
   | 'mgmtFee'
@@ -1828,6 +1831,11 @@ export interface GameState {
   creditBlocked?: string | null;
   /** 共通市場の企業間の貸し借りの残り（借りている額・貸している額。元本＋利息。サーバーが書く。企業価値と負債に入れる） */
   companyCredit?: { owed: number; lent: number };
+  /**
+   * JIRO BANK の預金の写し（共通市場。サーバーが書く。docs/BANK_PLAN.md 7 章）: dep = 預金残高（企業価値に入れる）、
+   * x = 受け取った送金 − 送った送金 の累計（ランキングの企業価値から除く）
+   */
+  bank?: { dep: number; x: number };
 }
 
 // ───────────────────────── 会社と店舗（Phase 2） ─────────────────────────

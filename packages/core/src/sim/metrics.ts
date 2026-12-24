@@ -49,7 +49,8 @@ export function storeQuality(s: GameState): number {
 /** 企業価値（純資産。円） */
 export function enterpriseValue(s: GameState): number {
   // 企業間の貸し借り（共通市場）: 貸しているお金は資産、借りているお金は負債
-  let assets = s.money + (s.companyCredit?.lent ?? 0);
+  // JIRO BANK の預金も資産（会社のお金を預けただけでは変わらない）
+  let assets = s.money + (s.companyCredit?.lent ?? 0) + (s.bank?.dep ?? 0);
   for (const entry of s.company.stores) {
     const p = partsOf(s, entry);
     for (const e of p.equipment) assets += resaleValue(e);
@@ -58,4 +59,9 @@ export function enterpriseValue(s: GameState): number {
   }
   const debt = s.loans.reduce((a, l) => a + l.remaining, 0) + s.arrears.reduce((a, x) => a + x.amount, 0) + (s.companyCredit?.owed ?? 0);
   return Math.round(assets - debt);
+}
+
+/** ランキングの「企業価値の伸び」に使う企業価値: プレイヤー間の送金で増えた・減った分を除く（JIRO BANK。オーナーの判断 2026-12-25） */
+export function rankValue(s: GameState): number {
+  return enterpriseValue(s) - (s.bank?.x ?? 0);
 }

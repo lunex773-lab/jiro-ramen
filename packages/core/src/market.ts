@@ -31,13 +31,14 @@ import { expectedDailyArrivals, priceRatio } from './sim/customers';
 import { bankruptcyCheck, checkGoals, declareBankruptcy, loanAvailable, payArrears, rescueLoanAmount, startNextDay, takeLoan } from './sim/day';
 import { cash, finalProfit, totalDebt } from './sim/economy';
 import { refreshCandidates } from './sim/employees';
-import { employeeSatisfaction, enterpriseValue, storeQuality } from './sim/metrics';
+import { employeeSatisfaction, rankValue, storeQuality } from './sim/metrics';
 import { receiveDeliveries, runAutoOrder } from './sim/inventory';
 import { expansionInfo } from './sim/layout';
 import { planManagerDay, runManagerDay, standaloneArrivals } from './sim/manager';
 import { makeCtx, type SimCtx } from './sim/notices';
 import { cleanStoreName, openStoreProblem, runAbsentStores, storeStatus } from './sim/stores';
 import { locationLabel, locationProblem, MARKET_SCOPE_LABEL, MARKET_SCOPES } from './sim/location';
+import { bankCover, bankExit, bankMirror, bankOf, refreshBankMirrors, type BankLog, type BankState } from './bank';
 import { ensureStocks, stockExit, stocksAfterSync, votingShares, type StockMarket } from './stock';
 import { dropJournal, opsSince, type ServerOp } from './company-money';
 import { flushStoreMoves, type StoreMoveJob } from './underground/selection-market';
@@ -306,6 +307,9 @@ export interface MarketState {
   strikeSeq?: number;
   /** 地下のスロットのジャックポット（新しいものが後ろ。最大10件。地上の市場の画面で知らせる。オーナーの指示 2026-12-02） */
   ugJackpots?: UgJackpotNews[];
+  /** JIRO BANK（docs/BANK_PLAN.md。市場ごとに 1 つ。なければ最初に使うときに開業する）と、口座ごとの取引の記録 */
+  bank?: BankState;
+  bankLog?: BankLog;
   /** 株式市場（docs/STOCK_PLAN.md。古い市場にはない → 読み込んだときに ensureStocks で作る） */
   stocks?: StockMarket;
   /** サーバーが会社の状態を動かした差分の記録（会社の id → 差分。端末が読み直さずに追いつくため。company-money.ts） */
@@ -1000,7 +1004,7 @@ function dayRecord(s: GameState, day: number, periodId: DateKey, source: 'manual
     employeeSat: employeeSatisfaction(s),
     quality: storeQuality(s),
     valueStart,
-    value: enterpriseValue(s),
+    value: rankValue(s),
   };
 }
 
@@ -1039,12 +1043,13 @@ export function commitDay(m: MarketState, ownerId: string, now: number, token: s
     c.progress.synchronizationStatus = 'idle';
     return done({ ok: false, code: 'rejected', reason: '前の日の状態から説明できない変化があるため、この日は受け取れません。前の日の状態からやり直してください', reject: v.reject });
   }
-  const valueStart = enterpriseValue(c.state);
+  const valueStart = rankValue(c.state);
   // 出店の範囲は市場のサーバーが決める（端末から届いた値は使わない）
   const range = c.state.company.marketRange;
   // サーバーが決める値（企業間の貸し借りの残り・債務不履行）は端末から届いた値を使わない
   const blocked = c.state.creditBlocked;
   const book = c.state.companyCredit;
+  const deposits = c.state.bank;
   c.state = sanitize(next, o.demand);
   // 会社の状態をまるごと替えた: サーバーの差分の記録はもう使わない（company-money.ts）
   dropJournal(m, c);
@@ -1054,6 +1059,12 @@ export function commitDay(m: MarketState, ownerId: string, now: number, token: s
   else delete c.state.creditBlocked;
   if (book) c.state.companyCredit = book;
   else delete c.state.companyCredit;
+  // 預金の写し（JIRO BANK）もサーバーの口座から作り直す
+  if (deposits) c.state.bank = deposits;
+  else delete c.state.bank;
+  const bank = bankMirror(m, c);
+  if (bank) c.state.bank = bank;
+  else delete c.state.bank;
   // 端末の経営メニューで屋号を変えていれば、市場の会社の名前も合わせる
   c.name = cleanStoreName(c.state.shopName) || c.name;
   c.state.shopName = c.name;
@@ -1066,6 +1077,8 @@ export function commitDay(m: MarketState, ownerId: string, now: number, token: s
     c.status = 'bankrupt';
     c.bankruptDay = o.gameDate;
     log(m, c.id, `${c.name}は資金が尽きて破産し、市場から消えました`, o.gameDate);
+    // 預金が残っていれば会社のお金に戻してから、借金の片付けをする
+    bankExit(m, c, now);
     exitCredits(m, c, now, '破産した');
     return done({ ok: true, resultId: `${m.id}:${c.id}:${o.gameDate}`, gameDate: o.gameDate, stateVersion: c.progress.stateVersion, bankrupt: true, flags: v.flags });
   }
@@ -1131,6 +1144,11 @@ export interface AutoDayOptions {
   evening?: (s: GameState) => void;
   /** その日の朝（営業の計算の前）のこと（核ミサイルの着弾。じろ8） */
   morning?: (s: GameState) => void;
+  /**
+   * 期限を過ぎた未払金を手元のお金で払えないとき、足りない分を会社のお金に入れる（JIRO BANK の預金からの自動の引き出し。
+   * オーナーの判断 2026-12-25）。融資より先に使う
+   */
+  cover?: (need: number) => void;
 }
 
 /**
@@ -1144,7 +1162,7 @@ export function autoPlayDay(s: GameState, day: number, demand: Record<string, nu
   if (s.phase === 'closed' && s.day === day - 1) {
     // 端末が営業の終わりで送った前の日（閉店後・結果を確定した状態。じろ7 5）: 手動の「翌日の仕込みへ」と同じく、
     // 期限を過ぎた未払金を払ってから（払えなければ融資・破産）、次の日の朝にして営業する
-    const pre = payBeforeNextDay(s, ctx, opts.allowLoan);
+    const pre = payBeforeNextDay(s, ctx, opts);
     if (pre.bankrupt) return pre;
     loanBefore = pre.loan;
     if (s.finalizedDay !== s.day) {
@@ -1179,7 +1197,7 @@ export function autoPlayDay(s: GameState, day: number, demand: Record<string, nu
   }
   s.phase = 'closed';
   // 次の日へ進む前の支払い（手動の nextDay と同じ順序: 期限を過ぎた未払金を払い、払えなければ融資、それでもだめなら破産）
-  const after = payBeforeNextDay(s, ctx, opts.allowLoan);
+  const after = payBeforeNextDay(s, ctx, opts);
   const loan = loanBefore || after.loan;
   if (after.bankrupt) return { ...after, loan };
   runAbsentStores(s, ctx, day);
@@ -1191,12 +1209,17 @@ export function autoPlayDay(s: GameState, day: number, demand: Record<string, nu
   return { bankrupt: false, loan };
 }
 
-/** 次の日へ進む前の支払い: 期限を過ぎた未払金を払い、払えなければ（許していれば）融資、それでもだめなら破産 */
-function payBeforeNextDay(s: GameState, ctx: SimCtx, allowLoan: boolean): { bankrupt: boolean; loan: boolean; reason?: string } {
+/** 次の日へ進む前の支払い: 期限を過ぎた未払金を払い、払えなければ預金から引き出し、まだ足りなければ（許していれば）融資、それでもだめなら破産 */
+function payBeforeNextDay(s: GameState, ctx: SimCtx, opts: Pick<AutoDayOptions, 'allowLoan' | 'cover'>): { bankrupt: boolean; loan: boolean; reason?: string } {
   payArrears(s, ctx);
   let bc = bankruptcyCheck(s);
+  if (bc.overdue > 0 && opts.cover) {
+    opts.cover(bc.overdue);
+    payArrears(s, ctx);
+    bc = bankruptcyCheck(s);
+  }
   let loan = false;
-  if (bc.overdue > 0 && allowLoan && loanAvailable(s)) {
+  if (bc.overdue > 0 && opts.allowLoan && loanAvailable(s)) {
     takeLoan(s, ctx, rescueLoanAmount(s, bc.overdue));
     payArrears(s, ctx);
     bc = bankruptcyCheck(s);
@@ -1231,7 +1254,7 @@ function autoPlayDate(m: MarketState, day: number, group: MarketCompany[], perio
     const pol = companyPolicyOf(c.state);
     // 閉店後の判断: AI 企業の判断、プレイヤー企業は方針で許可していれば本店の拡張（AI 企業と同じ条件）
     const evening = c.kind === 'ai' ? () => aiDecide(m, c, day) : pol.allowExpansion ? () => autoExpand(m, c, '自動経営の方針で') : undefined;
-    const valueStart = enterpriseValue(c.state);
+    const valueStart = rankValue(c.state);
     const r = autoPlayDay(c.state, day, demands.get(c.id)!, {
       allowLoan: c.kind === 'ai' || pol.allowLoan,
       evening,
@@ -1240,6 +1263,7 @@ function autoPlayDate(m: MarketState, day: number, group: MarketCompany[], perio
         // 緑色の魔人の工作（統合修正 v2.0 VIP-005・006）: 自動営業の日は朝に被害を入れる
         applyAutoSabotage(m, c, s, day, now);
       },
+      ...(c.kind === 'player' ? { cover: (need: number) => void bankCover(m, c, need, now) } : {}),
     });
     markStrikesDone(m, c, day);
     c.progress.stateVersion += 1;
@@ -1250,6 +1274,7 @@ function autoPlayDate(m: MarketState, day: number, group: MarketCompany[], perio
       c.status = 'bankrupt';
       c.bankruptDay = day;
       log(m, c.id, `${c.name}は資金が尽きて破産し、市場から消えました`, day);
+      bankExit(m, c, now);
       continue;
     }
     c.progress.lastProcessedGameDate = day;
@@ -1334,6 +1359,11 @@ export function runSync(m: MarketState, now: number, budget: number = B().syncBu
     for (const key of Object.keys(m.ledger)) if (Number(key) <= m.commonMarketDate) delete m.ledger[key];
     // 企業間の貸し借り: 利息・期限の日の自動の返済・延滞・不履行（全社がそろい、端末で営業中の会社はない）
     settleCredits(m, now, isEnded(m, now));
+    // JIRO BANK: 0 時の利息を口座に入れ、会社の状態の預金の写しを合わせる
+    if (m.bank) {
+      bankOf(m, now);
+      refreshBankMirrors(m);
+    }
     // 待っていた店の移動（SELECTION POKER の店舗の卓）
     flushStoreMoves(m);
     // 店の秘匿（統合修正 v2.0 VIP-003）: 期限の切れた契約・閉めた店の契約を閉じる（見せ方は時刻で決まるので、ここは記録の整理）
@@ -1531,6 +1561,8 @@ export function exportCompany(m: MarketState, ownerId: string, now: number): { o
   if (c.status !== 'active') return { ok: false, reason: '営業している会社だけ移せます' };
   if (!isEnded(m, now)) return { ok: false, reason: '競争期間が終わってから、別のコミュニティへ移せます' };
   if (c.openDay) return { ok: false, reason: '端末で営業中です' };
+  // 預金は全額引き出して持っていく（口座はこの市場のもの）
+  bankExit(m, c, now);
   c.status = 'moved';
   c.bankruptDay = c.progress.lastProcessedGameDate;
   log(m, c.id, `${c.name}は別のコミュニティへ移りました`);
@@ -1615,6 +1647,8 @@ export function retireCompany(m: MarketState, ownerId: string, now: number): { o
     c.progress.synchronizationStatus = 'idle';
   }
   const wasActive = c.status === 'active';
+  // 預金を会社のお金に戻してから、借金の片付けをする
+  bankExit(m, c, now);
   c.status = 'retired';
   if (wasActive) c.bankruptDay = c.progress.lastProcessedGameDate;
   exitCredits(m, c, now, wasActive ? '市場を抜けた' : '破産した');

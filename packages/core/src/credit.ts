@@ -237,6 +237,15 @@ export function companyBusy(c: MarketCompany): boolean {
   return busy(c);
 }
 
+/**
+ * 会社の状態に写しを置いているほかの機能（JIRO BANK の預金）も、貸し借りの残りを書くのと同じ所（届け物の片付け・返事・契約の動き・0時の計算のあと）で
+ * 合わせられるようにする
+ */
+const BOOK_HANDLERS: ((m: MarketState) => void)[] = [];
+export function onBookRefresh(fn: (m: MarketState) => void): void {
+  BOOK_HANDLERS.push(fn);
+}
+
 /** 会社の状態に、企業間の貸し借りの残り（借りている額・貸している額）を書く（企業価値と負債に入れる） */
 export function refreshCreditBook(m: MarketState): void {
   const owed = new Map<string, number>();
@@ -256,6 +265,7 @@ export function refreshCreditBook(m: MarketState): void {
     if (busy(c)) continue; // 営業が終わったときに書く
     commitServerOp(m, c, { credit: { owed: o, lent: l, blocked } });
   }
+  for (const f of BOOK_HANDLERS) f(m);
 }
 
 /** お金を入れる（端末で営業中なら、端末へ届ける。すぐ届く） */
@@ -762,6 +772,8 @@ export function applyDeliveries(s: GameState, items: DeliveryView[]): { id: stri
       continue;
     }
     cash(s, it.type, it.amount, it.memo, it.id, true);
+    // 預金の写し（表示と企業価値。決めるのはサーバー）: 預けた分を足し、引き出した分を引く
+    if (it.type === 'bankDeposit' || it.type === 'bankWithdraw') s.bank = { dep: Math.max(0, (s.bank?.dep ?? 0) - it.amount), x: s.bank?.x ?? 0 };
     s.appliedCredits = [...(s.appliedCredits ?? []), it.id].slice(-100);
     out.push({ id: it.id, applied: true, amount: it.amount, memo: it.memo });
   }
