@@ -112,10 +112,17 @@ describe('地下のバー', () => {
     expect(after.tx[0]!.amount).toBe(-BAR.price);
     // 同じ rid をもう一度: 引かれない
     await A.w.bar({ k: 'put' });
+    // 続けてすぐは頼めない（機械で「注文 → 置く」をくり返しても、市場への書き込みが増えない）
+    const quick = await A.w.bar({ k: 'order', mood: 'dry' });
+    expect(quick.ok).toBe(false);
+    expect(quick.reason).toContain('少しお待ちください');
+    await sleep(BAR.orderGapMs + 100);
     const again = await A.w.bar({ k: 'order', mood: 'dry' }, x.ok ? 'o1' : 'o2');
     expect(again.ok).toBe(false);
+    expect(again.reason).toContain('もう受けています');
     expect(await s.company((k) => k.state.money)).toBe(970_000);
     // もう 1 杯: ほかの人にグラスが見え、飲むと酔いが届く
+    await sleep(BAR.orderGapMs + 100);
     const two = await A.w.bar({ k: 'order', mood: 'fresh' });
     expect(two.ok, two.reason).toBe(true);
     expect(two.bar!.drink!.name).not.toBe(ok.bar!.drink!.name);
@@ -127,9 +134,10 @@ describe('地下のバー', () => {
     expect(v1.gl![1]).toBe(2);
     expect(v1.dk!).toBeCloseTo((two.bar!.drink!.grams / 3 / BAR.gramsPerMin) * 60, -1);
     expect((await A.w.bar({ k: 'sip', all: true })).bar).toEqual({ left: 0 });
-    const v2 = await B.w.member(A.you, (v) => !v.gl);
+    const v2 = await B.w.member(A.you, (v) => !v.gl && (v.dk ?? 0) > 0);
     expect(v2.dk!).toBeCloseTo((two.bar!.drink!.grams / BAR.gramsPerMin) * 60, -1);
     // 通信が切れて戻っても、グラスは手に残っている（自分で地上へ戻ったときは置いていく）
+    await sleep(BAR.orderGapMs + 100);
     expect((await A.w.bar({ k: 'order', mood: 'dry' })).ok).toBe(true);
     A.w.ws.close(1000, 'lost');
     await B.w.next('part', (v) => v.pid === A.you);
@@ -265,10 +273,14 @@ describe('バーの支払い（市場につながらないとき）', () => {
     ]);
     expect(bar.get('p', 1000)).toBeNull();
     fail = false;
-    expect((await bar.order('p', null, 'k2', () => 1000)).ok).toBe(true);
+    // 注文の間隔: 2 秒たつまでは市場へ問い合わせもしない
+    expect((await bar.order('p', null, 'k2', () => 999 + BAR.orderGapMs)).ok).toBe(false);
+    expect(calls.length).toBe(2);
+    const t = 1000 + BAR.orderGapMs;
+    expect((await bar.order('p', null, 'k2', () => t)).ok).toBe(true);
     // 持ったまま長い時間がたつと、グラスは片付く
-    expect(bar.get('p', 1000 + BAR.holdMs)!.glass).not.toBeNull();
-    expect(bar.get('p', 1001 + BAR.holdMs)).toBeNull();
+    expect(bar.get('p', t + BAR.holdMs)!.glass).not.toBeNull();
+    expect(bar.get('p', t + 1 + BAR.holdMs)).toBeNull();
   });
 
   it('形のおかしい操作は捨てる', () => {

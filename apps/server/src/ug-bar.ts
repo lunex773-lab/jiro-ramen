@@ -37,6 +37,7 @@ export const DOWN_REASON = '酔いつぶれて動けません';
 export class UgBar {
   private st = new Map<string, BarState>();
   private ordering = new Set<string>();
+  private orderedAt = new Map<string, number>();
 
   constructor(private hooks: BarHooks) {}
 
@@ -72,6 +73,7 @@ export class UgBar {
   /** 覚めた人・グラスを片付けた人を忘れる（人が出るたびに。数は地下に来た人の分だけ） */
   sweep(now: number): void {
     for (const k of [...this.st.keys()]) this.get(k, now);
+    for (const [k, at] of this.orderedAt) if (now - at >= BAR.orderGapMs) this.orderedAt.delete(k);
   }
 
   private ensure(pid: string): BarState {
@@ -84,6 +86,9 @@ export class UgBar {
   async order(pid: string, mood: BarMood | null, key: string, now: () => number): Promise<BarOpResult> {
     if (this.ordering.has(pid)) return { ok: false, reason: '注文を作っているところです' };
     if (this.get(pid, now())?.glass) return { ok: false, reason: '先に、手に持っているグラスを空けてください' };
+    const before = this.orderedAt.get(pid);
+    if (before !== undefined && now() - before < BAR.orderGapMs) return { ok: false, reason: 'ただいま準備をしています。少しお待ちください' };
+    this.orderedAt.set(pid, now());
     this.ordering.add(pid);
     try {
       const c = pickClassic(mood, (this.hooks.random ?? Math.random)(), this.get(pid, now())?.last);
