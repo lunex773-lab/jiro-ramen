@@ -6,9 +6,20 @@ import { gunzipSync } from 'node:zlib';
 import { expect, test, type Locator, type Page, type Request } from './fixtures';
 import {
   addDays,
+  addStep,
+  arrangeShow,
   BAR,
+  type BarAnswer,
   type BarOp,
+  type BarWork,
   barClassic,
+  type CraftStep,
+  craftRecord,
+  makeWork,
+  nextStage,
+  perfectRecord,
+  workDrink,
+  workFor,
   classicDrink,
   drink,
   type DrunkState,
@@ -6375,4 +6386,312 @@ test('地下のバー（2026-12-24）: おまかせ注文（3万円）→ グラ
   const orders = ops.filter((o) => o.k === 'order').length;
   expect(playerCompany(mock.market!, pid)!.state.money).toBe(start - orders * BAR.price);
   expect(ops.map((o) => o.k)).toEqual(['order', 'sip', 'put', ...Array.from({ length: orders - 1 }, () => ['order', 'sip']).flat()]);
+});
+
+test('地下のバー（2回目 2026-12-24）: 切れた制作の続き → やめる → 3万円で自分で作る（材料・注ぐ・混ぜる・グラス・氷・飾り・提供）→ 採点と名前 → 無料で飲む → ☰ のインベントリ → 展示の作品を頼んで ★', async ({ page }) => {
+  test.setTimeout(420_000);
+  const mock = mockMarket(page);
+  await mock.install();
+  const pid = 'u1';
+  const me = { pid, name: '大富豪亭', x: 0, z: -3.8, yaw: 0, mv: false, g: null, gs: 0 };
+  const ops: BarOp[] = [];
+  const asked: string[] = [];
+  const paid = new Set<string>();
+  // 展示・順位の作品（ほかの市場の人が作ったもの）は、本物の採点・命名で作る
+  const makers = ['株式会社とんこつラーメン', 'ライバル亭', '麺屋こころ', 'らあめん花月園'];
+  const others = ['mojito', 'chinablue', 'grasshopper', 'martini', 'pinacolada', 'kirroyale', 'moscowmule', 'margarita', 'alexander', 'negroni']
+    .map((id, i) => makeWork(`other${i}`, makers[i % 4]!, { ...perfectRecord(barClassic(id)!, 100 + i), serve: 200 + i * 60 }, Date.now() - i * 86_400_000).work);
+  const mine: BarWork[] = [];
+  let glass: { look: string; sip: number; left: number } | null = null;
+  const st: DrunkState = { soberAt: 0, downUntil: 0 };
+  // 途中（注ぎ終わった所）で通信が切れた制作が残っている
+  const neg = perfectRecord(barClassic('negroni')!, 77);
+  let craft: { seed: number; steps: CraftStep[]; at: number } | null = { seed: 77, steps: [{ s: 'mat', tech: neg.tech, parts: neg.parts }, { s: 'pour', h: neg.holds }], at: Date.now() };
+  const view = () => {
+    const dk = Math.max(0, (st.soberAt - Date.now()) / 1000);
+    return { ...me, ...(dk > 0 ? { dk } : {}), ...(glass ? { gl: [glass.look, glass.left] } : {}), ...(craft ? { mk: 1 } : {}) };
+  };
+  const fill = (w: BarWork) => {
+    const d = workDrink(w);
+    glass = { look: d.look, sip: d.grams / BAR.sips, left: BAR.sips };
+    return { drink: d, left: BAR.sips };
+  };
+  const answer = (v: string): BarAnswer => {
+    if (v === 'inv') return { v: 'inv', works: mine.map((w) => workFor(w, true)), made: mine.length, orders: 2, paid: 6000 };
+    if (v === 'show') return { v: 'show', items: arrangeShow({ top: others.slice(0, 3), week: others.slice(2, 5), fame: others.slice(4, 5), new: others.slice(5, 7), pick: others }).map((x) => ({ ...x, w: workFor(x.w, false) })) };
+    if (v === 'made' || v === 'maker') return { v, rows: makers.map((by, i) => ({ rank: i + 1, by, v: v === 'made' ? 9 - i : 480 - i * 31, made: 9 - i, top: 98.2 - i })), mine: { rank: 12, by: '大富豪亭', me: true, v: 1, made: 1, top: 60 } };
+    return { v: v as 'all', rows: [...others].sort((a, b) => b.s - a.s).map((w, i) => ({ rank: i + 1, w: workFor(w, false) })) };
+  };
+  await page.routeWebSocket(/\/underground\/ws/, (ws) => {
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw)) as { t: string; [k: string]: unknown };
+      if (m.t === 'hello') ws.send(JSON.stringify({ t: 'welcome', you: pid, name: '大富豪亭', spawn: { x: 0, z: 6.4, yaw: 0 }, members: [view(), { pid: 'u2', name: 'ライバル亭', x: 1.6, z: 5.6, yaw: 3.4, mv: false, g: null, gs: 0, mk: 1 }], ...(craft ? { craft: { seed: craft.seed, steps: craft.steps, left: 480_000 } } : {}) }));
+      if (m.t === 'pos') {
+        me.x = m.x as number;
+        me.z = m.z as number;
+      }
+      if (m.t === 'menu' && m.q === 'bar') {
+        asked.push(m.v as string);
+        ws.send(JSON.stringify({ t: 'menu', q: 'bar', v: m.v, bar: answer(m.v as string) }));
+      }
+      if (m.t === 'bar') {
+        const { rid, op } = m as unknown as { rid: string; op: BarOp };
+        ops.push(op);
+        const c = playerCompany(mock.market!, pid)!;
+        const pay = () => {
+          if (paid.has(rid)) return;
+          paid.add(rid);
+          c.state.money -= BAR.price;
+        };
+        const res = (o: Record<string, unknown>) => {
+          ws.send(JSON.stringify({ t: 'members', m: [view()] }));
+          ws.send(JSON.stringify({ t: 'res', rid, ...o }));
+        };
+        if (op.k === 'craft') {
+          pay();
+          craft = { seed: 4242, steps: [], at: Date.now() };
+          return res({ ok: true, money: c.state.money, bar: { craft: { seed: craft.seed, steps: [], left: 600_000 } } });
+        }
+        if (op.k === 'quit') {
+          craft = null;
+          return res({ ok: true });
+        }
+        if (op.k === 'step') {
+          const bad = craft ? addStep(craft, op.st, Date.now() - craft.at) : '制作は終わっています';
+          if (bad || !craft) return res({ ok: false, reason: bad });
+          craft.at = Date.now();
+          if (nextStage(craft.steps) !== null) return res({ ok: true });
+          const { work, tip } = makeWork('mine1', '大富豪亭', craftRecord(craft, 30)!, Date.now());
+          mine.unshift(work);
+          craft = null;
+          return res({ ok: true, bar: { work: workFor(work, true), tip, best: ['week', 'month', 'all'] } });
+        }
+        if (op.k === 'taste') return res({ ok: true, bar: fill(mine.find((w) => w.id === op.id)!) });
+        if (op.k === 'buy') {
+          pay();
+          return res({ ok: true, money: c.state.money, bar: fill(others.find((w) => w.id === op.id)!) });
+        }
+        if (op.k === 'star') return res({ ok: true, bar: { st: [op.n, 1] } });
+        if (op.k === 'sip' && glass) {
+          const n = op.all ? glass.left : 1;
+          const r = drink(st, glass.sip * n, Date.now());
+          st.soberAt = r.soberAt;
+          glass.left -= n;
+          const left = glass.left;
+          if (left <= 0) glass = null;
+          return res({ ok: true, bar: { left } });
+        }
+        res({ ok: false, reason: 'できません' });
+      }
+      if (m.t === 'leave') {
+        ws.close();
+        setTimeout(() => ugLeaveCore(mock.market!, playerCompany(mock.market!, pid)!.id), 400);
+      }
+    });
+  });
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('大富豪亭');
+  await lobby.locator('[data-create-market]').click();
+  await page.locator('.screen.market [data-market-play]').click();
+  await expect(page.locator('.hud-top')).toBeVisible();
+  type Ug = { pos: { x: number; z: number } };
+  type App = { host: { state: GameState; speed: number; tick(dt: number): void; act(a: Action): Promise<{ ok: boolean }> }; debugFace(id: string): boolean; ug: Ug | null; controls: { yaw: number; pitch: number } };
+  await page.evaluate(async () => {
+    const h = (window as unknown as { __jiro: App }).__jiro.host;
+    await h.act({ type: 'openShop' });
+    h.speed = 3;
+    for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
+  });
+  await expect.poll(() => mock.commits.length).toBe(1);
+  await expect.poll(() => playerCompany(mock.market!, pid)!.openDay?.gameDate ?? null).toBe(2);
+  const start = playerCompany(mock.market!, pid)!.state.money;
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('elevator'))).toBe(true);
+  await page.locator('.act[aria-label^="エレベーターに乗る"]').click();
+  const ug = page.locator('[data-underground]');
+  await expect(ug).toBeVisible();
+  const craftEl = ug.locator('[data-craft]');
+  // 1. 切れた制作の続き: 注ぎ終わっているので、混ぜる所から始まる
+  await expect(craftEl).toHaveAttribute('data-craft', 'mix', { timeout: 30_000 });
+  await expect(ug.locator('.ug-fade')).toBeHidden();
+  await shot(page, 'craft-1-resume');
+  // やめる: 確かめてから。お金は戻らない
+  await craftEl.locator('[data-craft-quit]').click();
+  await page.getByRole('button', { name: 'やめる' }).last().click();
+  await expect(craftEl).toHaveCount(0);
+  expect(ops).toEqual([{ k: 'quit' }]);
+  // 2. バーで「自分で作る」
+  const act = ug.locator('.ug-act');
+  const goTo = async (x: number, z: number, yaw: number, pitch: number, wait = 700) => {
+    await page.evaluate(
+      ([x, z, yaw, pitch]) => {
+        const a = (window as unknown as { __jiro: App }).__jiro;
+        a.ug!.pos = { x, z };
+        a.controls.yaw = yaw;
+        a.controls.pitch = pitch;
+      },
+      [x, z, yaw, pitch] as const,
+    );
+    await page.waitForTimeout(wait);
+  };
+  await goTo(0, 6.5, 0, -0.1);
+  await expect(ug.locator('.focus-label')).toHaveText('バーテンダー');
+  await act.click();
+  const bar = page.locator('[data-bar]');
+  await bar.locator('[data-bar-item="craft"]').click();
+  await bar.locator('[data-bar-craft]').click();
+  await expect(craftEl).toHaveAttribute('data-craft', 'mat', { timeout: 30_000 });
+  await expect(bar).toHaveCount(0);
+  expect(playerCompany(mock.market!, pid)!.state.money).toBe(start - BAR.price);
+  const next = craftEl.locator('[data-craft-go="next"]');
+  // 材料: ジン・赤いビター・スイートベルモット
+  await craftEl.locator('[data-craft-liquid="gin"]').click();
+  await craftEl.locator('[data-craft-cat="liqueur"]').click();
+  for (const id of neg.parts.map(([id]) => id).filter((id) => id !== 'gin')) await craftEl.locator(`[data-craft-liquid="${id}"]`).click();
+  await expect(craftEl.locator('.craft-row')).toHaveCount(3);
+  await craftEl.locator('[data-craft-tech="stir"]').click();
+  await page.waitForTimeout(500);
+  await shot(page, 'craft-2-mat');
+  await next.click();
+  // 注ぐ: 押している間だけ入る
+  await expect(craftEl).toHaveAttribute('data-craft', 'pour', { timeout: 30_000 });
+  for (let i = 0; i < 3; i++) {
+    const id = ops.flatMap((o) => (o.k === 'step' && o.st.s === 'mat' ? [o.st.parts[i]![0]] : []))[0]!;
+    await expect(craftEl.locator('.craft-row.now')).toHaveAttribute('data-craft-part', id, { timeout: 30_000 });
+    const hold = craftEl.locator('[data-craft-hold="pour"]');
+    await expect(hold).toBeEnabled();
+    const b = (await hold.boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(1300);
+    if (i === 1) await shot(page, 'craft-3-pour');
+    await page.mouse.up();
+    await expect(next).toBeEnabled({ timeout: 30_000 });
+    await next.click();
+  }
+  // 混ぜる: 金の輪に重なる間合いで。止めるか、手が止まれば次へ
+  await expect(craftEl).toHaveAttribute('data-craft', 'mix', { timeout: 30_000 });
+  await craftEl.evaluate((el) => {
+    const beat = Number(el.querySelector<HTMLElement>('[data-beat]')!.dataset.beat);
+    const t = window.setInterval(() => {
+      const b = el.querySelector('[data-craft-hold="beat"]');
+      if (!b) return window.clearInterval(t);
+      b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+      const g = el.querySelector<HTMLElement>('[data-craft-gauge] i')!;
+      if (parseFloat(g.style.width) > 74) {
+        window.clearInterval(t);
+        el.querySelector<HTMLButtonElement>('[data-craft-go="next"]')?.click();
+      }
+    }, beat);
+  });
+  await page.waitForTimeout(2200);
+  await shot(page, 'craft-4-stir');
+  await expect(craftEl).toHaveAttribute('data-craft', 'glass', { timeout: 60_000 });
+  await craftEl.locator('[data-craft-glass="rocks"]').click();
+  await shot(page, 'craft-5-glass');
+  await next.click();
+  await expect(craftEl).toHaveAttribute('data-craft', 'ice', { timeout: 30_000 });
+  await craftEl.locator('[data-craft-ice="rock"], [data-craft-ice="cube"]').first().click();
+  const chill = (await craftEl.locator('[data-craft-hold="chill"]').boundingBox())!;
+  await page.mouse.move(chill.x + chill.width / 2, chill.y + chill.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(1500);
+  await page.mouse.up();
+  await shot(page, 'craft-6-ice');
+  await next.click();
+  // 飾り: 絵の上でつかんで動かし、光る輪で離す
+  await expect(craftEl).toHaveAttribute('data-craft', 'deco', { timeout: 30_000 });
+  const orange = craftEl.locator('[data-craft-garnish="orangeslice"]');
+  await expect(orange).toBeVisible({ timeout: 30_000 });
+  await orange.click();
+  // カメラがグラスの上に来たら、手に取っている（早く押しても捨てない）
+  await expect(craftEl.locator('[data-craft-panel]')).toContainText('オレンジの輪切りを置く', { timeout: 30_000 });
+  const v = (await craftEl.locator('[data-craft-view]').boundingBox())!;
+  await page.mouse.move(v.x + v.width * 0.5, v.y + v.height * 0.6);
+  await page.mouse.down();
+  await page.mouse.move(v.x + v.width * 0.56, v.y + v.height * 0.45, { steps: 8 });
+  await page.waitForTimeout(400);
+  await shot(page, 'craft-7-deco');
+  await page.mouse.up();
+  await craftEl.locator('[data-craft-go="deco"]').click();
+  // 提供: ためて離す
+  await expect(craftEl).toHaveAttribute('data-craft', 'serve', { timeout: 30_000 });
+  await page.waitForTimeout(900);
+  const push = (await craftEl.locator('[data-craft-hold="serve"]').boundingBox())!;
+  await page.mouse.move(push.x + push.width / 2, push.y + push.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(600);
+  await page.mouse.up();
+  // 3. 採点: サーバーの点と名前がそのまま出る
+  await expect(craftEl.locator('[data-craft-result]')).toBeVisible({ timeout: 30_000 });
+  const w = mine[0]!;
+  await expect(craftEl.locator('.wk-name')).toHaveText(w.name);
+  await expect(craftEl.locator('[data-craft-score]')).toHaveText(w.s.toFixed(2), { timeout: 30_000 });
+  await page.waitForTimeout(800);
+  await shot(page, 'craft-8-result');
+  const steps = ops.flatMap((o) => (o.k === 'step' ? [o.st.s] : []));
+  expect(steps).toEqual(['mat', 'pour', 'mix', 'glass', 'ice', 'deco', 'serve']);
+  expect(ops.flatMap((o) => (o.k === 'step' && o.st.s === 'deco' ? [o.st.g.map(([id]) => id)] : []))).toEqual([['orangeslice']]);
+  // 無料で飲む → グラスを持って、いつもの画面へ
+  await craftEl.locator('[data-craft-end="taste"]').click();
+  await expect(craftEl).toHaveCount(0, { timeout: 30_000 });
+  const sip = ug.locator('[data-ug-sip="all"]');
+  await expect(sip).toBeVisible();
+  expect(playerCompany(mock.market!, pid)!.state.money).toBe(start - BAR.price);
+  await sip.click();
+  await expect(sip).toBeHidden({ timeout: 30_000 });
+  // 自分の作品には ★ を聞かない
+  await page.waitForTimeout(800);
+  await expect(ug.locator('[data-ug-rate]')).toHaveCount(0);
+  // 4. ☰ のインベントリ
+  await ug.locator('[data-cm-btn]').click();
+  await ug.locator('[data-cm-item="works"]').click();
+  const inv = ug.locator('[data-works="inv"]');
+  await expect(inv.locator('[data-work]')).toHaveCount(1);
+  await expect(inv.locator('[data-works-paid]')).toContainText('¥6,000');
+  await page.waitForTimeout(600);
+  await shot(page, 'craft-9-inventory');
+  await inv.locator('[data-work]').click();
+  await expect(inv.locator('.wk-name')).toHaveText(w.name);
+  await expect(inv.locator('[data-work-drink]')).toHaveCount(0);
+  await shot(page, 'craft-10-detail');
+  await ug.locator('[data-cm-close]').click();
+  // 5. カウンターの展示: 近くで見ると名札、「見る」でくわしい画面 → 3 万円で頼む → 飲み終えたら ★
+  await goTo(-4.15, 9.5, Math.PI / 2, -0.12, 1200);
+  await shot(page, 'craft-11-exhibit');
+  const card = ug.locator('.ug-card-rank');
+  await expect(card).toBeVisible();
+  await act.click();
+  await expect(bar.locator('.wk-detail')).toBeVisible();
+  const name = (await bar.locator('.wk-name').textContent())!;
+  const target = others.find((x) => x.name === name)!;
+  await bar.locator('[data-work-drink]').click();
+  await expect(bar.locator('[data-bar-drink]')).toHaveAttribute('data-bar-drink', name, { timeout: 30_000 });
+  expect(playerCompany(mock.market!, pid)!.state.money).toBe(start - 2 * BAR.price);
+  await bar.locator('[data-bar-take]').click();
+  await sip.click();
+  const rate = ug.locator('[data-ug-rate]');
+  await expect(rate).toContainText(name, { timeout: 30_000 });
+  // 下の案内とは重ならない
+  await expect(card).toBeHidden();
+  await shot(page, 'craft-12-star');
+  await rate.locator('[data-ug-star="5"]').click();
+  await expect(rate).toHaveCount(0);
+  await expect.poll(() => ops.at(-1)).toEqual({ k: 'star', id: target.id, n: 5 });
+  // 6. ランキング
+  await goTo(0, 6.5, 0, -0.1);
+  await act.click();
+  await bar.locator('[data-bar-item="board"]').click();
+  await expect(bar.locator('[data-works-rows="all"] [data-work-row]')).toHaveCount(others.length);
+  await shot(page, 'craft-13-board');
+  await bar.locator('[data-works-board="maker"]').click();
+  await expect(bar.locator('[data-works-rows="maker"]')).toContainText('大富豪亭（あなた）');
+  // 展示は 1 度だけ読む（★ を付けたので、もう一度だけ読み直してよい）
+  expect(asked.filter((x) => x === 'show').length).toBeLessThanOrEqual(2);
 });

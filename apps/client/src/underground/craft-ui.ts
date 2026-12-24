@@ -751,6 +751,8 @@ export class CraftUi {
     let rim: HoldRec | null = null;
     let off = { x: 0, y: 0 };
     let start: { x: number; y: number; at: number; far: boolean } | null = null;
+    // カメラが動いている間に選んだもの（止まったら手に取る。早いタップを捨てない）
+    let queued: string | null = null;
     const want = rimTarget(this.seed);
     const look = this.lookOf(poured);
     const fill = this.fillOf(poured);
@@ -760,7 +762,7 @@ export class CraftUi {
     const paint = () => {
       for (const b of pics.querySelectorAll<HTMLButtonElement>('button')) {
         const id = b.dataset.craftGarnish!;
-        b.classList.toggle('on', cur === id);
+        b.classList.toggle('on', (queued ?? cur) === id);
         const used = done.some(([x]) => x === id);
         b.classList.toggle('used', used);
         b.disabled = used || done.length >= CRAFT.maxGarnish || (!!rim && rim.count > 0) || (!!barGarnish(id)?.rim && done.some(([x]) => barGarnish(x)?.rim));
@@ -779,7 +781,13 @@ export class CraftUi {
       this.paint(g ? `${g.name}を置く` : '飾りを選ぶ', g ? '絵の上で動かし、光る輪に重ねて離します。' : `${CRAFT.maxGarnish} つまで。飾らなくてもかまいません。`, [pics], [end]);
     };
     const take = (id: string) => {
-      if (this.busy || this.stage.moving) return;
+      if (this.busy) return;
+      if (this.stage.moving) {
+        queued = id;
+        for (const b of pics.querySelectorAll<HTMLButtonElement>('button')) b.classList.toggle('on', b.dataset.craftGarnish === id);
+        return;
+      }
+      queued = null;
       cur = id;
       rim = null;
       this.o.sfx('uiTick');
@@ -836,6 +844,7 @@ export class CraftUi {
       paint();
     };
     this.tickFn = (now) => {
+      if (queued && !this.stage.moving) take(queued);
       if (!rim || !cur) return;
       const before = rim.count;
       this.stage.setRim(cur, rim.total(now) / want);

@@ -2003,13 +2003,13 @@ export class UndergroundMode {
       (again) => {
         if (this.craft !== ui) return;
         this.craft = null;
-        this.el.classList.remove('ug-seated', 'ug-stage');
+        this.el.classList.remove('ug-seated', 'ug-stage', 'ug-crafting');
         if (again) this.openBar(this.level, undefined);
         if (again) this.bar?.openCraft();
       },
     );
     this.craft = ui;
-    this.el.classList.add('ug-seated', 'ug-stage');
+    this.el.classList.add('ug-seated', 'ug-stage', 'ug-crafting');
     this.el.append(ui.el);
     ui.mounted();
   }

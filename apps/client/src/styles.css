@@ -4495,15 +4495,18 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .wk-bar u { display: block; height: 100%; border-radius: 9px; background: linear-gradient(90deg, #b98a36, #ffe08a); }
 .wk-bar b { text-align: right; color: #ffe9bd; }
 .wk-bar b small { color: #a8957a; font-weight: 400; }
-.wk-acts { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding: 8px 0 2px; background: linear-gradient(180deg, rgba(14, 9, 6, 0), rgba(14, 9, 6, 0.96) 28%); }
+.wk-acts { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding: 14px 0 2px; background: linear-gradient(180deg, rgba(14, 9, 6, 0), #0e0906 14px); }
 .cm-body .wk-detail { grid-template-columns: 112px minmax(0, 1fr); gap: 10px; }
 .cm-body .wk-bars { grid-template-columns: 1fr; }
+.cm-body .wk-acts { bottom: -10px; padding-bottom: 12px; }
 .cm-body .wk-name { font-size: 16px; }
 .cm-body .wk-rank b { font-size: 11.5px; letter-spacing: 0; }
 .cm-body .wk-rank small { font-size: 10px; }
 .cm-body .wk-rank { gap: 4px; }
 .ug-card-rank { display: flex; align-items: baseline; gap: 8px; }
 .ug-rate { position: absolute; left: 50%; bottom: calc(var(--sab) + 16px); transform: translateX(-50%); z-index: 12; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 24px); box-sizing: border-box; padding: 8px 10px 8px 16px; border-radius: 14px; border: 1px solid #c9a24a; background: rgba(20, 13, 8, 0.95); color: #ffe9bd; font-size: 13px; pointer-events: auto; }
+/* ★ を聞いている間は、下の案内と重ねない。制作の間は、後ろの操作の部品を隠す */
+.ug-ui:has(> .ug-rate) > .ug-card, .ug-crafting > .ug-card, .ug-crafting > .ug-actions, .ug-crafting > .crosshair, .ug-crafting > .focus-label { visibility: hidden; }
 .ug-rate b { min-width: 0; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .ug-rate span { display: flex; flex: none; }
 .ug-rate button { width: 40px; height: 40px; padding: 0; border: 0; background: none; color: #6d5a3a; font-size: 26px; line-height: 1; cursor: pointer; touch-action: manipulation; }
@@ -4665,7 +4668,8 @@ details.amenities:not([open]) > :not(summary) { display: none; }
   .craft { --cr-w: 0px; }
   .craft-view { right: calc(var(--sar) + 8px); bottom: calc(var(--sab) + 46cqh + 12px); }
   .craft-panel { left: calc(var(--sal) + 8px); right: calc(var(--sar) + 8px); width: auto; top: auto; height: 46cqh; }
-  .craft-foot { flex-direction: row; }
+  .craft-foot { flex-flow: row wrap; }
+  .craft-foot .craft-techs { flex: 1 0 100%; }
   .craft-foot .craft-hold { flex: 2 1 0; }
   .craft-foot .craft-go { flex: 1 1 0; }
   .craft-dots { display: none; }
