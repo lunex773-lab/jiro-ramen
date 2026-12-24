@@ -416,9 +416,9 @@ export class CraftStage {
       case 'strain':
         return { yaw: 0, pitch: -0.24, dist: 0.8, cx: 0.06, cy: (lip.y + 0.2) / 2, cz: 0, w: 0.42, h: lip.y + 0.26 };
       case 'deco':
-        return { yaw: 0, pitch: -0.82, dist: 0.5, cx: 0, cy: lip.y, cz: 0, w: lip.r * 5.6, h: lip.r * 4.4 };
+        return { yaw: 0, pitch: -0.82, dist: 0.5, cx: 0, cy: lip.y, cz: 0, w: lip.r * 5.2, h: lip.r * 3.9 };
       case 'serve':
-        return { yaw: -Math.PI / 2, pitch: -0.32, dist: 1.05, cx: -0.62, cy: 0.05, cz: 0, w: 0.62, h: 0.56 };
+        return { yaw: -Math.PI / 2, pitch: -0.36, dist: 1.2, cx: -0.5, cy: 0.04, cz: 0, w: 0.62, h: 0.72 };
     }
   }
 

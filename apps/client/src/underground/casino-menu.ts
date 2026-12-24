@@ -11,8 +11,9 @@
 import { BIGWIN, BIGWIN_LABEL, CSTAT, GRAND, SLOT, SLOT_MODELS, UG_GAME_NAME, UG_MAP, jstParts, scopeRange, ugIsVipTable, ugLevelOf, ugTable, type BigWin, type CsMe, type CsNatRanking, type CsPeriod, type CsRanking, type UgGame, type UgServerMsg, type UgTableDef } from '@jiro/core';
 import { bigWinPlace } from './bigwin-fx';
 import { h, replace } from '../ui/dom';
+import type { WorksPane } from './works-ui';
 
-type View = 'list' | 'week' | 'life' | 'me' | 'hist' | 'wins' | 'vip' | 'guide';
+type View = 'list' | 'week' | 'life' | 'me' | 'hist' | 'wins' | 'works' | 'vip' | 'guide';
 
 const ITEMS: { id: Exclude<View, 'list'>; icon: string; label: string; b2?: boolean }[] = [
   { id: 'week', icon: '🏆', label: '週間収支ランキング' },
@@ -20,6 +21,7 @@ const ITEMS: { id: Exclude<View, 'list'>; icon: string; label: string; b2?: bool
   { id: 'me', icon: '💰', label: '自分のカジノ収支' },
   { id: 'hist', icon: '🧾', label: 'ゲーム履歴' },
   { id: 'wins', icon: '🎉', label: '最近の大当たり' },
+  { id: 'works', icon: '🍸', label: 'インベントリ' },
   { id: 'vip', icon: '💎', label: 'VIP・会員情報', b2: true },
   { id: 'guide', icon: '🗺️', label: '施設案内' },
 ];
@@ -76,6 +78,8 @@ export interface CasinoMenuOptions {
   onToggle?(open: boolean): void;
   /** ボタンの音 */
   tick?(): void;
+  /** 自分のカクテルの作品（バー 2 回目） */
+  works?(): WorksPane;
   /** 自分の ID（大当たりの一覧で「あなた」を付ける） */
   myId?(): string;
 }
@@ -95,6 +99,7 @@ export class CasinoMenu {
   private me: { at: number; v: CsMe } | null = null;
   private wins: { at: number; v: BigWin[] } | null = null;
   private waiting = new Map<string, number>();
+  private pane: WorksPane | null = null;
   private keyHandler = (e: KeyboardEvent) => {
     if (e.key === 'Escape' && this.isOpen()) {
       e.stopPropagation();
@@ -110,7 +115,7 @@ export class CasinoMenu {
       else this.open();
     });
     this.titleEl = h('b', { class: 'cm-title' }, 'CASINO MENU');
-    this.backBtn = h('button', { class: 'cm-back', type: 'button', 'data-cm-back': '', 'aria-label': 'メニューへ戻る', hidden: true, onclick: () => this.show('list') }, '‹ メニュー') as HTMLButtonElement;
+    this.backBtn = h('button', { class: 'cm-back', type: 'button', 'data-cm-back': '', 'aria-label': 'メニューへ戻る', hidden: true, onclick: () => this.pane?.goBack() || this.show('list') }, '‹ メニュー') as HTMLButtonElement;
     this.body = h('div', { class: 'cm-body', 'data-cm-body': '' });
     this.panel = h(
       'div',
@@ -138,6 +143,7 @@ export class CasinoMenu {
   close(): void {
     if (!this.isOpen()) return;
     this.panel.hidden = true;
+    this.dropPane();
     this.btn.classList.remove('on');
     this.btn.setAttribute('aria-expanded', 'false');
     window.removeEventListener('keydown', this.keyHandler, true);
@@ -224,12 +230,18 @@ export class CasinoMenu {
     this.request(`rank:${p}`, () => this.o.ask('rank', p));
   }
 
+  private dropPane(): void {
+    this.pane?.dispose();
+    this.pane = null;
+  }
+
   private show(view: View): void {
+    this.dropPane();
     this.view = view === 'vip' && !this.b2() ? 'list' : view;
     if (this.view === 'week') this.fetchRank(this.lastPeriod);
     else if (this.view === 'life') this.fetchRank('life');
     else if (this.view === 'wins') this.fetchWins();
-    else if (this.view !== 'guide' && this.view !== 'list') this.fetchMe();
+    else if (this.view !== 'guide' && this.view !== 'list' && this.view !== 'works') this.fetchMe();
     this.render();
     this.body.scrollTop = 0;
   }
@@ -245,14 +257,17 @@ export class CasinoMenu {
     else if (v === 'me') replace(this.body, this.meView());
     else if (v === 'hist') replace(this.body, this.histView());
     else if (v === 'wins') replace(this.body, this.winsView());
-    else if (v === 'vip') replace(this.body, this.vipView());
+    else if (v === 'works') {
+      this.pane ??= this.o.works?.() ?? null;
+      if (this.pane && this.pane.el.parentElement !== this.body) replace(this.body, this.pane.el);
+    } else if (v === 'vip') replace(this.body, this.vipView());
     else replace(this.body, this.guideView());
   }
 
   // ───────────── 画面 ─────────────
 
   private listView(): HTMLElement {
-    const items = ITEMS.filter((x) => !x.b2 || this.b2());
+    const items = ITEMS.filter((x) => (!x.b2 || this.b2()) && (x.id !== 'works' || !!this.o.works));
     return h(
       'div',
       { class: 'cm-list' },

@@ -44,6 +44,7 @@ import { PitfallCorner } from './pitfall-corner';
 import { SelectionCorner } from './selection-corner';
 import { NimCorner } from './nim-corner';
 import { VipLife } from './vip-life';
+import { BarShowcase } from './bar-show';
 import { DrunkFx, drunkCamera, sway } from './drunk-fx';
 import { buildVipRoom } from './vip-room';
 
@@ -848,6 +849,8 @@ interface CharEntry {
   /** 飲んでいる途中（残りの秒数）と、そのときのグラス */
   sip: number;
   sipGlass: string | null;
+  /** カクテルを作っている途中（シェイカーを振る姿） */
+  making: boolean;
   /** 0 = 立っている、1 = 床に倒れている */
   fall: number;
   zzz: THREE.Sprite | null;
@@ -931,6 +934,7 @@ export class UgScene {
   readonly selection = new SelectionCorner();
   /** ニム零式の台（2026-12-23。八角の台・合計の表示・札・チップ） */
   readonly nim = new NimCorner();
+  readonly showcase = new BarShowcase();
   private hemi: THREE.HemisphereLight;
   /** 階ごとの物（今いる階だけ描く。iPhone の重さ） */
   private levels: Record<UgLevel, THREE.Group> = { 1: new THREE.Group(), 2: new THREE.Group() };
@@ -1029,6 +1033,8 @@ export class UgScene {
       m.rotation.y = a;
       L1.add(m);
     }
+    // バーの展示（作品が届いたら並ぶ）
+    L1.add(this.showcase.group);
     this.scene.add(L1, L2);
     // 明かり: 暖色の環境光と、少しの点光源（バー・カジノ・麻雀・闇取引所）
     this.hemi = new THREE.HemisphereLight('#ffd6a8', '#3a2418', 1.35);
@@ -1204,7 +1210,7 @@ export class UgScene {
         const model = createCharacter({ kind: 'player', seed: hashId(m.pid) });
         model.setLabel(m.name);
         this.scene.add(model.group);
-        c = { pid: m.pid, model, shown: new THREE.Vector3(m.x, 0, m.z), target: new THREE.Vector3(m.x, 0, m.z), yaw: m.yaw, mv: m.mv, g: m.g, lounge: -1, view: null, soberAt: 0, downAt: 0, glass: null, sipGlass: null, sip: 0, fall: (m.dn ?? 0) > 0 ? 1 : 0, zzz: null };
+        c = { pid: m.pid, model, shown: new THREE.Vector3(m.x, 0, m.z), target: new THREE.Vector3(m.x, 0, m.z), yaw: m.yaw, mv: m.mv, g: m.g, lounge: -1, view: null, soberAt: 0, downAt: 0, glass: null, sipGlass: null, sip: 0, making: false, fall: (m.dn ?? 0) > 0 ? 1 : 0, zzz: null };
         model.group.position.copy(c.shown);
         this.members.set(m.pid, c);
       }
@@ -1219,6 +1225,11 @@ export class UgScene {
       if (c.view !== m) {
         c.view = m;
         const at = m.rx ?? clock();
+        // カクテルを作っている: シェイカーを振る（終わったら、いつもの姿へ）
+        if (c.making !== !!m.mk) {
+          c.making = !!m.mk;
+          c.model.setAct(c.making ? 'mix' : m.g ? GESTURE_ACT[m.g] : null);
+        }
         c.soberAt = at + (m.dk ?? 0);
         c.downAt = at + (m.dn ?? 0);
         const held = m.gl ? `drink:${m.gl[0]}:${m.gl[1]}` : null;
@@ -1270,7 +1281,7 @@ export class UgScene {
         c.model.setAct(c.g ? GESTURE_ACT[c.g] : null);
       }
       const down = c.downAt > clock();
-      c.model.setHeld(down ? null : ((c.sip > 0 ? c.sipGlass : c.glass) as HeldKind | null) ?? (seat && this.vip.hasFlute(c.pid) ? 'flute' : null));
+      c.model.setHeld(down ? null : c.making ? 'shaker' : ((c.sip > 0 ? c.sipGlass : c.glass) as HeldKind | null) ?? (seat && this.vip.hasFlute(c.pid) ? 'flute' : null));
       const goal = seat ? seat.yaw : c.yaw;
       const cur = c.model.group.rotation.y;
       const d = Math.atan2(Math.sin(goal - cur), Math.cos(goal - cur));
@@ -1302,6 +1313,7 @@ export class UgScene {
     this.pitfall.update(dt);
     this.selection.update(dt);
     this.nim.update(dt);
+    if (this.level === 1) this.showcase.update(dt, this.camera.position);
     const glow = this.slots.jpGlow;
     // 地下 2 階は少し明るい金色の環境光（大理石と金が映えるように）
     const base = this.level === 2 ? '#fff0d6' : '#ffd6a8';
@@ -1348,6 +1360,12 @@ export class UgScene {
   render(dt = 0): void {
     this.renderer.render(this.scene, this.camera);
     // 酔いの歪み（しらふのときは何もしない）
+    this.fx.apply({ power: this.drunk.power * (this.motion < 1 ? 0.35 : 1), down: this.drunk.down, lid: this.drunk.lid }, dt);
+  }
+
+  /** ほかの場面（カクテルの制作）を描いたあとに、同じ酔いの歪みをかける */
+  renderOther(draw: () => void, dt: number): void {
+    draw();
     this.fx.apply({ power: this.drunk.power * (this.motion < 1 ? 0.35 : 1), down: this.drunk.down, lid: this.drunk.lid }, dt);
   }
 
@@ -1420,6 +1438,7 @@ export class UgScene {
     this.pitfall.dispose();
     this.selection.dispose();
     this.nim.dispose();
+    this.showcase.dispose();
     this.boards[1].dispose();
     this.boards[2].dispose();
     for (const c of this.members.values()) c.model.dispose();

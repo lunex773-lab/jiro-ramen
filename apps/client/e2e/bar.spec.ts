@@ -30,6 +30,10 @@ async function mount(page: Page, o: { money: number; level: number; holding?: nu
         onMix() {},
         onServe() {},
         photo: () => null,
+        root: document.querySelector('.app'),
+        ask: async () => null,
+        onCraft() {},
+        onBuy() {},
         sfx() {},
       },
       () => (w.__closed = true),
@@ -48,7 +52,7 @@ function problems(page: Page): Promise<string[]> {
     const body = root.querySelector('.bar-body')!;
     if (body.scrollWidth > body.clientWidth + 1) out.push('body scrolls sideways');
     if (body.scrollHeight > body.clientHeight + 1) out.push(`body scrolls ${body.scrollHeight - body.clientHeight}px`);
-    const els = [...root.querySelectorAll<HTMLElement>('h3, .ug-shop-money, .btn, .bar-gauge > *, .bar-say, .bar-title > *, .bar-mood, .bar-foot > *, p.bar-foot, .bar-photo, .bar-name, .bar-en, .bar-facts > *, .bar-error')].filter((e) => e.getBoundingClientRect().width > 0);
+    const els = [...root.querySelectorAll<HTMLElement>('h3, .ug-shop-money, .btn, .bar-gauge > *, .bar-say, .bar-title > *, .bar-mood, .bar-foot > *, p.bar-foot, .bar-photo, .bar-name, .bar-en, .bar-facts > *, .bar-error, .bar-item, .bar-item-text > *, .bar-steps li, .bar-notes li')].filter((e) => e.getBoundingClientRect().width > 0);
     const name = (e: Element) => `${e.className || e.tagName}:${(e.textContent ?? '').slice(0, 12)}`;
     els.forEach((a, i) => {
       if (a.scrollWidth > a.clientWidth + 1 && getComputedStyle(a).display !== 'inline') out.push(`cut ${name(a)}`);
@@ -64,8 +68,18 @@ function problems(page: Page): Promise<string[]> {
   });
 }
 
-test('バーの注文の画面: 5 つの気分が並び、泥酔・大金・お金が足りない・グラスが残っているときも崩れない', async ({ page }) => {
+test('バーの画面: 6 つの用件と、おまかせ注文の 5 つの気分が並び、泥酔・大金・お金が足りない・グラスが残っているときも崩れない', async ({ page }) => {
   await mount(page, { money: 987_654_321_000, level: 0 });
+  await expect(page.locator('[data-bar-item]')).toHaveCount(6);
+  expect(await problems(page)).toEqual([]);
+  await shot(page, 'barui-home');
+  // 自分で作る: 始める前の説明
+  await page.locator('[data-bar-item="craft"]').click();
+  await expect(page.locator('[data-bar-craft]')).toBeEnabled();
+  expect(await problems(page)).toEqual([]);
+  await shot(page, 'barui-craft');
+  await page.locator('[data-bar-back]').click();
+  await page.locator('[data-bar-item="order"]').click();
   await expect(page.locator('[data-bar-order]')).toHaveCount(5);
   await expect(page.locator('[data-bar-gauge]')).toHaveAttribute('data-stage', 'sober');
   expect(await problems(page)).toEqual([]);
@@ -74,10 +88,17 @@ test('バーの注文の画面: 5 つの気分が並び、泥酔・大金・お�
   expect(await page.evaluate(() => (window as any).__closed)).toBe(true);
   await mount(page, { money: 987_654_321_000, level: 85, holding: 2 });
   await expect(page.locator('[data-bar-gauge]')).toHaveAttribute('data-stage', 'wasted');
+  await expect(page.locator('[data-bar-return]')).toBeVisible();
+  expect(await problems(page)).toEqual([]);
+  await page.locator('[data-bar-item="order"]').click();
   await expect(page.locator('[data-bar-order="strong"]')).toBeDisabled();
   expect(await problems(page)).toEqual([]);
   await shot(page, 'barui-wasted');
   await mount(page, { money: 29_999, level: 40 });
+  await page.locator('[data-bar-item="craft"]').click();
+  await expect(page.locator('[data-bar-craft]')).toBeDisabled();
+  await page.locator('[data-bar-back]').click();
+  await page.locator('[data-bar-item="order"]').click();
   await expect(page.locator('[data-bar-order="any"]')).toBeDisabled();
   await expect(page.locator('.bar-foot')).toHaveText('お金が足りません');
   expect(await problems(page)).toEqual([]);
@@ -86,6 +107,7 @@ test('バーの注文の画面: 5 つの気分が並び、泥酔・大金・お�
 test('出された 1 杯の画面: いちばん長い名前・説明でも重ならず、受け取るボタンが画面の中にある。断られたら理由が出て、注文に戻る', async ({ page }) => {
   const longest = [...BAR_CLASSICS].sort((a, b) => b.name.length + b.say.length - a.name.length - a.say.length)[0]!;
   await mount(page, { money: 1_234_567, level: 30, answer: { ok: true, money: 1_204_567, bar: { drink: classicDrink(longest), left: 3 } } });
+  await page.locator('[data-bar-item="order"]').click();
   await page.locator('[data-bar-order="sweet"]').click();
   // 二度押しても、注文は 1 回だけ
   await expect(page.locator('[data-bar-mixing]')).toBeVisible();
@@ -96,6 +118,7 @@ test('出された 1 杯の画面: いちばん長い名前・説明でも重な
   await shot(page, 'barui-served');
   expect((await page.evaluate(() => (window as any).__ops)) as BarOp[]).toEqual([{ k: 'order', mood: 'sweet' }]);
   await mount(page, { money: 1_234_567, level: 0, answer: { ok: false, reason: '市場につながりませんでした。もう一度ご注文ください' } });
+  await page.locator('[data-bar-item="order"]').click();
   await page.locator('[data-bar-order="any"]').click();
   await expect(page.locator('[data-bar-error]')).toContainText('もう一度ご注文ください');
   await expect(page.locator('[data-bar-order]')).toHaveCount(5);

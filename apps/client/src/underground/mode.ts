@@ -7,12 +7,16 @@ import {
   NZ,
   BALANCE,
   BAR,
+  BAR_WORK,
   DRUNK_STAGE,
   drunkStage,
   encodeLook,
   type BarAnswer,
   type BarAsk,
   type BarOp,
+  type BarShowItem,
+  type BarWork,
+  type CraftView,
   GRAND,
   SLOT,
   SLOT_MODELS,
@@ -75,8 +79,13 @@ import { CasinoMenu } from './casino-menu';
 import { BigWinFx, bigWinPlace, bigWinStyleFor } from './bigwin-fx';
 import { SlotUi } from './slot-ui';
 import { BarUi, minSec } from './bar-ui';
+import { partsLine, showBox } from './bar-show';
+import { CraftStage } from './craft-stage';
+import { CraftUi } from './craft-ui';
+import { WorksPane } from './works-ui';
+import { rankBadge, scoreText, showNote, starLine } from './work-view';
 import { DrunkClock, stagger, sway } from './drunk-fx';
-import { drinkPortrait } from '../render/drink-portrait';
+import { drinkPortrait, garnishPortrait } from '../render/drink-portrait';
 import { IntelUi } from './intel-ui';
 import { SabotageUi } from './sabotage-ui';
 import { SlotSound } from './slot-sound';
@@ -98,7 +107,7 @@ interface TableScreen {
   bgmEnergy?(): number;
 }
 
-type TargetKind = 'elevator' | 'table' | 'merchant' | 'bartender' | 'player' | 'gate' | 'npc' | 'lounge' | 'detective' | 'demon';
+type TargetKind = 'elevator' | 'table' | 'merchant' | 'bartender' | 'work' | 'player' | 'gate' | 'npc' | 'lounge' | 'detective' | 'demon';
 
 interface UgTarget {
   id: string;
@@ -120,6 +129,8 @@ interface UgTarget {
   secret?: boolean;
   /** VIP のラウンジの席の番号（統合カジノ G9） */
   seat?: number;
+  /** バーの展示の台の番号 */
+  show?: number;
   /** VIP の客（統合修正 v2.0 VIP-004） */
   guest?: VipGuestKind;
 }
@@ -147,6 +158,8 @@ function targets(): UgTarget[] {
   out.push({ id: 'merchant', kind: 'merchant', name: '商人（闇取引所）', box: { id: 'merchant', min: [mc.x0, 0, mc.z0 - 0.05], max: [mc.x1, 1.9, mp.z + 0.4] }, reach: 1.4, level: 1 });
   const bc = UG_MAP.bar.counter;
   out.push({ id: 'bartender', kind: 'bartender', name: 'バーテンダー', box: { id: 'bartender', min: [bc.x0, 0, bc.z0], max: [bc.x1, 1.9, bc.z1] }, reach: 1.2, level: 1 });
+  // バーの展示（作品のある台だけ選べる）
+  for (let i = 0; i < BAR_WORK.show; i++) out.push({ id: `show:${i}`, kind: 'work', name: '', box: { id: `show:${i}`, ...showBox(i) }, reach: 1.3, level: 1, show: i });
   // 階を移る扉（統合カジノ 2026-12-11）
   // 隠しエレベーターは視点を合わせても名前・案内を出さず、右下の「乗る」だけ（オーナーの指示 2026-12-11）
   for (const g of UG_MAP.gates) {
@@ -262,6 +275,13 @@ export class UndergroundMode {
   private sabotage: SabotageUi | null = null;
   /** 地下のバー（2026-12-24）: 注文の画面・酔いの時計・手のグラス・飲むボタン */
   private bar: BarUi | null = null;
+  /** 自分で作っている間の画面（3D もこの間はこちらを描く） */
+  private craft: CraftUi | null = null;
+  /** 頼んだ他人の作品: 飲み終えたら ★ を聞く */
+  private rate: { w: BarWork; seen: boolean } | null = null;
+  private rateEl: HTMLElement | null = null;
+  /** 展示を最後に問い合わせた時刻 */
+  private showAt = -Infinity;
   readonly drunk = new DrunkClock();
   /** サーバーから届いた、手のグラス（作っている間は見せない） */
   private glass: { look: string; left: number } | null = null;
@@ -387,6 +407,14 @@ export class UndergroundMode {
       },
       tick: () => this.sfx.play('uiTick'),
       myId: () => this.myId,
+      works: () =>
+        new WorksPane('inv', {
+          root: this.o.root,
+          ask: (v) => this.askBar(v),
+          photo: (look, w) => drinkPortrait(this.o.renderer, look, w),
+          tick: () => this.sfx.play('uiTick'),
+          drop: (id) => this.requestBar({ k: 'drop', id }),
+        }),
     });
     this.titleEl = h('span', { class: 'ug-title' }, `🥃 地下 · ${o.companyName}`);
     this.el = h(
@@ -453,6 +481,9 @@ export class UndergroundMode {
         this.syncMembers();
         // 最近の大当たり（大型モニター。統合カジノ G3）
         if (m.wins) this.scene.setBigWins(m.wins);
+        // カクテルの制作の続き（通信が切れてから 10 分以内）・前の制作がどうなったか
+        if (m.note) toast(this.o.root, m.note, 'info', 6000);
+        if (m.craft) this.openCraft(m.craft);
         break;
       case 'members':
         for (const v of m.m) {
@@ -1403,6 +1434,12 @@ export class UndergroundMode {
       case 'demon':
         this.openSabotage(t.id);
         return;
+      case 'work': {
+        const x = this.scene.showcase.list[t.show!];
+        this.sfx.play('uiOpen');
+        if (x) this.openBar(1, x);
+        return;
+      }
       case 'bartender':
         this.sfx.playAt('glass', UG_MAP.bar.center, this.ear(), { gain: 1.2 });
         this.openBar(t.level);
@@ -1616,7 +1653,7 @@ export class UndergroundMode {
 
   frame(dt: number, t: number): void {
     const c = this.o.controls;
-    c.enabled = this.welcomed && !this.leaving && !this.traveling && !this.shop && !this.intel && !this.sabotage && !this.bar && !this.trade?.ui && !this.isDown();
+    c.enabled = this.welcomed && !this.leaving && !this.traveling && !this.shop && !this.intel && !this.sabotage && !this.bar && !this.craft && !this.trade?.ui && !this.isDown();
     c.update();
     this.updateDrunk(dt);
     let moving = false;
@@ -1665,6 +1702,7 @@ export class UndergroundMode {
     this.scene.update(t, dt);
     // チンチロの台に座っている間は、地下の部屋の代わりに座卓と丼を描く
     if (this.tableUi?.draw) this.tableUi.draw(dt);
+    else if (this.craft) this.craft.draw(dt, (st) => this.scene.renderOther(() => st.render(), dt));
     else this.scene.render(dt);
     // 注視している物（1 秒に 10 回）
     this.focusAcc += dt;
@@ -1704,6 +1742,11 @@ export class UndergroundMode {
     let bestD = Infinity;
     for (const tg of this.targets) {
       if (tg.level !== this.level) continue;
+      if (tg.show !== undefined) {
+        const x = this.scene.showcase.list[tg.show];
+        if (!x) continue;
+        tg.name = x.w.name;
+      }
       const d = rayBox(eye, dir, tg.box);
       if (d < bestD && d < 6) {
         bestD = d;
@@ -1761,6 +1804,8 @@ export class UndergroundMode {
                     ? ['💬', '話す']
                     : f.kind === 'lounge'
                       ? ['🛋️', '座る']
+                      : f.kind === 'work'
+                        ? ['🍸', '見る']
                       : ['🥃', '話す'];
       this.actBtn.replaceChildren(h('span', { class: 'act-icon' }, icon), h('span', { class: 'act-label' }, label));
       this.actBtn.setAttribute('aria-label', label);
@@ -1782,6 +1827,23 @@ export class UndergroundMode {
       return;
     }
     delete this.card.dataset.ugGateCard;
+    // バーの展示の案内
+    const work = f?.kind === 'work' ? this.scene.showcase.list[f.show!] : undefined;
+    if (work) {
+      const key = `work:${work.w.id}:${work.w.st?.[1] ?? 0}`;
+      if (this.cardFor !== key) {
+        this.cardFor = key;
+        this.card.replaceChildren(
+          h('div', { class: 'ug-card-title' }, work.w.name),
+          h('div', { class: 'ug-card-seats' }, `${showNote(work)} ・ ${work.w.by}`),
+          h('div', { class: 'ug-card-line ug-card-rank' }, rankBadge(work.w.s), h('b', null, `${scoreText(work.w.s)}点`), h('span', null, starLine(work.w))),
+          h('div', { class: 'ug-card-line' }, partsLine(work.w.parts)),
+          h('div', { class: 'ug-card-note' }, `「見る」から 1 杯 ${yenStr(BAR.price)} で頼めます`),
+        );
+        this.card.hidden = false;
+      }
+      return;
+    }
     // 台の案内
     const tbl = f?.kind === 'table' ? f.table! : null;
     if (!tbl) {
@@ -1821,15 +1883,19 @@ export class UndergroundMode {
     return this.drunk.downSec(performance.now() / 1000) > 0;
   }
 
-  private requestBar(op: BarOp): Promise<Extract<UgServerMsg, { t: 'res' }>> {
+  /** 制作の工程は、作品を残すまで少し長く待つ */
+  private requestBar(op: BarOp, ms = op.k === 'step' ? 25_000 : 10_000): Promise<Extract<UgServerMsg, { t: 'res' }>> {
     const rid = `d${Date.now().toString(36)}${(++this.ridSeq).toString(36)}`;
     return new Promise((resolve) => {
       const timer = window.setTimeout(() => {
         this.pending.delete(rid);
         resolve({ t: 'res', rid, ok: false, reason: '応答がありません。通信を確かめてください' });
-      }, 10_000);
+      }, ms);
       this.pending.set(rid, (r) => {
         window.clearTimeout(timer);
+        // 作品が増えた・減った・★ が付いた: 覚えておいた答えを捨てる
+        if (r.ok && (r.bar?.work || op.k === 'drop' || op.k === 'star' || op.k === 'buy')) this.barSeen.clear();
+        if (r.ok && r.bar?.work) this.showAt = -Infinity;
         resolve(r);
       });
       this.conn.bar(rid, op);
@@ -1838,7 +1904,11 @@ export class UndergroundMode {
 
   /** バーの作品・展示・順位の問い合わせ（答えが来なければ null） */
   private barWait = new Map<BarAsk, ((a: BarAnswer | null) => void)[]>();
+  /** 同じ問い合わせは 1 分、前の答えを使う（通信と D1 の読み取りを減らす） */
+  private barSeen = new Map<BarAsk, { at: number; a: BarAnswer }>();
   private askBar(v: BarAsk): Promise<BarAnswer | null> {
+    const had = this.barSeen.get(v);
+    if (had && performance.now() - had.at < 60_000) return Promise.resolve(had.a);
     return new Promise((resolve) => {
       const l = this.barWait.get(v);
       if (l) l.push(resolve);
@@ -1855,12 +1925,16 @@ export class UndergroundMode {
   private onBarAnswer(v: BarAsk, a: BarAnswer | null): void {
     const l = this.barWait.get(v) ?? [];
     this.barWait.delete(v);
+    // 取り分の知らせは 1 回だけ（覚えておいた答えには残さない）
+    if (a) this.barSeen.set(v, { at: performance.now(), a: a.v === 'inv' ? { ...a, paid: undefined } : a });
+    if (a?.v === 'show') this.scene.showcase.setItems(a.items);
     for (const f of l) f(a);
   }
 
   /** バーテンダーに話しかける: 注文の画面を開く */
-  private openBar(level: UgLevel): void {
-    if (this.bar || this.isDown()) return;
+  private openBar(level: UgLevel, look?: BarShowItem): void {
+    if (this.bar || this.craft || this.isDown()) return;
+    this.closeRate();
     this.o.controls.releaseAll();
     const ui: BarUi = new BarUi(
       level === 2 ? 'GRAND BAR' : '地下のバー',
@@ -1882,8 +1956,13 @@ export class UndergroundMode {
           this.sfx.play('pour', { gain: 1.2 });
           this.sfx.play('brServe', { delay: 0.5 });
         },
-        photo: (look) => drinkPortrait(this.o.renderer, look, 360),
-        sfx: (k) => this.sfx.play(k === 'cash' ? 'cash' : k === 'glass' ? 'glass' : 'uiOpen'),
+        photo: (look, w) => drinkPortrait(this.o.renderer, look, w),
+        root: this.o.root,
+        ask: (v) => this.askBar(v),
+        onCraft: (v) => this.openCraft(v),
+        onBuy: (w) => (this.rate = { w, seen: false }),
+        sfx: (k) => this.sfx.play(k === 'cash' ? 'cash' : k === 'glass' ? 'glass' : k === 'tick' ? 'uiTick' : 'uiOpen'),
+        look,
       },
       () => {
         this.mixing = false;
@@ -1892,6 +1971,97 @@ export class UndergroundMode {
     );
     this.bar = ui;
     this.el.append(ui.el);
+  }
+
+  /** 自分で作る: 一人称の制作の画面 */
+  private openCraft(v: CraftView): void {
+    if (this.craft) return;
+    this.bar?.close();
+    this.closeRate();
+    this.o.controls.releaseAll();
+    this.gestPanel.hidden = true;
+    if (this.bgmPanel) this.toggleBgmPanel();
+    const ui = new CraftUi(
+      new CraftStage(this.o.renderer),
+      v,
+      {
+        send: (st) => this.requestBar({ k: 'step', st }),
+        quit: () => this.requestBar({ k: 'quit' }),
+        taste: async (id) => {
+          const r = await this.requestBar({ k: 'taste', id });
+          if (r.ok) {
+            this.sfx.play('pour', { gain: 1.2 });
+            this.sfx.play('brServe', { delay: 0.4 });
+          }
+          return r;
+        },
+        photo: (look, w) => drinkPortrait(this.o.renderer, look, w),
+        garnish: (id, w) => garnishPortrait(this.o.renderer, id, w),
+        sfx: (id, gain) => this.sfx.play(id, gain === undefined ? {} : { gain }),
+        root: this.o.root,
+      },
+      (again) => {
+        if (this.craft !== ui) return;
+        this.craft = null;
+        this.el.classList.remove('ug-seated', 'ug-stage');
+        if (again) this.openBar(this.level, undefined);
+        if (again) this.bar?.openCraft();
+      },
+    );
+    this.craft = ui;
+    this.el.classList.add('ug-seated', 'ug-stage');
+    this.el.append(ui.el);
+    ui.mounted();
+  }
+
+  // ── 他人の作品の評価（★）: 飲み終えたら聞く。答えなくてもよい ──
+
+  private updateRate(down: boolean): void {
+    const r = this.rate;
+    if (!r) return;
+    if (this.glass) {
+      r.seen = true;
+      return;
+    }
+    if (!r.seen || down || this.bar || this.craft || this.mixing || this.rateEl) return;
+    const w = r.w;
+    this.rate = null;
+    const send = async (n: number) => {
+      this.closeRate();
+      const a = await this.requestBar({ k: 'star', id: w.id, n });
+      toast(this.o.root, a.ok ? `「${w.name}」に ★${n} を付けました` : (a.reason ?? '評価できませんでした'), a.ok ? 'good' : 'warn', 2600);
+    };
+    this.rateEl = h(
+      'div',
+      { class: 'ug-rate', 'data-ug-rate': w.id },
+      h('b', null, `「${w.name}」は いかがでしたか`),
+      h('span', null, [1, 2, 3, 4, 5].map((n) => h('button', { type: 'button', 'data-ug-star': String(n), 'aria-label': `★${n}`, onmouseenter: () => this.paintRate(n), onclick: () => void send(n) }, '★'))),
+      h('button', { class: 'x', type: 'button', 'aria-label': '評価しない', onclick: () => this.closeRate() }, '✕'),
+    );
+    this.el.append(this.rateEl);
+    const el = this.rateEl;
+    window.setTimeout(() => this.rateEl === el && this.closeRate(), 30_000);
+  }
+  private paintRate(n: number): void {
+    this.rateEl?.querySelectorAll('[data-ug-star]').forEach((b, i) => b.classList.toggle('on', i < n));
+  }
+  private closeRate(): void {
+    this.rateEl?.remove();
+    this.rateEl = null;
+  }
+
+  /** バーのそばに来たら、展示の作品を 1 度だけ読む（10 分ごと） */
+  private updateShow(): void {
+    if (!this.welcomed || this.leaving || this.level !== 1 || this.craft) return;
+    const c = UG_MAP.bar.center;
+    if (Math.hypot(this.pos.x - c.x, this.pos.z - c.z) > 9) return;
+    const now = performance.now();
+    if (now - this.showAt < 10 * 60_000) return;
+    this.showAt = now;
+    // 読めなかったら 1 分後にもう一度
+    void this.askBar('show').then((a) => {
+      if (!a) this.showAt = now - 9 * 60_000;
+    });
   }
 
   /** 1 口飲む・飲み干す */
@@ -1953,6 +2123,8 @@ export class UndergroundMode {
     const g = this.glass && !this.mixing ? this.glass : fl ? { look: CHAMP_LOOK, left: this.champ.left } : null;
     this.scene.setGlass(g);
     this.renderGlassBar(g, fl && !this.glass, down > 0, now);
+    this.updateRate(down > 0);
+    this.updateShow();
     // 上の帯: 酔い具合と、しらふに戻るまで
     const lv = d.level(now);
     const st = drunkStage(lv);
@@ -1995,7 +2167,7 @@ export class UndergroundMode {
   /** 「飲む・飲み干す・置く」のボタン（様子が変わったときだけ作り直す） */
   private renderGlassBar(g: { look: string; left: number } | null, champ: boolean, down: boolean, now: number): void {
     const wait = champ && this.champ.left <= 0 ? Math.max(0, Math.ceil(this.champ.next - now)) : 0;
-    const show = !!g && !down && !this.leaving && !this.traveling && !this.bar && !this.atTable() && this.gestPanel.hidden;
+    const show = !!g && !down && !this.leaving && !this.traveling && !this.bar && !this.craft && !this.atTable() && this.gestPanel.hidden;
     const key = show ? `${champ ? 'c' : 'g'}:${g!.left}:${wait}` : '';
     if (key === this.glassKey) return;
     this.glassKey = key;
@@ -2405,6 +2577,8 @@ export class UndergroundMode {
   dispose(): void {
     this.conn.close();
     this.bar?.close();
+    this.craft?.dispose();
+    this.craft = null;
     this.menu.dispose();
     this.bw.dispose();
     this.tableUi?.dispose?.();
