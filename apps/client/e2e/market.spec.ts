@@ -6211,7 +6211,7 @@ test('地下のバー（2026-12-24）: おまかせ注文（3万円）→ グラ
           return res({ ok: true, bar: { left: 0 } });
         }
         if (!st.glass) return res({ ok: false, reason: 'グラスを持っていません' });
-        const n = o.op.all ? st.glass.left : 1;
+        const n = 'all' in o.op && o.op.all ? st.glass.left : 1;
         const r = drink(st, st.glass.sip * n, Date.now());
         st.glass.left -= n;
         st.soberAt = r.soberAt;

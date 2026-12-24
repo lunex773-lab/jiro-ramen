@@ -243,30 +243,3 @@ export function ugNearBar(p: Vec2, slack = 0): 1 | 2 | null {
   const dz = Math.max(r.z0 - p.z, 0, p.z - r.z1);
   return Math.hypot(dx, dz) <= BAR_REACH + slack ? lv : null;
 }
-
-/** バーの操作 */
-export type BarOp =
-  /** おまかせ注文（気分。null は何でも） */
-  | { k: 'order'; mood: BarMood | null }
-  /** 1 口飲む（all: 残りを飲み干す） */
-  | { k: 'sip'; all?: boolean }
-  /** グラスを置く（残りは捨てる） */
-  | { k: 'put' };
-
-/** バーの操作の答え */
-export interface BarRes {
-  drink?: BarDrink;
-  /** グラスの残りの口数 */
-  left?: number;
-  /** この口で倒れた */
-  fell?: boolean;
-}
-
-export function parseBarOp(v: unknown): BarOp | null {
-  if (typeof v !== 'object' || v === null) return null;
-  const o = v as Record<string, unknown>;
-  if (o.k === 'order') return o.mood === null || o.mood === 'fresh' || o.mood === 'sweet' || o.mood === 'dry' || o.mood === 'strong' ? { k: 'order', mood: o.mood } : null;
-  if (o.k === 'sip') return o.all === undefined || typeof o.all === 'boolean' ? { k: 'sip', ...(o.all === true ? { all: true } : {}) } : null;
-  if (o.k === 'put') return { k: 'put' };
-  return null;
-}

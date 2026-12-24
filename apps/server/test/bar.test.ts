@@ -1,90 +1,12 @@
 // 地下のバー（docs/BAR_PLAN.md。2026-12-24）: 3 万円は一度だけ引かれ、グラスと酔いがほかの人に届き、
 // 飲みすぎると倒れて何もできなくなり、入り直しても酔いは続く。
-import { BAR, BAR_CLASSICS, classicDrink, playerCompany, UG_MAP, UG_PROTOCOL, type UgServerMsg } from '@jiro/core';
-import { evictDurableObject, runInDurableObject, SELF } from 'cloudflare:test';
-import { env } from 'cloudflare:workers';
+import { BAR, BAR_CLASSICS, classicDrink, UG_MAP } from '@jiro/core';
+import { evictDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import type { MarketRoom } from '../src/market';
-import { DOWN_REASON, UgBar, type BarState } from '../src/ug-bar';
+import { DOWN_REASON, UgBar } from '../src/ug-bar';
 import { parseUgMsg } from '../src/underground';
-import { BASE, callJson, freshIp, newPlayer, sleep, type TestPlayer } from './helpers';
-
-type Res = Extract<UgServerMsg, { t: 'res' }>;
-type Mem = Extract<UgServerMsg, { t: 'members' }>['m'][number];
-
-class Ug {
-  queue: UgServerMsg[] = [];
-  closed = false;
-  private n = 0;
-  private readonly tag = Math.random().toString(36).slice(2, 8);
-  constructor(readonly ws: WebSocket) {
-    ws.addEventListener('message', (ev) => this.queue.push(JSON.parse(String(ev.data)) as UgServerMsg));
-    ws.addEventListener('close', () => (this.closed = true));
-  }
-  send(m: Record<string, unknown>): void {
-    this.ws.send(JSON.stringify(m));
-  }
-  async next<T extends UgServerMsg['t']>(t: T, pred: (m: Extract<UgServerMsg, { t: T }>) => boolean = () => true, timeout = 5000): Promise<Extract<UgServerMsg, { t: T }>> {
-    const end = Date.now() + timeout;
-    for (;;) {
-      const i = this.queue.findIndex((m) => m.t === t && pred(m as Extract<UgServerMsg, { t: T }>));
-      if (i >= 0) return this.queue.splice(i, 1)[0] as Extract<UgServerMsg, { t: T }>;
-      if (Date.now() > end) throw new Error(`timeout ${t}; got ${this.queue.map((m) => m.t).join(',')}`);
-      await sleep(20);
-    }
-  }
-  async ask(m: Record<string, unknown>, rid = `${this.tag}${++this.n}`): Promise<Res> {
-    this.send({ ...m, rid });
-    return this.next('res', (x) => x.rid === rid);
-  }
-  bar(op: Record<string, unknown>, rid?: string): Promise<Res> {
-    return this.ask({ t: 'bar', op }, rid);
-  }
-  /** この人の様子が条件を満たすまで待つ */
-  async member(pid: string, pred: (v: Mem) => boolean): Promise<Mem> {
-    const m = await this.next('members', (x) => x.m.some((v) => v.pid === pid && pred(v)));
-    return m.m.find((v) => v.pid === pid)!;
-  }
-}
-
-async function enter(p: TestPlayer, id: string): Promise<{ w: Ug; you: string; members: Mem[] }> {
-  const e = await callJson<{ token: string }>(`/api/v1/market/${id}/underground/enter`, { token: p.token, body: {} });
-  expect(e.status, JSON.stringify(e.body)).toBe(200);
-  const res = await SELF.fetch(`${BASE}/api/v1/market/${id}/underground/ws?token=${encodeURIComponent(e.body.token)}`, { headers: { Upgrade: 'websocket', 'CF-Connecting-IP': freshIp() } });
-  const ws = res.webSocket!;
-  ws.accept();
-  const w = new Ug(ws);
-  w.send({ t: 'hello', v: UG_PROTOCOL });
-  const wel = await w.next('welcome');
-  return { w, you: wel.you, members: wel.members };
-}
-
-async function setup(money = 1_000_000) {
-  const a = await newPlayer('のむ');
-  const b = await newPlayer('みる');
-  const m = await callJson<{ marketId: string; code: string }>('/api/v1/market/create', { token: a.token, body: { name: '酒場の市場', companyName: '一号店' } });
-  expect(m.status).toBe(201);
-  const id = m.body.marketId;
-  expect((await callJson('/api/v1/market/join', { token: b.token, body: { code: m.body.code, companyName: '二号店' } })).status).toBe(200);
-  const mstub = env.MARKETS.get(env.MARKETS.idFromName(id));
-  const company = <T>(f: (c: NonNullable<ReturnType<typeof playerCompany>>) => T) =>
-    runInDurableObject(mstub, (x: MarketRoom) => f(playerCompany((x as unknown as { market: Parameters<typeof playerCompany>[0] }).market, a.playerId)!));
-  await company((c) => void (c.state.money = money));
-  const ug = env.UNDERGROUND.get(env.UNDERGROUND.idFromName(id));
-  type Room = { members: Map<string, { x: number; z: number; g: string | null }>; bar: UgBar };
-  const room = <T>(f: (o: Room) => T) => runInDurableObject(ug, (o: unknown) => f(o as Room));
-  const place = (pid: string, x: number, z: number) =>
-    room((o) => {
-      const me = o.members.get(pid)!;
-      me.x = x;
-      me.z = z;
-      me.g = null;
-    });
-  const drunk = (pid: string, s: Partial<BarState>) => room((o) => o.bar.restore(pid, { soberAt: 0, downUntil: 0, glass: null, ...s }));
-  return { a, b, id, company, ug, room, place, drunk };
-}
-
-const COUNTER = { x: 0, z: UG_MAP.bar.counter.z0 - 0.9 };
+import { sleep } from './helpers';
+import { COUNTER, enter, setup } from './ug-bar-helpers';
 
 describe('地下のバー', () => {
   it('カウンターのそばで 3 万円のおまかせ注文。二度押し・送り直しでも一度だけ引かれ、グラスと酔いがほかの人に届く', async () => {

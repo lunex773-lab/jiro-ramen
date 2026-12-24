@@ -82,6 +82,7 @@ import {
   type SpStoresResult,
   type SpMode,
   ugNearBar,
+  isBarAsk,
   parseBarOp,
   type BarOp,
   type BarRes,
@@ -90,7 +91,8 @@ import type { Env } from './env';
 import { marketBoard, readNatBoard, readNatMine, type NatBoard } from './casino-rank';
 import { MARKET_IDENTITY } from './market';
 import { TokenBucket } from './ratelimit';
-import { DOWN_REASON, UgBar, type BarState } from './ug-bar';
+import { DOWN_REASON, UgBar, type BarHooks, type BarState } from './ug-bar';
+import { CRAFT_BUSY, UgCraft } from './ug-craft';
 import { UgCasino } from './ug-casino';
 import { UgTrades, type TradeExecResult } from './ug-trade';
 import { ensureSchema } from './schema';
@@ -136,6 +138,10 @@ interface Attachment {
   gs?: number;
   /** バーの様子（酔い・グラス。休止から戻ったときに使う。2026-12-24） */
   bar?: BarState;
+  /** カクテルを作っている途中（中身は DO の保存 craft:<pid>） */
+  mk?: true;
+  /** 最後に飲んだ他人の作品（★ を付けられる） */
+  wk?: string;
 }
 
 interface Member extends UgMemberView {
@@ -162,6 +168,8 @@ export class UndergroundRoom extends DurableObject<Env> {
   private trades: UgTrades;
   /** バー（おまかせ注文・酔い。2026-12-24） */
   private bar: UgBar;
+  /** 自分で作るカクテル・作品（2 回目。2026-12-24） */
+  private craft: UgCraft;
   private ticking = false;
   /** 扉（隠しエレベーター・VIP）の条件を市場に問い合わせ中の人 */
   private gating = new Set<string>();
@@ -172,7 +180,18 @@ export class UndergroundRoom extends DurableObject<Env> {
     super(ctx, env);
     // 生きている知らせには自動で答える（サーバーを起こさない。無料枠の稼働時間・リクエストを使わない）
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(HB_REQUEST, HB_RESPONSE));
-    this.bar = new UgBar({ money: (pid, delta, key, memo, ifKey) => this.marketMoney(pid, delta, key, memo, ifKey) });
+    const money: BarHooks['money'] = (pid, delta, key, memo, ifKey) => this.marketMoney(pid, delta, key, memo, ifKey);
+    this.bar = new UgBar({ money });
+    this.craft = new UgCraft({
+      money,
+      storage: ctx.storage,
+      marketId: () => this.marketId,
+      db: async () => {
+        if (!this.env.DB) return null;
+        await ensureSchema(this.env.DB);
+        return this.env.DB;
+      },
+    });
     // 休止から戻ったとき: 挨拶の済んだ接続から人を作り直す
     for (const ws of this.ctx.getWebSockets()) {
       const a = this.att(ws);
@@ -293,6 +312,11 @@ export class UndergroundRoom extends DurableObject<Env> {
     void ctx.blockConcurrencyWhile(async () => {
       this.marketId = (await ctx.storage.get<string>('marketId')) ?? this.marketId;
       await this.casino.load(Date.now());
+      // カクテルを作っている途中で休止していた人の続き
+      for (const ws of ctx.getWebSockets()) {
+        const a = this.att(ws);
+        if (a?.hello && a.mk) await this.craft.restore(a.pid);
+      }
       // 全国の集計を書く時刻（統合カジノ G10）: 書く人がいればアラームを残す（休んで起きても書けるように）
       if (this.marketId) this.casino.setNatSeed(this.marketId);
       const nat = await this.casino.loadNat(Date.now());
@@ -397,6 +421,11 @@ export class UndergroundRoom extends DurableObject<Env> {
       if (msg.t === 'pos') {
         if (msg.mv || Math.abs(msg.x - me.x) >= 0.02 || Math.abs(msg.z - me.z) >= 0.02) this.send(ws, { t: 'correct', x: me.x, z: me.z });
       } else if ('rid' in msg) this.send(ws, { t: 'res', rid: msg.rid, ok: false, reason: DOWN_REASON });
+      return;
+    }
+    // カクテルを作っている間は、ほかのことはできない（見る・作る操作・地上へ戻ることはできる）
+    if (this.craft.crafting(a.pid) && 'rid' in msg && !(msg.t === 'bar' && (msg.op.k === 'step' || msg.op.k === 'quit' || msg.op.k === 'craft')) && !(msg.t === 'trade' && msg.op.k === 'cancel')) {
+      this.send(ws, { t: 'res', rid: msg.rid, ok: false, reason: CRAFT_BUSY });
       return;
     }
     switch (msg.t) {
@@ -576,6 +605,11 @@ export class UndergroundRoom extends DurableObject<Env> {
         else if (msg.q === 'nzhist') this.send(ws, { t: 'menu', q: 'nzhist', games: (await this.nimGames()).map((g) => nzGameView(g, a.pid)) });
         else if (msg.q === 'nzproof') this.send(ws, { t: 'menu', q: 'nzproof', round: msg.round, proof: this.casino.nimProof(msg.table, msg.round, a.pid) });
         else if (msg.q === 'wins') this.send(ws, { t: 'menu', q: 'wins', wins: await this.casino.recentWins() });
+        else if (msg.q === 'bar') {
+          const r = await this.craft.ask(a.pid, msg.v, at);
+          this.send(ws, { t: 'menu', q: 'bar', v: msg.v, bar: r.bar });
+          if (r.money !== undefined) this.send(ws, { t: 'money', money: r.money });
+        }
         else this.send(ws, { t: 'menu', q: 'me', me: await this.casino.me(a.pid, a.name, at) });
         return;
       }
@@ -588,6 +622,8 @@ export class UndergroundRoom extends DurableObject<Env> {
       }
       case 'leave':
         this.bar.leave(a.pid);
+        // 作っている途中で自分から戻った: やめたことになる（お金は戻らない）
+        await this.craft.quit(a.pid);
         this.bye(ws, 'left', '地上へ戻りました', UG_CLOSE.left);
         return;
     }
@@ -643,10 +679,14 @@ export class UndergroundRoom extends DurableObject<Env> {
       return;
     }
     a.hello = true;
+    // 作りかけのカクテル（10 分以内なら続きから。カウンターの、立っていた所へ）
+    const craft = await this.craft.enter(a.pid, Date.now());
+    if (craft.craft) a.mk = true;
     // 降りた所（ほかの人と重ならないように少しずらす）。席にいる人（切れて戻った人）は席のまま
     // （ニム零式の対局の途中で席を立った人は、座り直すまではエレベーターの前）
     const seated = this.casino.isSeated(a.pid) && !this.casino.leftSeat(a.pid);
-    if (!seated) {
+    if (!seated && craft.pos) [a.x, a.z, a.yaw] = craft.pos;
+    else if (!seated) {
       const s = UG_MAP.elevator.spawn;
       const k = this.members.size;
       a.x = s.x + ((k % 3) - 1) * 0.6;
@@ -673,7 +713,8 @@ export class UndergroundRoom extends DurableObject<Env> {
     }
     // 最近の大当たり（大型モニター用。統合カジノ G3。なければ送らない）
     const wins = await this.casino.recentWins(BIGWIN.welcome);
-    this.send(ws, { t: 'welcome', you: a.pid, name: a.name, members: [...this.members.values()].map((m) => this.memberView(m)), spawn: { x: a.x, z: a.z, yaw: a.yaw }, ...(wins.length > 0 ? { wins } : {}) });
+    this.send(ws, { t: 'welcome', you: a.pid, name: a.name, members: [...this.members.values()].map((m) => this.memberView(m)), spawn: { x: a.x, z: a.z, yaw: a.yaw }, ...(wins.length > 0 ? { wins } : {}), ...(craft.craft ? { craft: craft.craft } : {}), ...(craft.note ? { note: craft.note } : {}) });
+    if (craft.money !== undefined) this.send(ws, { t: 'money', money: craft.money });
     for (const id of this.casino.ids()) {
       const v = this.casino.viewFor(id, a.pid);
       if (v) this.send(ws, { t: 'table', view: v });
@@ -683,7 +724,7 @@ export class UndergroundRoom extends DurableObject<Env> {
 
   /** 人の様子（酔い・倒れている・グラスは、あるときだけ付ける） */
   private memberView(m: Member): UgMemberView {
-    return { ...view(m), ...this.bar.view(m.pid, Date.now()) };
+    return { ...view(m), ...this.bar.view(m.pid, Date.now()), ...(this.craft.crafting(m.pid) ? { mk: 1 as const } : {}) };
   }
 
   private newMember(a: Attachment): Member {
@@ -701,6 +742,7 @@ export class UndergroundRoom extends DurableObject<Env> {
       this.trades.drop(a.pid);
       this.gateAt.delete(a.pid);
       this.bar.sweep(Date.now());
+      await this.craft.lost(a.pid, Date.now());
       this.casino.unwatch(a.pid);
       // 台の席にいる人は、勝負が自動で続く（戻れば続きから。60秒戻らなければ勝負の終わりで席を立つ）。札は席を立つまで延ばす
       if (this.casino.isSeated(a.pid)) this.casino.away(a.pid, true, Date.now());
@@ -744,17 +786,43 @@ export class UndergroundRoom extends DurableObject<Env> {
     this.startLoop();
   }
 
-  /** バーの操作（注文・飲む・置く）。変わったら、ほかの人へ配り、添え書きに残す */
+  /** バーの操作（注文・飲む・置く・自分で作る・作品）。変わったら、ほかの人へ配り、添え書きに残す */
   private async barOp(ws: WebSocket, a: Attachment, op: BarOp, key: string): Promise<{ ok: boolean; reason?: string; money?: number; bar?: BarRes }> {
     const me = this.members.get(a.pid);
     if (!me) return { ok: false, reason: '地下にいません' };
     if (this.casino.isSeated(a.pid)) return { ok: false, reason: '台の席を立ってからどうぞ' };
     let r: { ok: boolean; reason?: string; money?: number; bar?: BarRes };
-    if (op.k === 'order') {
-      if (ugNearBar(me, 0.8) === null) return { ok: false, reason: 'バーのカウンターのそばで注文してください' };
+    const clock = () => Date.now();
+    if (op.k === 'step') r = await this.craft.step(a.pid, op.st, clock);
+    else if (op.k === 'quit') r = await this.craft.quit(a.pid);
+    else if (op.k === 'star') {
+      if (a.wk !== op.id) return { ok: false, reason: '飲んだ作品にだけ評価を付けられます' };
+      return this.craft.star(a.pid, op.id, op.n);
+    } else if (op.k === 'drop') return this.craft.drop(a.pid, op.id);
+    else if (op.k === 'order' || op.k === 'craft' || op.k === 'taste' || op.k === 'buy') {
+      if (ugNearBar(me, 0.8) === null) return { ok: false, reason: op.k === 'taste' ? '飲むのは、バーのカウンターでどうぞ' : 'バーのカウンターのそばで注文してください' };
       const lock = this.casino.playLock(a.pid);
       if (lock) return { ok: false, reason: lock };
-      r = await this.bar.order(a.pid, op.mood, key, () => Date.now());
+      if (op.k === 'order') r = await this.bar.order(a.pid, op.mood, key, clock);
+      else if (this.bar.get(a.pid, Date.now())?.glass) return { ok: false, reason: '先に、手に持っているグラスを空けてください' };
+      else if (op.k === 'craft') {
+        // 取引の途中なら取り消す（作っている間は承認できない）
+        r = await this.craft.start(a.pid, a.name, [me.x, me.z, me.yaw], key, clock);
+        if (r.ok) this.trades.drop(a.pid, '相手がカクテルを作り始めたので、取引は取り消しになりました');
+      } else {
+        const w = await this.craft.pick(a.pid, op.id);
+        if ('reason' in w) return { ok: false, reason: w.reason };
+        // 自分の作品は無料（作品は減らない）。他人の作品は 3 万円で、1 割が作者へ
+        if (w.mine) r = { ok: true, bar: this.bar.serve(a.pid, op.id, w.drink, Date.now()) };
+        else if (op.k === 'taste') return { ok: false, reason: '自分の作品ではありません' };
+        else {
+          r = await this.bar.sell(a.pid, op.id, w.drink, key, clock);
+          if (r.ok) {
+            a.wk = op.id;
+            await this.craft.ordered(w.x);
+          }
+        }
+      }
     } else if (op.k === 'sip') {
       const lounge = me.g === 'sit' && ugLoungeSeatAt(me) >= 0;
       r = this.bar.sip(a.pid, op.all === true, lounge, Date.now());
@@ -767,11 +835,14 @@ export class UndergroundRoom extends DurableObject<Env> {
         this.trades.drop(a.pid, '相手が酔いつぶれたので、取引は取り消しになりました');
       }
     } else r = this.bar.put(a.pid, Date.now());
-    if (r.ok) {
+    // 最後の工程で残せなかったときも、「作っている途中」の印は外す
+    if (r.ok || op.k === 'step') {
       me.dirty = true;
       const s = this.bar.get(a.pid, Date.now());
       if (s) a.bar = s;
       else delete a.bar;
+      if (this.craft.crafting(a.pid)) a.mk = true;
+      else delete a.mk;
       ws.serializeAttachment(a);
       this.startLoop();
     }
@@ -1308,6 +1379,7 @@ export function parseUgMsg(v: unknown): UgClientMsg | null {
     case 'menu':
       if (v.q === 'me') return { t: 'menu', q: 'me' };
       if (v.q === 'wins') return { t: 'menu', q: 'wins' };
+      if (v.q === 'bar') return isBarAsk(v.v) ? { t: 'menu', q: 'bar', v: v.v } : null;
       if (v.q === 'sphist' || v.q === 'nzhist') return { t: 'menu', q: v.q };
       if (v.q === 'nzproof') return typeof v.table === 'string' && v.table.length <= 20 && typeof v.round === 'number' && Number.isInteger(v.round) && v.round >= 1 && v.round <= NZ.rounds ? { t: 'menu', q: 'nzproof', table: v.table, round: v.round } : null;
       if (v.period !== 'week' && v.period !== 'last' && v.period !== 'life') return null;

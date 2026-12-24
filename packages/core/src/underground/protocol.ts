@@ -2,7 +2,7 @@
 // 位置は動いているときだけ 4Hz で送り、サーバーはまとめて 4Hz で配る（16 人でも通信を増やしすぎない）。
 // チャットはない（オーナーの判断）。ジェスチャーは基本の動きだけ。
 
-import type { BarOp, BarRes } from './bar';
+import type { BarAnswer, BarAsk, BarOp, BarRes, CraftView } from './bar-work';
 import type { ArmorySummary } from './blackmarket';
 import type { BjAction, BjView } from './blackjack';
 import type { ChView } from './chinchiro';
@@ -100,6 +100,8 @@ export interface UgMemberView {
   dn?: number;
   /** 手に持っているグラス（見た目の短い文字と残りの口数。bar.ts の encodeLook） */
   gl?: [string, number];
+  /** カクテルを作っている途中 */
+  mk?: 1;
 }
 
 export type UgClientMsg =
@@ -128,6 +130,8 @@ export type UgClientMsg =
   /** ニム零式の対戦履歴（この市場の最近の対局。D1 から読む）と、今の対局の終わったラウンドのシャッフルの検証 */
   | { t: 'menu'; q: 'nzhist' }
   | { t: 'menu'; q: 'nzproof'; table: string; round: number }
+  /** バーの作品（自分のインベントリ・展示・順位。D1 から。docs/BAR_PLAN.md） */
+  | { t: 'menu'; q: 'bar'; v: BarAsk }
   /** VIP のラウンジの席（UG_MAP.vip.lounge の番号）に座る。-1 で立つ（統合カジノ G9）。座れたかは res で返す */
   | { t: 'lounge'; rid: string; seat: number }
   /** VIP の探偵への依頼（統合修正 v2.0 VIP-001〜003）: 様子を見る・調査を頼む・店を秘匿する。探偵のそばでだけ。お金と結果は市場が決める */
@@ -141,8 +145,8 @@ export type UgClientMsg =
 export type UgServerMsg =
   // 生きている知らせ（hb）への自動の返事（サーバーを起こさずに返す。端末は読み捨てる）
   | { t: 'hbok' }
-  /** wins: 最近の大当たり（大型モニター用。統合カジノ G3。古いサーバーは送らない） */
-  | { t: 'welcome'; you: string; name: string; members: UgMemberView[]; spawn: { x: number; z: number; yaw: number }; wins?: BigWin[] }
+  /** wins: 最近の大当たり（大型モニター用。統合カジノ G3。古いサーバーは送らない）。craft: 切れる前に作っていたカクテルの続き。note: 前の制作がどうなったかの知らせ */
+  | { t: 'welcome'; you: string; name: string; members: UgMemberView[]; spawn: { x: number; z: number; yaw: number }; wins?: BigWin[]; craft?: CraftView; note?: string }
   | { t: 'members'; m: UgMemberView[] }
   | { t: 'part'; pid: string }
   /** 動いてはいけない所・速すぎる動きだった。この位置に戻す */
@@ -183,6 +187,8 @@ export type UgServerMsg =
   | { t: 'menu'; q: 'sphist'; games: SpGameRecord[] }
   | { t: 'menu'; q: 'nzhist'; games: (NzGameRecord & { me: number })[] }
   | { t: 'menu'; q: 'nzproof'; round: number; proof: NzProof | null }
+  /** バーの作品・展示・順位（読めなかったときは bar が null） */
+  | { t: 'menu'; q: 'bar'; v: BarAsk; bar: BarAnswer | null }
   /** 大当たり（統合カジノ G3。地下にいる全員に一度だけ。スロットの JP は今までどおり jackpot で知らせる） */
   | { t: 'bigwin'; w: BigWin }
   /** VIP の台の 1 回の勝負の結果（統合カジノ G9。地下 2 階にいる人だけに。専属ディーラーが大きな勝ちに拍手する。net は戻った額 − 賭けた額） */

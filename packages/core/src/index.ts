@@ -108,6 +108,7 @@ export * from './underground/bar';
 export * from './underground/bar-craft';
 export * from './underground/bar-score';
 export * from './underground/bar-name';
+export * from './underground/bar-work';
 export * from './sha256';
 export * from './underground/grand';
 export * from './underground/casino-stats';

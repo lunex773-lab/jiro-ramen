@@ -1,7 +1,7 @@
 // 地下（地下の計画 2026-12-01）の通信: 地下の Durable Object との WebSocket。
 // 位置は動いているときだけ 4Hz で送る。切れたら知らせる（地下ではつなぎ直さず、地上に戻す）
 
-import { UG_HEARTBEAT_MS, UG_POS_INTERVAL, UG_PROTOCOL, type BarOp, type CsPeriod, type IntelOp, type SabotageOp, type UgClientMsg, type UgGateId, type UgGesture, type UgServerMsg, type UgTableOp, type UgTradeOp } from '@jiro/core';
+import { type BarAsk, UG_HEARTBEAT_MS, UG_POS_INTERVAL, UG_PROTOCOL, type BarOp, type CsPeriod, type IntelOp, type SabotageOp, type UgClientMsg, type UgGateId, type UgGesture, type UgServerMsg, type UgTableOp, type UgTradeOp } from '@jiro/core';
 
 export interface UgHandlers {
   onMessage(m: UgServerMsg): void;
@@ -105,6 +105,11 @@ export class UgConnection {
   /** ☰ メニュー: 収支のランキング（今週・先週・生涯。この地下・全国 G10）・自分の収支と履歴（統合カジノ G2） */
   menu(q: 'rank' | 'nrank' | 'me' | 'wins' | 'sphist' | 'nzhist', period: CsPeriod = 'week'): void {
     this.send(q === 'rank' || q === 'nrank' ? { t: 'menu', q, period } : { t: 'menu', q });
+  }
+
+  /** バーの作品（自分のインベントリ・展示・順位） */
+  barAsk(v: BarAsk): void {
+    this.send({ t: 'menu', q: 'bar', v });
   }
 
   /** ニム零式: 終わったラウンドのシャッフルの検証のデータ */

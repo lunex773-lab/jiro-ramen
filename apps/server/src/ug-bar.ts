@@ -2,7 +2,7 @@
 // お金は市場の DO が動かす（同じ rid は一度だけ）。グラスと酔いはこの DO のメモリと、接続の添え書きだけに持つ（保存しない）。
 // 地上へ戻って入り直しても、酔いと倒れている残り時間は続く（メモリに残っている間。グラスは、自分で戻ったときだけ置いていく）
 
-import { BAR, classicDrink, drink, drunkLevel, isDown, pickClassic, type BarClassic, type BarMood, type BarRes, type DrunkState } from '@jiro/core';
+import { BAR, classicDrink, drink, drunkLevel, isDown, pickClassic, type BarDrink, type BarMood, type BarRes, type DrunkState } from '@jiro/core';
 
 /** 手に持っているグラス */
 export interface BarGlass {
@@ -84,6 +84,12 @@ export class UgBar {
 
   /** おまかせ注文: 3 万円を引いて 1 杯出す */
   async order(pid: string, mood: BarMood | null, key: string, now: () => number): Promise<BarOpResult> {
+    const c = pickClassic(mood, (this.hooks.random ?? Math.random)(), this.get(pid, now())?.last);
+    return this.sell(pid, c.id, classicDrink(c), key, now);
+  }
+
+  /** 3 万円を引いて、決まった 1 杯を出す（おまかせ・他人の作品） */
+  async sell(pid: string, id: string, d: BarDrink, key: string, now: () => number): Promise<BarOpResult> {
     if (this.ordering.has(pid)) return { ok: false, reason: '注文を作っているところです' };
     if (this.get(pid, now())?.glass) return { ok: false, reason: '先に、手に持っているグラスを空けてください' };
     const before = this.orderedAt.get(pid);
@@ -91,22 +97,21 @@ export class UgBar {
     this.orderedAt.set(pid, now());
     this.ordering.add(pid);
     try {
-      const c = pickClassic(mood, (this.hooks.random ?? Math.random)(), this.get(pid, now())?.last);
-      const paid = await this.pay(pid, key, `バー ${c.name}`);
+      const paid = await this.pay(pid, key, `バー ${d.name}`);
       if (!paid.ok) return { ok: false, reason: paid.reason, money: paid.money };
       // 同じ注文が二度届いた（送り直し）: 新しい酒は出さない
       if (paid.duplicate) return { ok: false, reason: 'この注文はもう受けています', money: paid.money };
-      return { ok: true, money: paid.money, bar: this.serve(pid, c, now()) };
+      return { ok: true, money: paid.money, bar: this.serve(pid, id, d, now()) };
     } finally {
       this.ordering.delete(pid);
     }
   }
 
-  private serve(pid: string, c: BarClassic, now: number): BarRes {
-    const d = classicDrink(c);
+  /** グラスを渡す（自分の作品は、お金を引かずにここから） */
+  serve(pid: string, id: string, d: BarDrink, now: number): BarRes {
     const s = this.ensure(pid);
-    s.glass = { id: c.id, look: d.look, sip: d.grams / BAR.sips, left: BAR.sips, at: now };
-    s.last = c.id;
+    s.glass = { id, look: d.look, sip: d.grams / BAR.sips, left: BAR.sips, at: now };
+    s.last = id;
     return { drink: d, left: BAR.sips };
   }
 

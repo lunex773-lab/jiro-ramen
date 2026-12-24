@@ -10,6 +10,8 @@ import {
   DRUNK_STAGE,
   drunkStage,
   encodeLook,
+  type BarAnswer,
+  type BarAsk,
   type BarOp,
   GRAND,
   SLOT,
@@ -525,7 +527,8 @@ export class UndergroundMode {
         else {
           // ニム零式の画面（履歴・戦績・検証）も待っていれば渡す
           this.nzWait.get(m.q)?.(m);
-          if (m.q !== 'nzhist' && m.q !== 'nzproof') this.menu.onAnswer(m);
+          if (m.q === 'bar') this.onBarAnswer(m.v, m.bar);
+          else if (m.q !== 'nzhist' && m.q !== 'nzproof') this.menu.onAnswer(m);
         }
         break;
       case 'money':
@@ -1831,6 +1834,28 @@ export class UndergroundMode {
       });
       this.conn.bar(rid, op);
     });
+  }
+
+  /** バーの作品・展示・順位の問い合わせ（答えが来なければ null） */
+  private barWait = new Map<BarAsk, ((a: BarAnswer | null) => void)[]>();
+  private askBar(v: BarAsk): Promise<BarAnswer | null> {
+    return new Promise((resolve) => {
+      const l = this.barWait.get(v);
+      if (l) l.push(resolve);
+      else {
+        this.barWait.set(v, [resolve]);
+        this.conn.barAsk(v);
+      }
+      window.setTimeout(() => {
+        if (this.barWait.get(v)?.includes(resolve)) this.onBarAnswer(v, null);
+      }, 10_000);
+    });
+  }
+
+  private onBarAnswer(v: BarAsk, a: BarAnswer | null): void {
+    const l = this.barWait.get(v) ?? [];
+    this.barWait.delete(v);
+    for (const f of l) f(a);
   }
 
   /** バーテンダーに話しかける: 注文の画面を開く */

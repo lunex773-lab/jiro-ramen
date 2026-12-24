@@ -163,7 +163,7 @@ export class CasinoMenu {
   }
 
   /** サーバーの答え */
-  onAnswer(m: Exclude<Extract<UgServerMsg, { t: 'menu' }>, { q: 'sphist' | 'nzhist' | 'nzproof' }>): void {
+  onAnswer(m: Exclude<Extract<UgServerMsg, { t: 'menu' }>, { q: 'sphist' | 'nzhist' | 'nzproof' | 'bar' }>): void {
     const now = Date.now();
     if (m.q === 'rank') {
       this.rank.set(m.rank.period, { at: now, v: m.rank });
