@@ -96,6 +96,9 @@ class Master {
   readonly duck: GainNode;
   readonly duckRaw: GainNode;
   readonly vol: GainNode;
+  /** 酔ったときにこもらせる（ふだんは通さない） */
+  readonly muffle: BiquadFilterNode;
+  private muffled = false;
   private readonly tail: AudioNode[];
 
   constructor(ctx: BaseAudioContext, dest: AudioNode, lowLoad: boolean) {
@@ -111,6 +114,10 @@ class Master {
     this.duckRaw = ctx.createGain();
     this.vol = ctx.createGain();
     this.vol.gain.value = 0;
+    this.muffle = ctx.createBiquadFilter();
+    this.muffle.type = 'lowpass';
+    this.muffle.frequency.value = 16000;
+    this.muffle.Q.value = 0.5;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -20;
     comp.knee.value = 10;
@@ -125,7 +132,7 @@ class Master {
     lim.release.value = 0.1;
     this.mix.connect(this.duck).connect(comp).connect(lim).connect(this.vol);
     this.raw.connect(this.duckRaw).connect(this.vol);
-    this.tail = [this.mix, this.verbIn, conv, wet, this.raw, this.duck, this.duckRaw, comp, lim, this.vol];
+    this.tail = [this.mix, this.verbIn, conv, wet, this.raw, this.duck, this.duckRaw, comp, lim, this.vol, this.muffle];
     this.attach(dest);
   }
 
@@ -134,14 +141,29 @@ class Master {
   /** 出口につなぐ（曲を流すとき） */
   attach(dest: AudioNode): void {
     if (this.dest) return;
-    this.vol.connect(dest);
     this.dest = dest;
+    this.route();
+  }
+
+  /** こもらせる / 元に戻す（使わないときはフィルターを外して、重さを変えない） */
+  setMuffled(on: boolean): void {
+    if (on === this.muffled) return;
+    this.muffled = on;
+    if (this.dest) this.route();
+  }
+
+  private route(): void {
+    this.vol.disconnect();
+    this.muffle.disconnect();
+    if (this.muffled) this.vol.connect(this.muffle).connect(this.dest!);
+    else this.vol.connect(this.dest!);
   }
 
   /** 出口から外す（何も流さないとき。残響・コンプレッサーの処理を止めて軽くする） */
   detach(): void {
     if (!this.dest) return;
     this.vol.disconnect();
+    this.muffle.disconnect();
     this.dest = null;
   }
 
@@ -248,6 +270,16 @@ export class UgBgm {
     this.energy = level;
     this.cur?.composer.setEnergy(level);
   }
+
+  /** 酔って音がこもる（0 = ふつう 〜 1 = 倒れて遠くに聞こえる）。小さな変化では触らない */
+  setMuffle(k: number): void {
+    const q = Math.round(Math.max(0, Math.min(1, k)) * 40) / 40;
+    if (q === this.muffleK || !this.ctx || !this.m) return;
+    this.muffleK = q;
+    this.m.setMuffled(q > 0);
+    this.m.muffle.frequency.setTargetAtTime(16000 * (260 / 16000) ** q, this.ctx.currentTime, 0.25);
+  }
+  private muffleK = 0;
 
   /** 一時的に下げる（level: 0〜1 の倍率、sec 秒後に戻る） */
   duck(level: number, sec: number): void {

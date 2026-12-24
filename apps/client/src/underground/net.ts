@@ -1,7 +1,7 @@
 // 地下（地下の計画 2026-12-01）の通信: 地下の Durable Object との WebSocket。
 // 位置は動いているときだけ 4Hz で送る。切れたら知らせる（地下ではつなぎ直さず、地上に戻す）
 
-import { UG_HEARTBEAT_MS, UG_POS_INTERVAL, UG_PROTOCOL, type CsPeriod, type IntelOp, type SabotageOp, type UgClientMsg, type UgGateId, type UgGesture, type UgServerMsg, type UgTableOp, type UgTradeOp } from '@jiro/core';
+import { UG_HEARTBEAT_MS, UG_POS_INTERVAL, UG_PROTOCOL, type BarOp, type CsPeriod, type IntelOp, type SabotageOp, type UgClientMsg, type UgGateId, type UgGesture, type UgServerMsg, type UgTableOp, type UgTradeOp } from '@jiro/core';
 
 export interface UgHandlers {
   onMessage(m: UgServerMsg): void;
@@ -124,6 +124,11 @@ export class UgConnection {
   /** VIP の緑色の魔人への依頼（統合修正 v2.0 VIP-005・006。rid は送り直しても一度だけ払う鍵） */
   sabotage(rid: string, op: SabotageOp): void {
     this.send({ t: 'sabotage', rid, op });
+  }
+
+  /** 地下のバー（2026-12-24）: おまかせ注文・飲む・グラスを置く。rid は送り直しても一度だけ払う鍵 */
+  bar(rid: string, op: BarOp): void {
+    this.send({ t: 'bar', rid, op });
   }
 
   /** VIP のラウンジの席に座る（seat = -1 で立つ。統合カジノ G9） */

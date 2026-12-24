@@ -6,6 +6,13 @@ import { gunzipSync } from 'node:zlib';
 import { expect, test, type Locator, type Page, type Request } from './fixtures';
 import {
   addDays,
+  BAR,
+  type BarOp,
+  barClassic,
+  classicDrink,
+  drink,
+  type DrunkState,
+  ugNearBar,
   checkpointProblem,
   checksum,
   commitDay,
@@ -5230,12 +5237,22 @@ test('VIP HIGH ROLLER（統合カジノ G9 2026-12-15）: 24m×14m の部屋に�
         res({ ok: true });
       }
       if (m.t === 'pos') pos = { x: m.x as number, z: m.z as number };
+      if (m.t === 'bar') {
+        // ラウンジのシャンパンを飲む（地下のバー 2026-12-24）
+        const o = m as unknown as { rid: string; op: BarOp };
+        champ.push(o.op);
+        champLeft -= o.op.k === 'sip' && o.op.all ? champLeft : 1;
+        ws.send(JSON.stringify({ t: 'members', m: [{ ...me, dk: 22.5 * (3 - champLeft) }] }));
+        ws.send(JSON.stringify({ t: 'res', rid: o.rid, ok: true, bar: { left: champLeft } }));
+      }
       if (m.t === 'leave') {
         ws.close();
         setTimeout(() => ugLeaveCore(mock.market!, playerCompany(mock.market!, 'u1')!.id), 400);
       }
     });
   });
+  const champ: BarOp[] = [];
+  let champLeft = 3;
   let pos: { x: number; z: number } | null = null;
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
@@ -5323,6 +5340,14 @@ test('VIP HIGH ROLLER（統合カジノ G9 2026-12-15）: 24m×14m の部屋に�
   await expect(page.locator('.toast').filter({ hasText: 'シャンパンをどうぞ' })).toBeVisible({ timeout: 45_000 });
   await page.waitForTimeout(300);
   await shot(page, 'g9-7-served');
+  // シャンパンを飲む（1 口 → 飲み干す。飲むと少し酔い、空になると次のグラスを待つ。2026-12-24）
+  await ug.locator('[data-ug-sip="one"]').click();
+  await expect(ug.locator('[data-ug-sip="one"]')).toHaveAttribute('aria-label', '飲む 2/3');
+  await expect(ug.locator('[data-ug-drunk]')).toContainText('ほろ酔い');
+  await page.waitForTimeout(1300);
+  await ug.locator('[data-ug-sip="all"]').click();
+  await expect(ug.locator('.ug-glass-wait')).toContainText('次のグラスまで');
+  expect(champ).toEqual([{ k: 'sip' }, { k: 'sip', all: true }]);
   // 座っている間は「立つ」だけ（身ぶりのボタンは出さない）。歩こうとすると立つ（ここではボタンで）
   await expect(ug.locator('.ug-gest-btn')).toBeHidden();
   await act.click();
@@ -6129,4 +6154,213 @@ test('ニム零式（2026-12-23）: 高級カジノの黒と金の 4 人卓。�
   expect(t.seats.some((s) => s?.pid === 'u1')).toBe(false);
   await expectBgm(ug, 'grand');
   expect(sent.every((a) => a.k !== 'watch')).toBe(true);
+});
+
+test('地下のバー（2026-12-24）: おまかせ注文（3万円）→ グラスを受け取って飲む → 酔って画面が歪み、まっすぐ歩けない → 強い酒を飲みすぎると倒れ、時間がたつと起き上がる', async ({ page }) => {
+  test.setTimeout(240_000);
+  const mock = mockMarket(page);
+  await mock.install();
+  const pid = 'u1';
+  // 本物のサーバーと同じく、酒・酔い・倒れるは core の決まりで決める（代金は市場のお金から。同じ rid は一度だけ）
+  const st: DrunkState & { glass: { look: string; sip: number; left: number } | null } = { soberAt: 0, downUntil: 0, glass: null };
+  const me = { pid, name: '大富豪亭', x: 0, z: -3.8, yaw: 0, mv: false, g: null, gs: 0 };
+  const ops: BarOp[] = [];
+  const paid = new Set<string>();
+  const serve: string[] = ['negroni', 'jirospecial', 'jirospecial'];
+  let track: { x: number; z: number }[] = [];
+  const view = () => {
+    const now = Date.now();
+    const dk = Math.max(0, (st.soberAt - now) / 1000);
+    const dn = Math.max(0, (st.downUntil - now) / 1000);
+    return { ...me, ...(dk > 0 ? { dk } : {}), ...(dn > 0 ? { dn } : {}), ...(st.glass ? { gl: [st.glass.look, st.glass.left] } : {}) };
+  };
+  // ほかの人: ライバル亭は青い酒を持って立ち、株式会社とんこつは床で寝ている
+  const others = [
+    { pid: 'u2', name: 'ライバル亭', x: 1.2, z: 5.2, yaw: 3.6, mv: false, g: null, gs: 0, dk: 300, gl: [classicDrink(barClassic('chinablue')!).look, 2] },
+    { pid: 'u3', name: '株式会社とんこつ', x: -1.6, z: 4.4, yaw: 1.6, mv: false, g: null, gs: 0, dk: 900, dn: 600 },
+  ];
+  await page.routeWebSocket(/\/underground\/ws/, (ws) => {
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw)) as { t: string; [k: string]: unknown };
+      if (m.t === 'hello') ws.send(JSON.stringify({ t: 'welcome', you: pid, name: '大富豪亭', spawn: { x: 0, z: -3.8, yaw: 0 }, members: [me, ...others] }));
+      if (m.t === 'pos') {
+        me.x = m.x as number;
+        me.z = m.z as number;
+        track.push({ x: me.x, z: me.z });
+      }
+      if (m.t === 'bar') {
+        const o = m as unknown as { rid: string; op: BarOp };
+        ops.push(o.op);
+        const res = (r: Record<string, unknown>) => {
+          ws.send(JSON.stringify({ t: 'members', m: [view()] }));
+          ws.send(JSON.stringify({ t: 'res', rid: o.rid, ...r }));
+        };
+        const c = playerCompany(mock.market!, pid)!;
+        if (o.op.k === 'order') {
+          if (ugNearBar(me, 0.8) === null) return res({ ok: false, reason: 'バーのカウンターのそばで注文してください' });
+          if (!paid.has(o.rid)) {
+            paid.add(o.rid);
+            c.state.money -= BAR.price;
+          }
+          const d = classicDrink(barClassic(serve.shift()!)!);
+          st.glass = { look: d.look, sip: d.grams / BAR.sips, left: BAR.sips };
+          return res({ ok: true, money: c.state.money, bar: { drink: d, left: BAR.sips } });
+        }
+        if (o.op.k === 'put') {
+          st.glass = null;
+          return res({ ok: true, bar: { left: 0 } });
+        }
+        if (!st.glass) return res({ ok: false, reason: 'グラスを持っていません' });
+        const n = o.op.all ? st.glass.left : 1;
+        const r = drink(st, st.glass.sip * n, Date.now());
+        st.glass.left -= n;
+        st.soberAt = r.soberAt;
+        // 倒れている時間は、試験では 7 秒に縮める
+        st.downUntil = r.fell ? Date.now() + 7000 : r.downUntil;
+        const left = r.fell ? 0 : st.glass.left;
+        if (left <= 0) st.glass = null;
+        res({ ok: true, bar: { left, ...(r.fell ? { fell: true } : {}) } });
+      }
+      if (m.t === 'leave') {
+        ws.close();
+        setTimeout(() => ugLeaveCore(mock.market!, playerCompany(mock.market!, pid)!.id), 400);
+      }
+    });
+  });
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.evaluate((u) => localStorage.setItem('jiro.serverUrl', u), SERVER);
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  const lobby = page.locator('.market-lobby');
+  await lobby.locator('input[placeholder="会社（店）の名前"]').fill('大富豪亭');
+  await lobby.locator('[data-create-market]').click();
+  await page.locator('.screen.market [data-market-play]').click();
+  await expect(page.locator('.hud-top')).toBeVisible();
+  type Ug = { pos: { x: number; z: number }; drunk: { power: number; down: number } };
+  type App = { host: { state: GameState; speed: number; tick(dt: number): void; act(a: Action): Promise<{ ok: boolean }> }; debugFace(id: string): boolean; ug: Ug | null; controls: { yaw: number; pitch: number } };
+  await page.evaluate(async () => {
+    const h = (window as unknown as { __jiro: App }).__jiro.host;
+    await h.act({ type: 'openShop' });
+    h.speed = 3;
+    for (let i = 0; i < 40_000 && h.state.phase !== 'closed'; i++) h.tick(0.25);
+  });
+  await expect.poll(() => mock.commits.length).toBe(1);
+  await expect.poll(() => playerCompany(mock.market!, pid)!.openDay?.gameDate ?? null).toBe(2);
+  const start = playerCompany(mock.market!, pid)!.state.money;
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('elevator'))).toBe(true);
+  await page.locator('.act[aria-label^="エレベーターに乗る"]').click();
+  const ug = page.locator('[data-underground]');
+  await expect(ug).toBeVisible();
+  await expect(ug.locator('.ug-fade')).toBeHidden();
+  const goTo = async (x: number, z: number, yaw: number, pitch: number, wait = 700) => {
+    await page.evaluate(
+      ([x, z, yaw, pitch]) => {
+        const a = (window as unknown as { __jiro: App }).__jiro;
+        a.ug!.pos = { x, z };
+        a.controls.yaw = yaw;
+        a.controls.pitch = pitch;
+      },
+      [x, z, yaw, pitch] as const,
+    );
+    await page.waitForTimeout(wait);
+  };
+  const power = () => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.drunk.power);
+  await goTo(0, 1.6, 0, -0.18);
+  await shot(page, 'bar-1-room');
+  // バーテンダーに話しかける
+  await goTo(0, 6.5, 0, -0.1);
+  await expect(ug.locator('.focus-label')).toHaveText('バーテンダー');
+  const act = ug.locator('.ug-act');
+  await act.click();
+  const bar = page.locator('[data-bar]');
+  await expect(bar).toBeVisible();
+  await expect(bar.locator('[data-bar-order]')).toHaveCount(5);
+  await expect(bar.locator('[data-bar-gauge]')).toContainText('しらふ');
+  await shot(page, 'bar-2-menu');
+  await bar.locator('[data-bar-order="dry"]').click();
+  await expect(bar.locator('[data-bar-mixing]')).toBeVisible();
+  await expect(bar.locator('[data-bar-drink]')).toHaveAttribute('data-bar-drink', 'ネグローニ', { timeout: 10_000 });
+  await expect(bar.locator('canvas.bar-photo')).toBeVisible();
+  // 写真は本当に描けている（まん中あたりは赤い酒）
+  const px = await bar.locator('canvas.bar-photo').evaluate((c) => Array.from((c as HTMLCanvasElement).getContext('2d')!.getImageData(Math.floor((c as HTMLCanvasElement).width * 0.42), Math.floor((c as HTMLCanvasElement).height * 0.62), 1, 1).data));
+  expect(px[0]!).toBeGreaterThan(110);
+  expect(px[0]!).toBeGreaterThan(px[2]! * 2);
+  await page.waitForTimeout(600);
+  await shot(page, 'bar-3-served');
+  expect(playerCompany(mock.market!, pid)!.state.money).toBe(start - BAR.price);
+  await bar.locator('[data-bar-take]').click();
+  await expect(bar).toHaveCount(0);
+  await expect(ug.locator('[data-ug-money]')).toHaveText(`¥${(start - BAR.price).toLocaleString('ja-JP')}`);
+  // 飲む（3 口）。酔いは飲んだ量に比例し、上の帯に出る
+  const one = ug.locator('[data-ug-sip="one"]');
+  await expect(one).toHaveAttribute('aria-label', '飲む 3/3');
+  await expect(ug.locator('[data-ug-drunk]')).toBeHidden();
+  await shot(page, 'bar-4-glass');
+  await one.click();
+  await expect(one).toHaveAttribute('aria-label', '飲む 2/3');
+  await expect(ug.locator('[data-ug-drunk]')).toContainText('ほろ酔い');
+  // 空ける前に注文しようとすると、断られる（グラスを返せば注文できる）
+  await act.click();
+  await expect(bar.locator('[data-bar-order="any"]')).toBeDisabled();
+  await bar.locator('[data-bar-return]').click();
+  await expect(bar.locator('[data-bar-order="any"]')).toBeEnabled();
+  await expect(one).toBeHidden();
+  // 強い酒を 2 杯、飲み干す（44g × 2 → 限界の 90g を超える）
+  for (let i = 0; i < 2; i++) {
+    if (i > 0) {
+      await expect(act).toBeVisible();
+      await act.click();
+    }
+    await bar.locator('[data-bar-order="strong"]').click();
+    await expect(bar.locator('[data-bar-drink]')).toBeVisible({ timeout: 10_000 });
+    await bar.locator('[data-bar-take]').click();
+    if (i === 0) {
+      await ug.locator('[data-ug-sip="all"]').click();
+      await expect(ug.locator('[data-ug-drunk]')).toContainText('酔っている');
+      // 酔いは数秒かけて回ってくる
+      await expect.poll(power, { timeout: 15_000 }).toBeGreaterThan(0.45);
+      await shot(page, 'bar-5-drunk');
+      // まっすぐ前へ歩いても、横へそれる（速さは、しらふの速さを超えない）
+      await goTo(0, -3, 0, 0, 300);
+      track = [];
+      await page.keyboard.down('w');
+      await page.waitForTimeout(2600);
+      await page.keyboard.up('w');
+      await page.waitForTimeout(400);
+      expect(track.length).toBeGreaterThan(3);
+      const side = Math.max(...track.map((p) => Math.abs(p.x - track[0]!.x)));
+      expect(side).toBeGreaterThan(0.08);
+      expect(track.at(-1)!.z).toBeGreaterThan(track[0]!.z + 0.8);
+      // 止まっている間は位置を送らない（酔っていても通信は増えない）
+      const n = track.length;
+      await page.waitForTimeout(1200);
+      expect(track.length).toBeLessThanOrEqual(n + 1);
+      await goTo(0, 6.5, 0, -0.1);
+    }
+  }
+  await ug.locator('[data-ug-sip="all"]').click();
+  // 倒れる: 操作できず、起き上がるまでの秒数が出る
+  await expect(ug.locator('[data-ug-down]')).toBeVisible();
+  await expect(ug.locator('[data-ug-down]')).toContainText('起き上がるまで');
+  await expect(ug.locator('[data-ug-glass]')).toBeHidden();
+  await expect(act).toBeHidden();
+  const p0 = await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.pos);
+  await page.keyboard.down('w');
+  await page.waitForTimeout(1500);
+  await shot(page, 'bar-6-down');
+  await page.keyboard.up('w');
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.pos)).toEqual(p0);
+  // 起き上がる（まだ泥酔）
+  await expect(ug.locator('[data-ug-down]')).toBeHidden({ timeout: 15_000 });
+  await expect(page.locator('.toast').filter({ hasText: '目が覚めた' })).toBeVisible();
+  await expect(ug.locator('[data-ug-drunk]')).toContainText('泥酔');
+  await page.waitForTimeout(2600);
+  await shot(page, 'bar-7-awake');
+  await goTo(0, 7 - 5.2, 0.05, -0.2);
+  await shot(page, 'bar-8-wasted-view');
+  expect(playerCompany(mock.market!, pid)!.state.money).toBe(start - 3 * BAR.price);
+  expect(ops.map((o) => o.k)).toEqual(['order', 'sip', 'put', 'order', 'sip', 'order', 'sip']);
 });

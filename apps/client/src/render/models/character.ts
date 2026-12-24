@@ -19,7 +19,7 @@ export type { HeldKind };
  * dance = 横に弾む踊り（座っていれば上半身で）、imitate = つられて少し踊る、nose = 鼻をほじる、
  * surprise / laugh / scared / film / annoyed / tell = まわりの客の反応、fly = 空を飛ぶ（体を前に倒す）
  */
-export type CharacterAct = 'dance' | 'imitate' | 'nose' | 'surprise' | 'laugh' | 'scared' | 'film' | 'annoyed' | 'tell' | 'fly' | 'argue' | 'bow' | 'wave' | 'clap' | 'nod' | 'shake' | 'talk';
+export type CharacterAct = 'dance' | 'imitate' | 'nose' | 'surprise' | 'laugh' | 'scared' | 'film' | 'annoyed' | 'tell' | 'fly' | 'argue' | 'bow' | 'wave' | 'clap' | 'nod' | 'shake' | 'talk' | 'sip' | 'mix';
 
 /**
  * 武器を使う動き（オーナーの指示 2026-11-13）: swing = バット・鉄パイプ・日本刀を振る、stab = 包丁で刺す、
@@ -1137,6 +1137,8 @@ export function createCharacter(opts: CharacterOpts): CharacterModel {
   const seatHipsY = 0.62 + 0.075 * s + J.hipDown + 0.005;
   let eatM: EatMotion | null = null;
   let act: CharacterAct | null = null;
+  /** 動きを始めた時刻（1 回きりの動き用。最初のコマで入れる） */
+  let actAt: number | null = null;
   // 武器を使う動き（start は次の update の時刻で決める）
   let atk: { kind: AttackMotion; start: number | null } | null = null;
   // 金色覚醒（必要になったときに作る）
@@ -1232,6 +1234,7 @@ export function createCharacter(opts: CharacterOpts): CharacterModel {
     const headYaw = pose === 'chat' ? Math.sin(t * 0.35 + opts.seed * 5) * 0.7 : Math.sin(t * 0.5 + opts.seed * 3) * (pose === 'stand' ? 0.25 : 0.05);
     setRot(target, B.head, headX, headYaw, 0);
     // 腕
+    const drinking = heldKind?.startsWith('drink:') ?? false;
     const holding = heldKind === 'bowl' || heldKind === 'clean' || heldKind === 'dirty' || heldKind === 'tray';
     if (pose === 'eat' && eatM) {
       // 右手（箸）の高さと、左手で丼を持ち上げる量。食べ終わったら箸を置いて手を膝へ
@@ -1260,7 +1263,7 @@ export function createCharacter(opts: CharacterOpts): CharacterModel {
       setRot(target, B.foreL, -0.75, 0, 0);
       setRot(target, B.armR, -0.75 - lift * 0.35, 0, 0.25);
       setRot(target, B.foreR, -1.25 - lift * 0.55, 0, 0);
-    } else if (pose === 'sit' && heldKind === 'flute') {
+    } else if (pose === 'sit' && (heldKind === 'flute' || drinking)) {
       // VIP のラウンジ（統合カジノ G9）: 右手でシャンパンのグラスを胸の前に持ち、ときどき口元へ運ぶ
       const sip = Math.max(0, Math.sin(t * 0.45 + opts.seed)) ** 6;
       setRot(target, B.armL, -0.5, 0, -0.18);
@@ -1273,6 +1276,13 @@ export function createCharacter(opts: CharacterOpts): CharacterModel {
       setRot(target, B.foreL, -0.95, 0, 0);
       setRot(target, B.armR, -0.55, 0, 0.18);
       setRot(target, B.foreR, -0.95, 0, 0);
+    } else if (drinking) {
+      // 地下のバーのグラス（立つ・歩く）: 右手で胸の前に持つ。左手はふつうに振る
+      const sw = Math.sin(ph) * 0.4 * amp;
+      setRot(target, B.armR, -0.42 + breathe, 0, 0.14);
+      setRot(target, B.foreR, -1.32, 0, 0);
+      setRot(target, B.armL, sw + breathe, 0, 0.07);
+      setRot(target, B.foreL, -0.12 - Math.max(0, sw) * 0.4, 0, 0);
     } else if (pose === 'work' && !holding) {
       const a = Math.sin(t * 6 + opts.seed);
       const b = Math.sin(t * 4.3 + opts.seed * 2);
@@ -1409,6 +1419,8 @@ export function createCharacter(opts: CharacterOpts): CharacterModel {
   function applyAct(a: CharacterAct, pose: CharacterPose, t: number): void {
     const seated = pose === 'sit' || pose === 'eat' || pose === 'chat';
     const sd = opts.seed;
+    actAt ??= t;
+    const actT = t - actAt;
     switch (a) {
       case 'dance':
       case 'imitate': {
@@ -1528,6 +1540,26 @@ export function createCharacter(opts: CharacterOpts): CharacterModel {
         setRot(target, B.foreR, -1.25, 0, 0);
         break;
       }
+      case 'sip': {
+        // グラスを口もとへ運んで、あおる（1.6 秒）
+        const k = Math.sin(Math.min(1, actT / 1.6) * Math.PI) ** 0.7;
+        setRot(target, B.armR, -0.42 - k * 0.62, 0, 0.14 + k * 0.16);
+        setRot(target, B.foreR, -1.32 - k * 0.78, 0, 0);
+        setRot(target, B.head, -0.3 * k, 0, 0);
+        break;
+      }
+      case 'mix': {
+        // シェイカーを肩の前で振る（前後に速く、体もわずかに弾む）
+        const a = Math.sin(t * 24);
+        setRot(target, B.armR, -0.95 + a * 0.12, 0, 0.18);
+        setRot(target, B.foreR, -1.3 - a * 0.16, 0, 0.42);
+        setRot(target, B.armL, -0.72 + a * 0.12, 0, -0.18);
+        setRot(target, B.foreL, -1.3 - a * 0.16, 0, -0.42);
+        if (heldObj && heldKind === 'shaker') heldObj.position.set(0.02 * s, (0.3 + a * 0.018) * s, 0.02 - a * 0.035);
+        setRot(target, B.spine, 0.04 + a * 0.02, 0.22, 0);
+        setRot(target, B.head, 0.05, -0.15, 0);
+        break;
+      }
       case 'nod':
         // うなずく（肯定）
         setRot(target, B.head, 0.12 + Math.max(0, Math.sin(t * 8 + sd)) * 0.35, 0, 0);
@@ -1613,6 +1645,7 @@ export function createCharacter(opts: CharacterOpts): CharacterModel {
       }
     },
     setAct(a) {
+      actAt = null;
       act = a;
     },
     attack(kind) {
@@ -1648,6 +1681,17 @@ export function createCharacter(opts: CharacterOpts): CharacterModel {
       } else if (kind === 'tray') {
         // 銀のトレー（両手で胸の前に。ウェイター）
         obj.position.set(0, -0.06 * s, 0.02);
+        heldAnchor.add(obj);
+      } else if (kind.startsWith('drink:')) {
+        // カクテル: 手の中にグラスの胴が来るように、底を手の下へ
+        obj.position.set(0, -0.03, 0.035);
+        obj.rotation.x = 1.74;
+        handR.add(obj);
+        obj.translateY(-0.085);
+      } else if (kind === 'shaker') {
+        // シェイカー（バーテンダー。右手で上を押さえ、左手を底に添える）
+        obj.position.set(0.02 * s, 0.3 * s, 0.02);
+        obj.rotation.set(0.25, 0, 0.85);
         heldAnchor.add(obj);
       } else if (kind === 'flute') {
         // シャンパンのグラス（右手。手の向きに合わせて立てる: 座って胸の前に持った形で上を向く）

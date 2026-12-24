@@ -107,7 +107,13 @@ export type SfxId =
   | 'nzTense'
   | 'nzFall'
   | 'nzLock'
-  | 'nzTurn';
+  | 'nzTurn'
+  // 地下のバー（2026-12-24）: シェイカーを振る・カウンターにグラスを滑らせて出す・飲む・倒れる・しゃっくり
+  | 'brShake'
+  | 'brServe'
+  | 'brSip'
+  | 'brThud'
+  | 'brHic';
 
 export const SFX_IDS: readonly SfxId[] = [
   'card', 'flip', 'chip', 'chips', 'collect', 'knock', 'stand', 'fold', 'allin', 'pot', 'shuffle',
@@ -126,10 +132,11 @@ export const SFX_IDS: readonly SfxId[] = [
   // 番号が音の種になるので、新しい音は必ず最後に足す（前の音を変えない）
   'spOpen', 'spTie', 'spRaise', 'spGong', 'spStrong', 'spWeak', 'spWin', 'spTick',
   'nzPlace', 'nzCount', 'nzZero', 'nzTense', 'nzFall', 'nzLock', 'nzTurn',
+  'brShake', 'brServe', 'brSip', 'brThud', 'brHic',
 ];
 
 /** よく続けて鳴る音は 3 通り作る */
-export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2, diceBowl: 3, diceTable: 2, rlClack: 3, bcPeel: 3, bcSlap: 2, sbGlass: 3, sbFloor: 2, crFelt: 3, crWall: 3, pfStep: 3, pfDrip: 3, pfPlace: 2, nzPlace: 3 };
+export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2, diceBowl: 3, diceTable: 2, rlClack: 3, bcPeel: 3, bcSlap: 2, sbGlass: 3, sbFloor: 2, crFelt: 3, crWall: 3, pfStep: 3, pfDrip: 3, pfPlace: 2, nzPlace: 3, brHic: 3, brSip: 2 };
 
 /** 作るときの標本化の周波数（鐘の倍音もこの半分より下に収まる） */
 export const SFX_SR = 24000;
@@ -1011,6 +1018,69 @@ export function renderSfx(id: SfxId, variant = 0, sr = SFX_SR): Float32Array {
       b.bell(0, 740, 0.42, 0.7, 0.5);
       b.bell(0.13, 1108.7, 0.42, 0.9, 0.5);
       return b.done(0.36);
+    case 'brShake': {
+      // シェイカーを振る（2.2 秒）: 氷が金属の両端に当たる音が、だんだん速く、最後はゆっくり。中の液の音も
+      b = new Buf(sr, 2.3);
+      let t = 0.02;
+      let i = 0;
+      while (t < 2.1) {
+        const x = t / 2.1;
+        const g = 0.45 + 0.55 * Math.sin(Math.PI * Math.min(1, x * 1.05));
+        for (let k = 0; k < 3; k++) {
+          const at = t + r() * 0.018;
+          b.modes(at, [[2300 + r() * 2600, 0.011, 1], [1250 + r() * 700, 0.02, 0.6], [5200 + r() * 1800, 0.006, 0.4]], g * (i % 2 ? 0.55 : 0.8));
+        }
+        b.modes(t, [[640, 0.02, 0.6], [980, 0.016, 0.4]], g * 0.5);
+        b.noise(t, 0.07, i % 2 ? 1500 : 2300, 900, 1.1, g * 0.55, swell, r);
+        t += 0.13 - 0.045 * Math.sin(Math.PI * Math.min(1, x * 1.1)) + r() * 0.008;
+        i++;
+      }
+      return b.done(0.36);
+    }
+    case 'brServe':
+      // グラスを石のカウンターに置いて、すっと前へ滑らせる
+      b = new Buf(sr, 0.9);
+      b.modes(0, [[1900, 0.12, 0.8], [3720, 0.07, 0.4], [760, 0.03, 0.6]], 0.8);
+      b.noise(0.06, 0.34, 2600, 3400, 1.6, 0.16, swell, r);
+      b.modes(0.4, [[2050, 0.16, 0.5], [4010, 0.08, 0.25]], 0.6);
+      return b.done(0.32);
+    case 'brSip': {
+      // 飲む: 氷がグラスに触れて、のどが 2 回鳴る
+      b = new Buf(sr, 0.95);
+      b.modes(0.02, [[3900, 0.02, 0.5], [2700, 0.03, 0.4]], 0.35);
+      b.modes(0.09, [[4400, 0.016, 0.4]], 0.3);
+      for (const [t, k] of [[0.3, 1], [0.6, 0.85]] as const) {
+        b.modes(t, [[210 * k, 0.03, 1], [330 * k, 0.022, 0.5]], 0.8, 0.008);
+        b.modes(t + 0.05, [[430 * k, 0.02, 0.6], [270 * k, 0.026, 0.5]], 0.6, 0.006);
+        b.noise(t, 0.08, 500, 900, 2.2, 0.35, swell, r);
+      }
+      return b.done(0.34);
+    }
+    case 'brThud':
+      // 倒れる: ひざ・体・頭の順に床へ（重い音が 3 つ）。手から落ちた物が転がる
+      b = new Buf(sr, 1.5);
+      for (const [t, g, f] of [[0, 0.55, 88], [0.17, 1, 58], [0.36, 0.5, 104]] as const) {
+        b.modes(t, [[f, 0.09, 1], [f * 1.7, 0.05, 0.5], [f * 3.1, 0.02, 0.25]], g, 0.004);
+        b.noise(t, 0.12, 700, 220, 0.8, g * 0.5, decay(6), r, 'low');
+      }
+      for (let i = 0; i < 5; i++) b.modes(0.5 + i * 0.13 + r() * 0.03, [[1750 + r() * 200, 0.03, 1], [3400, 0.02, 0.4]], 0.16 * (1 - i * 0.16));
+      return b.done(0.58);
+    case 'brHic': {
+      // しゃっくり（ひっく）: 息をのむ短い雑音と、裏返った声が一瞬
+      b = new Buf(sr, 0.34);
+      b.noise(0, 0.07, 900, 2200, 1.8, 0.5, swell, r);
+      const v = 0.94 + r() * 0.14;
+      const n = Math.floor(0.13 * sr);
+      let ph = 0;
+      for (let i = 0; i < n; i++) {
+        const x = i / n;
+        const f = (250 + 330 * Math.min(1, x * 2.4)) * v;
+        ph += (TAU * f) / sr;
+        const e = Math.sin(Math.PI * Math.min(1, x * 1.02)) ** 0.8 * (x > 0.82 ? (1 - x) / 0.18 : 1);
+        b.d[Math.floor(0.06 * sr) + i]! += (Math.sin(ph) + 0.5 * Math.sin(ph * 2) + 0.28 * Math.sin(ph * 3) + 0.12 * Math.sin(ph * 5)) * e * 0.55;
+      }
+      return b.done(0.2);
+    }
   }
 }
 
@@ -1031,4 +1101,5 @@ export const SFX_PRIORITY: Record<SfxId, 0 | 1 | 2 | 3 | 4> = {
   glass: 4, ice: 4, pour: 4, cup: 4, page: 4,
   spOpen: 1, spTie: 1, spRaise: 1, spGong: 0, spStrong: 0, spWeak: 0, spWin: 0, spTick: 2,
   nzPlace: 2, nzCount: 2, nzZero: 1, nzTense: 1, nzFall: 0, nzLock: 1, nzTurn: 1,
+  brShake: 2, brServe: 2, brSip: 2, brThud: 1, brHic: 3,
 };

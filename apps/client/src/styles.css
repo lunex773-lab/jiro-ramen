@@ -2000,6 +2000,72 @@ details.amenities:not([open]) > :not(summary) { display: none; }
 .ug-shop-main .ug-shop-have { color: #9fd08a; }
 .ug-shop-buy { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: 0 0 auto; }
 .ug-shop-qty { font-size: 12px; }
+/* 地下のバー（2026-12-24）: 注文の画面・手のグラス・酔い具合・倒れている間 */
+.ug-ui .crosshair[hidden], .ug-ui .focus-label[hidden] { display: none; }
+.bar-panel { width: 100%; max-width: min(600px, 96cqw); max-height: 92cqh; gap: 8px; background: linear-gradient(180deg, #1c120b, #0c0705 70%); border-color: rgba(212, 170, 92, 0.75); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.8), 0 16px 50px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 224, 150, 0.22); }
+.bar-head h3 { white-space: nowrap; }
+.bar-head .btn { white-space: nowrap; }
+.bar-gauge { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #e6d6b8; }
+.bar-gauge-name { font-weight: 800; white-space: nowrap; min-width: 6.2em; }
+.bar-gauge-bar { flex: 1 1 auto; height: 8px; border-radius: 99px; background: rgba(255, 240, 210, 0.12); overflow: hidden; position: relative; }
+.bar-gauge-bar i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #7fd49a, #f2cf6a 45%, #f08a4a 75%, #e2483a); transition: width 0.6s; }
+.bar-gauge[data-stage='sober'] .bar-gauge-bar i { background: #7fd49a; }
+.bar-gauge[data-stage='tipsy'] .bar-gauge-bar i { background: #f2cf6a; }
+.bar-gauge[data-stage='drunk'] .bar-gauge-bar i { background: #f08a4a; }
+.bar-gauge[data-stage='wasted'] .bar-gauge-bar i { background: #e2483a; }
+.bar-gauge small { color: #b9a582; white-space: nowrap; }
+.bar-body { overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.bar-say { margin: 0; color: #e9dcc2; font-size: 13px; line-height: 1.5; }
+.bar-say b { color: #ffd98a; margin-right: 4px; font-size: 12px; }
+.bar-error { margin: 0; padding: 7px 10px; border-radius: 8px; background: rgba(150, 40, 30, 0.35); border: 1px solid rgba(240, 130, 110, 0.6); color: #ffd9cf; font-size: 13px; }
+.bar-title { display: flex; align-items: baseline; justify-content: space-between; color: #ffe6a8; border-bottom: 1px solid rgba(201, 162, 74, 0.4); padding-bottom: 4px; }
+.bar-title span { font-weight: 800; color: #ffe08a; }
+.bar-moods { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.bar-mood { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 92px; padding: 8px 4px; border-radius: 10px; border: 1px solid rgba(201, 162, 74, 0.5); background: linear-gradient(180deg, rgba(92, 60, 26, 0.55), rgba(38, 23, 13, 0.75)); color: #fff2d6; font: inherit; cursor: pointer; text-align: center; }
+.bar-mood:active:not(:disabled) { transform: translateY(1px); }
+.bar-mood:hover:not(:disabled) { border-color: #f0cf78; }
+.bar-mood:disabled { opacity: 0.45; cursor: not-allowed; }
+.bar-mood-icon { font-size: 24px; line-height: 1.2; }
+.bar-mood-name { font-weight: 800; font-size: 13px; white-space: nowrap; }
+.bar-mood small { font-size: 10px; line-height: 1.3; color: #cdb88f; }
+.bar-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0; font-size: 12px; color: #cdb88f; }
+.bar-mixing { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 150px; color: #ffe6a8; font-weight: 700; }
+.bar-shaker { font-size: 46px; animation: bar-shake 0.18s linear infinite alternate; }
+@keyframes bar-shake { from { transform: rotate(-16deg) translateY(4px); } to { transform: rotate(14deg) translateY(-5px); } }
+.bar-card { display: flex; gap: 14px; align-items: stretch; }
+.bar-photo { flex: 0 0 auto; width: 176px; aspect-ratio: 4 / 5; border-radius: 12px; border: 1px solid rgba(212, 170, 92, 0.7); background: #20130b; animation: bar-in 0.5s ease-out; }
+.bar-photo-none { display: grid; place-items: center; font-size: 64px; }
+@keyframes bar-in { from { opacity: 0; transform: translateX(-26px); } }
+.bar-card-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.bar-name { font-size: 21px; color: #ffe08a; line-height: 1.25; }
+.bar-en { font-size: 12px; letter-spacing: 0.08em; color: #b9a582; }
+.bar-facts { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 13px; font-weight: 700; color: #f0e6d8; }
+.bar-strong i { font-style: normal; letter-spacing: 0.08em; color: #f2cf6a; }
+.bar-strong.s4 i, .bar-strong.s5 i { color: #f0683a; }
+.bar-take { margin-top: auto; align-self: flex-start; }
+@container app (max-width: 520px) {
+  .bar-moods { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bar-mood { min-height: 0; }
+  .bar-photo { width: 124px; align-self: flex-start; }
+  .bar-gauge { flex-wrap: wrap; }
+}
+@container app (max-height: 500px) {
+  .bar-panel { gap: 6px; padding-top: 8px; padding-bottom: 10px; max-width: min(720px, 96cqw); }
+  .bar-mood { min-height: 0; padding: 5px 4px 6px; }
+  .bar-body { gap: 6px; }
+  .bar-photo { width: 150px; }
+  .bar-mixing { min-height: 110px; }
+}
+.ug-glass { position: absolute; right: calc(var(--sar) + 12px); bottom: calc(var(--sab) + 88px); display: flex; gap: 8px; align-items: flex-end; }
+.ug-glass[hidden], .ug-down[hidden], .ug-drunk[hidden] { display: none; }
+.ug-glass button { pointer-events: auto; }
+.ug-glass-btn { background: rgba(58, 34, 14, 0.9); border-color: rgba(230, 186, 100, 0.8); }
+.ug-glass-wait { background: rgba(10, 8, 6, 0.72); border: 1px solid rgba(176, 141, 87, 0.45); color: #f0dcc0; border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 700; }
+.ug-top .ug-drunk[data-stage='drunk'] { color: #ffc08a; border-color: rgba(240, 138, 74, 0.8); }
+.ug-top .ug-drunk[data-stage='wasted'] { color: #ff9a8a; border-color: rgba(226, 72, 58, 0.9); }
+.ug-down { position: absolute; left: 50%; bottom: 16%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 20px; border-radius: 14px; background: rgba(6, 4, 8, 0.62); color: #dfe6ff; text-align: center; white-space: nowrap; }
+.ug-down b { font-size: 17px; }
+.ug-down span { font-size: 13px; color: #aebada; }
 /* VIP の探偵（統合修正 v2.0 VIP-001〜003） */
 .ug-shop.intel { max-width: min(620px, 96cqw); max-height: 90cqh; gap: 8px; }
 .intel-head { flex-wrap: wrap; }

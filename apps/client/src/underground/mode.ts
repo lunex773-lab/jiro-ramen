@@ -6,6 +6,11 @@ import * as THREE from 'three';
 import {
   NZ,
   BALANCE,
+  BAR,
+  DRUNK_STAGE,
+  drunkStage,
+  encodeLook,
+  type BarOp,
   GRAND,
   SLOT,
   SLOT_MODELS,
@@ -67,6 +72,9 @@ import { TradeUi } from './trade-ui';
 import { CasinoMenu } from './casino-menu';
 import { BigWinFx, bigWinPlace, bigWinStyleFor } from './bigwin-fx';
 import { SlotUi } from './slot-ui';
+import { BarUi, minSec } from './bar-ui';
+import { DrunkClock, stagger, sway } from './drunk-fx';
+import { drinkPortrait } from '../render/drink-portrait';
 import { IntelUi } from './intel-ui';
 import { SabotageUi } from './sabotage-ui';
 import { SlotSound } from './slot-sound';
@@ -117,6 +125,8 @@ interface UgTarget {
 const yen = (n: number) => `¥${Math.round(n).toLocaleString('ja-JP')}`;
 
 const EYE = 1.58;
+/** ラウンジのシャンパンの見た目 */
+const CHAMP_LOOK = encodeLook({ glass: 'flute', color: '#f0cf78', cloud: 0, ice: 'none', garnish: [], fizz: true });
 /** 座ったときの目の高さ（台の椅子・ラウンジのソファ） */
 const EYE_SEAT = 1.22;
 const EYE_SOFA = 1.12;
@@ -142,7 +152,7 @@ function targets(): UgTarget[] {
     out.push({ id: `gate:${g.id}`, kind: 'gate', name: secret ? '' : g.name, box: { id: g.id, min: [g.door.x0, 0, g.door.z0], max: [g.door.x1, g.doorH, g.door.z1] }, reach: g.reach, gate: g, level: g.level, secret });
   }
   const gb = UG_MAP.grand.bar;
-  out.push({ id: 'grandBar', kind: 'npc', name: 'バーテンダー', box: { id: 'grandBar', min: [gb.x0, 0, gb.z0], max: [gb.x1, 1.9, gb.z1] }, reach: 1.2, say: 'バーテンダー「JIRO GRAND CASINO へようこそ。ごゆっくりお楽しみください」', level: 2 });
+  out.push({ id: 'grandBar', kind: 'bartender', name: 'バーテンダー', box: { id: 'grandBar', min: [gb.x0, 0, gb.z0], max: [gb.x1, 1.9, gb.z1] }, reach: 1.2, level: 2 });
   const cg = UG_MAP.npcs.find((n) => n.id === 'concierge')!.pos;
   out.push({
     id: 'concierge',
@@ -248,6 +258,22 @@ export class UndergroundMode {
   /** VIP の探偵の画面（統合修正 v2.0 VIP-001〜003） */
   private intel: IntelUi | null = null;
   private sabotage: SabotageUi | null = null;
+  /** 地下のバー（2026-12-24）: 注文の画面・酔いの時計・手のグラス・飲むボタン */
+  private bar: BarUi | null = null;
+  readonly drunk = new DrunkClock();
+  /** サーバーから届いた、手のグラス（作っている間は見せない） */
+  private glass: { look: string; left: number } | null = null;
+  private mixing = false;
+  /** ラウンジのシャンパン: 残りの口数と、次のグラスが来る時刻（画面の時計の秒） */
+  private champ = { left: BAR.sips as number, next: 0 };
+  private sipping = false;
+  private glassBar: HTMLElement;
+  private glassKey = '';
+  private drunkEl: HTMLElement;
+  private drunkText = '';
+  private downEl: HTMLElement;
+  private wasDown = false;
+  private hicAt = 0;
   /** VIP の客に話しかけた回数（話すたびに次の話題） */
   private guestTalk: Partial<Record<VipGuestKind, number>> = {};
   private pending = new Map<string, (r: Extract<UgServerMsg, { t: 'res' }>) => void>();
@@ -345,6 +371,11 @@ export class UndergroundMode {
     gestBtn.addEventListener('click', () => (this.gestPanel.hidden = !this.gestPanel.hidden));
     this.gestBtn = gestBtn;
     this.fade = h('div', { class: 'ug-fade' });
+    this.glassBar = h('div', { class: 'ug-glass', hidden: true, 'data-ug-glass': '' });
+    this.drunkEl = h('span', { class: 'ug-drunk', hidden: true, 'data-ug-drunk': '' });
+    this.downEl = h('div', { class: 'ug-down', hidden: true, 'data-ug-down': '' });
+    // 端末の「視差効果を減らす」: 目線のゆれと歪みを小さくする
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) this.scene.motion = 0.3;
     this.menu = new CasinoMenu({
       ask: (q, period) => this.conn.menu(q, period),
       level: () => this.level,
@@ -364,12 +395,15 @@ export class UndergroundMode {
         { class: 'ug-top' },
         this.titleEl,
         this.topCount,
+        this.drunkEl,
         this.moneyEl,
         this.bgmBtn,
       ),
       this.crosshair,
       this.focusLabel,
       this.card,
+      this.glassBar,
+      this.downEl,
       h('div', { class: 'ug-actions' }, this.gestPanel, gestBtn, this.actBtn),
       this.menu.btn,
       this.menu.panel,
@@ -403,7 +437,8 @@ export class UndergroundMode {
       case 'welcome':
         this.myId = m.you;
         this.members.clear();
-        for (const v of m.members) this.members.set(v.pid, v);
+        for (const v of m.members) this.members.set(v.pid, this.stamped(v));
+        this.mine();
         this.pos = { x: m.spawn.x, z: m.spawn.z };
         this.o.controls.yaw = m.spawn.yaw;
         this.welcomed = true;
@@ -422,7 +457,13 @@ export class UndergroundMode {
           // ほかの人のジェスチャー（その人の所から小さく）
           const before = this.members.get(v.pid);
           if (v.pid !== this.myId && v.g && before && v.gs !== before.gs) this.sfx.playAt('gesture', v, this.ear(), { maxDist: 10 });
-          this.members.set(v.pid, v);
+          this.members.set(v.pid, this.stamped(v));
+          // ほかの人が飲んだ・倒れた（その人の所から小さく）
+          if (v.pid !== this.myId && before && ugLevelOf(v) === this.level) {
+            if (!before.dn && v.dn) this.sfx.playAt('brThud', v, this.ear(), { maxDist: 14 });
+            else if (before.gl && (!v.gl || (v.gl[0] === before.gl[0] && v.gl[1] < before.gl[1]))) this.sfx.playAt('brSip', v, this.ear(), { maxDist: 6, gain: 0.7 });
+          }
+          if (v.pid === this.myId) this.mine();
           // サーバーが立たせた（ラウンジの席から）
           if (v.pid === this.myId && this.lounge !== null && v.g !== 'sit' && !this.loungeBusy) this.lounge = null;
         }
@@ -584,6 +625,7 @@ export class UndergroundMode {
     }
     const ls = UG_MAP.vip.lounge[seat]!;
     this.lounge = seat;
+    if (this.champ.next === 0) this.champ.left = BAR.sips;
     this.pos = { x: ls.x, z: ls.z };
     this.o.controls.yaw = ls.yaw;
     this.o.controls.pitch = -0.08;
@@ -1360,7 +1402,7 @@ export class UndergroundMode {
         return;
       case 'bartender':
         this.sfx.playAt('glass', UG_MAP.bar.center, this.ear(), { gain: 1.2 });
-        toast(this.o.root, 'バーテンダー「いらっしゃいませ。ごゆっくりどうぞ」', 'info', 2600);
+        this.openBar(t.level);
         return;
       case 'npc':
         this.sfx.play('uiOpen');
@@ -1571,8 +1613,9 @@ export class UndergroundMode {
 
   frame(dt: number, t: number): void {
     const c = this.o.controls;
-    c.enabled = this.welcomed && !this.leaving && !this.traveling && !this.shop && !this.intel && !this.sabotage && !this.trade?.ui;
+    c.enabled = this.welcomed && !this.leaving && !this.traveling && !this.shop && !this.intel && !this.sabotage && !this.bar && !this.trade?.ui && !this.isDown();
     c.update();
+    this.updateDrunk(dt);
     let moving = false;
     // 席を立った・台にめり込んだ: いちばん近い歩ける所へ出す（椅子にめり込んで動けなくなっていた。オーナーの指摘 2026-12-02）
     if (!this.atTable() && this.lounge === null && this.welcomed) {
@@ -1588,8 +1631,15 @@ export class UndergroundMode {
       const fz = Math.cos(c.yaw);
       const rx = -Math.cos(c.yaw);
       const rz = Math.sin(c.yaw);
-      const dx = (fx * c.forward + rx * c.strafe) * speed * dt;
-      const dz = (fz * c.forward + rz * c.strafe) * speed * dt;
+      let dx = (fx * c.forward + rx * c.strafe) * speed * dt;
+      let dz = (fz * c.forward + rz * c.strafe) * speed * dt;
+      // 酔うと千鳥足（まっすぐ歩けない・向きも流れる）
+      if (this.drunk.power > 0.02) {
+        const w = stagger(this.drunk.power, t, dx, dz);
+        dx = w.dx;
+        dz = w.dz;
+        c.yaw += w.turn * dt;
+      }
       if (Math.abs(dx) + Math.abs(dz) > 1e-5) {
         moving = true;
         this.pos = ugMove(this.pos, dx, dz, BALANCE.player.radius);
@@ -1602,7 +1652,7 @@ export class UndergroundMode {
       if (this.doorTimer <= 0) this.scene.elevatorOpen = false;
     }
     this.scene.setCamera(this.pos.x, this.pos.z, c.yaw, c.pitch, moving, dt, this.seated ? EYE_SEAT : this.lounge !== null ? EYE_SOFA : undefined);
-    this.gestBtn.hidden = this.lounge !== null;
+    this.gestBtn.hidden = this.lounge !== null || this.isDown();
     this.tableUi?.tick();
     this.updateBgm(dt, t);
     if (this.welcomed && !this.leaving && !this.exited) {
@@ -1612,7 +1662,7 @@ export class UndergroundMode {
     this.scene.update(t, dt);
     // チンチロの台に座っている間は、地下の部屋の代わりに座卓と丼を描く
     if (this.tableUi?.draw) this.tableUi.draw(dt);
-    else this.scene.render();
+    else this.scene.render(dt);
     // 注視している物（1 秒に 10 回）
     this.focusAcc += dt;
     if (this.focusAcc >= 0.1) {
@@ -1674,9 +1724,10 @@ export class UndergroundMode {
         if (distToBox(this.pos, tg.box) < 0.7) best = tg;
       }
     }
-    const inReach = !!best && distToBox(this.pos, best.box) <= best.reach && !this.atTable() && this.lounge === null && !this.traveling;
+    const inReach = !!best && distToBox(this.pos, best.box) <= best.reach && !this.atTable() && this.lounge === null && !this.traveling && !this.isDown();
     this.focus = inReach ? best : null;
     const shown = best && !best.secret ? best : null;
+    this.crosshair.hidden = this.focusLabel.hidden = this.isDown();
     this.crosshair.className = `crosshair${shown ? (inReach ? ' active' : ' far') : ''}`;
     this.focusLabel.textContent = shown ? shown.name : '';
     const f = this.focus;
@@ -1746,6 +1797,199 @@ export class UndergroundMode {
       );
       this.card.hidden = false;
     }
+  }
+
+  // ───────────── 地下のバー（docs/BAR_PLAN.md。2026-12-24） ─────────────
+
+  /** 届いた時刻を付ける（酔い・倒れている残りの秒数を、画面の時計で減らすため） */
+  private stamped(v: UgMemberView): UgMemberView & { rx: number } {
+    return { ...v, rx: performance.now() / 1000 };
+  }
+
+  /** 自分の様子が届いた: 酔い・倒れている残り・手のグラス */
+  private mine(): void {
+    const v = this.members.get(this.myId) as (UgMemberView & { rx?: number }) | undefined;
+    if (!v) return;
+    this.drunk.set(v.dk, v.dn, v.rx ?? performance.now() / 1000);
+    this.glass = v.gl ? { look: v.gl[0], left: v.gl[1] } : null;
+  }
+
+  private isDown(): boolean {
+    return this.drunk.downSec(performance.now() / 1000) > 0;
+  }
+
+  private requestBar(op: BarOp): Promise<Extract<UgServerMsg, { t: 'res' }>> {
+    const rid = `d${Date.now().toString(36)}${(++this.ridSeq).toString(36)}`;
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        this.pending.delete(rid);
+        resolve({ t: 'res', rid, ok: false, reason: '応答がありません。通信を確かめてください' });
+      }, 10_000);
+      this.pending.set(rid, (r) => {
+        window.clearTimeout(timer);
+        resolve(r);
+      });
+      this.conn.bar(rid, op);
+    });
+  }
+
+  /** バーテンダーに話しかける: 注文の画面を開く */
+  private openBar(level: UgLevel): void {
+    if (this.bar || this.isDown()) return;
+    this.o.controls.releaseAll();
+    const ui: BarUi = new BarUi(
+      level === 2 ? 'GRAND BAR' : '地下のバー',
+      {
+        send: (op) => this.requestBar(op),
+        money: () => this.money,
+        drunk: () => {
+          const now = performance.now() / 1000;
+          return { level: this.drunk.level(now), soberSec: this.drunk.soberSec(now) };
+        },
+        holding: () => this.glass?.left ?? 0,
+        onMix: (sec) => {
+          this.mixing = true;
+          this.scene.mixDrink(level, sec);
+          this.sfx.play('ice', { gain: 1.4 });
+          this.sfx.play('brShake', { delay: 0.3 });
+        },
+        onServe: () => {
+          this.sfx.play('pour', { gain: 1.2 });
+          this.sfx.play('brServe', { delay: 0.5 });
+        },
+        photo: (look) => drinkPortrait(this.o.renderer, look, 360),
+        sfx: (k) => this.sfx.play(k === 'cash' ? 'cash' : k === 'glass' ? 'glass' : 'uiOpen'),
+      },
+      () => {
+        this.mixing = false;
+        if (this.bar === ui) this.bar = null;
+      },
+    );
+    this.bar = ui;
+    this.el.append(ui.el);
+  }
+
+  /** 1 口飲む・飲み干す */
+  private async sip(all: boolean): Promise<void> {
+    if (this.sipping || this.isDown()) return;
+    this.sipping = true;
+    const lounge = !this.glass;
+    this.scene.sip();
+    this.sfx.play('brSip', { delay: 0.35 });
+    if (all) this.sfx.play('brSip', { delay: 0.95 });
+    const r = await this.requestBar({ k: 'sip', ...(all ? { all: true } : {}) });
+    if (!r.ok) toast(this.o.root, r.reason ?? '飲めませんでした', 'warn', 2500);
+    else if (lounge) {
+      const left = r.bar?.left ?? 0;
+      this.champ = { left, next: left > 0 ? 0 : performance.now() / 1000 + BAR.champRefillMs / 1000 };
+    }
+    // 飲む動きが終わるまでは次を飲めない（一気に何口も押せないように）
+    window.setTimeout(() => (this.sipping = false), 1200);
+  }
+
+  private async putGlass(): Promise<void> {
+    if (this.sipping) return;
+    this.sipping = true;
+    this.sfx.play('cup');
+    await this.requestBar({ k: 'put' });
+    this.sipping = false;
+  }
+
+  /** 毎フレーム: 酔いの強さ・手のグラス・飲むボタン・倒れている間の画面・しゃっくり・音のこもり */
+  private updateDrunk(dt: number): void {
+    const now = performance.now() / 1000;
+    const d = this.drunk;
+    d.update(now, dt);
+    const down = d.downSec(now);
+    if (down > 0 && !this.wasDown) {
+      this.wasDown = true;
+      this.sfx.play('brThud', { delay: 0.55 });
+      this.o.controls.releaseAll();
+      this.gestPanel.hidden = true;
+      this.bar?.close();
+      this.shop?.remove();
+      this.shop = null;
+    } else if (down <= 0 && this.wasDown) {
+      this.wasDown = false;
+      toast(this.o.root, '……目が覚めた。まだ頭がくらくらする', 'info', 3500);
+    }
+    const s = this.scene.drunk;
+    s.power = d.power;
+    s.down = d.down;
+    s.lid = d.lid;
+    s.falling = down > 0;
+    // 一人称のグラス: バーの酒、なければラウンジのシャンパン
+    const fl = this.lounge !== null && this.scene.vip.hasFlute(this.myId);
+    if (fl && this.champ.left <= 0 && this.champ.next > 0 && now >= this.champ.next) {
+      this.champ = { left: BAR.sips, next: 0 };
+      this.sfx.play('glass');
+      toast(this.o.root, '🥂 ウェイター「新しいグラスをお持ちしました」', 'good', 2600);
+    }
+    const g = this.glass && !this.mixing ? this.glass : fl ? { look: CHAMP_LOOK, left: this.champ.left } : null;
+    this.scene.setGlass(g);
+    this.renderGlassBar(g, fl && !this.glass, down > 0, now);
+    // 上の帯: 酔い具合と、しらふに戻るまで
+    const lv = d.level(now);
+    const st = drunkStage(lv);
+    const text = st === 'sober' ? '' : `${DRUNK_STAGE[st].icon} ${DRUNK_STAGE[st].name} ${minSec(d.soberSec(now))}`;
+    if (text !== this.drunkText) {
+      this.drunkText = text;
+      this.drunkEl.hidden = text === '';
+      this.drunkEl.textContent = text;
+      this.drunkEl.dataset.stage = st;
+    }
+    // 倒れている間
+    this.downEl.hidden = down <= 0;
+    if (down > 0) {
+      const left = `${Math.ceil(down)}`;
+      if (this.downEl.dataset.left !== left) {
+        this.downEl.dataset.left = left;
+        this.downEl.replaceChildren(h('b', null, '💤 酔いつぶれてしまった'), h('span', null, `起き上がるまで あと${left}秒`));
+      }
+    }
+    // しゃっくり（酔いが回ってから、ときどき）
+    if (d.power > 0.3 && down <= 0 && this.welcomed && !this.leaving) {
+      if (this.hicAt === 0) this.hicAt = now + 6 + Math.random() * 10;
+      else if (now >= this.hicAt) {
+        this.hicAt = now + (14 - 7 * Math.min(1, d.power)) * (0.6 + Math.random() * 0.9);
+        this.scene.hiccup();
+        this.sfx.play('brHic', { gain: 0.5 + 0.4 * Math.min(1, d.power) });
+      }
+    } else this.hicAt = 0;
+    // 酔うほど音楽がこもり、倒れると遠くに聞こえる
+    this.bgm.setMuffle(Math.max(0, (d.power - 0.45) * 0.55) * (1 - d.down) + 0.92 * d.down);
+    // 賭けの画面は少し揺れるだけ（読み違えないように。設定の演出「なし」では揺らさない）
+    const ui = this.tableUi?.el;
+    if (ui) {
+      const k = this.fxLevel() === 'off' ? 0 : Math.min(1, d.power) * this.scene.motion;
+      if (k > 0.02) ui.style.transform = `translate(${(sway(now * 0.9, 2) * 5 * k).toFixed(1)}px, ${(sway(now * 0.7, 9) * 4 * k).toFixed(1)}px) rotate(${(sway(now * 0.6, 4) * 0.45 * k).toFixed(2)}deg) scale(${(1 + 0.012 * k).toFixed(4)})`;
+      else if (ui.style.transform) ui.style.transform = '';
+    }
+  }
+
+  /** 「飲む・飲み干す・置く」のボタン（様子が変わったときだけ作り直す） */
+  private renderGlassBar(g: { look: string; left: number } | null, champ: boolean, down: boolean, now: number): void {
+    const wait = champ && this.champ.left <= 0 ? Math.max(0, Math.ceil(this.champ.next - now)) : 0;
+    const show = !!g && !down && !this.leaving && !this.traveling && !this.bar && !this.atTable() && this.gestPanel.hidden;
+    const key = show ? `${champ ? 'c' : 'g'}:${g!.left}:${wait}` : '';
+    if (key === this.glassKey) return;
+    this.glassKey = key;
+    this.glassBar.hidden = !show;
+    if (!show) return;
+    if (g!.left <= 0) {
+      this.glassBar.replaceChildren(h('span', { class: 'ug-glass-wait' }, `🥂 次のグラスまで ${wait}秒`));
+      return;
+    }
+    const btn = (icon: string, label: string, act: () => void, id: string) => {
+      const b = h('button', { class: 'act ug-glass-btn', type: 'button', 'data-ug-sip': id, 'aria-label': label }, h('span', { class: 'act-icon' }, icon), h('span', { class: 'act-label' }, label));
+      b.addEventListener('click', act);
+      return b;
+    };
+    this.glassBar.replaceChildren(
+      ...(champ ? [] : [btn('🫳', '置く', () => void this.putGlass(), 'put')]),
+      ...(g!.left > 1 ? [btn('🍻', '飲み干す', () => void this.sip(true), 'all')] : []),
+      btn(champ ? '🥂' : '🍸', `飲む ${g!.left}/${BAR.sips}`, () => void this.sip(false), 'one'),
+    );
   }
 
   // ───────────── VIP の探偵（統合修正 v2.0 VIP-001〜003） ─────────────
@@ -2135,6 +2379,7 @@ export class UndergroundMode {
 
   dispose(): void {
     this.conn.close();
+    this.bar?.close();
     this.menu.dispose();
     this.bw.dispose();
     this.tableUi?.dispose?.();

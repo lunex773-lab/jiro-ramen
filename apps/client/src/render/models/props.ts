@@ -6,9 +6,10 @@ import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferG
 import { cached, GeoBuilder, makeRng, meshesFromMerged, rr } from './common';
 import { MAT, plastic } from './materials';
 import { BOWL_DIMS, bowlDirtyPool, bowlShellGeometry, bowlStainGeometry, bowlStainMaterial } from './bowl';
+import { createDrinkFrom, createShaker } from './drink';
 import { canvasTexture, JP_FONT, texGrime, texSpill } from './textures';
 
-export type HeldKind = 'bowl' | 'clean' | 'dirty' | 'mop' | 'lostItem' | 'trash' | 'phone' | 'cigarette' | 'tvcamera' | 'handcuffs' | 'flute' | 'tray' | `weapon:${string}`;
+export type HeldKind = 'bowl' | 'clean' | 'dirty' | 'mop' | 'lostItem' | 'trash' | 'phone' | 'cigarette' | 'tvcamera' | 'handcuffs' | 'flute' | 'tray' | 'shaker' | `drink:${string}` | `weapon:${string}`;
 
 type Parts = { geo: THREE.BufferGeometry; mat: THREE.Material }[];
 
@@ -250,7 +251,11 @@ export function createHeldItem(kind: HeldKind): THREE.Object3D {
       return instantiate(tvCameraParts());
     case 'handcuffs':
       return instantiate(handcuffParts(), false);
+    case 'shaker':
+      return createShaker();
     default:
+      // カクテル（地下のバー。`drink:見た目:残りの口数`）
+      if (kind.startsWith('drink:')) return createDrinkFrom(kind);
       // 武器（じろ1 5.12）
       return createWeapon(kind.slice('weapon:'.length));
   }

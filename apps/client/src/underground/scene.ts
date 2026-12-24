@@ -5,6 +5,8 @@
 
 import * as THREE from 'three';
 import {
+  BAR,
+  drunkPower,
   SLOT,
   SLOT_MODELS,
   UG_GESTURES,
@@ -26,9 +28,9 @@ import {
 } from '@jiro/core';
 import { createCharacter, type CharacterAct, type CharacterModel } from '../render/models/character';
 import { createDemon } from '../render/models/demon';
-import { createHeldItem } from '../render/models/props';
+import { createHeldItem, type HeldKind } from '../render/models/props';
 import { cached, GeoBuilder, meshesFromMerged } from '../render/models/common';
-import { canvasTexture } from '../render/models/textures';
+import { canvasTexture, JP_FONT } from '../render/models/textures';
 import { createWeapon } from '../render/models/weapons';
 import { SlotCorner } from './slot-scene';
 import { BigWinBoard } from './bigwin-board';
@@ -42,9 +44,44 @@ import { PitfallCorner } from './pitfall-corner';
 import { SelectionCorner } from './selection-corner';
 import { NimCorner } from './nim-corner';
 import { VipLife } from './vip-life';
+import { DrunkFx, drunkCamera, sway } from './drunk-fx';
 import { buildVipRoom } from './vip-room';
 
 const HORIZONTAL_FOV = 100;
+
+/** 1 口飲む動きの秒数 */
+const SIP_SEC = 1.6;
+/** 画面の時計（秒）。酔いの残りの時間を数える */
+const clock = (): number => performance.now() / 1000;
+
+/** 眠っている印（💤） */
+function zzzSprite(): THREE.Sprite {
+  const mat = cached('ugmat:zzz', () => {
+    const tex = canvasTexture(
+      128,
+      96,
+      (c) => {
+        c.font = `900 60px ${JP_FONT}`;
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.lineWidth = 8;
+        c.strokeStyle = 'rgba(20,16,40,0.9)';
+        c.fillStyle = '#bcd2ff';
+        [[30, 70, 34], [62, 48, 46], [100, 26, 58]].forEach(([x, y, s]) => {
+          c.font = `900 ${s}px ${JP_FONT}`;
+          c.strokeText('z', x!, y!);
+          c.fillText('z', x!, y!);
+        });
+      },
+      { mipmaps: false },
+    );
+    return new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
+  });
+  const sp = new THREE.Sprite(mat);
+  sp.scale.set(0.56, 0.42, 1);
+  sp.renderOrder = 30;
+  return sp;
+}
 
 /** チンチロの台の親（座布団に座る NPC） */
 function chinDealer(def: UgNpcDef): boolean {
@@ -803,6 +840,17 @@ interface CharEntry {
   g: UgGesture | null;
   /** VIP のラウンジの席（座っていなければ -1） */
   lounge: number;
+  /** 地下のバー（2026-12-24）: 最後に受け取った様子と、覚める・起き上がる時刻（画面の時計の秒）、手のグラス */
+  view: UgMemberView | null;
+  soberAt: number;
+  downAt: number;
+  glass: string | null;
+  /** 飲んでいる途中（残りの秒数）と、そのときのグラス */
+  sip: number;
+  sipGlass: string | null;
+  /** 0 = 立っている、1 = 床に倒れている */
+  fall: number;
+  zzz: THREE.Sprite | null;
 }
 
 /** 点光源の置き場所（階ごと 6 個。x, y, z, 色, 強さ, 届く距離） */
@@ -862,7 +910,6 @@ export class UgScene {
   private lightSet: UgLevel | 'vip' = 1;
   /** 自分の pid（ラウンジでウェイターから受け取ったグラスを、一人称の視点の右下に出す） */
   private myId = '';
-  private fpFlute: THREE.Object3D | null = null;
   private leafL: THREE.Group;
   private leafR: THREE.Group;
   private slide = 0;
@@ -905,8 +952,21 @@ export class UgScene {
   /** 高級カジノのシャンデリアが光る残りの秒数 */
   private bwGlow = 0;
   private time = 0;
+  /** 自分の酔いの様子（強さ・倒れている・まぶた。地下の画面が毎フレーム入れる） */
+  drunk = { power: 0, down: 0, lid: 0, falling: false };
+  /** 目線のゆれの大きさ（端末の「視差効果を減らす」では小さく） */
+  motion = 1;
+  private fx: DrunkFx;
+  private jolt = 0;
+  private glass: { look: string; left: number } | null = null;
+  private fpShown: { look: string; left: number } | null = null;
+  private fpKey = '';
+  private fpGlass: THREE.Object3D | null = null;
+  private sipT = 0;
+  private mixing: { model: CharacterModel; left: number } | null = null;
 
   constructor(private renderer: THREE.WebGLRenderer) {
+    this.fx = new DrunkFx(renderer);
     this.camera.rotation.order = 'YXZ';
     // 一人称の手もとの物（シャンパンのグラス）をカメラの子にするため、カメラも場面に入れる
     this.scene.add(this.camera);
@@ -1062,8 +1122,60 @@ export class UgScene {
   setCamera(x: number, z: number, yaw: number, pitch: number, moving: boolean, dt: number, eye: number = EYE): void {
     if (moving) this.bob += dt * 7;
     const bobY = moving ? Math.sin(this.bob * 2) * 0.025 : 0;
-    this.camera.position.set(x, eye + bobY, z);
-    this.camera.rotation.set(pitch, yaw + Math.PI, 0);
+    const d = this.drunk;
+    if (d.power < 0.004 && d.down < 0.004) {
+      this.camera.position.set(x, eye + bobY, z);
+      this.camera.rotation.set(pitch, yaw + Math.PI, 0);
+      return;
+    }
+    // 酔い: 目線がゆれて傾く。倒れると、横に崩れて頬が床につく（最後に少しはずむ）
+    const w = drunkCamera(d.power * this.motion, this.time);
+    const f = d.down;
+    const fall = d.falling ? (f < 0.72 ? (f / 0.72) ** 2 : 1 - 0.07 * Math.sin(((f - 0.72) / 0.28) * Math.PI)) : f * f * (3 - 2 * f);
+    const lie = 0.17;
+    const h = eye + bobY + w.y;
+    // 体の重心は足の上から横へずれる（右へ倒れる）
+    const side = 0.42 * fall;
+    this.camera.position.set(x - Math.cos(yaw) * side * 0.4, h + (lie - h) * fall, z + Math.sin(yaw) * side * 0.4);
+    // あお向けに近い横倒しで、天井の灯りがぐるぐる回って見える
+    const still = this.motion < 1;
+    const spin = still ? 0 : sway(this.time * 0.7, 21) * 0.22;
+    this.camera.rotation.set(
+      (pitch + w.pitch) * (1 - fall) + (0.62 + spin * 0.4) * fall,
+      yaw + Math.PI + w.yaw * (1 - fall) + spin * fall,
+      w.roll * (1 - fall) - ((still ? 0.4 : 0.92) + spin) * fall,
+    );
+    // しゃっくりで目線がはねる
+    if (this.jolt > 0) {
+      this.jolt = Math.max(0, this.jolt - dt);
+      const j = Math.sin((this.jolt / 0.28) * Math.PI) * this.motion * (1 - fall);
+      this.camera.position.y += j * 0.03;
+      this.camera.rotation.x += j * 0.03;
+    }
+  }
+
+  /** しゃっくり（目線が一瞬はねる） */
+  hiccup(): void {
+    this.jolt = 0.28;
+  }
+
+  /** 手に持っているグラス（見た目と残りの口数。null = 持っていない） */
+  setGlass(g: { look: string; left: number } | null): void {
+    this.glass = g;
+  }
+
+  /** 1 口飲む（グラスを口もとへ運んで傾ける。空になるときは、飲み終えてからグラスが消える） */
+  sip(): void {
+    this.sipT = SIP_SEC;
+  }
+
+  /** バーテンダーがシェイカーを振る（sec 秒） */
+  mixDrink(level: UgLevel, sec: number): void {
+    const n = this.npcs.find((x) => x.def.role === 'bartender' && ugLevelOf(x.def.pos) === level);
+    if (!n) return;
+    n.model.setHeld('shaker');
+    n.model.setAct('mix');
+    this.mixing = { model: n.model, left: sec };
   }
 
   viewDir(): [number, number, number] {
@@ -1073,7 +1185,7 @@ export class UgScene {
   }
 
   /** 地下にいるほかの人を合わせる（自分は描かない） */
-  syncMembers(list: Iterable<UgMemberView>, myId: string): void {
+  syncMembers(list: Iterable<UgMemberView & { rx?: number }>, myId: string): void {
     const seen = new Set<string>();
     // VIP のラウンジの席に座っている人（自分もふくむ。ウェイターが運ぶ順）。今はじめて見た人は、前から座っていた人
     const occ = new Map<number, string>();
@@ -1092,7 +1204,7 @@ export class UgScene {
         const model = createCharacter({ kind: 'player', seed: hashId(m.pid) });
         model.setLabel(m.name);
         this.scene.add(model.group);
-        c = { pid: m.pid, model, shown: new THREE.Vector3(m.x, 0, m.z), target: new THREE.Vector3(m.x, 0, m.z), yaw: m.yaw, mv: m.mv, g: m.g, lounge: -1 };
+        c = { pid: m.pid, model, shown: new THREE.Vector3(m.x, 0, m.z), target: new THREE.Vector3(m.x, 0, m.z), yaw: m.yaw, mv: m.mv, g: m.g, lounge: -1, view: null, soberAt: 0, downAt: 0, glass: null, sipGlass: null, sip: 0, fall: (m.dn ?? 0) > 0 ? 1 : 0, zzz: null };
         model.group.position.copy(c.shown);
         this.members.set(m.pid, c);
       }
@@ -1103,12 +1215,29 @@ export class UgScene {
       c.mv = m.mv;
       if (c.g !== m.g) c.model.setAct(m.g ? GESTURE_ACT[m.g] : null);
       c.g = m.g;
+      // 地下のバー（2026-12-24）: 酔い・倒れている・手のグラス。様子が新しく届いたときだけ（残りの秒数はそのときの値）
+      if (c.view !== m) {
+        c.view = m;
+        const at = m.rx ?? clock();
+        c.soberAt = at + (m.dk ?? 0);
+        c.downAt = at + (m.dn ?? 0);
+        const held = m.gl ? `drink:${m.gl[0]}:${m.gl[1]}` : null;
+        const was = c.glass;
+        c.glass = held;
+        // 口数が減った・飲み干した（置いただけなら酔いは増えないが、見分けはつかなくてよい）
+        if (was && was !== held && !m.g && !c.model.group.userData.lying && (!m.gl || (was.startsWith(`drink:${m.gl[0]}:`) && Number(was.split(':')[2]) > m.gl[1]))) {
+          c.sip = SIP_SEC;
+          c.sipGlass = was;
+          c.model.setAct('sip');
+        }
+      }
       c.lounge = m.g === 'sit' ? ugLoungeSeatAt(m) : -1;
     }
     this.vip.setSeated(occ, fresh);
     for (const [pid, c] of this.members) {
       if (seen.has(pid)) continue;
       this.scene.remove(c.model.group);
+      c.zzz?.removeFromParent();
       c.model.dispose();
       this.members.delete(pid);
     }
@@ -1116,6 +1245,11 @@ export class UgScene {
 
   update(t: number, dt: number): void {
     this.fit();
+    if (this.mixing && (this.mixing.left -= dt) <= 0) {
+      this.mixing.model.setHeld(null);
+      this.mixing.model.setAct(null);
+      this.mixing = null;
+    }
     // 地下 2 階の VIP の部屋は扉で仕切られた別の部屋。高級カジノとの間では、相手の部屋の人・NPC を描かない（名札が壁越しに見えないように）
     const room = this.level === 2 ? ugAreaAt({ x: this.camera.position.x, z: this.camera.position.z }) : null;
     const sameRoom = (p: Vec2): boolean => {
@@ -1131,13 +1265,23 @@ export class UgScene {
       // ラウンジのソファは椅子より低い（深く沈む）。体は席の向きのまま（見回しても体は回さない）。グラスはウェイターから受け取ってから
       const seat = c.lounge >= 0 ? UG_MAP.vip.lounge[c.lounge] : undefined;
       if (seat) c.model.group.position.y = LOUNGE_SINK;
-      c.model.setHeld(seat && this.vip.hasFlute(c.pid) ? 'flute' : null);
+      if (c.sip > 0 && (c.sip -= dt) <= 0) {
+        c.sipGlass = null;
+        c.model.setAct(c.g ? GESTURE_ACT[c.g] : null);
+      }
+      const down = c.downAt > clock();
+      c.model.setHeld(down ? null : ((c.sip > 0 ? c.sipGlass : c.glass) as HeldKind | null) ?? (seat && this.vip.hasFlute(c.pid) ? 'flute' : null));
       const goal = seat ? seat.yaw : c.yaw;
       const cur = c.model.group.rotation.y;
       const d = Math.atan2(Math.sin(goal - cur), Math.cos(goal - cur));
       c.model.group.rotation.y = cur + d * Math.min(1, dt * 10);
       const walking = c.mv || c.shown.distanceTo(c.target) > 0.05;
-      c.model.update(c.g === 'sit' && !walking ? 'sit' : walking ? 'walk' : 'stand', t, dt);
+      // 倒れる 0.7 秒・起き上がる 1.6 秒
+      c.fall = down ? Math.min(1, c.fall + dt / 0.7) : Math.max(0, c.fall - dt / 1.6);
+      const lying = c.fall > 0.3;
+      c.model.group.userData.lying = lying;
+      c.model.update(lying ? 'down' : c.g === 'sit' && !walking ? 'sit' : walking ? 'walk' : 'stand', t, dt);
+      this.drunkBody(c, t, lying);
     }
     for (const n of this.npcs) {
       if (ugLevelOf(n.def.pos) !== this.level) continue;
@@ -1146,20 +1290,8 @@ export class UgScene {
     }
     // VIP: ディーラーの吹き出し・ウェイター（統合カジノ G9）。点光源は VIP の部屋に入ったら部屋の中へ
     this.vip.update(t, dt, room === 'vip');
-    // 自分がグラスを受け取ったら、視点の右下にグラス（ときどき口もとへ運ぶ）
-    const fp = this.level === 2 && !!this.myId && this.vip.hasFlute(this.myId);
-    if (fp && !this.fpFlute) {
-      this.fpFlute = createHeldItem('flute');
-      this.camera.add(this.fpFlute);
-    }
-    if (this.fpFlute) {
-      this.fpFlute.visible = fp;
-      if (fp) {
-        const sip = Math.max(0, Math.sin(t * 0.42)) ** 8;
-        this.fpFlute.position.set(0.25 - sip * 0.18, -0.27 + sip * 0.15, -0.46 + sip * 0.14);
-        this.fpFlute.rotation.set(sip * 0.6, 0, 0.06 + sip * 0.12);
-      }
-    }
+    // 自分がグラスを受け取ったら、視点の右下にグラス（飲むと口もとへ運ぶ）
+    this.handGlass(t, dt);
     const set = room === 'vip' ? 'vip' : this.level;
     if (set !== this.lightSet) this.placeLights(set);
     // スロットの台の画面・ジャックポットの演出（当たると地下じゅうの照明が金色に脈打つ）
@@ -1213,11 +1345,73 @@ export class UgScene {
     for (const l of this.vipInner) l.g.rotation.y = l.sign * ease(this.doorT.vipOut) * 1.35;
   }
 
-  render(): void {
+  render(dt = 0): void {
     this.renderer.render(this.scene, this.camera);
+    // 酔いの歪み（しらふのときは何もしない）
+    this.fx.apply({ power: this.drunk.power * (this.motion < 1 ? 0.35 : 1), down: this.drunk.down, lid: this.drunk.lid }, dt);
+  }
+
+  /** 手もとのグラス（一人称。バーの酒・ラウンジのシャンパン） */
+  private handGlass(t: number, dt: number): void {
+    if (this.sipT > 0) this.sipT = Math.max(0, this.sipT - dt);
+    // 飲み終わる手前（いちばん傾けたとき）までは、前の量のまま見せる
+    if (this.sipT < SIP_SEC * 0.45 && this.fpShown !== this.glass) {
+      this.fpShown = this.glass;
+      const key = this.glass ? `drink:${this.glass.look}:${this.glass.left}` : '';
+      if (key !== this.fpKey) {
+        this.fpKey = key;
+        this.fpGlass?.removeFromParent();
+        this.fpGlass = key ? createHeldItem(key as HeldKind) : null;
+        if (this.fpGlass) {
+          // 注文した酒の液が透けて見えるように、少し手前から見下ろす形に置く
+          this.camera.add(this.fpGlass);
+        }
+      }
+    }
+    const g = this.fpGlass;
+    if (!g) return;
+    g.visible = this.drunk.down < 0.25;
+    const k = this.sipT > 0 ? Math.sin((1 - this.sipT / SIP_SEC) * Math.PI) ** 0.8 : 0;
+    const wob = this.drunk.power * this.motion;
+    // 画面の下の端から、グラスの底が少し見える高さに（横長の画面では縦の画角が狭いので、画角から決める）
+    const low = -Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 0.5 + 0.035;
+    g.position.set(0.2 - k * 0.16 + Math.sin(t * 1.7) * 0.012 * wob, low + k * 0.19 + Math.sin(t * 1.1) * 0.004 + Math.sin(t * 2.3) * 0.009 * wob, -0.5 + k * 0.22);
+    g.rotation.set(0.1 + k * 0.95, 0.3, 0.05 + k * 0.1 + Math.sin(t * 1.3) * 0.09 * wob);
+  }
+
+  /** ほかの人の体: 酔うと左右にゆれ、倒れるときは後ろへ崩れる。寝ている間は 💤 */
+  private drunkBody(c: CharEntry, t: number, lying: boolean): void {
+    const g = c.model.group;
+    const p = drunkPower((Math.max(0, c.soberAt - clock()) / 60) * BAR.gramsPerMin);
+    const seed = (hashId(c.pid) % 100) / 7;
+    if (lying) {
+      const k = Math.min(1, (c.fall - 0.3) / 0.7);
+      const e = k * k;
+      g.rotation.x = -1.48 * e;
+      g.position.y = 0.13 * e;
+      g.rotation.z = 0;
+    } else {
+      const s = Math.min(1, p) ** 1.5;
+      g.rotation.z = sway(t * 1.1, seed) * 0.17 * s;
+      // 起き上がる途中は、上体が大きくゆれる
+      if (c.fall > 0) g.rotation.z += Math.sin(t * 5) * 0.12 * c.fall;
+    }
+    const want = c.fall >= 1;
+    if (want && !c.zzz) {
+      c.zzz = zzzSprite();
+      this.scene.add(c.zzz);
+    } else if (!want && c.zzz) {
+      c.zzz.removeFromParent();
+      c.zzz = null;
+    }
+    if (c.zzz) {
+      c.zzz.visible = g.visible;
+      c.zzz.position.set(g.position.x - Math.sin(g.rotation.y) * 1.4, 0.66 + Math.sin(t * 1.4) * 0.06, g.position.z - Math.cos(g.rotation.y) * 1.4);
+    }
   }
 
   dispose(): void {
+    this.fx.dispose();
     this.slots.dispose();
     this.roulette.dispose();
     this.baccarat.dispose();
