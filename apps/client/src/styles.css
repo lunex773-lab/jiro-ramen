@@ -1963,6 +1963,8 @@ details.amenities:not([open]) > :not(summary) { display: none; }
   pointer-events: none;
 }
 .ug-actions button { pointer-events: auto; }
+/* 押している間に絵文字・文字が変わっても、クリックが消えないように（押した相手はいつもボタン） */
+.ug-actions button > span { pointer-events: none; }
 .ug-actions .act.primary { background: #b08d57; border-color: #7a5f35; color: #120c06; }
 .ug-gestures {
   position: absolute;

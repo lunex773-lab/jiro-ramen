@@ -6550,8 +6550,17 @@ test('地下のバー（2回目 2026-12-24）: 切れた制作の続き → や�
   };
   await goTo(0, 6.5, 0, -0.1);
   await expect(ug.locator('.focus-label')).toHaveText('バーテンダー');
-  await act.click();
+  // 文字の上で、ゆっくり押しても効く（押している間にボタンの中身を作り直すと、クリックが消える）
+  const face = await act.evaluate((b) => {
+    const r = b.querySelector('.act-label')!.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  await page.mouse.move(face.x, face.y);
+  await page.mouse.down();
+  await page.waitForTimeout(350);
+  await page.mouse.up();
   const bar = page.locator('[data-bar]');
+  await expect(bar).toBeVisible({ timeout: 15_000 });
   await bar.locator('[data-bar-item="craft"]').click();
   await bar.locator('[data-bar-craft]').click();
   await expect(craftEl).toHaveAttribute('data-craft', 'mat', { timeout: 30_000 });

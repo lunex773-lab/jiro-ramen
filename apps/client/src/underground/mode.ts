@@ -1402,6 +1402,16 @@ export class UndergroundMode {
     toast(this.o.root, `${UG_GESTURES[g].emoji} ${UG_GESTURES[g].label}`, 'info', 1200);
   }
 
+  private actKey = '';
+  /** 操作のボタンの絵文字と文字。変わったときだけ作り直す（押している間に中身を作り直すと、ブラウザはクリックを出さない） */
+  private setAct(icon: string, label: string): void {
+    const key = `${icon} ${label}`;
+    if (key === this.actKey) return;
+    this.actKey = key;
+    this.actBtn.replaceChildren(h('span', { class: 'act-icon' }, icon), h('span', { class: 'act-label' }, label));
+    this.actBtn.setAttribute('aria-label', label);
+  }
+
   /** 操作のボタン（キーボードの E・決定も） */
   primary(down: boolean): void {
     if (down) this.press();
@@ -1780,8 +1790,7 @@ export class UndergroundMode {
     if (this.lounge !== null && !this.leaving) {
       // ラウンジに座っている間は「立つ」だけ
       this.actBtn.hidden = false;
-      this.actBtn.replaceChildren(h('span', { class: 'act-icon' }, '🚶'), h('span', { class: 'act-label' }, '立つ'));
-      this.actBtn.setAttribute('aria-label', '立つ');
+      this.setAct('🚶', '立つ');
       this.actBtn.dataset.ugLounge = String(this.lounge);
     } else if (!f || this.leaving) {
       delete this.actBtn.dataset.ugLounge;
@@ -1807,8 +1816,7 @@ export class UndergroundMode {
                       : f.kind === 'work'
                         ? ['🍸', '見る']
                       : ['🥃', '話す'];
-      this.actBtn.replaceChildren(h('span', { class: 'act-icon' }, icon), h('span', { class: 'act-label' }, label));
-      this.actBtn.setAttribute('aria-label', label);
+      this.setAct(icon!, label!);
     }
     // 扉の案内（条件）
     const gt = f?.kind === 'gate' && !f.secret ? f.gate! : null;
