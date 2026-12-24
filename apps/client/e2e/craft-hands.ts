@@ -2,14 +2,16 @@
 // 本物の指と同じく 8ms ごとに動く。画面が遅れて間があいた分は、本物のブラウザーがまとめて届けるのと同じように、そのときの時刻を付けて順に出す
 import { expect, type Locator } from '@playwright/test';
 
+// スマホを縦に持つと、ゲームは画面全体を 90° 回して描く（game/orientation.ts）。指の道すじも同じだけ回す
 const view = (el: Locator) => el.locator('[data-craft-view]');
 
 /** 指を置いて、道すじ path（絵の大きさに対する割合 [ms, x, y]）のとおりに動かす。lift = 最後に離す */
 async function drag(el: Locator, path: readonly (readonly [number, number, number])[], lift = true): Promise<void> {
   await view(el).evaluate(
-    (v, { path, lift }) =>
-      new Promise<void>((ok) => {
-        const r = v.getBoundingClientRect();
+    async (v, { path, lift }) => {
+      const O = await import(/* @vite-ignore */ '/src/game/orientation.ts' as string);
+      return new Promise<void>((ok) => {
+        const r = O.viewRect(v);
         const at = (t: number): [number, number] => {
           let i = path.findIndex((p) => p[0] >= t);
           if (i < 0) i = path.length - 1;
@@ -20,7 +22,8 @@ async function drag(el: Locator, path: readonly (readonly [number, number, numbe
         };
         const fire = (type: string, t: number) => {
           const [x, y] = at(t);
-          const e = new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', clientX: x, clientY: y });
+          const c = O.isRotated() ? { clientX: O.viewSize().height - y, clientY: x } : { clientX: x, clientY: y };
+          const e = new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', ...c });
           Object.defineProperty(e, 'timeStamp', { value: t0 + t });
           v.dispatchEvent(e);
         };
@@ -37,7 +40,8 @@ async function drag(el: Locator, path: readonly (readonly [number, number, numbe
           if (lift) fire('pointerup', end);
           ok();
         }, 8);
-      }),
+      });
+    },
     { path, lift },
   );
 }
@@ -57,17 +61,20 @@ export async function pour(el: Locator, depth: number, ms: number): Promise<void
 /** 混ぜる: 振る（縦の往復）か、回す（円）。目当ての速さ（手本の data-beat）で sec 秒。帯が止まる所まで来たら手を止める */
 export async function mix(el: Locator, how: 'swing' | 'turn', sec = 0): Promise<void> {
   await view(el).evaluate(
-    (v, { how, sec }) =>
-      new Promise<void>((ok) => {
+    async (v, { how, sec }) => {
+      const O = await import(/* @vite-ignore */ '/src/game/orientation.ts' as string);
+      return new Promise<void>((ok) => {
         const root = v.closest<HTMLElement>('[data-craft]')!;
         const beat = Number(v.querySelector<HTMLElement>('[data-beat]')!.dataset.beat);
-        const r = v.getBoundingClientRect();
+        const r = O.viewRect(v);
         const m = Math.min(r.width, r.height);
         const w = Math.min(150, Math.max(56, m * (how === 'swing' ? 0.32 : 0.2)));
         const fire = (type: string, t: number) => {
           const a = (Math.PI * t) / beat;
           const [x, y] = how === 'swing' ? [0, -Math.cos(a) * w * 0.5] : [Math.cos(a / 2) * w, Math.sin(a / 2) * w];
-          const e = new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', clientX: r.left + r.width / 2 + x, clientY: r.top + r.height * 0.5 + y });
+          const [px, py] = [r.left + r.width / 2 + x, r.top + r.height * 0.5 + y];
+          const c = O.isRotated() ? { clientX: O.viewSize().height - py, clientY: px } : { clientX: px, clientY: py };
+          const e = new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', ...c });
           Object.defineProperty(e, 'timeStamp', { value: t0 + t });
           v.dispatchEvent(e);
         };
@@ -87,7 +94,8 @@ export async function mix(el: Locator, how: 'swing' | 'turn', sec = 0): Promise<
           if (sec === 0 || full) fire('pointerup', t);
           ok();
         }, 8);
-      }),
+      });
+    },
     { how, sec },
   );
 }

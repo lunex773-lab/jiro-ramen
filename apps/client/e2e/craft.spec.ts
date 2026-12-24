@@ -291,6 +291,83 @@ test('自分の手で作る: 傾けて注ぐ・振る・回す・注ぎ移すの
   await expect.poll(async () => (await sent()).some((x) => x.s === 'serve' && x.p.length >= 4)).toBe(true);
 });
 
+test('自分の手で作る: 縦に持っても、傾ける・回す・はじくの向きが指と合っている', async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const el = page.locator('[data-craft]');
+  const neg = perfectRecord(BAR_CLASSICS.find((c) => c.id === 'negroni')!, 4242);
+  const mat: CraftStep = { s: 'mat', tech: neg.tech, parts: neg.parts };
+  await craft(page, [mat]);
+  await page.waitForTimeout(500);
+  // 傾ける: 見た目の「下」へ引くと出る
+  await tilt(el, 0.3);
+  await page.waitForTimeout(600);
+  await shot(page, 'hand-p1-pour');
+  await lift(el);
+  await expect(el.locator('[data-craft-go="next"]')).toBeEnabled();
+  // 回す: スプーンが付いてきて、よい調子になる
+  await craft(page, [mat, { s: 'pour', h: neg.tilts }]);
+  await page.waitForTimeout(500);
+  await mix(el, 'turn', 2.5);
+  await expect(el.locator('[data-craft-feel]')).toHaveText('よい調子');
+  await shot(page, 'hand-p2-stir');
+  await lift(el);
+  // はじく: 見た目の「奥」へ
+  await craft(page, steps('build').slice(0, -1));
+  await expect(el).toHaveAttribute('data-craft', 'serve');
+  await page.waitForTimeout(700);
+  await flick(el);
+  await expect.poll(() => page.evaluate(() => ((window as any).__sent as CraftStep[] | undefined)?.some((x) => x.s === 'serve' && x.p.length >= 4) ?? false)).toBe(true);
+  await page.waitForTimeout(400);
+  await shot(page, 'hand-p3-serve');
+});
+
+test('自分の手で作る: キーボードのスペースだけでも、注ぐ・混ぜる・注ぎ移す・はじくができる', async ({ page }) => {
+  test.setTimeout(150_000);
+  await open(page);
+  const el = page.locator('[data-craft]');
+  const hold = async (ms: number) => {
+    await page.keyboard.down('Space');
+    await page.waitForTimeout(ms);
+    await page.keyboard.up('Space');
+  };
+  const neg = perfectRecord(BAR_CLASSICS.find((c) => c.id === 'negroni')!, 4242);
+  const all: CraftStep[] = [
+    { s: 'mat', tech: neg.tech, parts: neg.parts },
+    { s: 'pour', h: neg.tilts },
+    { s: 'mix', b: neg.beats, a: neg.sizes },
+    { s: 'glass', glass: neg.glass },
+    { s: 'ice', ice: neg.ice, chill: neg.chill },
+    { s: 'strain', h: neg.strain },
+    { s: 'deco', g: neg.deco },
+  ];
+  await craft(page, all.slice(0, 1));
+  await page.waitForTimeout(400);
+  await hold(1200);
+  await expect(el.locator('[data-craft-go="next"]')).toBeEnabled();
+  await craft(page, all.slice(0, 2));
+  await page.waitForTimeout(400);
+  for (let i = 0; i < 18; i++) {
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(150);
+  }
+  // 手を止めると、ひとりでに次へ
+  await expect(el).toHaveAttribute('data-craft', 'glass', { timeout: 20_000 });
+  await craft(page, all.slice(0, 5));
+  await expect(el).toHaveAttribute('data-craft', 'strain');
+  await page.waitForTimeout(400);
+  await page.keyboard.down('Space');
+  await expect(el.locator('[data-craft-pot]')).toHaveText('0ml', { timeout: 30_000 });
+  await page.keyboard.up('Space');
+  await expect(el).toHaveAttribute('data-craft', 'deco', { timeout: 20_000 });
+  await craft(page, all);
+  await expect(el).toHaveAttribute('data-craft', 'serve');
+  await page.waitForTimeout(400);
+  await hold(900);
+  await expect.poll(() => page.evaluate(() => ((window as any).__sent as CraftStep[]).map((x) => x.s))).toEqual(['mix', 'strain', 'serve']);
+});
+
 test('作品の画面: インベントリ・おすすめ・展示・順位・くわしい画面で、文字・ボタンが重ならない', async ({ page }) => {
   test.setTimeout(150_000);
   await open(page);
