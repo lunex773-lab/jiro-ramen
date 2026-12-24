@@ -113,7 +113,19 @@ export type SfxId =
   | 'brServe'
   | 'brSip'
   | 'brThud'
-  | 'brHic';
+  | 'brHic'
+  // カクテルを自分で作る（2026-12-24 の 2 回目）: 栓を抜く・振る 1 回・回す 1 回・ミキサー・冷気・縁を回す・飾りを置く・グラスがすべる・評価の 3 段階
+  | 'brCork'
+  | 'brJolt'
+  | 'brStir'
+  | 'brBlend'
+  | 'brFrost'
+  | 'brRim'
+  | 'brPlace'
+  | 'brSlide'
+  | 'brRank1'
+  | 'brRank2'
+  | 'brRank3';
 
 export const SFX_IDS: readonly SfxId[] = [
   'card', 'flip', 'chip', 'chips', 'collect', 'knock', 'stand', 'fold', 'allin', 'pot', 'shuffle',
@@ -133,10 +145,11 @@ export const SFX_IDS: readonly SfxId[] = [
   'spOpen', 'spTie', 'spRaise', 'spGong', 'spStrong', 'spWeak', 'spWin', 'spTick',
   'nzPlace', 'nzCount', 'nzZero', 'nzTense', 'nzFall', 'nzLock', 'nzTurn',
   'brShake', 'brServe', 'brSip', 'brThud', 'brHic',
+  'brCork', 'brJolt', 'brStir', 'brBlend', 'brFrost', 'brRim', 'brPlace', 'brSlide', 'brRank1', 'brRank2', 'brRank3',
 ];
 
 /** よく続けて鳴る音は 3 通り作る */
-export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2, diceBowl: 3, diceTable: 2, rlClack: 3, bcPeel: 3, bcSlap: 2, sbGlass: 3, sbFloor: 2, crFelt: 3, crWall: 3, pfStep: 3, pfDrip: 3, pfPlace: 2, nzPlace: 3, brHic: 3, brSip: 2 };
+export const SFX_VARIANTS: Partial<Record<SfxId, number>> = { card: 3, flip: 3, chip: 3, chips: 3, knock: 2, tileDraw: 3, tileDiscard: 3, glass: 2, ice: 2, cup: 2, diceBowl: 3, diceTable: 2, rlClack: 3, bcPeel: 3, bcSlap: 2, sbGlass: 3, sbFloor: 2, crFelt: 3, crWall: 3, pfStep: 3, pfDrip: 3, pfPlace: 2, nzPlace: 3, brHic: 3, brSip: 2, brCork: 2, brJolt: 3, brStir: 3, brPlace: 2 };
 
 /** 作るときの標本化の周波数（鐘の倍音もこの半分より下に収まる） */
 export const SFX_SR = 24000;
@@ -1081,6 +1094,93 @@ export function renderSfx(id: SfxId, variant = 0, sr = SFX_SR): Float32Array {
       }
       return b.done(0.2);
     }
+    case 'brCork': {
+      // 栓を抜く: 「ポン」と、瓶の口の短い響き
+      b = new Buf(sr, 0.4);
+      const k = 0.95 + r() * 0.1;
+      b.modes(0.02, [[430 * k, 0.03, 1], [860 * k, 0.018, 0.5], [1500 * k, 0.01, 0.25]], 1, 0.002);
+      b.noise(0.018, 0.05, 900, 2200, 1.1, 0.4, decay(6), r);
+      b.modes(0.16, [[2900 * k, 0.05, 0.4], [4700 * k, 0.03, 0.2]], 0.35);
+      return b.done(0.36);
+    }
+    case 'brJolt': {
+      // シェイカーを 1 回振る: 氷のかたまりが金属の端に当たる
+      b = new Buf(sr, 0.22);
+      for (let k = 0; k < 4; k++) b.modes(k * 0.009 + r() * 0.01, [[2200 + r() * 2800, 0.012, 1], [1200 + r() * 800, 0.022, 0.6], [5200 + r() * 1900, 0.006, 0.4]], 0.9 - k * 0.14);
+      b.modes(0, [[620, 0.024, 0.7], [960, 0.018, 0.45]], 0.7);
+      b.noise(0, 0.11, 2100, 900, 1.1, 0.65, swell, r);
+      return b.done(0.38);
+    }
+    case 'brStir': {
+      // スプーンで 1 回まわす: 氷どうしが軽く触れ、柄がガラスをなでる
+      b = new Buf(sr, 0.5);
+      let t = 0.01;
+      for (let k = 0; k < 4; k++) {
+        b.modes(t, [[3600 + r() * 1500, 0.014, 0.7], [2300 + r() * 500, 0.024, 0.45]], 0.45 + r() * 0.4);
+        t += 0.05 + r() * 0.06;
+      }
+      b.modes(0.04, [[1750, 0.09, 0.35], [3400, 0.05, 0.2]], 0.5);
+      b.noise(0, 0.36, 700, 1100, 2, 0.22, swell, r);
+      return b.done(0.28);
+    }
+    case 'brBlend': {
+      // ミキサー（1 秒。続けて鳴らす）: 低い唸りに、氷の砕ける粒
+      b = new Buf(sr, 1.05);
+      const n = Math.floor(1.03 * sr);
+      let ph = 0;
+      for (let i = 0; i < n; i++) {
+        const x = i / n;
+        ph += (TAU * (118 + 5 * Math.sin(x * 21))) / sr;
+        const e = Math.min(1, x * 14, (1 - x) * 14);
+        b.d[i] = (Math.sin(ph) + 0.55 * Math.sin(ph * 2.01) + 0.4 * Math.sin(ph * 3.98) + 0.22 * Math.sin(ph * 7.1)) * 0.34 * e;
+      }
+      b.noise(0, 1.03, 1400, 1700, 0.8, 0.42, (x) => Math.min(1, x * 14, (1 - x) * 14), r);
+      for (let k = 0; k < 16; k++) b.modes(0.03 + r() * 0.9, [[1500 + r() * 2600, 0.012, 1]], 0.22 + r() * 0.3);
+      return b.done(0.24);
+    }
+    case 'brFrost':
+      // 冷気: 細かい氷の霧が「シュー」と流れる
+      b = new Buf(sr, 0.9);
+      b.noise(0, 0.88, 5200, 3600, 0.8, 1, swell, r, 'high');
+      for (let k = 0; k < 7; k++) b.modes(0.1 + r() * 0.7, [[5200 + r() * 2600, 0.03, 1]], 0.12);
+      return b.done(0.16);
+    case 'brRim': {
+      // 縁を塩に当てて回す: ざらざらした粒の音
+      b = new Buf(sr, 0.5);
+      for (let k = 0; k < 26; k++) b.noise(r() * 0.44, 0.012 + r() * 0.012, 4200 + r() * 2600, 3600, 1.4, 0.4 + r() * 0.6, swell, r);
+      return b.done(0.2);
+    }
+    case 'brPlace':
+      // 飾りを縁に置く: 小さな「コト」とガラスの余韻
+      b = new Buf(sr, 0.5);
+      b.modes(0, [[700 + r() * 90, 0.02, 0.8], [2250 * (0.97 + r() * 0.06), 0.14, 0.5], [4300, 0.07, 0.22]], 0.8);
+      return b.done(0.28);
+    case 'brSlide':
+      // グラスが石の上をすべる: 低いこすれが遠ざかり、止まって「コトッ」
+      b = new Buf(sr, 1.5);
+      b.noise(0, 1.18, 900, 420, 1.1, 0.8, (x) => Math.min(1, x * 12) * (1 - x) ** 1.3, r);
+      b.noise(0, 1.1, 3100, 2300, 2.4, 0.3, (x) => Math.min(1, x * 12) * (1 - x) ** 1.6, r);
+      b.modes(1.16, [[1880, 0.1, 0.5], [3700, 0.05, 0.25], [420, 0.03, 0.6]], 0.55);
+      return b.done(0.34);
+    case 'brRank1':
+      // 出来上がり: 柔らかい鐘が 2 つ
+      b = new Buf(sr, 1.3);
+      b.bell(0, 587.3, 0.4, 0.8, 0.6);
+      b.bell(0.14, 880, 0.4, 1, 0.6);
+      return b.done(0.4);
+    case 'brRank2':
+      // よい出来: ジャズの和音（ニ長調の 6・9）が、ほどけて鳴る
+      b = new Buf(sr, 2.2);
+      [293.7, 370, 493.9, 659.3, 880, 1174.7].forEach((f, i) => b.bell(i * 0.085, f, 0.42, 1.2, 0.7));
+      b.modes(0, [[146.8, 0.5, 1], [220, 0.3, 0.4]], 0.4, 0.004);
+      return b.done(0.5);
+    case 'brRank3':
+      // 傑作・伝説: 低い鐘の上に和音が駆け上がり、金の粒が降りつづける
+      b = new Buf(sr, 2.5);
+      b.modes(0, [[73.4, 0.7, 1], [146.8, 0.45, 0.6], [220, 0.3, 0.3]], 0.75, 0.003);
+      [293.7, 370, 440, 554.4, 659.3, 880, 1108.7, 1318.5].forEach((f, i) => b.bell(0.02 + i * 0.065, f, 0.42, 1.3, 0.85));
+      for (let i = 0; i < 20; i++) b.bell(0.6 + i * 0.07 + r() * 0.03, 2217 + r() * 2000, 0.085, 0.5, 0.5);
+      return b.done(0.6);
   }
 }
 
@@ -1102,4 +1202,5 @@ export const SFX_PRIORITY: Record<SfxId, 0 | 1 | 2 | 3 | 4> = {
   spOpen: 1, spTie: 1, spRaise: 1, spGong: 0, spStrong: 0, spWeak: 0, spWin: 0, spTick: 2,
   nzPlace: 2, nzCount: 2, nzZero: 1, nzTense: 1, nzFall: 0, nzLock: 1, nzTurn: 1,
   brShake: 2, brServe: 2, brSip: 2, brThud: 1, brHic: 3,
+  brCork: 2, brJolt: 2, brStir: 2, brBlend: 2, brFrost: 2, brRim: 2, brPlace: 2, brSlide: 2, brRank1: 1, brRank2: 0, brRank3: 0,
 };

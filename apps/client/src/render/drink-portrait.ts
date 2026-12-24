@@ -3,8 +3,8 @@
 // （次のコマで画面全体が描き直されるので、途中の絵は見えない）
 
 import * as THREE from 'three';
-import { decodeLook } from '@jiro/core';
-import { createDrink } from './models/drink';
+import { barGarnish, decodeLook } from '@jiro/core';
+import { createDrink, createGarnish, glassLip, glassRim } from './models/drink';
 import { canvasTexture } from './models/textures';
 
 interface Stage {
@@ -15,7 +15,7 @@ interface Stage {
 }
 let stage: Stage | null = null;
 const cache = new Map<string, HTMLCanvasElement>();
-const KEEP = 80;
+const KEEP = 140;
 
 /** 黒い石のカウンターと、ぼけたバーの灯り */
 function makeStage(): Stage {
@@ -89,36 +89,76 @@ function makeStage(): Stage {
   scene.add(key, back);
   const slot = new THREE.Group();
   scene.add(slot);
-  const cam = new THREE.PerspectiveCamera(26, 0.8, 0.05, 5);
+  const cam = new THREE.PerspectiveCamera(26, 0.8, 0.01, 5);
   return { scene, cam, slot, glow: glow.material };
 }
 
 /** 写真（幅 w × 高さ w×1.25 の画素。同じ見た目なら作り置きを返す）。読めない見た目なら null */
 export function drinkPortrait(renderer: THREE.WebGLRenderer, look: string, w = 320): HTMLCanvasElement | null {
-  const key = `${look}@${w}`;
-  const hit = cache.get(key);
-  if (hit) return copy(hit);
   const l = decodeLook(look);
   if (!l) return null;
-  stage ??= makeStage();
-  const { scene, cam, slot, glow } = stage;
-  glow.color.set(l.color);
-  const h = Math.round(w * 1.25);
+  return shoot(renderer, `${look}@${w}`, w, Math.round(w * 1.25), l.color, () => {
+    const d = createDrink(l, 1);
+    d.rotation.y = 0.35;
+    return d;
+  }, (cam, box) => {
+    const tall = Math.max(0.12, box.max.y);
+    const dist = Math.max(tall, (box.max.x - box.min.x) * 1.15) * 3.05;
+    cam.position.set(0, tall * 0.55 + dist * 0.3, dist);
+    cam.lookAt(0, tall * 0.47, 0);
+  });
+}
+
+/** 飾り 1 つの写真（正方形。制作の画面のボタン） */
+export function garnishPortrait(renderer: THREE.WebGLRenderer, id: string, w = 96): HTMLCanvasElement | null {
+  const def = barGarnish(id);
+  if (!def) return null;
+  return shoot(renderer, `garnish:${id}@${w}`, w, w, def.color, () => {
+    if (!def.rim) {
+      const g = createGarnish(id);
+      g.position.y = 0.03;
+      return g;
+    }
+    // 縁に付ける物は、グラスの口を写す
+    const g = new THREE.Group();
+    g.add(createDrink({ glass: 'coupe', color: '#e8d8b0', cloud: 0, ice: 'none', garnish: [], fizz: false }, 0.9));
+    const rim = glassRim(id, 'coupe', Math.PI * 2);
+    if (rim) g.add(rim);
+    g.position.y = 0.03 - glassLip('coupe').y;
+    return g;
+  }, (cam, box) => {
+    const c = box.getCenter(new THREE.Vector3());
+    const size = def.rim ? 0.11 : Math.max(box.max.x - box.min.x, box.max.y - box.min.y, (box.max.z - box.min.z) * 0.8, 0.012);
+    const y = def.rim ? 0.024 : c.y;
+    cam.position.set(c.x, y + size * 1.25, c.z + size * 2.5);
+    cam.lookAt(c.x, y, c.z);
+  });
+}
+
+function shoot(renderer: THREE.WebGLRenderer, key: string, w: number, h: number, color: string, make: () => THREE.Object3D, aim: (cam: THREE.PerspectiveCamera, box: THREE.Box3) => void): HTMLCanvasElement | null {
+  const hit = cache.get(key);
+  if (hit) {
+    // よく見る絵を残す（いちばん長く見ていない物から捨てる）
+    cache.delete(key);
+    cache.set(key, hit);
+    return copy(hit);
+  }
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   if (size.x < 8 || size.y < 8) return null;
+  stage ??= makeStage();
+  const { scene, cam, slot, glow } = stage;
+  glow.color.set(color);
   // 画面より大きくは描けない
   const k = Math.min(1, size.x / w, size.y / h);
   const pw = Math.floor(w * k);
   const ph = Math.floor(h * k);
   slot.clear();
-  const d = createDrink(l, 1);
-  d.rotation.y = 0.35;
+  const d = make();
   slot.add(d);
-  const box = new THREE.Box3().setFromObject(d);
-  const tall = Math.max(0.12, box.max.y);
-  const dist = Math.max(tall, (box.max.x - box.min.x) * 1.15) * 3.05;
-  cam.position.set(0, tall * 0.55 + dist * 0.3, dist);
-  cam.lookAt(0, tall * 0.47, 0);
+  slot.updateMatrixWorld(true);
+  cam.aspect = w / h;
+  aim(cam, new THREE.Box3().setFromObject(d));
+  cam.updateProjectionMatrix();
   cam.updateMatrixWorld();
   // 今の描画の設定を覚えておいて戻す（three は CSS の画素で数えるので、比で割る）
   const pr = renderer.getPixelRatio();

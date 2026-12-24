@@ -7,10 +7,10 @@ import { barGarnish, decodeLook, type BarLook } from '@jiro/core';
 import { cached, GeoBuilder } from './common';
 import { texEnv } from './textures';
 
-type P = readonly [number, number];
+export type P = readonly [number, number];
 
 /** 反射する面が多いので、映り込みつきの素材で作る（色ごとに 1 つ） */
-function std(key: string, p: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
+export function std(key: string, p: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
   return cached('dmat:' + key, () => new THREE.MeshStandardMaterial({ envMap: texEnv(), envMapIntensity: 0.9, ...p }));
 }
 interface GlassShape {
@@ -56,13 +56,13 @@ function radiusAt(cup: readonly P[], y: number): number {
 }
 
 const SEG = 28;
-const lathe = (pts: readonly P[], seg = SEG): THREE.LatheGeometry => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(Math.max(0, r), y)), seg);
+export const lathe = (pts: readonly P[], seg = SEG): THREE.LatheGeometry => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(Math.max(0, r), y)), seg);
 
 /**
  * ガラスのような透け方: 正面はほとんど透きとおり、縁（面がななめに見える所）と光の映り込みだけがはっきり見える。
  * lo = 正面の濃さ、hi = 縁の濃さ
  */
-function clearish(key: string, lo: number, hi: number, p: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
+export function clearish(key: string, lo: number, hi: number, p: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
   return cached('dmat:' + key, () => {
     const m = new THREE.MeshStandardMaterial({ envMap: texEnv(), envMapIntensity: 1.1, transparent: true, depthWrite: false, ...p });
     m.onBeforeCompile = (sh) => {
@@ -79,9 +79,9 @@ function clearish(key: string, lo: number, hi: number, p: THREE.MeshStandardMate
   });
 }
 
-const GLASS_MAT = () => clearish('drink-glass', 0.035, 0.6, { color: '#e8f2f6', roughness: 0.05, metalness: 0.1, side: THREE.DoubleSide });
-const GLASS_RIM = () => clearish('drink-rim', 0.14, 0.85, { color: '#f4fafc', roughness: 0.05, metalness: 0.15 });
-const ICE_MAT = () => clearish('drink-ice', 0.2, 0.8, { color: '#f2faff', roughness: 0.14, metalness: 0.05, flatShading: true });
+export const GLASS_MAT = () => clearish('drink-glass', 0.035, 0.6, { color: '#e8f2f6', roughness: 0.05, metalness: 0.1, side: THREE.DoubleSide });
+export const GLASS_RIM = () => clearish('drink-rim', 0.14, 0.85, { color: '#f4fafc', roughness: 0.05, metalness: 0.15 });
+export const ICE_MAT = () => clearish('drink-ice', 0.2, 0.8, { color: '#f2faff', roughness: 0.14, metalness: 0.05, flatShading: true });
 const COPPER = () => std('drink-copper', { color: '#c87848', roughness: 0.24, metalness: 0.75 });
 
 const FIZZ = () => std('drink-fizz', { color: '#ffffff', emissive: '#ffffff', emissiveIntensity: 0.35, roughness: 0.2, transparent: true, opacity: 0.75 });
@@ -115,7 +115,7 @@ function glassMeshes(id: string): { geo: THREE.BufferGeometry; mat: THREE.Materi
 }
 
 /** 色を少し粗くする（作品の色が無数にあっても、素材の数が増えすぎないように） */
-function coarse(hex: string): string {
+export function coarse(hex: string): string {
   const v = parseInt(hex.slice(1), 16);
   const q = (n: number) => Math.min(255, Math.round(n / 12) * 12);
   return `#${[(v >> 16) & 255, (v >> 8) & 255, v & 255].map((n) => q(n).toString(16).padStart(2, '0')).join('')}`;
@@ -159,12 +159,18 @@ function deepen(g: THREE.BufferGeometry, y0: number, y1: number): THREE.BufferGe
   return g;
 }
 
+/** 液の面の高さ。液の量はほぼ容積なので、すぼまった形のグラスでは高さを少し高めに見せる */
+export function liquidY(glass: string, fill: number): number {
+  const s = shapeOf(glass);
+  const y0 = s.cup[0]![1];
+  return y0 + (s.full - y0) * Math.min(1, Math.max(0, fill)) ** (s.cup[0]![0] < 0.012 ? 0.6 : 1);
+}
+
 /** 液（口から下 fill の所まで） */
 function liquid(l: BarLook, fill: number): THREE.Object3D | null {
   const s = shapeOf(l.glass);
   const y0 = s.cup[0]![1];
-  // 液の量はほぼ容積なので、すぼまった形のグラスでは高さを少し高めに見せる
-  const y = y0 + (s.full - y0) * Math.min(1, fill) ** (s.cup[0]![0] < 0.012 ? 0.6 : 1);
+  const y = liquidY(l.glass, fill);
   if (fill <= 0.01) return null;
   const key = `${l.glass}:${Math.round(fill * 12)}`;
   const inner = 0.965;
@@ -320,6 +326,62 @@ function garnish(id: string, glass: string, y: number, slot: number): THREE.Obje
       return null;
   }
   return g;
+}
+
+/** 飾り 1 つ（まん中が原点。制作の場面で、置いた所に付ける）。縁に付ける物は glassRim */
+export function createGarnish(id: string, glass = 'coupe'): THREE.Group {
+  const g = new THREE.Group();
+  const o = garnish(id, glass, glassLip(glass).y - 0.006, 0);
+  if (!o) return g;
+  const c = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3());
+  o.position.sub(c);
+  g.add(o);
+  return g;
+}
+
+/** 縁の塩・砂糖（arc = 付いた長さ。2π で 1 周）。形は呼び出し側が片付ける */
+export function glassRim(id: string, glass: string, arc: number, thick = 1): THREE.Mesh | null {
+  const def = barGarnish(id);
+  if (!def?.rim) return null;
+  const lip = glassLip(glass);
+  const m = new THREE.Mesh(new THREE.TorusGeometry(lip.r + 0.0008, 0.0024 * thick, 6, 48, Math.max(0.02, arc)), std(`garn-rim-${id}`, { color: def.color, roughness: 0.95 }));
+  m.rotation.x = Math.PI / 2;
+  m.position.y = lip.y - 0.001;
+  return m;
+}
+
+/** グラスの外側に沿う霜の殻。段は下から上へ並ぶので、setDrawRange で好きな高さまで見せられる */
+export const FROST_ROWS = 48;
+export const FROST_SEG = 28;
+export function frostGeometry(glass: string): THREE.BufferGeometry {
+  return cached(`drink:frost:${glass}`, () => {
+    const cup = shapeOf(glass).cup;
+    const y0 = cup[0]![1] - (cup[0]![0] > 0.02 ? 0.006 : 0);
+    const y1 = cup[cup.length - 1]![1];
+    const pos: number[] = [];
+    const uv: number[] = [];
+    const idx: number[] = [];
+    for (let j = 0; j <= FROST_ROWS; j++) {
+      const y = y0 + ((y1 - y0) * j) / FROST_ROWS;
+      const r = radiusAt(cup, y) + 0.0024;
+      for (let i = 0; i <= FROST_SEG; i++) {
+        const a = (i / FROST_SEG) * Math.PI * 2;
+        pos.push(Math.cos(a) * r, y, Math.sin(a) * r);
+        uv.push((i / FROST_SEG) * 3, (y - y0) / 0.08);
+      }
+    }
+    for (let j = 0; j < FROST_ROWS; j++)
+      for (let i = 0; i < FROST_SEG; i++) {
+        const a = j * (FROST_SEG + 1) + i;
+        idx.push(a, a + FROST_SEG + 1, a + FROST_SEG + 2, a, a + FROST_SEG + 2, a + 1);
+      }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  });
 }
 
 /** カクテル 1 杯。fill = 残り（0〜1） */
