@@ -2425,7 +2425,10 @@ test('カジノの ☰ メニュー（統合カジノ G2 2026-12-11）: 右上�
   await expect(panel).toBeVisible();
   // 地下2階に行ったことがないので、VIP の項目は出さない
   const items = panel.locator('[data-cm-item]');
-  await expect(items).toHaveCount(6);
+  // 週間・生涯・自分の収支・履歴・大当たり・インベントリ（バーの作品。2026-12-24）・施設案内
+  await expect(items).toHaveCount(7);
+  // どの項目も、スクロールしないで全部見える（スマホの横持ちでも）
+  expect(await panel.locator('[data-cm-body]').evaluate((b) => b.scrollHeight - b.clientHeight)).toBeLessThanOrEqual(1);
   await expect(panel.locator('[data-cm-item="vip"]')).toHaveCount(0);
   // 開いただけでは問い合わせない（開いた画面の分だけ頼む）
   expect(asked).toEqual([]);
@@ -2638,7 +2641,7 @@ test('カジノの ☰ メニュー（統合カジノ G2）: VIP・会員情報�
   const panel = ug.locator('[data-cm-panel]');
   // 地下1階: 行ったことがあっても、VIP・地下2階のことは出さない
   await ug.locator('[data-cm-btn]').click();
-  await expect(panel.locator('[data-cm-item]')).toHaveCount(6);
+  await expect(panel.locator('[data-cm-item]')).toHaveCount(7);
   await expect(panel.locator('[data-cm-item="vip"]')).toHaveCount(0);
   await panel.locator('[data-cm-item="me"]').click();
   await expect(panel.locator('[data-cm-me-life]')).toContainText('+¥1,250,000');
@@ -2666,7 +2669,8 @@ test('カジノの ☰ メニュー（統合カジノ G2）: VIP・会員情報�
     (window as unknown as { __jiro: App }).__jiro.ug!.pos = { x: 0, z };
   }, UG_B2_Z + 9);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.ug!.area)).toBe('grand');
-  await expect(panel.locator('[data-cm-item]')).toHaveCount(7);
+  await expect(panel.locator('[data-cm-item]')).toHaveCount(8);
+  expect(await panel.locator('[data-cm-body]').evaluate((b) => b.scrollHeight - b.clientHeight)).toBeLessThanOrEqual(1);
   await panel.locator('[data-cm-item="vip"]').click();
   await expect(panel.locator('[data-cm-vip]')).toHaveAttribute('data-cm-vip', 'paid');
   await expect(panel).toContainText('お支払い済み');
@@ -2826,7 +2830,7 @@ test('大当たりの知らせ（統合カジノ G3 2026-12-11）: 地下1階は
   // ④ ☰「最近の大当たり」: 新しい順・本人に印・地下2階はぼかす（地下2階の言葉も出さない）
   const panel = ug.locator('[data-cm-panel]');
   await ug.locator('[data-cm-btn]').click();
-  await expect(panel.locator('[data-cm-item]')).toHaveCount(6);
+  await expect(panel.locator('[data-cm-item]')).toHaveCount(7);
   await panel.locator('[data-cm-item="wins"]').click();
   const rows = panel.locator('[data-cm-win-row]');
   await expect(rows).toHaveCount(5);
