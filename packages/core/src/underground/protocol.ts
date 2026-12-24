@@ -2,6 +2,7 @@
 // 位置は動いているときだけ 4Hz で送り、サーバーはまとめて 4Hz で配る（16 人でも通信を増やしすぎない）。
 // チャットはない（オーナーの判断）。ジェスチャーは基本の動きだけ。
 
+import type { BarOp, BarRes } from './bar';
 import type { ArmorySummary } from './blackmarket';
 import type { BjAction, BjView } from './blackjack';
 import type { ChView } from './chinchiro';
@@ -46,7 +47,8 @@ import type { SabotageOp, SabotageView } from '../sabotage';
 // 20: SELECTION POKER の店舗の卓（賭ける店・承諾・ほかの人の額を結果まで伏せる。2026-12-22）
 // 21: 高級カジノのニム零式（台 gnz1・賭ける／札を出す／もう一度／観戦の操作 nim・台の画面・対戦履歴 nzhist・シャッフルの検証 nzproof。2026-12-23）
 // 22: 高級カジノの SELECTION POKER とポーカーの台の向き（席とディーラーの場所が変わる。古い端末は台と席の場所が食い違うので入れない。2026-12-23）
-export const UG_PROTOCOL = 22;
+// 23: バー（おまかせ注文・飲む・グラスを置くの操作 bar、人の様子の酔い dk・倒れている dn・持っているグラス gl。2026-12-24）
+export const UG_PROTOCOL = 23;
 /** 地下に同時にいられる人数（オーナーの設計書 4-1） */
 export const UG_MAX_MEMBERS = 16;
 /** 位置を送る・配る間隔（秒） */
@@ -92,6 +94,12 @@ export interface UgMemberView {
   g: UgGesture | null;
   /** ジェスチャーを始めた順の番号（同じジェスチャーをもう一度したとき、動きを最初からにする） */
   gs: number;
+  /** 酔い: しらふに戻るまでの残りの秒数（酔っているときだけ。端末の時計のずれに左右されないように、時刻ではなく残りで送る） */
+  dk?: number;
+  /** 倒れている: 起き上がるまでの残りの秒数（倒れているときだけ） */
+  dn?: number;
+  /** 手に持っているグラス（見た目の短い文字と残りの口数。bar.ts の encodeLook） */
+  gl?: [string, number];
 }
 
 export type UgClientMsg =
@@ -126,6 +134,8 @@ export type UgClientMsg =
   | { t: 'intel'; rid: string; op: IntelOp }
   /** VIP の緑色の魔人への工作の依頼（統合修正 v2.0 VIP-005・006）: 様子を見る・頼む。魔人のそばでだけ。お金と成功は市場が決める */
   | { t: 'sabotage'; rid: string; op: SabotageOp }
+  /** バー（docs/BAR_PLAN.md）: おまかせ注文・飲む・グラスを置く。お金は市場、酔いは地下のサーバーが決める */
+  | { t: 'bar'; rid: string; op: BarOp }
   | { t: 'leave' };
 
 export type UgServerMsg =
@@ -156,6 +166,8 @@ export type UgServerMsg =
       intel?: IntelView;
       /** 緑色の魔人の画面（依頼の答え。統合修正 v2.0 VIP-005・006） */
       sabotage?: SabotageView;
+      /** バーの操作の答え（出された 1 杯・グラスの残り・倒れたか） */
+      bar?: BarRes;
       text?: string;
       report?: string;
     }

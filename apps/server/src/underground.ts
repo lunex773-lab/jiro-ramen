@@ -81,11 +81,16 @@ import {
   type SpMoveResult,
   type SpStoresResult,
   type SpMode,
+  ugNearBar,
+  parseBarOp,
+  type BarOp,
+  type BarRes,
 } from '@jiro/core';
 import type { Env } from './env';
 import { marketBoard, readNatBoard, readNatMine, type NatBoard } from './casino-rank';
 import { MARKET_IDENTITY } from './market';
 import { TokenBucket } from './ratelimit';
+import { DOWN_REASON, UgBar, type BarState } from './ug-bar';
 import { UgCasino } from './ug-casino';
 import { UgTrades, type TradeExecResult } from './ug-trade';
 import { ensureSchema } from './schema';
@@ -129,6 +134,8 @@ interface Attachment {
   /** 続けているジェスチャー（座る など。休止から戻ったときに使う） */
   g?: UgGesture | null;
   gs?: number;
+  /** バーの様子（酔い・グラス。休止から戻ったときに使う。2026-12-24） */
+  bar?: BarState;
 }
 
 interface Member extends UgMemberView {
@@ -153,6 +160,8 @@ export class UndergroundRoom extends DurableObject<Env> {
   private marketId: string | null = null;
   private casino: UgCasino;
   private trades: UgTrades;
+  /** バー（おまかせ注文・酔い。2026-12-24） */
+  private bar: UgBar;
   private ticking = false;
   /** 扉（隠しエレベーター・VIP）の条件を市場に問い合わせ中の人 */
   private gating = new Set<string>();
@@ -163,6 +172,7 @@ export class UndergroundRoom extends DurableObject<Env> {
     super(ctx, env);
     // 生きている知らせには自動で答える（サーバーを起こさない。無料枠の稼働時間・リクエストを使わない）
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(HB_REQUEST, HB_RESPONSE));
+    this.bar = new UgBar({ money: (pid, delta, key, memo, ifKey) => this.marketMoney(pid, delta, key, memo, ifKey) });
     // 休止から戻ったとき: 挨拶の済んだ接続から人を作り直す
     for (const ws of this.ctx.getWebSockets()) {
       const a = this.att(ws);
@@ -176,6 +186,7 @@ export class UndergroundRoom extends DurableObject<Env> {
       m.dirty = false;
       this.gestureSeq = Math.max(this.gestureSeq, m.gs);
       this.members.set(a.pid, m);
+      if (a.bar) this.bar.restore(a.pid, a.bar);
     }
     this.casino = new UgCasino(ctx.storage, {
       money: (pid, delta, key, memo, ifKey, partial, tsuke) => this.marketMoney(pid, delta, key, memo, ifKey, partial, tsuke),
@@ -381,6 +392,13 @@ export class UndergroundRoom extends DurableObject<Env> {
     }
     // 生きている知らせは自動応答で返す（ここには来ない。古い形で届いたときだけ）
     if (msg.t === 'hb') return;
+    // 酔いつぶれている間は何もできない（見る・地上へ戻る・台の席を立つことはできる。2026-12-24）
+    if (this.bar.isDown(a.pid, now) && msg.t !== 'menu' && msg.t !== 'leave' && !(msg.t === 'table' && msg.op.k === 'leave') && !(msg.t === 'trade' && msg.op.k === 'cancel')) {
+      if (msg.t === 'pos') {
+        if (msg.mv || Math.abs(msg.x - me.x) >= 0.02 || Math.abs(msg.z - me.z) >= 0.02) this.send(ws, { t: 'correct', x: me.x, z: me.z });
+      } else if ('rid' in msg) this.send(ws, { t: 'res', rid: msg.rid, ok: false, reason: DOWN_REASON });
+      return;
+    }
     switch (msg.t) {
       case 'pos': {
         // VIP のラウンジの席に座ったまま歩こうとした: 立つ所へ出してから動かす（席はソファの中なので、そのままでは動けない）
@@ -469,6 +487,12 @@ export class UndergroundRoom extends DurableObject<Env> {
         const lock = msg.op.k === 'view' ? null : this.casino.playLock(a.pid);
         if (lock) return this.send(ws, { t: 'res', rid: msg.rid, ok: false, reason: lock });
         const r = await this.marketSabotage(a.pid, msg.op, `${a.pid}:${msg.rid}`);
+        this.send(ws, { t: 'res', rid: msg.rid, ...r });
+        return;
+      }
+      case 'bar': {
+        // バー（docs/BAR_PLAN.md）: 注文はカウンターのそばでだけ。台の席では飲まない（勝負の途中で倒れないように）
+        const r = await this.barOp(ws, a, msg.op, `bar:${a.pid}:${msg.rid}`);
         this.send(ws, { t: 'res', rid: msg.rid, ...r });
         return;
       }
@@ -563,6 +587,7 @@ export class UndergroundRoom extends DurableObject<Env> {
         return;
       }
       case 'leave':
+        this.bar.leave(a.pid);
         this.bye(ws, 'left', '地上へ戻りました', UG_CLOSE.left);
         return;
     }
@@ -648,12 +673,17 @@ export class UndergroundRoom extends DurableObject<Env> {
     }
     // 最近の大当たり（大型モニター用。統合カジノ G3。なければ送らない）
     const wins = await this.casino.recentWins(BIGWIN.welcome);
-    this.send(ws, { t: 'welcome', you: a.pid, name: a.name, members: [...this.members.values()].map(view), spawn: { x: a.x, z: a.z, yaw: a.yaw }, ...(wins.length > 0 ? { wins } : {}) });
+    this.send(ws, { t: 'welcome', you: a.pid, name: a.name, members: [...this.members.values()].map((m) => this.memberView(m)), spawn: { x: a.x, z: a.z, yaw: a.yaw }, ...(wins.length > 0 ? { wins } : {}) });
     for (const id of this.casino.ids()) {
       const v = this.casino.viewFor(id, a.pid);
       if (v) this.send(ws, { t: 'table', view: v });
     }
     this.startLoop();
+  }
+
+  /** 人の様子（酔い・倒れている・グラスは、あるときだけ付ける） */
+  private memberView(m: Member): UgMemberView {
+    return { ...view(m), ...this.bar.view(m.pid, Date.now()) };
   }
 
   private newMember(a: Attachment): Member {
@@ -670,6 +700,7 @@ export class UndergroundRoom extends DurableObject<Env> {
       this.broadcast({ t: 'part', pid: a.pid });
       this.trades.drop(a.pid);
       this.gateAt.delete(a.pid);
+      this.bar.sweep(Date.now());
       this.casino.unwatch(a.pid);
       // 台の席にいる人は、勝負が自動で続く（戻れば続きから。60秒戻らなければ勝負の終わりで席を立つ）。札は席を立つまで延ばす
       if (this.casino.isSeated(a.pid)) this.casino.away(a.pid, true, Date.now());
@@ -694,10 +725,6 @@ export class UndergroundRoom extends DurableObject<Env> {
 
   // ───────────────────────── 階を移る扉（統合カジノ 2026-12-11） ─────────────────────────
 
-  /**
-   * 扉を使う: 扉の近くにいて席に着いていなければ、条件（隠しエレベーター: 総資産 1 億円以上、VIP: 100 億円以上と今日の入場料）を
-   * 市場の DO で確かめ、通れれば向こう側へ位置を移す（端末が勝手に移っても、位置の確かめで戻される）
-   */
   /** VIP のラウンジの席を立つ: 席の前の立つ所へ出す（統合カジノ G9） */
   private loungeStand(ws: WebSocket, a: Attachment, me: Member): void {
     const seat = UG_MAP.vip.lounge[ugLoungeSeatAt(me)];
@@ -717,6 +744,44 @@ export class UndergroundRoom extends DurableObject<Env> {
     this.startLoop();
   }
 
+  /** バーの操作（注文・飲む・置く）。変わったら、ほかの人へ配り、添え書きに残す */
+  private async barOp(ws: WebSocket, a: Attachment, op: BarOp, key: string): Promise<{ ok: boolean; reason?: string; money?: number; bar?: BarRes }> {
+    const me = this.members.get(a.pid);
+    if (!me) return { ok: false, reason: '地下にいません' };
+    if (this.casino.isSeated(a.pid)) return { ok: false, reason: '台の席を立ってからどうぞ' };
+    let r: { ok: boolean; reason?: string; money?: number; bar?: BarRes };
+    if (op.k === 'order') {
+      if (ugNearBar(me, 0.8) === null) return { ok: false, reason: 'バーのカウンターのそばで注文してください' };
+      const lock = this.casino.playLock(a.pid);
+      if (lock) return { ok: false, reason: lock };
+      r = await this.bar.order(a.pid, op.mood, key, () => Date.now());
+    } else if (op.k === 'sip') {
+      const lounge = me.g === 'sit' && ugLoungeSeatAt(me) >= 0;
+      r = this.bar.sip(a.pid, op.all === true, lounge, Date.now());
+      // 倒れた: ソファからは床へ。取引の途中なら取り消す
+      if (r.bar?.fell) {
+        if (lounge) this.loungeStand(ws, a, me);
+        me.g = null;
+        me.mv = false;
+        a.g = null;
+        this.trades.drop(a.pid, '相手が酔いつぶれたので、取引は取り消しになりました');
+      }
+    } else r = this.bar.put(a.pid, Date.now());
+    if (r.ok) {
+      me.dirty = true;
+      const s = this.bar.get(a.pid, Date.now());
+      if (s) a.bar = s;
+      else delete a.bar;
+      ws.serializeAttachment(a);
+      this.startLoop();
+    }
+    return r;
+  }
+
+  /**
+   * 扉を使う: 扉の近くにいて席に着いていなければ、条件（隠しエレベーター: 総資産 1 億円以上、VIP: 100 億円以上と今日の入場料）を
+   * 市場の DO で確かめ、通れれば向こう側へ位置を移す（端末が勝手に移っても、位置の確かめで戻される）
+   */
   private async useGate(ws: WebSocket, a: Attachment, id: UgGateId, pay: boolean): Promise<{ ok: boolean; reason?: string; money?: number; gate?: UgGateInfo & { code?: UgGateCode } }> {
     const g = ugGate(id);
     const me = this.members.get(a.pid);
@@ -929,7 +994,7 @@ export class UndergroundRoom extends DurableObject<Env> {
       }
       if (m.dirty) {
         m.dirty = false;
-        changed.push(view(m));
+        changed.push(this.memberView(m));
       }
     }
     if (changed.length) this.broadcast({ t: 'members', m: changed });
@@ -1253,6 +1318,12 @@ export function parseUgMsg(v: unknown): UgClientMsg | null {
       return typeof v.rid === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v.rid) && typeof v.seat === 'number' && Number.isInteger(v.seat) && v.seat >= -1 && v.seat < UG_MAP.vip.lounge.length
         ? { t: 'lounge', rid: v.rid, seat: v.seat }
         : null;
+    case 'bar': {
+      // バー（docs/BAR_PLAN.md。2026-12-24）
+      if (typeof v.rid !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(v.rid)) return null;
+      const op = parseBarOp(v.op);
+      return op ? { t: 'bar', rid: v.rid, op } : null;
+    }
     case 'intel': {
       // VIP の探偵への依頼（統合修正 v2.0 VIP-001〜003）
       if (typeof v.rid !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(v.rid)) return null;
