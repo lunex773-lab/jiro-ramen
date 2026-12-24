@@ -18,7 +18,7 @@
 - **無料枠**: 1 杯の制作で、地下のサーバーの保存 7〜9 行・D1 の書き込み 5〜12 行。画像は保存も通信もしない（作品のデータから同じ絵を描く）。順位は 2 分・展示は 10 分だけサーバーが覚えておき、見る人の数だけ D1 を読まない
 - **不正**: 代金は同じ番号では一度しか引かれない。工程の順番・数・かかった時間をサーバーが確かめる。他人の作品は変えられない。★ は自分が頼んだ作品だけ。ただし、人の手つきをまねて送るプログラムまでは完全には見分けられない
 - D1 の表: `bar_works`・`bar_best`・`bar_makers`・`bar_reviews`・`bar_royalty`（migrations/0012_bar.sql）
-- テスト: core `bar-craft.test.ts` 17 件・サーバー `bar-craft.test.ts` 12 件・端末 `craft-logic.test.ts` 12 件と `bar-works.test.ts` 7 件・E2E `craft.spec.ts` 2 件と `market.spec.ts`「地下のバー（2回目）」（iPhone の横持ち・PC）
+- テスト: core `bar-craft.test.ts` 17 件・サーバー `bar-craft.test.ts` 13 件・端末 `craft-logic.test.ts` 12 件と `bar-works.test.ts` 7 件・E2E `craft.spec.ts` 2 件と `market.spec.ts`「地下のバー（2回目）」（iPhone の横持ち・PC）
 
 ## 地下のバーで酒を飲む・酔う・倒れる（バーの 1 回目。2026-12-24）
 

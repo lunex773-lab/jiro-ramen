@@ -104,6 +104,7 @@ export async function tidyWorks(db: D1Database, maker: string, now: number): Pro
   await db.batch([
     db.prepare("DELETE FROM bar_best WHERE scope >= 'W' AND scope < ?").bind(o.week),
     db.prepare("DELETE FROM bar_best WHERE scope >= 'M' AND scope < ?").bind(o.month),
+    db.prepare('DELETE FROM bar_reviews WHERE work IN (SELECT id FROM bar_works WHERE maker = ? AND kept = 0 AND id NOT IN (SELECT work FROM bar_best WHERE maker = ?))').bind(maker, maker),
     db.prepare('DELETE FROM bar_works WHERE maker = ? AND kept = 0 AND id NOT IN (SELECT work FROM bar_best WHERE maker = ?)').bind(maker, maker),
   ]);
 }

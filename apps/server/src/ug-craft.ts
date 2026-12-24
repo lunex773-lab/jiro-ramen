@@ -192,6 +192,7 @@ export class UgCraft {
       }
       const bad = addStep(s, st, t - s.at);
       if (bad) return { ok: false, reason: bad };
+      const was = { at: s.at, mixed: s.mixed };
       s.at = t;
       // 混ぜ終わり（混ぜない作りなら注ぎ終わり）から、出すまでの長さを測る
       if (st.s === 'mix' || (st.s === 'pour' && nextStage(s.steps) !== 'mix')) s.mixed = t;
@@ -199,9 +200,10 @@ export class UgCraft {
         try {
           await this.hooks.storage.put(`craft:${pid}`, s);
         } catch (e) {
-          // 残せなかった工程は、なかったことにする（端末がもう一度送る）
+          // 残せなかった工程は、時計もふくめてなかったことにする（端末がもう一度送る）
           log('warn', 'ug_craft_step_failed', { error: String(e) });
           s.steps.pop();
+          Object.assign(s, was);
           return { ok: false, reason: 'いまの工程を残せませんでした。もう一度お願いします' };
         }
         return { ok: true };

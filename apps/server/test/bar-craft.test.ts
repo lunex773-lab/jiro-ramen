@@ -373,6 +373,7 @@ describe('作品の棚（D1）', () => {
     expect(await dropWork(db(), lo2.w.id, 'dr-a')).toBe(true);
     expect(await readWork(db(), lo2.w.id)).toBeNull();
     expect((await db().prepare('SELECT COUNT(*) AS n FROM bar_reviews WHERE work = ?').bind(lo2.w.id).first<{ n: number }>())!.n).toBe(0);
+    await rateWork(db(), hi.w.id, 'x', 4);
     expect(await dropWork(db(), hi.w.id, 'dr-a')).toBe(true);
     expect((await readInventory(db(), 'dr-a')).works.map((x) => x.w.id)).toEqual([lo.w.id]);
     expect(await readWork(db(), hi.w.id)).not.toBeNull();
@@ -380,6 +381,7 @@ describe('作品の棚（D1）', () => {
     await put('dr-a', 80, at0 + 3);
     await tidyWorks(db(), 'dr-a', at0);
     expect(await readWork(db(), hi.w.id)).toBeNull();
+    expect((await db().prepare('SELECT COUNT(*) AS n FROM bar_reviews WHERE work = ?').bind(hi.w.id).first<{ n: number }>())!.n).toBe(0);
     expect(await readWork(db(), lo.w.id)).not.toBeNull();
     // 2 つ前より古い週の順位は消える。世界の順位は残る
     await tidyWorks(db(), 'dr-a', at0 + 40 * 86_400_000);
@@ -427,6 +429,36 @@ describe('作品の棚（D1）', () => {
     expect([...paid.values()].reduce((a, b) => a + b, 0)).toBe(5 * BAR_WORK.royalty);
     // ほかの市場では受け取れない
     expect(await claimRoyalty(db(), 'ry-a', 'm2', pay)).toEqual({ yen: 0, orders: 0 });
+  });
+
+  it('工程を残せなかったら、なかったことにする。同じ工程をすぐ送り直しても受け付ける', async () => {
+    const store = new Map<string, unknown>();
+    let broken = false;
+    const c = new UgCraft({
+      money: async () => ({ ok: true, money: 1 }),
+      db: async () => db(),
+      marketId: () => 'm1',
+      storage: {
+        get: async (k) => store.get(k) as never,
+        put: async (k, v) => {
+          if (broken) throw new Error('storage is down');
+          store.set(k, structuredClone(v));
+        },
+        delete: async (k) => store.delete(k),
+      },
+    });
+    let now = at0;
+    const st = (await c.start('sv-a', 'あ', [0, 0, 0], 'k', () => now)).bar!.craft!;
+    const steps = stepsOf(perfectRecord(classic('negroni'), st.seed));
+    now += 1000;
+    expect((await c.step('sv-a', steps[0]!, () => now)).ok).toBe(true);
+    now += 14_000;
+    broken = true;
+    expect((await c.step('sv-a', steps[1]!, () => now)).reason).toContain('もう一度');
+    broken = false;
+    now += 300;
+    expect((await c.step('sv-a', steps[1]!, () => now)).ok).toBe(true);
+    expect((store.get('craft:sv-a') as { steps: CraftStep[] }).steps.map((x) => x.s)).toEqual(['mat', 'pour']);
   });
 
   it('50 作品あると始められない。同じ名前は付かない', async () => {
