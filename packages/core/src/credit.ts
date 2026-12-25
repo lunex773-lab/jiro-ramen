@@ -150,6 +150,22 @@ export function inboxOf(m: MarketState, companyId: Id): DeliveryView[] {
     .map((d) => ({ id: d.id, amount: d.amount, type: d.type, memo: d.memo, ...(d.needsFunds ? { needsFunds: true } : {}) }));
 }
 
+/**
+ * 端末が入れたと返事をしたが、まだサーバーの会社の状態に入っていない届け物（営業中の日があるとき。日の確定で入る）。
+ * サーバーの状態から始め直した端末・途中のセーブが古かった端末は、これを入れて追いつく（DayTicket.applied）
+ */
+export function movedOf(m: MarketState, c: MarketCompany): DeliveryView[] {
+  const on = new Set(c.state.appliedCredits ?? []);
+  return deliveriesOf(m)
+    .filter((d) => d.companyId === c.id && d.status === 'applied' && !on.has(d.id))
+    .map((d) => ({ id: d.id, amount: d.amount, type: d.type, memo: d.memo }));
+}
+
+/** 営業中の日がない会社に届け物が残っていれば、会社の状態に入れて片付ける（営業中の日を取り消したとき。なければ何もしない） */
+export function settleIdle(m: MarketState, c: MarketCompany, now: number): void {
+  if (!busy(c) && deliveriesOf(m).some((d) => d.companyId === c.id)) flushCredits(m, c, now);
+}
+
 /** 返している最中の契約か */
 export function creditOpen(c: CompanyCredit): boolean {
   return OPEN.includes(c.status);

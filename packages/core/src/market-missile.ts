@@ -116,7 +116,7 @@ export function launchMissile(m: MarketState, ownerId: string, area: string, now
   const bad = launchProblem(m, ownerId, area, now, weapon);
   if (bad) return { ok: false, reason: bad };
   const me = playerCompany(m, ownerId)!;
-  releaseUnstartedDay(me);
+  releaseUnstartedDay(m, me, now);
   const prefName = strikeAreaName(weapon, area);
   const prefs = strikeAreaPrefs(weapon, area);
   const wname = strikeWeaponName(weapon);

@@ -41,7 +41,7 @@ import { locationLabel, locationProblem, MARKET_SCOPE_LABEL, MARKET_SCOPES } fro
 import { bankCover, bankExit, bankMirror, bankOf, refreshBankMirrors, type BankLog, type BankState } from './bank';
 import { dropJournal, opsSince, type ServerOp } from './company-money';
 import { flushStoreMoves, type StoreMoveJob } from './underground/selection-market';
-import { ackDeliveries, creditOp, creditsFor, exitCredits, flushCredits, inboxOf, settleCredits, type CompanyCredit, type CreditDelivery, type CreditOp, type CreditResult, type DeliveryView, type PendingCredit } from './credit';
+import { ackDeliveries, creditOp, creditsFor, exitCredits, flushCredits, inboxOf, movedOf, settleCredits, settleIdle, type CompanyCredit, type CreditDelivery, type CreditOp, type CreditResult, type DeliveryView, type PendingCredit } from './credit';
 
 export const MARKET_SCHEMA = 2;
 
@@ -173,6 +173,8 @@ export interface CheckpointMeta {
   length: number;
   /** 前の版の保存の形（v1）で中身を置いた場所（0 か 1）。今の形では使わない（場所は 1 つ。古い市場を読むときだけ見る） */
   slot?: number;
+  /** 中身のお金のうち、その日に届けたお金を除いた額（bank/ops.ts の checkpointOwn。店を開いていない端末の手元のお金を知るため。前の版のセーブにはない） */
+  own?: number;
 }
 
 /** 途中のセーブを受け取れない理由 */
@@ -869,6 +871,8 @@ export interface DayTicket {
   alerts?: StrikeAlert[];
   /** その日に来る緑色の魔人の工作（端末が営業中の決まった時刻に魔人を出す） */
   sabotage?: SabotageOrder[];
+  /** この日のうちに端末が入れたと返事をしたお金（JIRO BANK の預け入れ・引き出し、貸し借りなど）。開き直した端末はこれを入れて追いつく（もう入っていれば何もしない） */
+  applied?: DeliveryView[];
 }
 
 export type StartDayCode = 'not_member' | 'inactive' | 'syncing' | 'sync_pending' | 'stale' | 'underground';
@@ -920,12 +924,13 @@ export function startDay(
   const c = playerCompany(m, ownerId);
   if (!c) return { ok: false, code: 'not_member', reason: 'この市場に参加していません' };
   if (c.status !== 'active') return { ok: false, code: 'inactive', reason: c.status === 'bankrupt' ? '破産しています' : '営業していません' };
-  if (c.openDay) return { ok: true, ticket: ticketOf(c, c.openDay, true) };
+  if (c.openDay) return { ok: true, ticket: ticketOf(m, c, c.openDay, true) };
   if (syncPending(m, now)) {
     return m.sync && m.sync.status !== 'done' && m.sync.status !== 'closing'
       ? { ok: false, code: 'syncing', reason: '0時の計算中です。終わるまでお待ちください' }
       : { ok: false, code: 'sync_pending', reason: '0時を過ぎたので、計算が済むまで新しい日は始められません' };
   }
+  settleIdle(m, c, now);
   if (baseVersion !== c.progress.stateVersion) return { ok: false, code: 'stale', reason: '会社の状態が新しくなっています。読み直してください' };
   // 地下にいる間は次の日を始められない（地下の計画 2026-12-01。地下で動かすお金と営業中の状態が食い違わないように）
   if (c.underground && c.underground.until > now) return { ok: false, code: 'underground', reason: '地下にいる間は次の日を始められません（エレベーターで地上に戻ってください。地下の台の勝負の途中で立ったときは、その勝負が終わるまで（麻雀は終局まで）待ってください）' };
@@ -944,11 +949,12 @@ export function startDay(
     m.pendingPeriods.push(periodId);
     m.pendingPeriods.sort();
   }
-  return { ok: true, ticket: ticketOf(c, c.openDay, false) };
+  return { ok: true, ticket: ticketOf(m, c, c.openDay, false) };
 }
 
-function ticketOf(c: MarketCompany, o: OpenDay, resumed: boolean): DayTicket {
-  return { token: o.token, companyId: c.id, gameDate: o.gameDate, periodId: o.periodId, startedAt: o.startedAt, baseVersion: o.baseVersion, demand: { ...o.demand }, resumed, strike: o.strike ?? null, alerts: o.alerts ?? [], ...(o.sabotage && o.sabotage.length > 0 ? { sabotage: o.sabotage.map((x) => ({ ...x })) } : {}) };
+function ticketOf(m: MarketState, c: MarketCompany, o: OpenDay, resumed: boolean): DayTicket {
+  const applied = movedOf(m, c);
+  return { token: o.token, companyId: c.id, gameDate: o.gameDate, periodId: o.periodId, startedAt: o.startedAt, baseVersion: o.baseVersion, demand: { ...o.demand }, resumed, strike: o.strike ?? null, alerts: o.alerts ?? [], ...(o.sabotage && o.sabotage.length > 0 ? { sabotage: o.sabotage.map((x) => ({ ...x })) } : {}), ...(applied.length > 0 ? { applied } : {}) };
 }
 
 /** 端末の状態を、サーバーに置く形に整える（爆発事故の控えは端末で作り直すので置かない） */
@@ -2008,6 +2014,8 @@ export interface MarketView {
     checkpoint?: CheckpointMeta | null;
     /** 秘匿中の自分の店（店の id → 終わる時刻。統合修正 v2.0 VIP-003。なければない） */
     hides?: Record<Id, number>;
+    /** 営業中の日に動いて、まだ state のお金に入っていない額（JIRO BANK の預け入れは負・引き出しは正。0 ならない）。今の現金 = state.money ＋ これ */
+    moved?: number;
   } | null;
   /** 設定の変更の記録（新しい順） */
   settingsLog?: SettingsChange[];
@@ -2091,6 +2099,7 @@ export function marketView(m: MarketState, ownerId: string | null, now?: number)
           credits: creditsFor(m, me.id),
           checkpoint: validCheckpoint(me),
           ...((h) => (Object.keys(h).length > 0 ? { hides: h } : {}))(hideEnds(m, me.id, t)),
+          ...((x) => (x !== 0 ? { moved: x } : {}))(movedOf(m, me).reduce((a, d) => a + d.amount, 0)),
         }
       : null,
     settingsLog: (m.settingsLog ?? []).slice().reverse(),

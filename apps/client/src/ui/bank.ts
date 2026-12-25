@@ -10,7 +10,8 @@ import { profitChart, rateChart } from './bank-charts';
 import { h, replace, toast } from './dom';
 import { bankEmblem, bankIcon } from './bank-icons';
 
-export type BankViewMsg = BankView & { busy?: boolean };
+/** busy = 端末で営業中の日がある、hand = そのときの、店を開いていない端末の手元のお金（分からなければ null） */
+export type BankViewMsg = BankView & { busy?: boolean; hand?: number | null };
 export interface BankReply {
   ok: boolean;
   text?: string;
@@ -42,6 +43,8 @@ export interface BankPanelOptions {
     /** 届け物・差分を手元の状態に入れて、返事をし終えるまで待つ */
     settle(r: BankReply, since: number): Promise<void>;
   };
+  /** 店の外（市場の画面）でお金を動かしたあとに呼ぶ */
+  onMoved?(): void;
 }
 
 const HOUR = 3_600_000;
@@ -336,6 +339,7 @@ export class BankPanel {
       });
       this.unsent = null;
       if (shop) await shop.settle(r, since);
+      else if (r.ok) this.o.onMoved?.();
       if (!r.ok) {
         toast(this.o.root, r.reason ?? 'できませんでした', 'warn', 4800);
         if (r.view && this.active) this.setView(r.view);
@@ -466,7 +470,8 @@ export class BankPanel {
             h('button', { class: 'jb-btn gold', type: 'button', 'data-jb-open': '', onclick: () => void this.op({ k: 'open' }) }, '利用を始める'),
           )
         : null,
-      v.busy && !this.o.shop
+      // 前の版の途中のセーブが残っているときだけ: 手元のお金が分からないので、店を開くまで動かせない
+      v.busy && v.hand == null && !this.o.shop
         ? h('p', { class: 'jb-note' }, '端末で営業中の日があります。預け入れ・引き出しのお金は、端末で営業を続けたときに動きます。')
         : null,
       h(
@@ -680,7 +685,8 @@ export class BankPanel {
       const v = this.view!;
       if (kind !== 'deposit') return v.me?.bal ?? 0;
       const dev = this.o.shop?.money() ?? null;
-      return Math.max(0, dev === null ? v.cash : Math.min(v.cash, Math.floor(dev)));
+      if (dev === null) return Math.max(0, Math.min(v.cash, v.hand ?? v.cash));
+      return Math.max(0, Math.min(v.cash, Math.floor(dev)));
     };
     let to: string | null = kind === 'transfer' && v0.to.length === 1 ? v0.to[0]!.id : null;
     // 「5 億 2000 万」のように打てる: 万・億を押すまでの数字（cur）と、押し終わった分（acc）

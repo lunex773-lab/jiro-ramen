@@ -153,13 +153,48 @@ describe('JIRO BANK: 市場のサーバー', () => {
     const version = await inRoom(k, (room) => playerCompany(room.market, k.a.playerId)!.progress.stateVersion);
     const st = await callJson(`/api/v1/market/${k.marketId}/day/start`, { token: k.a.token, body: { token: 'tok-12345678', baseVersion: version } });
     expect(st.status, JSON.stringify(st.body)).toBe(200);
-    const d = await act(k, k.a, { k: 'deposit', amount: M }, { device: 5 * M });
+    const d = await act(k, k.a, { k: 'deposit', amount: M }, { since: version, device: 5 * M });
     expect([d.ok, d.pending, d.view!.me!.bal, d.inbox!.map((x) => x.amount)]).toEqual([true, true, 5 * M, [-M]]);
-    const w = await act(k, k.a, { k: 'withdraw', amount: 2 * M });
+    const w = await act(k, k.a, { k: 'withdraw', amount: 2 * M }, { since: version, device: 5 * M });
     expect([w.view!.me!.bal, w.inbox!.map((x) => x.amount)]).toEqual([3 * M, [-M, 2 * M]]);
     const ack = await callJson(`/api/v1/market/${k.marketId}/credit/ack`, { token: k.a.token, body: { acks: w.inbox!.map((x) => ({ id: x.id, applied: true })) } });
     expect(ack.status).toBe(200);
     expect((await view(k, k.a)).me!.bal).toBe(4 * M);
+  });
+
+  it('預けたあと、途中のセーブがないまま開き直した端末には、もう動いたお金を渡す。次の日の条件をもらってある間に引き出したお金は地下に入ると会社のお金に入り、保存される', async () => {
+    const k = await newMarket('開き直し');
+    await setMoney(k, k.a, 10 * M);
+    expect((await act(k, k.a, { k: 'open' })).ok).toBe(true);
+    const path = `/api/v1/market/${k.marketId}`;
+    type Mine = { mine: { moved?: number; state: { money: number }; progress: { stateVersion: number } } };
+    const look = async () => (await callJson<Mine>(path, { token: k.a.token })).body.mine;
+    const start = async () => (await callJson<{ ticket: { resumed: boolean; applied?: { id: string; amount: number; type: string }[] } }>(`${path}/day/start`, { token: k.a.token, body: { token: rid('d'), baseVersion: (await look()).progress.stateVersion } })).body.ticket;
+    const ack = async (r: Answer) => callJson(`${path}/credit/ack`, { token: k.a.token, body: { acks: r.inbox!.map((x) => ({ id: x.id, applied: true })) } });
+    expect((await start()).applied).toBeUndefined();
+    await ack(await act(k, k.a, { k: 'deposit', amount: 4 * M }, { device: 10 * M }));
+    // 開き直した端末: 会社の状態はまだ前のお金なので、動いたお金を条件と一緒に受け取る
+    const again = await start();
+    expect(again.resumed).toBe(true);
+    expect(again.applied!.map((x) => [x.type, x.amount])).toEqual([['bankDeposit', -4 * M]]);
+    const mine = await look();
+    expect([mine.state.money, mine.moved]).toEqual([10 * M, -4 * M]);
+    // 店を開いていない端末（市場の画面。since も手元のお金も付かない）から: 端末の返事を待たず、その場で残高に入る
+    const away = await act(k, k.a, { k: 'deposit', amount: M });
+    expect([away.ok, away.pending, away.text, away.view!.me!.bal, away.inbox]).toEqual([true, undefined, '¥1,000,000 を預け入れました', 5 * M, []]);
+    expect((await act(k, k.a, { k: 'withdraw', amount: M })).view!.me!.bal).toBe(4 * M);
+    // 1,000 万 − 400 万 ＋ 100 万 = 700 万円を持って地下へ
+    await ack(await act(k, k.a, { k: 'withdraw', amount: M }, { device: 6 * M }));
+    const ug = await callJson<{ money: number }>(`${path}/underground/enter`, { token: k.a.token, body: { money: 7 * M } });
+    expect(ug.status, JSON.stringify(ug.body)).toBe(200);
+    expect(ug.body.money).toBe(7 * M);
+    // 保存から戻っても、会社のお金に入ったまま
+    await inRoom(k, (room) => {
+      room.load();
+      const c = playerCompany(room.market, k.a.playerId)!;
+      expect([c.state.money, c.underground?.offset ?? 0, room.market.bank!.accounts[c.id]!.bal]).toEqual([7 * M, 0, 3 * M]);
+      expect((room.market.creditDeliveries ?? []).length).toBe(0);
+    });
   });
 
   it('カジノの決済: 同じまとまりを何度受け取っても一度だけ数え、保存から戻っても続く。形の違うものは 400。外からは送れない', async () => {

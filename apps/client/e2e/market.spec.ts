@@ -26,6 +26,7 @@ import {
   drink,
   type DrunkState,
   ugNearBar,
+  checkpointOwn,
   checkpointProblem,
   checksum,
   commitDay,
@@ -226,6 +227,7 @@ import {
   type BigWin,
   ugEnter,
   validCheckpoint,
+  awayMoney,
   bankIngest,
   bankOf,
   bankOp,
@@ -500,7 +502,7 @@ function mockMarket(page: Page) {
           const st = JSON.parse(b.stateText) as GameState;
           const bad = checkpointProblem(c ?? null, b, st);
           if (bad || !c) return send({ error: bad?.code ?? 'not_member', message: bad?.reason ?? '' }, 409);
-          c.checkpoint = { rev: b.rev, baseVersion: b.baseVersion, token: b.token, savedAt: now(), day: st.day, phase: st.phase, sum: b.sum, length: b.stateText.length, slot: 0 };
+          c.checkpoint = { rev: b.rev, baseVersion: b.baseVersion, token: b.token, savedAt: now(), day: st.day, phase: st.phase, sum: b.sum, length: b.stateText.length, slot: 0, own: checkpointOwn(market!, c, st) };
           cpTexts.set(c.id, b.stateText);
           checkpoints.push(b.rev);
           return send({ ok: true, rev: b.rev, savedAt: now() });
@@ -535,7 +537,7 @@ function mockMarket(page: Page) {
         if (p === '/api/v1/market/mk1/bank') {
           const t = now();
           const c = playerCompany(market!, 'u1');
-          const view = () => ({ ...bankView(market!, c?.id ?? null, t), ...(c?.openDay ? { busy: true } : {}) });
+          const view = () => ({ ...bankView(market!, c?.id ?? null, t), ...(c?.openDay ? { busy: true, hand: awayMoney(market!, c) } : {}) });
           if (req.method() === 'GET') {
             const ws = url.searchParams.get('ws') === '1';
             bankGets.push(ws ? 'ws' : '');
@@ -545,7 +547,7 @@ function mockMarket(page: Page) {
           const op = parseBankOp(b.op);
           if (!op || typeof b.rid !== 'string') return send({ error: 'bad_request', message: '形式が不正です' }, 400);
           const was = market!.bank?.bp;
-          const r = cids.has(`bnk:${b.rid}`) ? ({ ok: true, text: '受け付け済みです' } as const) : bankOp(market!, c!, op, t, b.device);
+          const r = cids.has(`bnk:${b.rid}`) ? ({ ok: true, text: '受け付け済みです' } as const) : bankOp(market!, c!, op, t, b.device, b.since === undefined && b.device === undefined);
           if (r.ok && !cids.has(`bnk:${b.rid}`)) {
             cids.add(`bnk:${b.rid}`);
             bankOps.push({ ...op, ...(b.device !== undefined ? { device: b.device } : {}) });
@@ -1358,6 +1360,58 @@ test('JIRO BANK: 店の左隣の建物に入ると銀行の画面が開き、営
   expect(mock.bankOps.at(-1)).toMatchObject({ k: 'withdraw', amount: 30_000, auto: true });
   expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.host.state.arrears.length)).toBe(0);
   expect(await device()).toBeLessThan(20_000);
+});
+
+test('JIRO BANK: 預けたあと、途中のセーブが届かないままアプリを開き直しても、手持ちのお金は減ったまま（オーナーの報告 2026-12-25）', async ({ page }) => {
+  test.setTimeout(60_000);
+  const mock = mockMarket(page);
+  await mock.install();
+  const screen = await openMarket(page, '開き直し亭');
+  mock.casino(1_500_000_000);
+  // 途中のセーブが届かない（預けた直後にアプリを閉じた）
+  await page.route('**/api/v1/market/mk1/checkpoint', (r) => r.abort('internetdisconnected'));
+  type App = { host: { state: GameState }; debugFace(id: string): boolean };
+  const yen = (n: number) => `¥${n.toLocaleString('ja-JP')}`;
+  const start = playerCompany(mock.market!, 'u1')!.state.money;
+  await screen.locator('[data-market-play]').click();
+  const hud = page.locator('.hud-top .money');
+  await expect(hud).toHaveText(yen(start));
+  await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.debugFace('bank'));
+  await page.locator('.act[aria-label^="JIRO BANK に入る"]').click();
+  const bank = page.locator('[data-bank-screen]');
+  await bank.locator('[data-jb-open]').click();
+  await bank.locator('[data-jb-act="deposit"]').click();
+  const sheet = page.locator('[data-jb-sheet]');
+  for (const k of ['2', '0', '万']) await sheet.locator(`[data-jb-key="${k}"]`).click();
+  await sheet.locator('[data-jb-ok]').click();
+  await expect(bank.locator('[data-jb-balance]')).toHaveText('200,000');
+  await bank.locator('[data-bank-close]').click();
+  // 店の画面の所持金がすぐ減る
+  await expect(hud).toHaveText(yen(start - 200_000));
+  // アプリを開き直す: 市場の画面の現金も、店の画面の所持金も減ったまま。預けられるお金も同じ
+  await page.reload();
+  const ok = page.getByRole('button', { name: 'わかった' });
+  if (await ok.isVisible()) await ok.click();
+  await page.getByRole('button', { name: /オンライン市場/ }).click();
+  await page.locator('.market-lobby').getByRole('button', { name: '開く', exact: true }).click();
+  const again = page.locator('.screen.market');
+  await again.locator('[data-market-tab="mine"]').click();
+  await expect(again.locator('.market-mine .kpi').filter({ hasText: '現金' })).toContainText(yen(start - 200_000));
+  // 店に入らず、市場の画面の「JIRO BANK」から預ける: 営業中の日が残っていても、残高も現金もその場で変わる
+  await again.locator('[data-market-tab="bank"]').click();
+  const tab = again.locator('[data-bank]');
+  await expect(tab.locator('[data-jb-balance]')).toHaveText('200,000');
+  await tab.locator('[data-jb-act="deposit"]').click();
+  for (const k of ['5', '万']) await sheet.locator(`[data-jb-key="${k}"]`).click();
+  await sheet.locator('[data-jb-ok]').click();
+  await expect(page.locator('.toast').filter({ hasText: '¥50,000 を預け入れました' })).toBeVisible();
+  await expect(tab.locator('[data-jb-balance]')).toHaveText('250,000');
+  await again.locator('[data-market-tab="mine"]').click();
+  await expect(again.locator('.market-mine .kpi').filter({ hasText: '現金' })).toContainText(yen(start - 250_000));
+  // 店に入る: 手持ちは、両方の預け入れを引いた額
+  await again.locator('[data-market-play]').click();
+  await expect(hud).toHaveText(yen(start - 250_000));
+  expect(await page.evaluate(() => (window as unknown as { __jiro: App }).__jiro.host.state.bank?.dep ?? 0)).toBe(250_000);
 });
 
 test('共通市場: ミサイルの知らせ（地下の計画 2026-12-01・統合修正 v2.0）: 「☢ 核」欄はなく、誰かが撃つと市場の画面の上に兵器・撃った会社・地域・日時が出る。ほかの会社の出店場所は出さない', async ({ page }) => {

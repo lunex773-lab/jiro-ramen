@@ -29,6 +29,7 @@ import { ensureEvents, evRand, finishEvent, noteDraw, noteFire, restoreEvent, ta
 import { dropHand } from './interact';
 import { eventSayTime, sayEvent } from './customers';
 import { emit, notify, type SimCtx } from './notices';
+import { cash } from './economy';
 
 const X = BALANCE.events.explosion;
 
@@ -333,11 +334,20 @@ export function resetAccident(s: GameState, actorId: Id, accidentId: unknown, ct
   };
   const kept = { rng: ev.rng, stats: ev.stats, resets: ev.resets + 1, log: ev.log, chaosRng: ev.chaos?.rng };
   if (acc.eventId) restoreEvent(s, acc.eventId, s.day, s.t);
+  // サーバーが会社へ届けたお金（JIRO BANK の預け入れ・引き出し、企業間の貸し借りなど）は、もう相手に渡っているので戻さない（下で入れ直す）
+  const snapCredits = new Set(snap.state.appliedCredits ?? []);
+  const later = new Set((s.appliedCredits ?? []).filter((id) => !snapCredits.has(id)));
+  const moved = s.transactions.filter((t) => t.key && later.has(t.key)).map((t) => ({ ...t }));
   const restored = clone(snap.state) as Partial<GameState>;
   for (const k of Object.keys(s) as (keyof GameState)[]) {
     if (!(k in restored) && !(k in keep)) delete (s as unknown as Record<string, unknown>)[k];
   }
   Object.assign(s, restored, keep);
+  for (const t of moved) {
+    cash(s, t.type, t.amount, t.memo, t.key!, true);
+    if (t.type === 'bankDeposit' || t.type === 'bankWithdraw') s.bank = { dep: Math.max(0, (s.bank?.dep ?? 0) - t.amount), x: s.bank?.x ?? 0 };
+    s.appliedCredits = [...(s.appliedCredits ?? []), t.key!].slice(-100);
+  }
   const nev = ensureEvents(s);
   nev.rng = kept.rng;
   nev.stats = kept.stats;

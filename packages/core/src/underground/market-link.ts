@@ -6,7 +6,7 @@
 
 import type { MarketCompany, MarketState, UgJackpotNews } from '../market';
 import { playerCompany, syncPending } from '../market';
-import { chargeCompany, payInCompany } from '../credit';
+import { chargeCompany, movedOf, payInCompany, settleIdle } from '../credit';
 import { commitServerOp, serverCash, serverTxn } from '../company-money';
 import { UG_LEASE_MS } from './protocol';
 import { armorySummary, type ArmorySummary } from './blackmarket';
@@ -26,8 +26,10 @@ export function ugEnter(m: MarketState, ownerId: string, now: number, deviceMone
   if (c.status !== 'active') return { ok: false, reason: c.status === 'bankrupt' ? '破産した会社は地下に入れません' : '営業していない会社は地下に入れません' };
   if (syncPending(m, now)) return { ok: false, reason: '0時の計算中です。終わってからもう一度お試しください' };
   // 次の日をもう始めている: エレベーターは「電源が入っていない」（オーナーの指示 2026-12-02）
-  if (!releaseUnstartedDay(c)) return { ok: false, reason: '電源が入っていない' };
-  const offset = typeof deviceMoney === 'number' && Number.isFinite(deviceMoney) && Math.abs(deviceMoney) < 1e13 ? Math.round(deviceMoney) - c.state.money : 0;
+  // 端末がもう入れたお金（JIRO BANK の預け入れ・引き出しなど）は、入ったときの差に数えない（このあとサーバーの状態にも入れる）
+  const known = c.state.money + movedOf(m, c).reduce((a, d) => a + d.amount, 0);
+  if (!releaseUnstartedDay(m, c, now)) return { ok: false, reason: '電源が入っていない' };
+  const offset = typeof deviceMoney === 'number' && Number.isFinite(deviceMoney) && Math.abs(deviceMoney) < 1e13 ? Math.round(deviceMoney) - known : 0;
   c.underground = { until: now + UG_LEASE_MS, ...(offset !== 0 ? { offset } : {}), ...(digests ? { changed: changedStores(c.state, digests) } : {}) };
   // 始めていない日を取り消したので、待っていた店の移動（SELECTION POKER）があれば進める
   flushStoreMoves(m);
@@ -88,13 +90,18 @@ export function openDayStarted(c: MarketCompany): boolean {
 
 /**
  * その日をまだ始めていない（openDayStarted が false）なら、もらってある次の日の条件を取り消す（次の日を始めるとき、もう一度もらう）。
+ * その間に端末へ届けたお金は会社の状態に入れる（入れないと、引き出したお金が地下で使えず、預けたお金がサーバーでは残って見える）。
  * 営業中の日がない・取り消したなら true、始めている日があるなら false。サーバーが会社の状態を動かす前（地下に入る・ミサイルを撃つ）に呼ぶ
  */
-export function releaseUnstartedDay(c: MarketCompany): boolean {
-  if (!c.openDay) return true;
+export function releaseUnstartedDay(m: MarketState, c: MarketCompany, now: number): boolean {
+  if (!c.openDay) {
+    settleIdle(m, c, now);
+    return true;
+  }
   if (openDayStarted(c)) return false;
   c.openDay = null;
   c.progress.synchronizationStatus = 'idle';
+  settleIdle(m, c, now);
   return true;
 }
 

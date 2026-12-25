@@ -194,6 +194,12 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
   for (const id of prevStores) if (!nextStores.has(id) && !closedNow.has(id)) reject.push(`店舗 ${id} がなくなっている`);
   // 取引とお金
   const prevTx = new Set(prev.transactions.map((t) => t.id));
+  // 端末が届け物として入れた取引と、同じお金をサーバーが入れた取引（id は違うが、鍵・種類・額が同じ）は 1 つのお金
+  const prevKey = new Map(prev.transactions.filter((t) => t.key).map((t) => [t.key, t]));
+  const known = (t: Txn) => {
+    const p = t.key ? prevKey.get(t.key) : undefined;
+    return !!p && p.type === t.type && p.amount === t.amount;
+  };
   const txIds = new Set<string>();
   const newTx: Txn[] = [];
   for (const t of next.transactions) {
@@ -202,7 +208,7 @@ export function verifyCommit(prev: GameState, next: GameState, ticket: VerifyTic
       break;
     }
     txIds.add(t.id);
-    if (!prevTx.has(t.id)) newTx.push(t);
+    if (!prevTx.has(t.id) && !known(t)) newTx.push(t);
   }
   for (const t of newTx) {
     if (!Number.isInteger(t.amount) || !Number.isFinite(t.amount)) reject.push('取引の金額が整数でない');

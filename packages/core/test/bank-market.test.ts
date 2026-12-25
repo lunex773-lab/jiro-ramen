@@ -5,29 +5,41 @@ import {
   applyServerOp,
   auditBank,
   autoPlayDay,
+  awayMoney,
   bankAdvance,
   bankExit,
   bankIngest,
   bankOf,
   bankOp,
   bankView,
+  checkpointOwn,
   commitDay,
   createMarket,
   depositable,
   enterpriseValue,
   exportCompany,
+  ensureEvents,
   finishSync,
+  hasPrepSnapshot,
   joinMarket,
   jstMidnight,
+  makeCtx,
   marketCreditAck,
   marketCreditInbox,
+  marketView,
   opsSince,
   parseBankOp,
   playerCompany,
   rankValue,
+  resetAccident,
   retireCompany,
   runSync,
   startDay,
+  startNextDay,
+  ugEnter,
+  ugLeave,
+  ugMoney,
+  ugSpendable,
   type BankOp,
   type GameState,
   type MarketCompany,
@@ -219,6 +231,186 @@ describe('口座・預金・引き出し', () => {
     good(you, { k: 'withdraw', amount: null }, T0 + 3);
     expect(you.state.money).toBe(y0 + 10_000_000);
     audit();
+  });
+});
+
+describe('端末の外で動いたお金の食い違い（オーナーの報告 2026-12-25「預けても手持ちのお金が変わらない」）', () => {
+  /** アプリを開き直す: 途中のセーブがなければ、サーバーの会社の状態から始める */
+  const reopen = (c: MarketCompany, now = T0 + 5_000) => {
+    const { ticket, dev } = begin(c, now);
+    applyDeliveries(dev, ticket.applied ?? []);
+    return { ticket, dev };
+  };
+  /** 地下から戻った端末: 差分を受け取って入れる */
+  const catchUp = (c: MarketCompany, dev: GameState, since: number) => {
+    for (const op of opsSince(m, c, since)!) applyServerOp(dev, op);
+  };
+
+  it('預けたあと、途中のセーブがないままアプリを閉じて開き直しても、手持ちのお金は減ったまま', () => {
+    good(me, { k: 'open' });
+    const a = begin(me);
+    good(me, { k: 'deposit', amount: 4_000_000 }, T0, a.dev.money);
+    deviceSync(me, a.dev);
+    expect(a.dev.money).toBe(6_000_000);
+    // 市場の画面の「現金」にも入る
+    expect(me.state.money + (marketView(m, 'u1', T0 + 1_000).mine!.moved ?? 0)).toBe(6_000_000);
+    const b = reopen(me);
+    expect(b.ticket.resumed).toBe(true);
+    expect(b.dev.money).toBe(6_000_000);
+    expect(b.dev.bank?.dep).toBe(4_000_000);
+    // 同じ条件をもう一度入れても、二重には引かない
+    applyDeliveries(b.dev, b.ticket.applied ?? []);
+    expect(b.dev.money).toBe(6_000_000);
+    // 引き出しも同じ
+    good(me, { k: 'withdraw', amount: 1_000_000 }, T0 + 6_000);
+    deviceSync(me, b.dev, T0 + 6_500);
+    const c = reopen(me, T0 + 7_000);
+    expect(c.dev.money).toBe(7_000_000);
+    // 日の確定: そのまま受け取られ、お金は合う
+    autoPlayDay(c.dev, c.ticket.gameDate, c.ticket.demand, { allowLoan: false });
+    const r = commitDay(m, 'u1', T0 + 60_000, c.ticket.token, c.dev);
+    expect(r).toMatchObject({ ok: true });
+    expect(me.state.money).toBe(c.dev.money);
+    expect(bal(me)).toBe(3_000_000);
+    expect(marketView(m, 'u1', T0 + 61_000).mine!.moved ?? 0).toBe(0);
+    audit();
+  });
+
+  it('次の日の条件をもらってある間に引き出したお金は、地下で使える。預けたお金は使えない', () => {
+    good(me, { k: 'open' });
+    good(me, { k: 'deposit', amount: 6_000_000 });
+    const since = me.progress.stateVersion;
+    const a = begin(me);
+    expect(a.dev.money).toBe(4_000_000);
+    good(me, { k: 'withdraw', amount: 5_000_000 });
+    deviceSync(me, a.dev);
+    good(me, { k: 'deposit', amount: 2_000_000 }, T0 + 600, a.dev.money);
+    deviceSync(me, a.dev, T0 + 700);
+    expect(a.dev.money).toBe(7_000_000);
+    const r = ugEnter(m, 'u1', T0 + 1_000, a.dev.money);
+    expect(r).toMatchObject({ ok: true, money: 7_000_000 });
+    expect(ugMoney(me)).toBe(7_000_000);
+    expect(ugSpendable(me)).toBe(7_000_000);
+    ugLeave(m, me.id);
+    // 地上に戻る: 差分に同じお金が入っていても、二重には入れない。二度は預けられない
+    catchUp(me, a.dev, since);
+    expect(a.dev.money).toBe(7_000_000);
+    expect(depositable(m, me)).toBe(7_000_000);
+    expect(act(me, { k: 'deposit', amount: 7_000_001 }, T0 + 1_500)).toMatchObject({ ok: false });
+    // 次の日の確定で、端末の取引とサーバーの取引（同じ鍵）を別のお金と数えない
+    const t = startDay(m, 'u1', T0 + 2_000, `t${++tok}`, me.progress.stateVersion);
+    if (!t.ok) throw new Error(t.reason);
+    autoPlayDay(a.dev, t.ticket.gameDate, t.ticket.demand, { allowLoan: false });
+    const d = commitDay(m, 'u1', T0 + 60_000, t.ticket.token, a.dev);
+    expect(d.reject ?? []).toEqual([]);
+    expect(d.ok).toBe(true);
+    expect(me.state.money).toBe(a.dev.money);
+    expect(bal(me)).toBe(3_000_000);
+    audit();
+  });
+
+  it('端末がまだ受け取っていない引き出しがあるまま地下に入っても、二重にならず、あとで届く', () => {
+    good(me, { k: 'open' });
+    good(me, { k: 'deposit', amount: 6_000_000 });
+    const since = me.progress.stateVersion;
+    const a = begin(me);
+    good(me, { k: 'withdraw', amount: 1_000_000 });
+    // 端末は受け取っていない（手元は 400 万円のまま）
+    expect(ugEnter(m, 'u1', T0 + 1_000, a.dev.money)).toMatchObject({ ok: true, money: 5_000_000 });
+    expect(ugSpendable(me)).toBe(5_000_000);
+    ugLeave(m, me.id);
+    catchUp(me, a.dev, since);
+    expect(a.dev.money).toBe(5_000_000);
+    expect(me.state.money).toBe(5_000_000);
+    expect(bal(me)).toBe(5_000_000);
+  });
+
+  it('店を開いていない端末（市場の画面）から: 営業中の日が残っていても、その場で残高に入り、次に店を開いた端末の手元から引かれている', () => {
+    good(me, { k: 'open' });
+    begin(me);
+    expect(awayMoney(m, me)).toBe(10_000_000);
+    expect(bankOp(m, me, { k: 'deposit', amount: 4_000_000 }, T0, undefined, true)).toEqual({ ok: true, text: '¥4,000,000 を預け入れました', amount: 4_000_000 });
+    expect([bal(me), awayMoney(m, me), depositable(m, me), marketView(m, 'u1', T0).mine!.moved]).toEqual([4_000_000, 6_000_000, 6_000_000, -4_000_000]);
+    expect(bankOp(m, me, { k: 'deposit', amount: 6_000_001 }, T0, undefined, true).ok).toBe(false);
+    expect(bankOp(m, me, { k: 'withdraw', amount: 1_000_000 }, T0, undefined, true)).toMatchObject({ ok: true, amount: 1_000_000 });
+    expect(marketCreditInbox(m, 'u1')).toEqual([]);
+    const a = reopen(me);
+    expect([a.dev.money, a.dev.bank?.dep, bal(me)]).toEqual([7_000_000, 3_000_000, 3_000_000]);
+    autoPlayDay(a.dev, a.ticket.gameDate, a.ticket.demand, { allowLoan: false });
+    expect(commitDay(m, 'u1', T0 + 60_000, a.ticket.token, a.dev)).toMatchObject({ ok: true });
+    expect(me.state.money).toBe(a.dev.money);
+    audit();
+  });
+
+  it('店を開いていない端末から: 途中のセーブで使ったお金までは預けられない。セーブに入っている・いない届け物を二重に数えない。前の版のセーブなら店を開くまで待つ', () => {
+    good(me, { k: 'open' });
+    const a = begin(me);
+    good(me, { k: 'deposit', amount: 1_000_000 }, T0, a.dev.money);
+    deviceSync(me, a.dev);
+    // 店で 700 万円使って、途中のセーブをして閉じた（手元 200 万円）
+    a.dev.money -= 7_000_000;
+    const meta = { rev: 1, baseVersion: me.progress.stateVersion, token: a.ticket.token, savedAt: T0, day: a.dev.day, phase: a.dev.phase, sum: '', length: 0 };
+    me.checkpoint = { ...meta, own: checkpointOwn(m, me, a.dev) };
+    expect(awayMoney(m, me)).toBe(2_000_000);
+    expect(bankOp(m, me, { k: 'deposit', amount: 2_000_001 }, T0, undefined, true)).toMatchObject({ ok: false });
+    expect(bankOp(m, me, { k: 'deposit', amount: 500_000 }, T0, undefined, true).ok).toBe(true);
+    expect([awayMoney(m, me), bal(me)]).toEqual([1_500_000, 1_500_000]);
+    // 途中のセーブから続ける: セーブに入っている 100 万円は二度引かず、入っていない 50 万円だけ引く
+    const t = startDay(m, 'u1', T0 + 1_000, 'x', me.progress.stateVersion);
+    if (!t.ok) throw new Error(t.reason);
+    applyDeliveries(a.dev, t.ticket.applied ?? []);
+    expect(a.dev.money).toBe(1_500_000);
+    // 前の版のセーブ（手元のお金が分からない）: 今までどおり、店を開いたときに動く
+    me.checkpoint = meta;
+    expect(awayMoney(m, me)).toBeNull();
+    expect(bankOp(m, me, { k: 'deposit', amount: 500_000 }, T0, undefined, true)).toMatchObject({ ok: true, pending: true });
+    expect(bal(me)).toBe(1_500_000);
+    // 新しいセーブが届いたあとの操作で、待っていた分も一緒に動く
+    me.checkpoint = { ...meta, own: checkpointOwn(m, me, a.dev) };
+    expect(bankOp(m, me, { k: 'deposit', amount: 300_000 }, T0, undefined, true)).toMatchObject({ ok: true, amount: 300_000 });
+    expect([bal(me), awayMoney(m, me), marketCreditInbox(m, 'u1').length]).toEqual([2_300_000, 700_000, 0]);
+    audit();
+  });
+
+  it('爆発事故のリセットで仕込みの前に戻しても、その日に預けた・引き出したお金は戻らない', () => {
+    good(me, { k: 'open' });
+    const a = begin(me);
+    const s = a.dev;
+    startNextDay(s, makeCtx());
+    expect(hasPrepSnapshot(s)).toBe(true);
+    const start = s.money;
+    good(me, { k: 'deposit', amount: 4_000_000 }, T0, s.money);
+    deviceSync(me, s);
+    good(me, { k: 'withdraw', amount: 1_000_000 }, T0 + 100);
+    deviceSync(me, s, T0 + 600);
+    s.money -= 123;
+    ensureEvents(s).accident = { id: 'ac1', eventId: null, day: s.day, stage: 'destroyed', t: 9_999 } as never;
+    expect(resetAccident(s, s.players[0]!.id, 'ac1', makeCtx())).toMatchObject({ ok: true });
+    expect([s.money, s.bank?.dep, s.appliedCredits?.length]).toEqual([start - 3_000_000, 3_000_000, 2]);
+    autoPlayDay(s, a.ticket.gameDate, a.ticket.demand, { allowLoan: false });
+    const r = commitDay(m, 'u1', T0 + 60_000, a.ticket.token, s);
+    expect(r.reject ?? []).toEqual([]);
+    expect([me.state.money, bal(me)]).toEqual([s.money, 3_000_000]);
+    audit();
+  });
+
+  it('前の版で、会社の状態に入れないまま残っていた届け物: 次の日を始めるとき・銀行を使うときに片付ける', () => {
+    good(me, { k: 'open' });
+    const a = begin(me);
+    good(me, { k: 'deposit', amount: 4_000_000 }, T0, a.dev.money);
+    deviceSync(me, a.dev);
+    // 前の版の地下: 次の日の条件だけを取り消していた
+    me.openDay = null;
+    const old = clone(m);
+    // 銀行: 同じお金を二度は預けられない
+    expect(act(me, { k: 'deposit', amount: 6_000_001 }, T0 + 1_000)).toMatchObject({ ok: false });
+    expect(me.state.money).toBe(6_000_000);
+    // 次の日を始める: 状態を新しくしてから、もう一度始めてもらう
+    const c = playerCompany(old, 'u1')!;
+    const v = c.progress.stateVersion;
+    expect(startDay(old, 'u1', T0 + 1_000, 'again', v)).toMatchObject({ ok: false, code: 'stale' });
+    expect(c.state.money).toBe(6_000_000);
+    expect(startDay(old, 'u1', T0 + 1_000, 'again', c.progress.stateVersion).ok).toBe(true);
   });
 });
 

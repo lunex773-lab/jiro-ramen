@@ -63,7 +63,9 @@ import {
   casinoMoney,
   bankIngest,
   bankOf,
+  awayMoney,
   bankOp,
+  checkpointOwn,
   bankRatePush,
   bankView,
   parseBankOp,
@@ -502,10 +504,16 @@ export class MarketRoom extends DurableObject<Env> {
   /**
    * 操作の前と版が変わった企業を保存の対象にする。日の確定や操作で、操作した人以外の会社のお金が動くことがある
    * （企業間の貸し借り: 貸し手の日の確定で、承認済みの貸し出しのお金が借り手に入る など）。
-   * 前は操作した人の会社だけを保存していたため、サーバーが読み直すと借り手に入ったお金が消えていた
+   * 前は操作した人の会社だけを保存していたため、サーバーが読み直すと借り手に入ったお金が消えていた。変わった企業があれば true
    */
-  private markChanged(before: Map<string, number>): void {
-    for (const c of this.market?.companies ?? []) if (before.get(c.id) !== c.progress.stateVersion) this.dirtyCompanies.add(c.id);
+  private markChanged(before: Map<string, number>): boolean {
+    let any = false;
+    for (const c of this.market?.companies ?? []) {
+      if (before.get(c.id) === c.progress.stateVersion) continue;
+      this.dirtyCompanies.add(c.id);
+      any = true;
+    }
+    return any;
   }
 
   /**
@@ -946,7 +954,7 @@ export class MarketRoom extends DurableObject<Env> {
   /** 銀行の様子（自分の口座の中身つき） */
   private bankFor(playerId: string, now: number) {
     const c = playerCompany(this.market!, playerId);
-    return { ...bankView(this.market!, c?.id ?? null, now), ...(c?.openDay ? { busy: true } : {}) };
+    return { ...bankView(this.market!, c?.id ?? null, now), ...(c?.openDay ? { busy: true, hand: awayMoney(this.market!, c) } : {}) };
   }
 
   // ───────────────────────── HTTP（Worker からの内部呼び出し） ─────────────────────────
@@ -1073,12 +1081,14 @@ export class MarketRoom extends DurableObject<Env> {
       let sent: { to: string; amount: number } | null = null;
       if (!res) {
         const before = this.versions();
-        const r = bankOp(m, c, op, now, typeof body.device === 'number' ? body.device : undefined);
+        // 店の版（since）が付いていなければ、店を開いていない端末（市場の画面）からの操作
+        const r = bankOp(m, c, op, now, typeof body.device === 'number' ? body.device : undefined, body.since === undefined && body.device === undefined);
         res = r.ok ? { ok: true, text: r.text, ...(r.pending ? { pending: true } : {}) } : { ok: false, reason: r.reason };
+        const changed = this.markChanged(before);
+        if (!r.ok && changed) this.save();
         if (r.ok) {
           cache.set(key, res);
           this.cids.set(playerId, cache);
-          this.markChanged(before);
           this.save();
           const dest = op.k === 'transfer' ? m.companies.find((x) => x.id === op.to) : undefined;
           if (op.k === 'transfer' && dest) sent = { to: dest.id, amount: op.amount };
@@ -1116,7 +1126,9 @@ export class MarketRoom extends DurableObject<Env> {
       const body = safeJsonParse(await req.text());
       const deviceMoney = isObj(body) && typeof body.money === 'number' ? body.money : undefined;
       // 端末の店ごとの中身の印（閉店後に手を加えた店を見つける。SELECTION POKER の店舗の卓。store-move.ts）
+      const before = this.versions();
       const r = ugEnter(m, playerId, now, deviceMoney, isObj(body) && isObj(body.stores) ? body.stores : undefined);
+      this.markChanged(before);
       if (!r.ok) return json({ error: 'underground_refused', message: r.reason }, 409);
       this.dirtyCompanies.add(r.companyId);
       this.save();
@@ -1363,8 +1375,14 @@ export class MarketRoom extends DurableObject<Env> {
     if (url.pathname === '/internal/day/start' && req.method === 'POST') {
       const body = (await req.json()) as { token?: unknown; baseVersion?: unknown };
       if (typeof body.token !== 'string' || typeof body.baseVersion !== 'number') return json({ error: 'bad_request', message: '形式が不正です' }, 400);
+      const before = this.versions();
       const r = startDay(m, playerId, now, body.token, body.baseVersion);
-      if (!r.ok) return json({ error: r.code, message: r.reason }, 409);
+      // 残っていた届け物を会社の状態に入れて片付けた（断るときも保存する）
+      const settled = this.markChanged(before);
+      if (!r.ok) {
+        if (settled) this.save();
+        return json({ error: r.code, message: r.reason }, 409);
+      }
       const c = playerCompany(m, playerId);
       if (c) this.dirtyCompanies.add(c.id);
       this.save();
@@ -1425,7 +1443,7 @@ export class MarketRoom extends DurableObject<Env> {
     const bad = checkpointProblem(c, req2, state as unknown as GameState);
     if (bad || !c) return json({ error: bad?.code ?? 'not_member', message: bad?.reason ?? '参加していません' }, 409);
     const gs = state as unknown as GameState;
-    const meta: CheckpointMeta = { ...req2, savedAt: now, day: gs.day, phase: gs.phase, sum: body.sum, length: stateText.length };
+    const meta: CheckpointMeta = { ...req2, savedAt: now, day: gs.day, phase: gs.phase, sum: body.sum, length: stateText.length, own: checkpointOwn(m, c, gs) };
     const prev = c.checkpoint;
     c.checkpoint = meta;
     try {

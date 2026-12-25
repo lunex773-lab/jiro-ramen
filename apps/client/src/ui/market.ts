@@ -431,6 +431,8 @@ export class MarketScreen {
   private sub: MarketSub = 'rank';
   /** 銀行の画面（初めて開いたときに作り、市場の読み直しでは作り直さない。読み直しは銀行の画面が自分で決める） */
   private bankPanel: BankPanel | null = null;
+  /** 銀行の画面でお金を動かした（ほかのタブに移るときに、市場の様子を読み直す） */
+  private bankMoved = false;
 
   constructor(
     private root: HTMLElement,
@@ -696,6 +698,11 @@ export class MarketScreen {
                 this.sub = id;
                 if (id !== 'bank') this.bankPanel?.hide();
                 this.render();
+                // 銀行で動かしたお金を「現金」などに入れる（銀行を離れたときに 1 回だけ読み直す）
+                if (id !== 'bank' && this.bankMoved) {
+                  this.bankMoved = false;
+                  void this.refresh();
+                }
                 this.el.querySelector('.screen-inner')?.scrollTo({ top: 0 });
               },
             },
@@ -713,7 +720,7 @@ export class MarketScreen {
     const scroll = this.body.scrollTop;
     const bankrupt = !v.mine || v.mine.state.phase === 'bankrupt';
     if (this.sub === 'bank') {
-      this.bankPanel ??= new BankPanel({ root: this.root, api: this.api, auth: this.auth, marketId: this.marketId });
+      this.bankPanel ??= new BankPanel({ root: this.root, api: this.api, auth: this.auth, marketId: this.marketId, onMoved: () => (this.bankMoved = true) });
       if (this.bankPanel.el.parentElement?.parentElement !== this.body) replace(this.body, h('div', { 'data-market-sub': 'bank' }, this.bankPanel.el));
       this.bankPanel.show();
       return;
@@ -816,13 +823,15 @@ export class MarketScreen {
     const s = v.mine.state;
     const last = s.company.history[s.company.history.length - 1] ?? null;
     const bankrupt = s.phase === 'bankrupt';
+    // 営業中の日に預け入れ・引き出しなどで動いたお金も入れる
+    const cash = s.money + (v.mine.moved ?? 0);
     const finance = h(
       'section',
       { class: 'card market-mine' },
       h('h4', null, `あなたの会社: ${s.shopName}`),
       bankrupt ? null : this.renameRow('屋号', s.shopName, 'data-rename-shop', '', (v) => void this.act({ type: 'rename', name: v }, `店名を「${v}」にしました`)),
       kpiRow([
-        kpi('現金', yenSigned(s.money), null, s.money < 50_000 ? 'bad' : ''),
+        kpi('現金', yenSigned(cash), null, cash < 50_000 ? 'bad' : ''),
         kpi('返済の残り（借入・未払金）', yenSigned(totalDebt(s)), `借入の総額 ${yenStr(s.loans.reduce((a, l) => a + l.principal, 0))}`, totalDebt(s) > 0 ? 'warn' : ''),
         last ? kpi(`${last.day}日目の営業利益（全店）`, yenSigned(last.operatingProfit, true), `純売上 ${yenSigned(last.netSales)}`, last.operatingProfit < 0 ? 'bad' : 'good') : null,
         kpi('評判（本店）', `★ ${s.reputation.toFixed(2)}`, stars(s.reputation), 'accent'),

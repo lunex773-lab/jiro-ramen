@@ -8,9 +8,10 @@
 //   dep = 残高 ＋ 会社のお金に入れている途中の引き出し ＋ 会社のお金から出たが、まだ残高に足していない預金
 //   x   = 受け取った送金 − 送った送金 の累計（ランキングの企業価値から除く。オーナーの判断 2026-12-25）
 
-import type { Id } from '../types';
+import type { GameState, Id } from '../types';
 import type { MarketCompany, MarketState } from '../market';
-import { companyBusy, deliveriesOf, onBookRefresh, onDeliveryThen, payInCompany, payOutCompany } from '../credit';
+import { validCheckpoint } from '../market';
+import { ackDeliveries, companyBusy, deliveriesOf, onBookRefresh, onDeliveryThen, payInCompany, payOutCompany, settleIdle } from '../credit';
 import { commitServerOp, serverCash } from '../company-money';
 import { hashString } from '../util';
 import { BANK } from './config';
@@ -91,6 +92,37 @@ export function depositable(m: MarketState, c: MarketCompany): number {
   return Math.max(0, Math.floor(sum));
 }
 
+/** 途中のセーブの中身のお金から、この日に届けたお金を除いた額（CheckpointMeta.own） */
+export function checkpointOwn(m: MarketState, c: MarketCompany, s: GameState): number {
+  const on = new Set(s.appliedCredits ?? []);
+  let own = Math.floor(s.money);
+  for (const d of deliveriesOf(m)) if (d.companyId === c.id && on.has(d.id)) own -= d.amount;
+  return own;
+}
+
+/**
+ * 営業中の日がある会社の、店を開いていない端末の手元のお金: 最後の途中のセーブ（なければサーバーの状態）に、この日に動いたお金を足し引きした額。
+ * 次に店を開いた端末は、ここから始まる（DayTicket.applied）。まだ返事を待っている届け物は入れない。分からなければ null（前の版の途中のセーブ）
+ */
+export function awayMoney(m: MarketState, c: MarketCompany): number | null {
+  const cp = validCheckpoint(c);
+  const own = cp ? cp.own : c.state.money;
+  if (typeof own !== 'number' || !Number.isFinite(own)) return null;
+  let sum = own;
+  for (const d of deliveriesOf(m)) if (d.companyId === c.id && d.status === 'applied') sum += d.amount;
+  return Math.max(0, sum);
+}
+
+/** 店を開いていない端末からの操作: 返事を待っている銀行の届け物を、入れたことにして残高を動かす。手元のお金が分からない・足りないときは待つ（false） */
+function settleAway(m: MarketState, c: MarketCompany, now: number): boolean {
+  const hand = awayMoney(m, c);
+  if (hand === null) return false;
+  const wait = deliveriesOf(m).filter((d) => d.companyId === c.id && d.status === 'pending' && (d.type === 'bankDeposit' || d.type === 'bankWithdraw'));
+  if (wait.reduce((a, d) => a + d.amount, hand) < 0) return false;
+  if (wait.length > 0) ackDeliveries(m, c, wait.map((d) => ({ id: d.id, applied: true })), now);
+  return true;
+}
+
 /** まだ残高・会社のお金に入り切っていない額（営業中の端末との間を動いているお金） */
 function inTransit(m: MarketState, c: MarketCompany): number {
   let sum = 0;
@@ -123,11 +155,21 @@ export function refreshBankMirrors(m: MarketState): void {
   }
 }
 
-/** プレイヤーの会社の操作。device は営業中の端末の手元のお金（足りないときに、その場で理由つきで断るため） */
-export function bankOp(m: MarketState, c: MarketCompany, op: BankOp, now: number, device?: number): BankOpResult {
+/**
+ * プレイヤーの会社の操作。device は営業中の端末の手元のお金（足りないときに、その場で理由つきで断るため）。
+ * away は店を開いていない端末（市場の画面）からの操作: 営業中の日が残っていても、お金を受け取る端末がいないので、返事を待たずにその場で動かす
+ * （次に店を開いた端末は、日の条件と一緒に受け取る。オーナーの報告 2026-12-25「預けても手持ちのお金が変わらない」）
+ */
+export function bankOp(m: MarketState, c: MarketCompany, op: BankOp, now: number, device?: number, away = false): BankOpResult {
   if (c.kind !== 'player' || c.status !== 'active') return { ok: false, reason: '営業しているプレイヤーの会社だけが利用できます' };
   const { b, log } = bankOf(m, now);
-  const r = run(m, b, log, c, op, now, device);
+  settleIdle(m, c, now);
+  // 前の版で市場の画面から預けて、店を開くのを待っていた分があれば、先に動かす
+  const absent = away && companyBusy(c) && settleAway(m, c, now);
+  let r = run(m, b, log, c, op, now, device ?? (absent ? awayMoney(m, c)! : undefined));
+  if (r.ok && r.pending && absent && settleAway(m, c, now)) {
+    r = { ok: true, text: op.k === 'deposit' ? `${yen(op.amount)} を預け入れました` : r.text, ...(r.amount !== undefined ? { amount: r.amount } : {}) };
+  }
   if (r.ok) {
     refreshRate(b, now);
     refreshBankMirrors(m);

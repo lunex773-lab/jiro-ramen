@@ -344,6 +344,8 @@ export class MarketSession {
   async syncCredits(state: GameState, inbox?: DeliveryView[]): Promise<void> {
     // 操作の答えに入っていた届け物は、見回りの途中なら終わるのを待って必ず入れる（同じ届け物は二度入れない）
     for (let i = 0; inbox && this.creditSyncing && i < 100; i++) await new Promise((r) => setTimeout(r, 100));
+    // 日を送った直後で、次の日の条件をもらっている途中なら、少し待ってから入れる（待たないと、次の見回りまで手元のお金が変わらない）
+    for (let i = 0; inbox && !this.ticket && i < 30; i++) await new Promise((r) => setTimeout(r, 100));
     if (!this.ticket || this.creditSyncing) return;
     this.creditSyncing = true;
     try {
@@ -381,6 +383,8 @@ export class MarketSession {
 
 /** サーバーの条件を、端末の状態に入れる（客の取り合いの倍率・爆発事故のリセット用の控え） */
 export function prepareState(s: GameState, t: DayTicket): void {
+  // この日のうちにもう動いたお金（JIRO BANK の預け入れなど）が、サーバーの状態・古い途中のセーブに入っていなければ入れる（入っていれば何もしない）
+  if (t.applied && t.applied.length > 0) applyDeliveries(s, t.applied);
   s.marketDemand = { ...t.demand };
   // 核ミサイル（じろ8）: その日に着弾する指示（もう当たっていれば入れない）と、向かっている知らせ
   s.strikeOrder = t.strike && t.strike.gameDate === (s.phase === 'closed' ? s.day + 1 : s.day) && !(s.strikesTaken ?? []).includes(t.strike.id) ? t.strike : null;
