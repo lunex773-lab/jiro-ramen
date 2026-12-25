@@ -370,7 +370,7 @@ function mockMarket(page: Page) {
   /** 日の確定・途中のセーブの本文の Content-Type（圧縮して送っているかを確かめる） */
   const bodyTypes: string[] = [];
   /** 通信が切れたときの代わり（true の間、送信を届かなくする） */
-  const net = { offline: false };
+  const net = { offline: false, /** 日を始める要求の返事を遅らせる（ミリ秒） */ startDelay: 0 };
   /** JIRO BANK: 受け取った操作・画面の読み込み（'ws' = 知らせの接続のトークンも）・つないだ知らせの接続 */
   const bankOps: (BankOp & { device?: number })[] = [];
   const bankGets: string[] = [];
@@ -474,6 +474,7 @@ function mockMarket(page: Page) {
           return send(r.ok ? { ok: true, creditId: r.credit.id, status: r.credit.status } : { ok: false, reason: r.reason });
         }
         if (p === '/api/v1/market/mk1/day/start') {
+          if (net.startDelay > 0) await new Promise((r) => setTimeout(r, net.startDelay));
           const b = JSON.parse(req.postData() ?? '{}') as { token: string; baseVersion: number };
           const r = startDay(market!, 'u1', now(), b.token, b.baseVersion);
           return r.ok ? send({ ok: true, ticket: r.ticket }) : send({ error: r.reason, code: r.code }, 409);
@@ -978,6 +979,32 @@ test('共通市場: 遅い回線で「営業する」を続けて押しても、
   const c = mock.market!.companies.find((x) => x.ownerId === 'u1')!;
   expect(st.money).toBe(c.state.money);
   expect(c.openDay).not.toBeNull();
+});
+
+test('共通市場: 休業日（工事）が続くとき「翌日の仕込みへ」を続けて押しても、1 日ずつ送って進む（送る前の日を飛ばすと、その日は受け取られない）', async ({ page }) => {
+  test.setTimeout(60_000);
+  const mock = mockMarket(page);
+  await mock.install();
+  const screen = await openMarket(page, '工事中亭');
+  const mine = () => mock.market!.companies[0]!;
+  mine().state.phase = 'closed';
+  mine().state.closedForConstruction = 6;
+  await screen.locator('[data-market-play]').click();
+  await expect(page.locator('.hud-top')).toBeVisible();
+  // 次の日の条件の返事が遅い間も、出ているボタンを押し続ける（「翌日の仕込みへ」は 2 回ずつ）
+  mock.net.startDelay = 300;
+  await page.evaluate(() => {
+    const w = window as unknown as { __press?: number };
+    w.__press = window.setInterval(() => {
+      document.querySelector<HTMLElement>('[data-open-results]')?.click();
+      const next = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === '翌日の仕込みへ →');
+      next?.click();
+      next?.click();
+    }, 60);
+  });
+  await expect.poll(() => Math.max(mine().progress.lastProcessedGameDate, mock.commits.some((c) => !c.ok) ? 99 : 0), { timeout: 40_000 }).toBeGreaterThanOrEqual(5);
+  await page.evaluate(() => window.clearInterval((window as unknown as { __press?: number }).__press));
+  expect(mock.commits.filter((c) => !c.ok)).toEqual([]);
 });
 
 test('共通市場: 作った人は、あとから市場の名前・公開・会社の数の上限を変えられる', async ({ page }) => {

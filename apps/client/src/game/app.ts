@@ -626,14 +626,29 @@ export class App {
   /** 共通市場の「翌日の仕込みへ」: 営業の結果を確定・送信してから、端末で次の日の朝へ進む（送るのは営業の終わり。じろ7 5） */
   private async marketNextDay(): Promise<void> {
     const host = this.host;
-    if (!host) return;
+    // 続けて押しても、進むのは 1 回ずつ（休業日が続くと、送っている間の 2 回目で、送る前の日を飛ばして進んでいた。
+    // サーバーは「先の会社の日報がある」と受け取らず、その日がやり直しになる）
+    if (!host || this.nextDayOf === host) return;
+    this.nextDayOf = host;
+    try {
+      await this.advanceMarketDay(host);
+    } finally {
+      if (this.nextDayOf === host) this.nextDayOf = null;
+    }
+  }
+
+  /** 次の日へ進めている最中の店（marketNextDay） */
+  private nextDayOf: GameHost | null = null;
+
+  private async advanceMarketDay(host: GameHost): Promise<void> {
+    const day = host.state.day;
     if (!(await this.finalizeAndSend())) {
       if (this.marketPlay?.session.hasPending()) toast(this.uiLayer, '送信待ちの日を送れるまで、次の日には進めません', 'warn', 4000);
       return;
     }
     // 期限を過ぎた支払いにお金が足りなければ、JIRO BANK の預金から足りない分を引き出してから進む
     await this.coverFromBank();
-    if (this.host !== host) return;
+    if (this.host !== host || host.state.day !== day) return;
     const res = await host.act({ type: 'nextDay' });
     if (res.ok) {
       this.afterMarketNextDay();
