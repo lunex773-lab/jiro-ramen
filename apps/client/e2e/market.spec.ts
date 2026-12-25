@@ -846,12 +846,11 @@ test('共通市場: 市場を作り、端末で1日を営業して送ると受�
   await expect(rk.locator('[data-my-rank]')).toContainText('位');
   await rk.locator('[data-metric]').selectOption('sales');
   await expect(rk.locator('.ranking-mine')).toContainText('sales');
-  // 時価総額（オーナーの判断 2026-12-02）: 載るのは上場している会社（AI 企業）だけ。株式会社でない自社は載らず、その案内を出す
-  await rk.locator('[data-metric]').selectOption('cap');
-  await expect(rk.locator('[data-rank-row]')).toHaveCount(mock.market!.companies.filter((c) => c.kind === 'ai' && c.status === 'active').length);
-  await expect(rk.locator('.trow.mine')).toHaveCount(0);
-  await expect(rk.locator('.ranking-mine')).toContainText('時価総額のランキングに載るのは、上場している会社');
-  await rk.locator('[data-metric]').selectOption('sales');
+  // 時価総額は、株式の廃止でなくなった（オーナーの判断 2026-12-25）。選択肢にも画面にも出ない
+  await expect(rk.locator('[data-metric] option[value="sales"]')).toHaveCount(1);
+  await expect(rk.locator('[data-metric] option[value="cap"]')).toHaveCount(0);
+  await expect(rk).not.toContainText('時価総額');
+  await expect(rk.locator('.trow.mine')).toContainText('テスト亭 本舗（あなた）');
   await rk.locator('[data-board="grown"]').click();
   await expect(rk.locator('.ranking-mine')).toContainText('1日あたり');
   await rk.locator('[data-scope="month"]').click();
