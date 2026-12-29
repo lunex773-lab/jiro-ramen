@@ -44,7 +44,10 @@ export type AuditKind =
   /** 株式の廃止のときの精算（市場ごとに 1 回。前の記録には 'stock_auction' もある） */
   | 'stock_retire'
   /** JIRO BANK の送金（送った人・送り先の会社・額） */
-  | 'bank_transfer';
+  | 'bank_transfer'
+  /** 特例の一括の自動営業の始めと終わり（core の market-skip.ts。会社ごとの日付・所持金・店の数） */
+  | 'market_skip_start'
+  | 'market_skip_done';
 
 export interface AuditEntry {
   kind: AuditKind;
