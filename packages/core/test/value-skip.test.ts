@@ -1,4 +1,4 @@
-// 順位に数えない日（2026-12-24 に 1 回だけ、2 つの市場を無人で 1000 日先へ進めた。オーナーの判断: 順位には数えない）:
+// 順位に数えない日（特例で 2 つの市場を無人で進めた: 2026-12-24 の 1000 日と 2026-12-30 の 3000 日。オーナーの判断: 順位には数えない）:
 // その間に増えた企業価値（valueSkip）を、その後に初めて数える日の集計で 1 度だけ成長率から除く
 import { describe, expect, it } from 'vitest';
 import { addDays, autoPlayDay, commitDay, createMarket, enterpriseValue, finishSync, jstMidnight, joinMarket, periodSummary, playerCompany, runSync, startDay, type MarketState } from '../src';
@@ -67,6 +67,40 @@ describe('順位に数えない日の企業価値の伸び', () => {
     expect(Math.abs(line.valueStart - from)).toBeLessThan(1);
     expect(Math.abs(line.valueEnd - line.valueStart - GAP)).toBeLessThan(GAP / 10);
     expect(playerCompany(m, 'a')!.valueSkip).toBeUndefined();
+  });
+
+  it('前の特例の分が残ったまま 2 回目を進めた会社: 2 回分とも除き、間に営業した日だけは数える', () => {
+    for (const between of [0, 2]) {
+      const m = market(0, GAP);
+      const c = playerCompany(m, 'a')!;
+      const first = { ...c.valueSkip! };
+      for (let i = 0; i < between; i++) play(m, 'a', at(P0, 6));
+      // 2 回目の特例のあとの形
+      const from = enterpriseValue(c.state);
+      c.state.money += 3 * GAP;
+      delete c.moneyBase;
+      c.valueSkip = { day: c.progress.lastProcessedGameDate, from, amount: 3 * GAP, run: 'x2', before: { day: first.day, amount: first.amount } };
+      const day2 = addDays(P0, 1);
+      // そのあとに営業した日の 0 時
+      const after = clone(m);
+      play(after, 'a', at(P0, 9));
+      const line = midnight(after, at(day2, 0, 1)).find((x) => x.ownerId === 'a')!;
+      expect(line).toMatchObject({ days: between + 1, valueSkip: 4 * GAP });
+      expect(Math.abs(line.valueStart - first.from)).toBeLessThan(1);
+      expect(Math.abs(line.valueEnd - line.valueStart - 4 * GAP)).toBeLessThan(GAP / 10);
+      expect(playerCompany(after, 'a')!.valueSkip).toBeUndefined();
+      // そのあとに営業しなかった日の 0 時: 間に営業した会社は前の分だけを除き、2 回目の分は次に残す
+      const quiet = midnight(m, at(day2, 0, 1)).find((x) => x.ownerId === 'a');
+      if (between === 0) {
+        expect(quiet).toBeUndefined();
+        expect(c.valueSkip.before).toBeDefined();
+      } else {
+        expect(quiet).toMatchObject({ days: between, valueSkip: GAP });
+        expect(Math.abs(quiet!.valueEnd - quiet!.valueStart - GAP)).toBeLessThan(GAP / 10);
+        expect(c.valueSkip).toMatchObject({ amount: 3 * GAP, run: 'x2' });
+        expect(c.valueSkip.before).toBeUndefined();
+      }
+    }
   });
 
   it('ふつうの会社の集計には付かない', () => {
